@@ -63,7 +63,7 @@ cdef class PolymerMinimizer(NelderMeadMinimizer):
     cdef int init_pixel(self, float[:] Rprime, float[:] Rprime_noglint,
                    float[:,:] A, float[:,:] pA,
                    float[:] Tmol,
-                   float[:] wav, float sza, float vza, float raa, float ws) except -1:
+                   float[:] wav, float sza, float vza, float raa, float ws) except -1 nogil:
         '''
         set the input parameters for the current pixel
 
@@ -79,7 +79,7 @@ cdef class PolymerMinimizer(NelderMeadMinimizer):
         return self.w.init_pixel(wav, sza, vza, raa, ws)
 
 
-    cdef float eval(self, float[:] x):
+    cdef float eval(self, float[:] x) except? -1 nogil:
         '''
         Evaluate cost function for vector parameters x
         '''
@@ -92,7 +92,7 @@ cdef class PolymerMinimizer(NelderMeadMinimizer):
         return self.eval_atm(x)
 
 
-    cdef float eval_atm(self, float[:] x):
+    cdef float eval_atm(self, float[:] x) except? -1 nogil:
         cdef float C
         cdef float sumsq, sumw, dR, norm
         cdef int icorr, icorr_read

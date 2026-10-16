@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 # encoding: utf-8
 
+import threading
+
 import xarray as xr
 from core.tools import Var
 from core.process.blockwise import BlockProcessor
@@ -46,8 +48,8 @@ class PolymerSolver(BlockProcessor):
         """
         self.watermodel_cls = watermodel_cls
         self.watermodel_kwargs = dict(watermodel_kwargs) if watermodel_kwargs else {}
-        self._watermodel = None
-        self._solver = None
+        # Cython objects hold per-pixel state: one instance per thread
+        self._local = threading.local()
         self.params = params
 
     # ------------------------------------------------------------------
@@ -56,16 +58,12 @@ class PolymerSolver(BlockProcessor):
 
     def __getstate__(self):
         state = self.__dict__.copy()
-        state.pop('_watermodel', None)
-        state.pop('_solver', None)
+        state.pop('_local', None)
         return state
 
     def __setstate__(self, state):
         self.__dict__.update(state)
-        # Ensure Cython objects are None after unpickling
-        # (they were stripped by __getstate__)
-        self.__dict__.setdefault('_watermodel', None)
-        self.__dict__.setdefault('_solver', None)
+        self._local = threading.local()
 
     # ------------------------------------------------------------------
     # Lazy properties — reconstruct Cython objects on first access
@@ -74,16 +72,18 @@ class PolymerSolver(BlockProcessor):
     @property
     def watermodel(self):
         """Lazily construct the water model on first access (per worker)."""
-        if self._watermodel is None and self.watermodel_cls is not None:
-            self._watermodel = self.watermodel_cls(**self.watermodel_kwargs)
-        return self._watermodel
+        wm = getattr(self._local, 'watermodel', None)
+        if wm is None and self.watermodel_cls is not None:
+            wm = self._local.watermodel = self.watermodel_cls(**self.watermodel_kwargs)
+        return wm
 
     @property
     def solver(self):
         """Lazily construct PolymerSolverCy on first access (per worker)."""
-        if self._solver is None:
-            self._solver = PolymerSolverCy(self.watermodel, self.params)
-        return self._solver
+        solver = getattr(self._local, 'solver', None)
+        if solver is None:
+            solver = self._local.solver = PolymerSolverCy(self.watermodel, self.params)
+        return solver
 
     # ------------------------------------------------------------------
     # BlockProcessor interface

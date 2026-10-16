@@ -20,9 +20,9 @@ cdef class CLUT:
     cdef int debug
 
     # cdef methods
-    cdef float get(self, int[:] x)
-    cdef set(self, float value, int[:] x)
-    cdef int index(self, int i, int j)
-    cdef int indexf(self, int i, float x)
-    cdef int lookup(self, int i, float v) except -999
-    cdef float interp(self)
+    cdef float get(self, int[:] x) noexcept nogil
+    cdef int set(self, float value, int[:] x) noexcept nogil
+    cdef int index(self, int i, int j) noexcept nogil
+    cdef int indexf(self, int i, float x) noexcept nogil
+    cdef int lookup(self, int i, float v) except -999 nogil
+    cdef float interp(self) noexcept nogil

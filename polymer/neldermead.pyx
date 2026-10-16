@@ -33,10 +33,10 @@ cdef class NelderMeadMinimizer:
         self.Q = np.zeros((N, N), dtype='float32') + np.nan
         self.Q_Binv = np.zeros((N, N), dtype='float32') + np.nan
 
-    cdef float eval(self, float[:] x):
+    cdef float eval(self, float[:] x) except? -1 nogil:
         raise Exception('NelderMeadMinimizer.eval() shall be implemented')
 
-    cdef float size(self):
+    cdef float size(self) except? -1 nogil:
         '''
         calculate the simplex size as average lengths of vectors from center xbar to corners
         '''
@@ -67,7 +67,7 @@ cdef class NelderMeadMinimizer:
     cdef int init(self,
             float[:] x0,
             float[:] dx,
-            ):
+            ) except -1 nogil:
         '''
         Initialize the Nelder-Mead minimize with initial vector x0 and initial
         step dx
@@ -104,7 +104,7 @@ cdef class NelderMeadMinimizer:
         return 0
 
 
-    cdef int iterate(self):
+    cdef int iterate(self) except -1 nogil:
         cdef int N = self.N
         cdef float[:] y = self.y
         cdef float fxr, fxe, fxc, fxcc
@@ -319,7 +319,7 @@ cdef dot(float[:,:] C, float[:,:] A, float[:,:] B, int transpose_B):
                 else:
                     C[i, j] += A[i,k]*B[j,k]
 
-cdef int combsort(float[:] inp, int N, int[:] ind):
+cdef int combsort(float[:] inp, int N, int[:] ind) except -1 nogil:
     '''
     in-place sort of array inp of size N using comb sort.
     returns sorting indexes in array ind.
@@ -371,7 +371,7 @@ def test_combsort():
 
 
 cdef class Rosenbrock(NelderMeadMinimizer):
-    cdef float eval(self, float[:] x):
+    cdef float eval(self, float[:] x) except? -1 nogil:
         # rosenbrock function
         return (1-x[0])*(1-x[0]) + 100*(x[1]-x[0]*x[0])*(x[1]-x[0]*x[0])
 

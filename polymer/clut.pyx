@@ -82,7 +82,7 @@ cdef class CLUT:
         self.invax = iax
 
 
-    cdef float get(self, int[:] x):
+    cdef float get(self, int[:] x) noexcept nogil:
         '''
         Get array value at integer coordinates x
         '''
@@ -97,7 +97,7 @@ cdef class CLUT:
         return self.data[index]
 
 
-    cdef set(self, float value, int[:] x):
+    cdef int set(self, float value, int[:] x) noexcept nogil:
         '''
         Set value at integer coordinates x
         '''
@@ -110,9 +110,10 @@ cdef class CLUT:
             index += x[i]
 
         self.data[index] = value
+        return 0
 
 
-    cdef int index(self, int i, int j):
+    cdef int index(self, int i, int j) noexcept nogil:
         '''
         set current index on dimension i using integer indexing
         (no interpolation)
@@ -123,7 +124,7 @@ cdef class CLUT:
         return 0
 
 
-    cdef int indexf(self, int i, float x):
+    cdef int indexf(self, int i, float x) noexcept nogil:
         '''
         set current index of dimension i using floating index
         (interpolation)
@@ -135,7 +136,7 @@ cdef class CLUT:
         return 0
 
 
-    cdef int lookup(self, int i, float v) except -999:
+    cdef int lookup(self, int i, float v) except -999 nogil:
         '''
         index lookup for axis i with value v:
         sets up index j such that v[j] < v and interpolation ratio
@@ -219,7 +220,7 @@ cdef class CLUT:
 
         return 0
 
-    cdef float interp(self):
+    cdef float interp(self) noexcept nogil:
         '''
         Interpolate a value in the array at floating point coordinates x
             - if an axis is provided for a given dimension i, performs index lookup
