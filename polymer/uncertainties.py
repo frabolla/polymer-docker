@@ -24,7 +24,6 @@ class InitUncertainties(CompoundProcessor):
     sensor-appropriate TOA uncertainty model.
     """
     def __init__(self, ds: xr.Dataset, params):
-        self.ds = ds
         self.params = params
         
         # Compute F0 (solar irradiance) if not already present
