@@ -32,7 +32,7 @@ def run_v4(testcase, roi=None, level1_kwargs=None, **kwargs) -> xr.Dataset:
         # Run polymer v4
         with timeit('polymer v4'):
             l2 = run_atm_corr(
-                Level1(
+                testcase.get("v4_reader", Level1)(
                     str(testcase["level1"]),
                     sline=sy.start,
                     eline=sy.stop,
@@ -64,7 +64,8 @@ def run_v5(testcase, roi=None, **kwargs) -> xr.Dataset:
     with TemporaryDirectory() as tmpdir:
         with timeit('polymer v5'):
             file_v5 = run_polymer(
-                testcase["level1"],
+                (testcase["v5_reader"](testcase["level1"])
+                 if "v5_reader" in testcase else testcase["level1"]),
                 dir_out=tmpdir,
                 roi=roi,
                 split_bands=False,
@@ -79,6 +80,9 @@ def run_v5(testcase, roi=None, **kwargs) -> xr.Dataset:
                     "rho_rc",
                     "Ratm",
                     "rho_w",
+                    "latitude",
+                    "longitude",
+                    "flags",
                 ],
                 verbose=False,
                 dem='zero',
@@ -267,3 +271,37 @@ def plot(request, testcase, ds: xr.Dataset):
     """
     plot_images(request, testcase, ds)
     plot_spectra(request, testcase, ds)
+
+def compare_stats(v4: xr.Dataset, v5: xr.Dataset) -> dict:
+    """
+    Difference statistics between v4 and v5 outputs (harmonized with load_polymer)
+
+    Bands are matched by position (v4 and v5 may use different band labels).
+    rho_w is compared over the pixels that are valid (finite) in both versions.
+    """
+    nbands = min(v4.sizes['bands'], v5.sizes['bands'])
+    stats = {'nbands_v4': v4.sizes['bands'], 'nbands_v5': v5.sizes['bands']}
+
+    lat4, lat5 = v4.latitude.values, v5.latitude.values
+    stats['lat_maxdiff'] = float(np.nanmax(np.abs(lat5 - lat4)))
+
+    for varname in ['Rtoa', 'rho_w']:
+        A = v4[varname].isel(bands=slice(0, nbands)).transpose('bands', ...).values
+        B = v5[varname].isel(bands=slice(0, nbands)).transpose('bands', ...).values
+        D = np.abs(B - A)[:, np.isfinite(A).all(0) & np.isfinite(B).all(0)]
+        stats[f'{varname}_npix'] = D.shape[1]
+        if D.shape[1] == 0:
+            stats[f'{varname}_median'] = np.nan
+            stats[f'{varname}_p99'] = np.nan
+        else:
+            stats[f'{varname}_median'] = float(np.median(D))
+            stats[f'{varname}_p99'] = float(np.percentile(D, 99))
+
+    # agreement of the validity masks (bitmasks are not directly comparable)
+    valid4 = np.isfinite(v4.rho_w.isel(bands=0).values)
+    valid5 = np.isfinite(v5.rho_w.isel(bands=0).values)
+    stats['valid_v4'] = float(valid4.mean())
+    stats['valid_v5'] = float(valid5.mean())
+    stats['valid_agreement'] = float((valid4 == valid5).mean())
+
+    return stats
