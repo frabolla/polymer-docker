@@ -50,6 +50,10 @@ run_polymer(
 Other arguments can be passed to the `run_polymer` function. Please refer to this function
 docstring.
 
+Parallel processing: `multiprocessing=-1` (one thread per CPU core) or N > 0 (N threads) uses
+the dask threaded scheduler, as the polymer solver releases the GIL. A `dask.distributed`
+Client can also be passed as `multiprocessing`.
+
 Supported sensors
 -----------------
 
@@ -72,4 +76,3 @@ Supported sensors
 Current limitations of v5
 -------------------------
 
-- Parallel processing (option scheduler='threads') is not yet supported in v5.

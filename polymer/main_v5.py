@@ -9,7 +9,6 @@ from core.tools import split
 from core.process.blockwise import BlockProcessor, CompoundProcessor
 from core.tools import Var
 from dask import config as dask_config
-from dask.distributed import Client
 from eoread.autodetect import Level1
 from eoread.eo import init_Rtoa
 from eoread.flags import FlagsInit, GenericFlags
@@ -74,17 +73,23 @@ def run_polymer(
         roi: definition of the region of interest. A dictionary such as
              {'x': slice(xmin, xmax, xstep), # or [xmin, xmax, xstep]
               'y': slice(ymin, ymax, ystep)}
-        chunks: chunking configuration to pass to the Level1 constructor.
-                Example: {'y': 200, 'x': 200}
+        chunks: chunking configuration to pass to the Level1 constructor, when
+                `level1` is a path (a dataset is used with its own chunks).
+                Example: {'y': 200, 'x': 200}. Each chunk is a polymer block.
+                None (default): reader default
         file_out (Path, optional): path to the output file. If not provided, use the
             two next arguments to determine the output file.
         ext (str): output filename extension
         dir_out (Path, optional): path to the output directory
         multiprocessing: dask execution mode
             - 0: single-threaded, synchronous execution (default)
-            - -1: use dask.distributed Client with all available CPU cores
-            - N (int > 0): use dask.distributed Client with N workers
-            - <other>: pass-through value for dask scheduler (e.g., "threads", "processes")
+            - -1: dask threaded scheduler, with one thread per CPU core
+            - N (int > 0): dask threaded scheduler, with N threads
+            - <other>: pass-through value for dask scheduler (e.g., a
+              dask.distributed Client, for distributed processing)
+            The polymer solver releases the GIL, so that threads run in
+            parallel in a single process (no data transfers between workers,
+            auxiliary data read once).
         split_bands (bool): whether to split the output spectral bands into individual
             variables. Example: rho_w -> [rho_w_412, rho_w_443, ...]
         output_datasets: list of datasets to write to the output product.
@@ -128,17 +133,21 @@ def run_polymer(
     if split_bands:
         ds = split(ds, 'bands')
 
+    num_workers = None
     if isinstance(multiprocessing, int):
         if multiprocessing == 0:
             scheduler = "sync"
         elif multiprocessing == -1:
-            scheduler = Client(n_workers=os.cpu_count())
+            scheduler = "threads"
+            num_workers = os.cpu_count()
         else:
-            scheduler = Client(n_workers=multiprocessing)
+            scheduler = "threads"
+            num_workers = multiprocessing
     else:
         scheduler = multiprocessing
 
-    with dask_config.set(scheduler=scheduler):
+    with dask_config.set(scheduler=scheduler,
+                         num_workers=num_workers if scheduler == "threads" else None):
         to_netcdf(ds, filename=Path(file_out), if_exists=if_exists, verbose=verbose)
     
     return Path(file_out)
