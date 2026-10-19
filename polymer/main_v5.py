@@ -267,10 +267,12 @@ def run_polymer_dataset(
     platform = getattr(ds, 'platform', None)
     params = Params(sensor, platform=platform, **kwargs)
 
-    if "srf_getter" in params.asdict():
+    if ("srf_getter" in params.asdict()) or ("cwav" not in ds):
+        # SRF from params, otherwise from the dataset (its `_srf_getter`
+        # attribute, or its platform and sensor)
         srf = get_SRF(ds, **params.asdict(), rename_method="bands")
     else:
-        # empty dictionary when srfs are not provided
+        # no SRF: the central wavelengths `cwav` are used
         srf = None
 
     ds, srf = init(ds, srf, params)
