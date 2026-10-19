@@ -136,10 +136,11 @@ class Level1_OLI(Level1_base):
         # this simplifies because gt[2] == gt[4] == 0
         assert gt[2] == 0
         assert gt[4] == 0
-        Xmin = gt[0] + X0*gt[1]
-        Xmax = gt[0] + X1*gt[1]
-        Ymin = gt[3] + Y0*gt[5]
-        Ymax = gt[3] + Y1*gt[5]
+        # pixel centres (the geotransform refers to the pixel corners)
+        Xmin = gt[0] + (X0+0.5)*gt[1]
+        Xmax = gt[0] + (X1+0.5)*gt[1]
+        Ymin = gt[3] + (Y0+0.5)*gt[5]
+        Ymax = gt[3] + (Y1+0.5)*gt[5]
 
         XY = np.array(np.meshgrid(
             np.linspace(Xmin, Xmax, self.totalwidth)[self.scol:self.scol+self.width],
@@ -238,17 +239,38 @@ class Level1_OLI(Level1_base):
 
 
     def init_geometry(self):
-        # read sensor angles
         filenames_sensor = glob(join(self.dirname, 'LC*_sensor_B01.img'))
+        filenames_solar = glob(join(self.dirname, 'LC*_solar_B01.img'))
+        if (not filenames_sensor) and (not filenames_solar):
+            # no l8_angles output: use the per-pixel angles of the Collection 2
+            # products (LC*_SZA.TIF, etc), read for each block in read_block
+            self.angles_tif = {}
+            for name in ['SZA', 'SAA', 'VZA', 'VAA']:
+                files = glob(join(self.dirname, f'LC*_{name}.TIF'))
+                assert len(files) == 1, \
+                    'Error, sensor angles file missing: generate them with ' \
+                    'l8_angles, or provide the Collection 2 angle files ' \
+                    f'(LC*_{name}.TIF): {files}'
+                self.angles_tif[name] = files[0]
+            return
+
+        # read sensor angles
         assert len(filenames_sensor) == 1, 'Error, sensor angles file missing ({})'.format(str(filenames_sensor))
         filename_sensor = filenames_sensor[0]
         self.data_sensor = np.fromfile(filename_sensor, dtype='int16').astype('float32').reshape((2, self.totalheight, self.totalwidth))/100.
 
         # read solar angles
-        filenames_solar = glob(join(self.dirname, 'LC*_solar_B01.img'))
         assert len(filenames_solar) == 1, 'Error, solar angles file missing ({})'.format(str(filenames_solar))
         filename_solar = filenames_solar[0]
         self.data_solar = np.fromfile(filename_solar, dtype='int16').astype('float32').reshape((2, self.totalheight, self.totalwidth))/100.
+
+    def read_angle_tif(self, name, size, offset):
+        (ysize, xsize) = size
+        dset = gdal.Open(self.angles_tif[name])
+        data = dset.GetRasterBand(1).ReadAsArray(
+            xoff=self.scol+offset[1], yoff=self.sline+offset[0],
+            win_xsize=xsize, win_ysize=ysize)
+        return data.astype('float32')/100.
 
 
     def init_landmask(self):
@@ -272,10 +294,16 @@ class Level1_OLI(Level1_base):
         block.longitude = self.lon[offset[0]:offset[0]+ysize, offset[1]:offset[1]+xsize]
 
         # geometry
-        block.sza = self.data_solar[1, SY, SX]
-        block.vza = self.data_sensor[1,SY, SX]
-        block.saa = self.data_solar[0, SY, SX]
-        block.vaa = self.data_sensor[0,SY, SX]
+        if hasattr(self, 'angles_tif'):
+            block.sza = self.read_angle_tif('SZA', size, offset)
+            block.vza = self.read_angle_tif('VZA', size, offset)
+            block.saa = self.read_angle_tif('SAA', size, offset)
+            block.vaa = self.read_angle_tif('VAA', size, offset)
+        else:
+            block.sza = self.data_solar[1, SY, SX]
+            block.vza = self.data_sensor[1,SY, SX]
+            block.saa = self.data_solar[0, SY, SX]
+            block.vaa = self.data_sensor[0,SY, SX]
 
         # TOA reflectance
         block.Rtoa = np.zeros((ysize,xsize,nbands)) + np.nan
