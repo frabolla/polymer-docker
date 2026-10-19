@@ -247,6 +247,17 @@ class Params(object):
         # can be: "zero", "gtopo30", "copernicus", or None (expect altitude in ds)
         self.dem = None
 
+        # central wavelength of each band, in nm ({band: cwav}), for v5
+        # processing. If provided, it overrides the central wavelengths
+        # provided by the Level1 reader or integrated over the SRF.
+        self.cwav = None
+
+        # Rayleigh optical depth of each band at 1013 hPa ({band: odr}), for v5
+        # processing. If provided, it is scaled by the pressure at each pixel
+        # and used instead of the Rayleigh optical depth calculated from the
+        # SRF or the central wavelengths.
+        self.odr = None
+
         # BITMASK
         # (see common.py for bitmask definition)
         # no product (NaN) in case of...
@@ -585,6 +596,12 @@ class Params(object):
         from eoread.ancillary_nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
+        # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
+        # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
+        from polymer.level1_nasa import tau_r_seadas_viirsn
+        self.odr = tau_r_seadas_viirsn
+        self.cwav = {b: float(b) for b in tau_r_seadas_viirsn}
+
         self.thres_Rcloud_std = 0.005
 
         # self.calib = {  # vicarious calibration R2014.0
@@ -647,6 +664,12 @@ class Params(object):
         from eoread.ancillary_nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
+        # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
+        # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
+        from polymer.level1_nasa import tau_r_seadas_viirsj1
+        self.odr = tau_r_seadas_viirsj1
+        self.cwav = {b: float(b) for b in tau_r_seadas_viirsj1}
+
         self.thres_Rcloud_std = 0.005
 
         # SeaDAS gains 7.5.3
@@ -693,6 +716,12 @@ class Params(object):
         from eoread.ancillary_nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
+        # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
+        # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
+        from polymer.level1_nasa import tau_r_seadas_seawifs
+        self.odr = tau_r_seadas_seawifs
+        self.cwav = {b: float(b) for b in tau_r_seadas_seawifs}
+
         # self.calib = {  # OC-CCI VC 20161017
                 # 412: 0.993524, 443: 0.989207,
                 # 490: 0.988410, 510: 0.986153,
@@ -737,6 +766,12 @@ class Params(object):
 
         from eoread.ancillary_nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
+
+        # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
+        # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
+        from polymer.level1_nasa import tau_r_seadas_modis
+        self.odr = tau_r_seadas_modis
+        self.cwav = {b: float(b) for b in tau_r_seadas_modis}
 
         # self.calib = {  # OC_CCI VICARIOUS CALIBRATION 2015 (VIC2, ERA-INTERIM)
                 # 412 : 0.995, 443 : 1.001,

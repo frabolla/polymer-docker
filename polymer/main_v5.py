@@ -282,6 +282,16 @@ def run_polymer_dataset(
     if srf is not None:
         srf = srf[params.bands_read()]
 
+    if params.cwav is not None:
+        # central wavelengths provided in params (override the Level1 ones)
+        missing = [b for b in ds.bands.values if b not in params.cwav]
+        if missing:
+            raise ValueError(f'params.cwav is not provided for bands {missing}')
+        ds['cwav'] = xr.DataArray(
+            [params.cwav[b] for b in ds.bands.values],
+            dims=['bands'],
+            ).astype('float32')
+
     #
     # Build list of processors
     #
@@ -330,7 +340,8 @@ def run_polymer_dataset(
     )
     
     # Rayleigh correction
-    processors.append(RayleighCorrection(srf=srf))
+    # (params.odr: Rayleigh optical depths at 1013 hPa, as in v4)
+    processors.append(RayleighCorrection(srf=srf, odr=params.odr, odr_pressure=1013.))
     
     # Rename RayleighCorrection output to Polymer naming conventions
     processors.append(RenameRayleigh(params.band_cloudmask))
