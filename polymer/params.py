@@ -884,6 +884,8 @@ class Params(object):
         import xlrd
         import pandas as pd
 
+        # v5: eoread bands are the band numbers 1-7, 9-11 (8 is the panchromatic band)
+        self.bands_l1 = [440, 480, 560, 655, 865, 1610, 2200, 1375, 10900, 12000]
         self.bands_corr = [440, 480, 560, 655, 865      ]
         self.bands_oc   = [440, 480, 560, 655, 865      ]
         self.bands_rw   = [440, 480, 560, 655, 865      ]
