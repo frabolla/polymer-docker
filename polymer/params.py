@@ -1076,7 +1076,12 @@ class Params(object):
         self.__dict__['_odict'].update(kwargs)
 
     def __getattr__(self, key):
-        return self.__dict__['_odict'][key]
+        try:
+            return self.__dict__['_odict'][key]
+        except KeyError:
+            # AttributeError (not KeyError) so that hasattr and getattr with a
+            # default work on undefined parameters
+            raise AttributeError(key) from None
 
     def __setattr__(self, key, value):
         self.__dict__['_odict'][key] = value
