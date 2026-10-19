@@ -582,6 +582,9 @@ class Params(object):
 
         self.band_cloudmask = 862
 
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
         self.thres_Rcloud_std = 0.005
 
         # self.calib = {  # vicarious calibration R2014.0
@@ -641,6 +644,9 @@ class Params(object):
 
         self.band_cloudmask = 868
 
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
         self.thres_Rcloud_std = 0.005
 
         # SeaDAS gains 7.5.3
@@ -684,6 +690,9 @@ class Params(object):
 
         self.band_cloudmask = 865
 
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
         # self.calib = {  # OC-CCI VC 20161017
                 # 412: 0.993524, 443: 0.989207,
                 # 490: 0.988410, 510: 0.986153,
@@ -725,6 +734,9 @@ class Params(object):
         self.bands_rw   = [412,443,    488,531,547,        667,678,748,    869,    ]
 
         self.band_cloudmask = 869
+
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
 
         # self.calib = {  # OC_CCI VICARIOUS CALIBRATION 2015 (VIC2, ERA-INTERIM)
                 # 412 : 0.995, 443 : 1.001,
@@ -936,6 +948,9 @@ class Params(object):
                 }
 
         self.band_cloudmask = 865
+
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
 
     def defaults_hypso(self):
         # hypso_bands = [
