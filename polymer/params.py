@@ -1149,6 +1149,9 @@ class Params(object):
         self.srf_getter_arg="seahawk1_hawkeye"
         self.band_cloudmask=867
 
+        # DEM source (the L1C provides no altitude)
+        self.dem = "copernicus"
+
 
     def defaults_pace_oci(self):
 
