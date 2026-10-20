@@ -287,7 +287,7 @@ def test_speed_v5_breakdown(name, multiprocessing):
 
     The Level1 is loaded in memory before running polymer, then rechunked with
     `chunks_breakdown`. This separates the cost of the lazy Level1 reading (a
-    large dask graph, expensive with the distributed scheduler) from the cost
+    large dask graph, expensive to schedule) from the cost
     of the polymer processing itself, to be compared with v4.
     """
     from eoread.autodetect import Level1

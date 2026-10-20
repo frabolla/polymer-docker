@@ -56,7 +56,7 @@ def run_polymer(
     file_out: Optional[Path | str] = None,
     ext: str = ".polymer.nc",
     dir_out: Optional[Path | str] = None,
-    multiprocessing: int | object = 0,
+    multiprocessing: int = 0,
     split_bands: bool = True,
     if_exists: Literal["skip", "overwrite", "backup", "error"] = "error",
     verbose: bool = True,
@@ -85,8 +85,6 @@ def run_polymer(
             - 0: single-threaded, synchronous execution (default)
             - -1: dask threaded scheduler, with one thread per CPU core
             - N (int > 0): dask threaded scheduler, with N threads
-            - <other>: pass-through value for dask scheduler (e.g., a
-              dask.distributed Client, for distributed processing)
             The polymer solver releases the GIL, so that threads run in
             parallel in a single process (no data transfers between workers,
             auxiliary data read once).
@@ -133,21 +131,17 @@ def run_polymer(
     if split_bands:
         ds = split(ds, 'bands')
 
-    num_workers = None
-    if isinstance(multiprocessing, int):
-        if multiprocessing == 0:
-            scheduler = "sync"
-        elif multiprocessing == -1:
-            scheduler = "threads"
-            num_workers = os.cpu_count()
-        else:
-            scheduler = "threads"
-            num_workers = multiprocessing
+    if not isinstance(multiprocessing, int):
+        raise TypeError('multiprocessing should be an int '
+                        '(0: sync, -1: one thread per core, N: N threads)')
+    if multiprocessing == 0:
+        scheduler, num_workers = "sync", None
+    elif multiprocessing == -1:
+        scheduler, num_workers = "threads", os.cpu_count()
     else:
-        scheduler = multiprocessing
+        scheduler, num_workers = "threads", multiprocessing
 
-    with dask_config.set(scheduler=scheduler,
-                         num_workers=num_workers if scheduler == "threads" else None):
+    with dask_config.set(scheduler=scheduler, num_workers=num_workers):
         to_netcdf(ds, filename=Path(file_out), if_exists=if_exists, verbose=verbose)
     
     return Path(file_out)
