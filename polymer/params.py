@@ -100,6 +100,15 @@ params_v3_5_OLCI_MM01 = {
         }
 
 
+def odr_at_cwav(cwav: dict) -> dict:
+    '''
+    Rayleigh optical depth at 1013 hPa at the central wavelength of each band
+    ({band: cwav} in nm)
+    '''
+    from eotools.bodhaine import rod
+    return {b: float(rod(w/1000., P=1013.)) for b, w in cwav.items()}
+
+
 class Params(object):
     '''
     A class to store the processing parameters
@@ -594,14 +603,35 @@ class Params(object):
     def defaults_msiA(self):
         self.srf_getter = 'eotools.srf.get_SRF_eumetsat'
         self.srf_getter_arg = 'sentinel2_1_msi'
+        # v5.0: reproduce v4, with the equivalent wavelengths of the ESA SRF
+        # (S2-SRF_COPE-GSEG-EOPG-TN-15-0007_3.0), and the Rayleigh optical
+        # depth calculated at these wavelengths (TODO v5.1: remove, to
+        # integrate the Rayleigh optical depth over the SRF)
+        self.cwav = {443: 442.695, 490: 492.437, 560: 559.849, 665: 664.622, 705: 704.115, 740: 740.492, 783: 782.753,
+                     842: 832.790, 865: 864.711, 945: 945.054, 1375: 1373.462, 1610: 1613.659, 2190: 2202.367}
+        self.odr = odr_at_cwav(self.cwav)
 
     def defaults_msiB(self):
         self.srf_getter = 'eotools.srf.get_SRF_eumetsat'
         self.srf_getter_arg = 'sentinel2_2_msi'
+        # v5.0: reproduce v4, with the equivalent wavelengths of the ESA SRF
+        # (S2-SRF_COPE-GSEG-EOPG-TN-15-0007_3.0), and the Rayleigh optical
+        # depth calculated at these wavelengths (TODO v5.1: remove, to
+        # integrate the Rayleigh optical depth over the SRF)
+        self.cwav = {443: 442.231, 490: 492.133, 560: 558.951, 665: 664.937, 705: 703.828, 740: 739.126, 783: 779.720,
+                     842: 832.949, 865: 863.980, 945: 943.174, 1375: 1376.883, 1610: 1610.419, 2190: 2185.699}
+        self.odr = odr_at_cwav(self.cwav)
 
     def defaults_msiC(self):
         self.srf_getter = 'eotools.srf.get_SRF_eumetsat'
         self.srf_getter_arg = 'sentinel2_3_msi'
+        # v5.0: reproduce v4, with the equivalent wavelengths of the ESA SRF
+        # (S2-SRF_COPE-GSEG-EOPG-TN-15-0007_3.0), and the Rayleigh optical
+        # depth calculated at these wavelengths (TODO v5.1: remove, to
+        # integrate the Rayleigh optical depth over the SRF)
+        self.cwav = {443: 444.224, 490: 489.028, 560: 560.632, 665: 666.529, 705: 707.065, 740: 741.071, 783: 784.660,
+                     842: 834.613, 865: 865.574, 945: 947.202, 1375: 1372.177, 1610: 1612.004, 2190: 2191.270}
+        self.odr = odr_at_cwav(self.cwav)
 
     def defaults_viirsn(self):
 
