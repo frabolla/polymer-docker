@@ -275,6 +275,10 @@ class Params(object):
         # SRF or the central wavelengths.
         self.odr = None
 
+        # GSW land mask aggregation factor, for v5 processing. If provided, the
+        # land mask is computed from the Global Surface Water dataset.
+        self.gsw_agg = None
+
         # BITMASK
         # (see common.py for bitmask definition)
         # no product (NaN) in case of...
@@ -1145,6 +1149,9 @@ class Params(object):
 
         # DEM source
         self.dem = "copernicus"
+
+        # GSW land mask, at full resolution
+        self.gsw_agg = 1
 
         from eoread.ancillary_nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()

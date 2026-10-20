@@ -49,6 +49,8 @@ testcases = {
         'level1': level1_saloum,
         'roi': {'x': slice(8000, 10000, 2), 'y': slice(1000, 4000, 2)},
         'px': {'x': 200, 'y': 500},
+        # no water in the GSW land mask over this area (narrow channels)
+        'water': False,
     },
     'MARTINIQUE1-GLOBAL': {
         'level1': level1_martinique_1,
@@ -99,8 +101,11 @@ def test_venus_v5(request, testcase: Dict):
 
     # some water pixels are processed, with plausible reflectances
     valid = np.isfinite(ds.rho_w).all('bands')
-    assert valid.any()
-    assert 0 < float(ds.rho_w.sel(bands=555).where(valid).median()) < 0.15
+    if testcase.get('water', True):
+        assert valid.any()
+        assert 0 < float(ds.rho_w.sel(bands=555).where(valid).median()) < 0.15
+    else:
+        assert not valid.any()
 
     for desc, data, kwargs in [
         ('Rtoa865', ds.Rtoa.sel(bands=865), {'vmin': 0, 'vmax': 0.2}),

@@ -341,8 +341,8 @@ def run_polymer_dataset(
     processors.append(InitUncertainties(ds, params))
     
     # Land mask
-    if 'gsw_agg' in kwargs:
-        processors.append(GSWLandMask(l1=ds, agg=kwargs['gsw_agg']))
+    if params.gsw_agg is not None:
+        processors.append(GSWLandMask(l1=ds, agg=params.gsw_agg))
     
     # Gaseous correction
     processors.append(
