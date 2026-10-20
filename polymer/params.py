@@ -100,6 +100,14 @@ params_v3_5_OLCI_MM01 = {
         }
 
 
+def pace_bands_l1(ds) -> list:
+    '''
+    PACE OCI band names (eoread labels the bands by their integer central
+    wavelength, as str)
+    '''
+    return [int(b) for b in ds.bands.values]
+
+
 def odr_at_cwav(cwav: dict) -> dict:
     '''
     Rayleigh optical depth at 1013 hPa at the central wavelength of each band
@@ -1116,19 +1124,40 @@ class Params(object):
         def filter_pace_bands_ac(A: List) -> List:
             """
             From a list of bands, return which bands are used for atmospheric correction
+
+            Only O3 and NO2 are corrected before the Polymer fit: OCI bands
+            (5 nm FWHM, 2.5 nm sampling) affected by O2, O2-O2 (O4) and H2O
+            absorption are excluded. The windows below exclude the bands whose
+            two-way O2 x H2O transmission is lower than 0.99, for a US standard
+            atmosphere and an air mass of 3 (GATIAB/CKDMIP transmission
+            convolved with a 5 nm gaussian SRF): O4 ~477 nm, H2O/O4 ~570-590 nm,
+            O2-gamma and H2O ~628-655 nm, O2-B and H2O ~690-730 nm, O2-A,
+            H2O ~820 nm, H2O ~940 nm (the 1038 nm SWIR band, 80 nm wide, is
+            also affected by H2O).
+
+            The fit starts at 420 nm. Starting at 450 nm, the water reflectance
+            below 450 nm is an extrapolation of the atmospheric model, which
+            overestimates the blue water reflectance in absorbing waters (Lake
+            Leman, vs WISPstation and OLCI). Including the 400-415 nm bands
+            degrades the blue water reflectance in clear waters (Mediterranean,
+            vs OLCI and NASA l2gen).
+            band_cloudmask=859 is read from the full-band Rprime, not from the
+            AC band set.
             """
             return [
                 x
                 for x in A
-                if (not x < 450)
-                and (not 685 <= x <= 695)  # O2 B-band
-                and (not 710 <= x <= 740)  # Water vapour
-                and (not 759 <= x <= 771)  # O2 A-band
-                and (not 810 <= x <= 840)  # Water vapour
-                and (not 930 <= x <= 982)  # H20
-                and (not x > 1100)
+                if (not x < 420)
+                and (not 474 <= x <= 479)   # O4 477 nm
+                and (not 565 <= x <= 590)   # H2O + O4 ~577 nm
+                and (not 620 <= x <= 659)   # O2-gamma 628 nm, H2O ~650 nm
+                and (not 683 <= x <= 743)   # O2-B, H2O ~720 nm
+                and (not 755 <= x <= 771)   # O2-A
+                and (not 786 <= x <= 854)   # H2O ~820 nm
+                and (not x >= 884)          # H2O ~940 nm, 1038 nm SWIR band
             ]
 
+        self.bands_l1 = pace_bands_l1
         self.bands_corr = filter_pace_bands_ac
         self.bands_oc = filter_pace_bands_ac
         self.bands_rw = filter_pace_bands

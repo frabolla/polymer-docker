@@ -1,31 +1,43 @@
+from pathlib import Path
+
 from matplotlib import pyplot as plt
 import pytest
 from polymer.main_v5 import run_polymer_dataset
-from eoread.pace import get_sample, Level1B_PACE_OCI
+from eoread.pace import Level1B_PACE_OCI
 from core.tests.conftest import savefig
 from core.tests.graphics import xrimshow
+from tests.test_samples import sample
 
 
-@pytest.mark.parametrize("sample", [1, 2])
-def test_pace_reader(request, sample):
-    sample_level1 = get_sample(sample)
+@pytest.fixture(
+    params=[
+        {
+            "key": "LEVEL1_SAMPLE_PACE_OCI",
+            "roi": {"y": slice(1680, None), "x": slice(700, 900)},
+            "px": {"y": 15, "x": 150},
+        },
+    ]
+)
+def product_level1(request):
+    param = request.param
+    param['path'] = sample(param['key'])
+    return param
 
-    l1 = Level1B_PACE_OCI(sample_level1["path"])
 
-    l1.Rtoa.sel(bands=849).isel(**sample_level1["roi"]).plot()
+def test_pace_reader(request, product_level1):
+    l1 = Level1B_PACE_OCI(product_level1["path"])
 
-    if "px" in sample_level1:
-        px = sample_level1["px"]
+    l1.Rtoa.sel(bands="852").isel(**product_level1["roi"]).plot()
+
+    if "px" in product_level1:
+        px = product_level1["px"]
         plt.plot([px["x"]], [px["y"]], "r+")
 
     savefig(request)
 
 
 @pytest.mark.parametrize('uncertainties', [True, False])
-@pytest.mark.parametrize("sample", [1, 2])
-def test_pace_polymer(request, sample, uncertainties: bool):
-    product_level1 = get_sample(sample)
-
+def test_pace_polymer(request, product_level1, uncertainties: bool):
     l1 = Level1B_PACE_OCI(product_level1["path"])
 
     l2 = run_polymer_dataset(l1, uncertainties=uncertainties).sel(product_level1["roi"])
@@ -42,9 +54,7 @@ def test_pace_polymer(request, sample, uncertainties: bool):
         savefig(request)
 
 
-@pytest.mark.parametrize("sample", [1, 2])
-def test_pace_polymer_singlepixel(request, sample):
-    product_level1 = get_sample(sample)
+def test_pace_polymer_singlepixel(request, product_level1):
     l1 = Level1B_PACE_OCI(product_level1["path"])
 
     if "px" not in product_level1:
@@ -59,8 +69,6 @@ def test_pace_polymer_singlepixel(request, sample):
         ),
         uncertainties=True,
     ).isel(x=0, y=0).compute()
-
-    l2 = l2.rename(Rprime='rho_rc')
 
     for var, c, label in [
         # ("Rtoa", "b", "Rtoa"),
