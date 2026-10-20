@@ -924,6 +924,12 @@ class Params(object):
             956, 967, 977
         ]
 
+        # v5: VNIR bands named by position
+        self.bands_l1 = prisma.bands_l1
+
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
         self.K_OZ = prisma.K_OZ
         self.K_NO2 = prisma.K_NO2
         self.calib = {k: 1. for k in prisma.bands}

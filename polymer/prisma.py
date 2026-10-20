@@ -87,6 +87,23 @@ K_OZ = {
 }
 
 
+def bands_l1(ds) -> list:
+    """
+    Band names of a PRISMA Level1 dataset (eoread): the VNIR bands are named
+    by position (as `bands`, independently of the actual central wavelengths
+    of the product), the SWIR bands by their central wavelength
+
+    The VNIR bands come first, then the SWIR bands, each in ascending
+    wavelength order.
+    """
+    cwav = ds.cwav.values
+    decrease = np.where(np.diff(cwav) < 0)[0]
+    assert len(decrease) == 1
+    nvnir = decrease[0] + 1
+    assert nvnir <= len(bands)
+    return bands[:nvnir] + [int(b) for b in ds.bands.values[nvnir:]]
+
+
 def gen_spectral_quantities(level1):
     """
     Code used to generate the spectral quantities defined above

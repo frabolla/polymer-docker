@@ -10,14 +10,14 @@ from core.process.blockwise import BlockProcessor, CompoundProcessor
 from core.tools import Var
 from dask import config as dask_config
 from eoread.autodetect import Level1
-from eoread.eo import init_Rtoa
 from eoread.flags import FlagsInit, GenericFlags
 from eotools.apply_ancillary import ApplyAncillary
 from eotools.cm.basic import Cloud_mask
 from eotools.gaseous_correction import Gaseous_correction
 from eotools.glint import CalcSunGlint
 from eotools.rayleigh import RayleighCorrection
-from eotools.srf import get_SRF, integrate_srf, rename
+from eotools.srf import get_SRF, get_SRF_gaussian, integrate_srf, rename
+from eotools.toa_reflectance import Init_rho_toa
 from eotools.water import GSWLandMask
 from eotools.dem import DEM
 from eotools.geometry import InitGeometry
@@ -163,9 +163,10 @@ def init(
     Returns:
         Tuple of (ds, srf) with bands renamed if bands_l1 is defined.
     """
-    ds = init_Rtoa(ds)
-
     # Rename bands names if "bands_l1" is defined in params
+    # (either a list, or a function of the Level1 dataset returning a list)
+    if callable(getattr(params, 'bands_l1', None)):
+        setattr(params, 'bands_l1', params.bands_l1(ds))
     if hasattr(params, 'bands_l1') and params.bands_l1 is not None:
         assert len(params.bands_l1) == len(ds.bands)
         ds = ds.assign_coords(
@@ -277,10 +278,21 @@ def run_polymer_dataset(
 
     ds, srf = init(ds, srf, params)
 
+    # SRF to integrate the solar irradiance, if the Level1 provides neither
+    # Rtoa nor F0
+    srf_F0 = srf
+    if ('Rtoa' not in ds) and ('F0' not in ds) and (srf_F0 is None):
+        if 'fwhm' in ds:
+            srf_F0 = get_SRF_gaussian(ds.cwav, ds.fwhm)
+        else:
+            srf_F0 = get_SRF(ds, **params.asdict(), rename_method="bands")
+
     # Bands selection (in ds and srf)
     ds = ds.sel(bands=params.bands_read()).chunk(bands=-1)
     if srf is not None:
         srf = srf[params.bands_read()]
+    if srf_F0 is not None:
+        srf_F0 = srf_F0[params.bands_read()]
 
     if params.cwav is not None:
         # central wavelengths provided in params (override the Level1 ones)
@@ -299,6 +311,10 @@ def run_polymer_dataset(
 
     # Geometry variable initialization
     processors.append(InitGeometry(ds, calc_air_mass=True, calc_scat_angle=True))
+
+    # TOA reflectance (if not provided by the Level1), from F0 if provided by
+    # the Level1, otherwise from the solar irradiance integrated over srf_F0
+    processors.append(Init_rho_toa(ds, srf_F0))
     
     # Flags initialization
     processors.append(

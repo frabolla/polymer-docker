@@ -12,17 +12,21 @@ test_v4_v5_report/report.md (see `write_report`).
 
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pytest
+import xarray as xr
 from core import env
 from eoread.meris import Level1_MERIS as Level1_MERIS_v5
 from eoread.nasa import Level1_NASA as Level1_NASA_v5
 from eoread.oli import Level1_OLI as Level1_OLI_v5
 from eoread.prisma import Level1_PRISMA as Level1_PRISMA_v5
 
+from polymer import prisma
 from polymer.level1_prisma import Level1_PRISMA
+from polymer.utils import coeff_sun_earth_distance
 from tests.common import compare_stats, diff, diff_flags, run_v4, run_v5
 
 from . import conftest
@@ -84,7 +88,9 @@ TESTCASES = {
     "PRISMA": {
         "sample": "LEVEL1_SAMPLE_PRISMA",
         "v4_reader": Level1_PRISMA,
-        "v5_reader": lambda p: Level1_PRISMA_v5(p),
+        # v5 F0 differs from v4 (TSIS-1 integrated over the actual band
+        # characteristics, instead of a fixed table): use the v4 F0 for the comparison
+        "v5_reader": lambda p: prisma_v4_F0(Level1_PRISMA_v5(p)),
         "roi": {"x": slice(400, 600), "y": slice(400, 600)},
         "roi_speed": {"x": slice(0, 1000), "y": slice(0, 1000)},
     },
@@ -92,6 +98,20 @@ TESTCASES = {
         "skip": "no HICO sample product available",
     },
 }
+
+
+def prisma_v4_F0(ds):
+    """
+    Provide the v4 F0 table in the PRISMA Level1, instead of the solar
+    irradiance integrated over the actual band characteristics in v5, to
+    compare the rest of the processing
+    """
+    nvnir = int(np.argmax(np.diff(ds.cwav.values) < 0)) + 1  # VNIR bands come first
+    doy = datetime.fromisoformat(ds.datetime).timetuple().tm_yday
+    F0 = np.full(len(ds.bands), np.nan, dtype='float32')  # SWIR bands are not used
+    F0[:nvnir] = [prisma.F0[b]*coeff_sun_earth_distance(doy) for b in prisma.bands[:nvnir]]
+    ds['F0'] = xr.DataArray(F0, dims=['bands'], attrs={'units': 'mW/cm^2/um'})
+    return ds
 
 
 def get_testcase(name: str) -> dict:
