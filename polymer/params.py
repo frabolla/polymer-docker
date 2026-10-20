@@ -330,6 +330,8 @@ class Params(object):
             self.defaults_hypso()
         elif sensor == 'SGLI':
             self.defaults_sgli()
+        elif sensor == 'VENUS':
+            self.defaults_venus()
 
 
     def defaults_meris(self):
@@ -1124,6 +1126,25 @@ class Params(object):
         self.calib = None
         self.band_cloudmask = 868
         self.dem = 'zero'
+
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+    def defaults_venus(self):
+        '''
+        VENµS defaults (v5 only)
+        '''
+        # eoread bands are B1-B12. B5 and B6 are both centered at 620 nm: B6
+        # is named 621 (not used).
+        self.bands_l1 =   [420,443,490,555,620,621,667,702,742,782,865,910]
+        self.bands_corr = [    443,490,555,620,    667,    742,782,865    ]
+        self.bands_oc   = [    443,490,555,620,    667,    742,782,865    ]
+        self.bands_rw   = [420,443,490,555,620,    667,    742,782,865    ]
+        self.band_cloudmask = 865
+        self.calib = None
+
+        # DEM source
+        self.dem = "copernicus"
 
         from eoread.ancillary_nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()

@@ -5,13 +5,12 @@ Venµs processing for CNES
 
 from pathlib import Path
 from typing import Dict
-from core.pytest_utils import parametrize_dict
+from core.tests.pytest_utils import parametrize_dict
 from matplotlib import pyplot as plt
+import numpy as np
 import pytest
 from eoread.venus import Level1_VENUS
 from polymer.main_v5 import run_polymer_dataset
-from polymer.params_v5 import params_venus
-from polymer.params import Params
 
 from . import conftest
 
@@ -81,15 +80,7 @@ def test_venus_v5(request, testcase: Dict):
     ds = Level1_VENUS(testcase['level1'])
     ds = ds.isel(testcase['roi'])
 
-    ds = run_polymer_dataset(
-        ds,
-        params=Params(
-            dir_base="/home/francois/MERIS/polymer_py/",
-            band_cloudmask=865,
-            **params_venus,
-        ),
-        **params_venus,
-    )
+    ds = run_polymer_dataset(ds)
     
     # Trigger the compute
     print(ds)
@@ -105,7 +96,12 @@ def test_venus_v5(request, testcase: Dict):
         'rho_gc',
         'rho_w',
         ]].compute(scheduler='sync')
-    
+
+    # some water pixels are processed, with plausible reflectances
+    valid = np.isfinite(ds.rho_w).all('bands')
+    assert valid.any()
+    assert 0 < float(ds.rho_w.sel(bands=555).where(valid).median()) < 0.15
+
     for desc, data, kwargs in [
         ('Rtoa865', ds.Rtoa.sel(bands=865), {'vmin': 0, 'vmax': 0.2}),
         ('rho_w_443', ds.rho_w.sel(bands=443), {'vmin': 0, 'vmax': 0.08}),
