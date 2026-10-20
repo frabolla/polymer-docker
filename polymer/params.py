@@ -326,6 +326,8 @@ class Params(object):
             self.defaults_hawkeye()
         elif sensor.startswith('HYPSO'):
             self.defaults_hypso()
+        elif sensor == 'SGLI':
+            self.defaults_sgli()
 
 
     def defaults_meris(self):
@@ -1047,6 +1049,27 @@ class Params(object):
                 }
 
         self.band_cloudmask = 865
+
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+    def defaults_sgli(self):
+        '''
+        GCOM-C SGLI defaults (VNR Level1B)
+        '''
+        # eoread bands are the channels VN01 to VN11. VN07/VN08 (673.5 nm) and
+        # VN10/VN11 (868.5 nm) are the high (ocean) and low (land) gain channels.
+        self.bands_l1   = [380, 412, 443, 490, 530, 565, 673, 674, 763, 868, 869]
+        self.bands_corr = [          443, 490, 530, 565, 673,           868     ]
+        self.bands_oc   = [          443, 490, 530, 565, 673,           868     ]
+        self.bands_rw   = [     412, 443, 490, 530, 565, 673,           868, 869]
+
+        self.srf_getter = 'eotools.srf.get_SRF_sgli'
+        self.srf_getter_arg = 'VN'
+
+        self.calib = None
+        self.band_cloudmask = 868
+        self.dem = 'zero'
 
         from eoread.ancillary_nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
