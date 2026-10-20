@@ -163,7 +163,7 @@ def init(
     Returns:
         Tuple of (ds, srf) with bands renamed if bands_l1 is defined.
     """
-    init_Rtoa(ds)
+    ds = init_Rtoa(ds)
 
     # Rename bands names if "bands_l1" is defined in params
     if hasattr(params, 'bands_l1') and params.bands_l1 is not None:
@@ -216,7 +216,7 @@ def compat(ds: xr.Dataset) -> xr.Dataset:
         if ds[varname].dtype == 'float64':
             ds[varname] = ds[varname].astype('float32')
     
-    if ds.platform.startswith('Sentinel-3') and ds.sensor == 'OLCI':
+    if ds.sensor in ['OLCI', 'MERIS']:
         # Consider moving global "Central wavelength" to attributes
         if 'wav' in ds:
             if 'cwav' in ds:
