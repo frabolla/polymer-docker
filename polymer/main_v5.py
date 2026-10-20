@@ -359,10 +359,15 @@ def run_polymer_dataset(
     # Cloud mask
     processors.append(
         Cloud_mask(
-            cm_input_var="Rprime",
+            # as in v4, the cloud mask is applied on the reflectance corrected
+            # for Rayleigh scattering only (sun glint included)
+            cm_input_var="Rprime_noglint",
             cm_band_nir=params.band_cloudmask,
             cm_flag_value=L2FLAGS["CLOUD_BASE"],
             cm_flag_name="CLOUD_BASE",
+            cm_thres_Rcloud=params.thres_Rcloud,
+            cm_thres_Rcloud_std=params.thres_Rcloud_std,
+            bitmask_invalid=params.BITMASK_INVALID,
         )
     )
     

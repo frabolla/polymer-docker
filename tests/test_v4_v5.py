@@ -92,6 +92,12 @@ TESTCASES = {
         "roi": {"x": slice(2950, 3150), "y": slice(2350, 2550)},
         "roi_speed": {"x": slice(2500, 3500), "y": slice(2000, 3000)},
     },
+    "OLI_cloud": {
+        # clouds and sun glint (tests the cloud mask)
+        "sample": "LEVEL1_SAMPLE_OLI",
+        "v5_reader": lambda p: Level1_OLI_v5(p),
+        "roi": {"x": slice(2700, 2900), "y": slice(2200, 2400)},
+    },
     "OLI_L9": {
         # v4 does not detect Landsat 9 products, and uses the Landsat 8 SRF
         "sample": "LEVEL1_SAMPLE_OLI_L9",
@@ -281,6 +287,8 @@ def test_speed(testcase, version, multiprocessing):
     """
     name = testcase["name"]
     key = f"time_{version}_{multiprocessing}"
+    if "roi_speed" not in testcase:
+        pytest.skip("no speed test for this testcase")
     if (version == "v5") and ("v5_missing" in testcase):
         save_row(name, key, None)
         pytest.xfail(testcase["v5_missing"])
