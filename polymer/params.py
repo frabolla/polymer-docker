@@ -713,6 +713,17 @@ class Params(object):
                 1238:0.000E+00,
                 }
 
+        # https://www.star.nesdis.noaa.gov/jpss/VIIRS.php (M1-M7, high-gain mode)
+        self.Ltyp = {  # reference radiance (W/m²/µm/sr)
+                410: 44.9, 443: 40.0, 486: 32.0,
+                551: 21.0, 671: 10.0, 745:  9.6, 862: 6.4,
+                }
+        self.snr = {  # required SNR at Ltyp
+                410: 352, 443: 380, 486: 416,
+                551: 362, 671: 342, 745: 199, 862: 215,
+                }
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
+
     def defaults_viirsj1(self):
 
         self.bands_corr = [    445,489,556,667,746,868               ]
@@ -765,6 +776,17 @@ class Params(object):
                 1604: 0.000E+00,
                 2258: 0.000E+00,
                 }
+
+        # https://www.star.nesdis.noaa.gov/jpss/VIIRS.php (M1-M7, high-gain mode)
+        self.Ltyp = {  # reference radiance (W/m²/µm/sr)
+                411: 44.9, 445: 40.0, 489: 32.0,
+                556: 21.0, 667: 10.0, 746:  9.6, 868: 6.4,
+                }
+        self.snr = {  # required SNR at Ltyp
+                411: 352, 445: 380, 489: 416,
+                556: 362, 667: 342, 746: 199, 868: 215,
+                }
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
 
     def defaults_seawifs(self):
         self.bands_corr = [412,443,490,510,555,670,    865]
@@ -901,6 +923,18 @@ class Params(object):
                 1240:0.000E+00,
                 }
 
+        # https://modis.gsfc.nasa.gov/about/specifications.php (bands 8-16)
+        self.Ltyp = {  # reference radiance (W/m²/µm/sr)
+                412: 44.9, 443: 41.9, 488: 32.1,
+                531: 27.9, 547: 21.0, 667:  9.5,
+                678:  8.7, 748: 10.2, 869:  6.2,
+                }
+        self.snr = {  # required SNR at Ltyp
+                412: 880, 443: 838, 488: 802,
+                531: 754, 547: 750, 667: 910,
+                678:1087, 748: 586, 869: 516,
+                }
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
 
     def defaults_hico(self):
         bands_to_use = [

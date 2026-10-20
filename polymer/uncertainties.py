@@ -38,9 +38,8 @@ class InitUncertainties(CompoundProcessor):
 
         # Only compute uncertainties if enabled in params
         if params.uncertainties:
-            processors.append(Init_Ltoa(ds))
-
             if ("product_name" in ds.attrs) and (ds.attrs['product_name'].startswith('PACE_OCI')):
+                processors.append(Init_Ltoa(ds))
                 processors.append(TOA_Uncertainties_PACE(ds))
             else:
                 processors.append(TOA_Uncertainties(ds, params))
@@ -65,6 +64,8 @@ class Init_Ltoa(BlockProcessor):
             return []
     
     def process_block(self, block: xr.Dataset) -> None:
+        if not self.activate:
+            return
         Ltoa = (1 / np.pi) * block.mus * block.F0 * block.Rtoa
         block['Ltoa'] = Ltoa.astype('float32').transpose(*block.Rtoa.dims)
         
@@ -85,7 +86,7 @@ class TOA_Uncertainties(BlockProcessor):
         
     def input_vars(self) -> list[Var]:
         return [
-            Var("Ltoa"),
+            Var("Rtoa"),
             Var("F0"),
             Var("mus"),
         ]
@@ -97,7 +98,10 @@ class TOA_Uncertainties(BlockProcessor):
         return True
     
     def process_block(self, block: xr.Dataset):
-        Rtoa_var = (block.Ltoa/self.Ltyp) * (np.pi*self.sigma_typ/(block.F0*block.mus))**2
+        # Ltyp and sigma_typ are in W/m²/µm/sr: convert F0 accordingly
+        F0 = convert(block.F0, "W/m^2/um")
+        Ltoa = block.Rtoa*F0*block.mus/np.pi
+        Rtoa_var = (Ltoa/self.Ltyp) * (np.pi*self.sigma_typ/(F0*block.mus))**2
         block['Rtoa_var'] = Rtoa_var.astype('float32')
 
 
