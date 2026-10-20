@@ -20,6 +20,8 @@ ROIS = {
     "MSI": {"x": slice(1000, 1100), "y": slice(500, 600)},
     "MODIS": {"x": slice(570, 670), "y": slice(690, 790)},
     "VIIRS": {"x": slice(1190, 1290), "y": slice(1290, 1390)},
+    "MERIS": {"x": slice(820, 920), "y": slice(11370, 11470)},
+    "MERIS_SAFE": {"x": slice(250, 350), "y": slice(8750, 8850)},
 }
 
 
