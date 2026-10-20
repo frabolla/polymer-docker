@@ -343,8 +343,9 @@ class Params(object):
         define default parameters for ENVISAT/MERIS
         '''
 
-        # v5: eoread bands are the band numbers 1-15
-        self.bands_l1 =   [412,443,490,510,560,620,665,681,709,754,760,779,865,885,900]
+        # v5: eoread bands are the band numbers 1-15 (N1 format)
+        # or M01-M15 (SAFE format)
+        self.bands_l1 =  [412,443,490,510,560,620,665,681,709,754,760,779,865,885,900]
 
         # embedded meteo data
         self.ancillary = None
@@ -413,6 +414,31 @@ class Params(object):
                 865: 2.885E-23 , 885: 4.551E-23,
                 900: 5.522E-23 ,
                 }
+
+        # TOA noise, for the uncertainties
+        # https://space.oscar.wmo.int/instruments/view/meris
+        toa_unc_data_meris = [
+            # Band (nm) | SNR | Ltyp (@ W m-2 sr-1 μm-1)
+            (412, 1871, 47.9),
+            (443, 1650, 41.9),
+            (490, 1418, 31.2),
+            (510, 1222, 23.7),
+            (560, 1156, 18.5),
+            (620, 863, 12.0),
+            (665, 708, 9.2),
+            (681, 589, 8.3),
+            (709, 631, 6.9),
+            (754, 486, 5.6),
+            (760, 205, 3.4),
+            (779, 628, 4.9),
+            (865, 457, 3.2),
+            (885, 271, 3.1),
+            (900, 211, 2.4),
+        ]
+        self.Ltyp = {d[0]: d[2] for d in toa_unc_data_meris}
+        self.snr = {d[0]: d[1] for d in toa_unc_data_meris}
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k]
+                          for k in self.snr}
 
     def defaults_olci(self):
         '''

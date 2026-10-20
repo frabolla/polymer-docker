@@ -7,6 +7,7 @@ New test file, with common testcases
 from pathlib import Path
 
 import matplotlib.patches as patches
+import numpy as np
 import pytest
 from core.tests import pytest_utils
 from core.tests.graphics import xrimshow
@@ -34,7 +35,15 @@ TESTCASES = {
         "sample": "LEVEL1_SAMPLE_MSI",
         "roi": {"x": slice(1000, 1400), "y": slice(500, 800)},
         "px": {"x": 1100, "y": 600},  # Absolute coordinates
-    }
+    },
+    "MERIS-4RP": {
+        # MERIS 4th reprocessing (SAFE format)
+        "sample": "LEVEL1_SAMPLE_MERIS",
+        "roi": {"x": slice(200, 400), "y": slice(8750, 8950)},
+        "px": {"x": 300, "y": 8850},  # Absolute coordinates
+        # no v1_compat: browse the TOA reflectance computed from Ltoa
+        "browse_band": "M13",
+    },
 }
 
 @pytest.fixture(params=TESTCASES.items(), ids=lambda x: x[0])
@@ -54,8 +63,12 @@ def test_browse(request, testcase):
     """
     simple scene view for all testcases
     """
-    ds = autodetect.Level1(testcase['level1'], v1_compat=True)
-    fig, ax, im = xrimshow(ds.Rtoa.sel(bands=865), vmin=0, vmax=0.2)
+    if "browse_band" in testcase:
+        ds = autodetect.Level1(testcase['level1']).sel(bands=testcase["browse_band"])
+        Rtoa = np.pi*ds.Ltoa/(ds.F0*np.cos(np.radians(ds.sza)))
+    else:
+        Rtoa = autodetect.Level1(testcase['level1'], v1_compat=True).Rtoa.sel(bands=865)
+    fig, ax, im = xrimshow(Rtoa, vmin=0, vmax=0.2)
     fig.colorbar(im, ax=ax)
     rect = patches.Rectangle(
         (testcase["roi"]["x"].start, testcase["roi"]["y"].start),

@@ -62,6 +62,12 @@ TESTCASES = {
         "roi": {"x": slice(820, 1020), "y": slice(11370, 11570)},
         "roi_speed": {"x": slice(121, 1121), "y": slice(11000, 12000)},
     },
+    "MERIS_SAFE": {
+        # MERIS 4th reprocessing (SAFE format)
+        "sample": "LEVEL1_SAMPLE_MERIS",
+        "roi": {"x": slice(200, 400), "y": slice(8750, 8950)},
+        "roi_speed": {"x": slice(121, 1121), "y": slice(8200, 9200)},
+    },
     "MODIS": {
         "sample": "LEVEL1C_SAMPLE_MODIS",
         "v5_reader": lambda p: Level1_NASA_v5(p, normalize_orientation=False),
