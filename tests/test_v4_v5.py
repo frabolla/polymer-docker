@@ -25,6 +25,7 @@ from eoread.oli import Level1_OLI as Level1_OLI_v5
 from eoread.prisma import Level1_PRISMA as Level1_PRISMA_v5
 
 from polymer import prisma
+from polymer.level1_landsat8 import Level1_OLI
 from polymer.level1_prisma import Level1_PRISMA
 from polymer.utils import coeff_sun_earth_distance
 from tests.common import compare_stats, diff, diff_flags, run_v4, run_v5
@@ -84,6 +85,14 @@ TESTCASES = {
         "v5_reader": lambda p: Level1_OLI_v5(p),
         "roi": {"x": slice(2950, 3150), "y": slice(2350, 2550)},
         "roi_speed": {"x": slice(2500, 3500), "y": slice(2000, 3000)},
+    },
+    "OLI_L9": {
+        # v4 does not detect Landsat 9 products, and uses the Landsat 8 SRF
+        "sample": "LEVEL1_SAMPLE_OLI_L9",
+        "v4_reader": Level1_OLI,
+        "v5_reader": lambda p: Level1_OLI_v5(p),
+        "roi": {"x": slice(3600, 3800), "y": slice(5200, 5400)},
+        "roi_speed": {"x": slice(3200, 4200), "y": slice(4800, 5800)},
     },
     "PRISMA": {
         "sample": "LEVEL1_SAMPLE_PRISMA",

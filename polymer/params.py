@@ -318,6 +318,8 @@ class Params(object):
             self.defaults_hico()
         elif sensor == 'OLI':
             self.defaults_oli()
+            if platform == 'LANDSAT_9':
+                self.defaults_oli_landsat9()
         elif sensor == 'PRISMA':
             self.defaults_prisma()
         elif sensor == 'OCI':
@@ -976,6 +978,16 @@ class Params(object):
         self.band_cloudmask = 859
         self.thres_Rcloud = 0.1
 
+    def defaults_oli_landsat9(self):
+        '''
+        Landsat9/OLI-2 defaults (in addition to defaults_oli)
+        '''
+        # v5.0: as for Landsat 8, with the equivalent wavelengths of the
+        # Landsat 9 OLI-2 SRF (EUMETSAT, landsat_9_oli) (TODO v5.1: remove)
+        self.cwav = {440: 442.762, 480: 482.303, 560: 560.919, 655: 654.308,
+                     865: 864.608, 1610: 1608.385, 2200: 2201.051}
+        self.odr = odr_at_cwav(self.cwav)
+
     def defaults_oli(self):
         '''
         Landsat8/OLI defaults
@@ -988,6 +1000,14 @@ class Params(object):
         self.bands_corr = [440, 480, 560, 655, 865      ]
         self.bands_oc   = [440, 480, 560, 655, 865      ]
         self.bands_rw   = [440, 480, 560, 655, 865      ]
+
+        # v5.0: reproduce v4, with the equivalent wavelengths of the Landsat 8
+        # OLI SRF (Ball_BA_RSR.v1.2), and the Rayleigh optical depth calculated
+        # at these wavelengths (TODO v5.1: remove, to integrate the Rayleigh
+        # optical depth over the SRF)
+        self.cwav = {440: 442.982, 480: 482.589, 560: 561.332, 655: 654.606,
+                     865: 864.571, 1610: 1609.091, 2200: 2201.248}
+        self.odr = odr_at_cwav(self.cwav)
 
         self.calib = {
                 440: 1.,
