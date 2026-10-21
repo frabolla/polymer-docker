@@ -283,7 +283,7 @@ def test_v4_v5(testcase, request):
 @pytest.mark.parametrize("version", ["v4", "v5"])
 def test_speed(testcase, version, multiprocessing):
     """
-    Processing time of v4 and v5 on a larger ROI
+    Processing time of v4 and v5 on a larger ROI, writing the default datasets
     """
     name = testcase["name"]
     key = f"time_{version}_{multiprocessing}"
@@ -295,7 +295,8 @@ def test_speed(testcase, version, multiprocessing):
 
     run = {"v4": run_v4, "v5": run_v5}[version]
     t0 = time.perf_counter()
-    run(testcase, roi=testcase["roi_speed"], multiprocessing=multiprocessing)
+    run(testcase, roi=testcase["roi_speed"], multiprocessing=multiprocessing,
+        datasets="default")
     t = time.perf_counter() - t0
     print(f"{name} {version} multiprocessing={multiprocessing}: {t:.1f}s")
     save_row(name, key, t)

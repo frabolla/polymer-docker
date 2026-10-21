@@ -15,10 +15,19 @@ from polymer.level2_nc import Level2_NETCDF
 
 from . import conftest
 
-def run_v4(testcase, roi=None, level1_kwargs=None, **kwargs) -> xr.Dataset:
+# v5 equivalent of the v4 default datasets (polymer.level2.default_datasets)
+DEFAULT_DATASETS_V5 = [
+    "latitude", "longitude", "rho_w", "Rnir", "flags", "logchl", "logfb", "Rgli",
+]
+
+
+def run_v4(testcase, roi=None, datasets="analysis", level1_kwargs=None,
+           **kwargs) -> xr.Dataset:
     """
     Run polymer v4
 
+    datasets: "analysis" (default and analysis datasets, for the comparison
+        with v5) or "default" (default datasets only)
     level1_kwargs: additional arguments passed to the Level1 reader
         (for example `ancillary`)
     other kwargs are passed to run_atm_corr
@@ -42,9 +51,13 @@ def run_v4(testcase, roi=None, level1_kwargs=None, **kwargs) -> xr.Dataset:
                 ),
                 Level2_NETCDF(
                     outdir=tmpdir,
-                    datasets=default_datasets
-                    + analysis_datasets
-                    + ["Rtoa_gc", "Rmol", "Rmolgli"],
+                    datasets=(
+                        default_datasets
+                        if datasets == "default"
+                        else default_datasets
+                        + analysis_datasets
+                        + ["Rtoa_gc", "Rmol", "Rmolgli"]
+                    ),
                 ),
                 rod_version=5,   # For comparison between v4 and v5
                 **kwargs,
@@ -55,9 +68,12 @@ def run_v4(testcase, roi=None, level1_kwargs=None, **kwargs) -> xr.Dataset:
     return ds
 
 
-def run_v5(testcase, roi=None, **kwargs) -> xr.Dataset:
+def run_v5(testcase, roi=None, datasets="analysis", **kwargs) -> xr.Dataset:
     """
     Run polymer v5
+
+    datasets: "analysis" (all bands in a single variable, for the comparison
+        with v4) or "default" (same datasets as the v4 default, split by band)
     """
     if roi is None:
         roi = testcase["roi"]
@@ -68,10 +84,10 @@ def run_v5(testcase, roi=None, **kwargs) -> xr.Dataset:
                  if "v5_reader" in testcase else testcase["level1"]),
                 dir_out=tmpdir,
                 roi=roi,
-                split_bands=False,
+                split_bands=(datasets == "default"),
                 # outputs_tags=["level2", "debug"],
                 outputs="named",
-                outputs_names=[
+                outputs_names=DEFAULT_DATASETS_V5 if datasets == "default" else [
                     "Rtoa",
                     "rho_gc",
                     "Rprime",
