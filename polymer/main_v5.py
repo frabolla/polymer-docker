@@ -349,20 +349,19 @@ def run_polymer_dataset(
         Gaseous_correction(ds, srf, input_var="Rtoa", **dict(params.items()))
     )
     
-    # Rayleigh correction
+    # As in v4, the cloud mask is applied on the reflectance corrected for
+    # Rayleigh scattering only (sun glint included) in the NIR band, and the
+    # Rayleigh correction is then applied in all bands to the remaining pixels
     # (params.odr: Rayleigh optical depths at 1013 hPa, as in v4)
-    processors.append(RayleighCorrection(srf=srf, odr=params.odr, odr_pressure=1013.))
-    
-    # Rename RayleighCorrection output to Polymer naming conventions
-    processors.append(RenameRayleigh(params.band_cloudmask))
-    
+    processors.append(
+        CalcRnir(params.band_cloudmask, srf, params.odr, params.BITMASK_INVALID)
+    )
+
     # Cloud mask
     processors.append(
         Cloud_mask(
-            # as in v4, the cloud mask is applied on the reflectance corrected
-            # for Rayleigh scattering only (sun glint included)
-            cm_input_var="Rprime_noglint",
-            cm_band_nir=params.band_cloudmask,
+            cm_input_var="Rnir",
+            cm_band_nir=None,
             cm_flag_value=L2FLAGS["CLOUD_BASE"],
             cm_flag_name="CLOUD_BASE",
             cm_thres_Rcloud=params.thres_Rcloud,
@@ -370,7 +369,20 @@ def run_polymer_dataset(
             bitmask_invalid=params.BITMASK_INVALID,
         )
     )
-    
+
+    # Rayleigh correction
+    processors.append(
+        RayleighCorrection(
+            srf=srf,
+            odr=params.odr,
+            odr_pressure=1013.,
+            bitmask_invalid=params.BITMASK_INVALID,
+        )
+    )
+
+    # Rename RayleighCorrection output to Polymer naming conventions
+    processors.append(RenameRayleigh())
+
     # Sun glint calculation
     processors.append(CalcSunGlint())
 
@@ -484,6 +496,32 @@ def normalize_water_reflectance(
     return ds
 
 
+class CalcRnir(BlockProcessor):
+    """
+    Reflectance corrected for Rayleigh scattering only (sun glint included) in
+    the cloud mask band `Rnir`, for the valid pixels (NaN elsewhere)
+    """
+    def __init__(self, band_cloudmask: int, srf: xr.Dataset | None,
+                 odr: dict | None, bitmask_invalid: int):
+        self.band_cloudmask = band_cloudmask
+        if srf is not None:
+            srf = srf[[v for v in srf.data_vars if str(v) == str(band_cloudmask)]]
+        self.rayleigh = RayleighCorrection(
+            srf=srf, odr=odr, odr_pressure=1013., bitmask_invalid=bitmask_invalid)
+
+    def input_vars(self) -> list[Var]:
+        return self.rayleigh.input_vars()
+
+    def created_vars(self) -> list[Var]:
+        return [Var('Rnir', dtype='float32', dims=('y', 'x'))]
+
+    def process_block(self, block: xr.Dataset) -> None:
+        sub = block[list(self.input_vars())].sel(bands=[self.band_cloudmask])
+        self.rayleigh.process_block(sub)
+        block['Rnir'] = (sub['rho_gc'] - sub['rho_r']).isel(
+            bands=0, drop=True).astype('float32')
+
+
 class RenameRayleigh(BlockProcessor):
     """
     Rename RayleighCorrection output variables to Polymer naming conventions.
@@ -492,11 +530,7 @@ class RenameRayleigh(BlockProcessor):
         - rho_rc (Rayleigh + glint corrected) -> Rprime
         - rho_gc - rho_r (Rayleigh only corrected) -> Rprime_noglint
         - t_d (total transmittance) -> Tmol
-        - Rprime_noglint at NIR band -> Rnir
     """
-    def __init__(self, band_cloudmask: int):
-        self.band_cloudmask = band_cloudmask
-
     def input_vars(self) -> list[Var]:
         return [
             Var('rho_rc'),
@@ -510,14 +544,12 @@ class RenameRayleigh(BlockProcessor):
             Var('Rprime', dtype='float32', dims_like='rho_rc'),
             Var('Rprime_noglint', dtype='float32', dims_like='rho_gc'),
             Var('Tmol', dtype='float32', dims_like='t_d'),
-            Var('Rnir', dtype='float32', dims=('y', 'x')),
         ]
 
     def process_block(self, block: xr.Dataset) -> None:
         block['Rprime'] = block['rho_rc'].astype('float32')
         block['Rprime_noglint'] = (block['rho_gc'] - block['rho_r']).astype('float32')
         block['Tmol'] = block['t_d'].astype('float32')
-        block['Rnir'] = block['Rprime_noglint'].sel(bands=self.band_cloudmask).astype('float32')
 
 
 class TagOutputs(BlockProcessor):
