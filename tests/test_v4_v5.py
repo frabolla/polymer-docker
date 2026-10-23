@@ -19,12 +19,15 @@ import numpy as np
 import pytest
 import xarray as xr
 from core import env
+from eoread.hico import Level1_HICO as Level1_HICO_v5
 from eoread.meris import Level1_MERIS as Level1_MERIS_v5
 from eoread.nasa import Level1_NASA as Level1_NASA_v5
 from eoread.oli import Level1_OLI as Level1_OLI_v5
 from eoread.prisma import Level1_PRISMA as Level1_PRISMA_v5
 
 from polymer import prisma
+from polymer.hico import F0_hico, bands_hico
+from polymer.level1_hico import Level1_HICO as Level1_HICO_v4
 from polymer.level1_landsat8 import Level1_OLI
 from polymer.level1_prisma import Level1_PRISMA
 from polymer.utils import coeff_sun_earth_distance
@@ -116,7 +119,16 @@ TESTCASES = {
         "roi_speed": {"x": slice(0, 1000), "y": slice(0, 1000)},
     },
     "HICO": {
-        "skip": "no HICO sample product available",
+        # v4 Level1 autodetection does not handle HICO filenames, so the
+        # v4 reader is given explicitly; v5 relies on eoread autodetection
+        "sample": "LEVEL1_SAMPLE_HICO",
+        "v4_reader": Level1_HICO_v4,
+        # v5 F0 differs from v4 (LISIRD solar spectrum integrated over the
+        # iss_hico SRF, instead of a fixed table): use the v4 F0 for the
+        # comparison
+        "v5_reader": lambda p: hico_v4_F0(Level1_HICO_v5(p)),
+        # open water in the northern Adriatic (Venice area)
+        "roi": {"x": slice(25, 225), "y": slice(1075, 1275)},
     },
 }
 
@@ -135,12 +147,28 @@ def prisma_v4_F0(ds):
     return ds
 
 
+def hico_v4_F0(ds):
+    """
+    Provide the v4 F0 table in the HICO Level1, instead of the solar
+    irradiance integrated over the actual band characteristics in v5, to
+    compare the rest of the processing
+    """
+    F0 = [F0_hico[bands_hico.index(int(b))] for b in ds.bands]
+    ds['F0'] = xr.DataArray(F0, dims=['bands'], attrs={'units': 'mW/cm^2/um'})
+    return ds
+
+
 def get_testcase(name: str) -> dict:
     tc = dict(TESTCASES[name], name=name)
     if "skip" in tc:
         save_row(name, "skip", tc["skip"])
         pytest.skip(tc["skip"])
-    level1 = Path(env.getvar(tc["sample"]))
+    try:
+        level1 = Path(env.getvar(tc["sample"]))
+    except KeyError:
+        reason = f'{tc["sample"]} is not defined'
+        save_row(name, "skip", reason)
+        pytest.skip(reason)
     # Handle nested SEN3/SAFE structure
     nested = level1 / level1.name
     if nested.is_dir():

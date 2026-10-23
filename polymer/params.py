@@ -1006,6 +1006,13 @@ class Params(object):
             805: 1.,811: 1.,816: 1.,822: 1.,828: 1.,834: 1.,839: 1.,845: 1.,851: 1., 857: 1.,862: 1.,868: 1.,
             }
 
+        # v5: eoread bands are the nominal central wavelengths (as strings),
+        # renamed to these integer identifiers
+        self.bands_l1 = bands_hico
+
+        from eoread.ancillary_nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
         self.K_OZ = K_OZ_HICO
         self.K_NO2 = K_NO2_HICO
 

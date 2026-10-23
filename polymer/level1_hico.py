@@ -31,6 +31,12 @@ class Level1_HICO(object):
                  sline=0, eline=-1, scol=0, ecol=-1,
                  ancillary=None, landmask=None):
         self.nc=Dataset(filename)
+        # The netCDF4 library's automatic mask-and-scale mis-masks the azimuth
+        # variables of HICO Level-1B products (they come back entirely filled
+        # although no fill value is declared on them); disable it for these two
+        # variables only, since Lt relies on its scale_factor (0.02)
+        for _name in ('solar_azimuth', 'sensor_azimuth'):
+            self.nc.groups['navigation'][_name].set_auto_maskandscale(False)
         self.sensor = 'HICO'
         self.filename = filename
         self.landmask = landmask
