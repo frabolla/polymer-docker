@@ -26,8 +26,9 @@ def atm_func(
     ----------
     wav: per-pixel wavelength (x, y, nlam)
     Rmol: molecular reflectance, without glint (x, y, nlam)
-    Rgli: sun glint reflectance (x, y)
-    air_mass (x, y)
+    Rgli: sun glint reflectance (x, y), or (x, y, nlam_read) for per-band
+          viewing geometry (nlam_read: bands of params.bands_read())
+    air_mass (x, y), or (x, y, nlam_read) for per-band viewing geometry
     bands: spectral bands used in the model (nlam)
 
     # TODO: apply band subsetting upstream ?
@@ -62,7 +63,16 @@ def atm_func(
     # FIXME: should use the exact wavelength
     taum = 0.00877*((np.array(params.bands_read())[idx]/1000.)**(-4.05))
     Rgli0 = 0.02
-    T0 = np.exp(-taum*((1-0.5*np.exp(-Rgli/Rgli0))*air_mass)[:,:,None])
+    assert Rgli.ndim == air_mass.ndim
+    X = (1-0.5*np.exp(-Rgli/Rgli0))*air_mass
+    if X.ndim == 2:
+        # same geometry for all bands
+        X = X[:,:,None]
+    else:
+        # per-band viewing geometry
+        assert X.shape[-1] == wav.shape[-1]
+        X = X[:,:,idx]
+    T0 = np.exp(-taum*X)
 
     if 'veg' in params.atm_model:
         veg = pd.read_csv(

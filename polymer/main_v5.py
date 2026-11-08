@@ -53,6 +53,7 @@ def run_polymer(
     *,
     roi: Optional[Dict] = None,
     chunks: Optional[Dict] | int = None,
+    level1_kwargs: Optional[Dict] = None,
     file_out: Optional[Path | str] = None,
     ext: str = ".polymer.nc",
     dir_out: Optional[Path | str] = None,
@@ -77,6 +78,9 @@ def run_polymer(
                 `level1` is a path (a dataset is used with its own chunks).
                 Example: {'y': 200, 'x': 200}. Each chunk is a polymer block.
                 None (default): reader default
+        level1_kwargs: additional arguments to the Level1 constructor, when
+                `level1` is a path.
+                Example, per-band viewing geometry for MSI: {'angle_band': 'all'}
         file_out (Path, optional): path to the output file. If not provided, use the
             two next arguments to determine the output file.
         ext (str): output filename extension
@@ -100,7 +104,7 @@ def run_polymer(
     """
     if isinstance(level1, (Path, str)):
         kw = {"chunks": chunks} if chunks is not None else {}
-        ds = Level1(Path(level1), **kw)
+        ds = Level1(Path(level1), **kw, **(level1_kwargs or {}))
         basename = Path(level1).name
     elif isinstance(level1, xr.Dataset):
         ds = level1
@@ -304,6 +308,10 @@ def run_polymer_dataset(
     processors = []
 
     # Geometry variable initialization
+    # The view angles vza and vaa may have a `bands` dimension (per-band
+    # viewing geometry, e.g. MSI read with angle_band='all'): it is then used
+    # in all processing steps, except in the water model of the Polymer solver
+    # which uses the geometry of the first band.
     processors.append(InitGeometry(ds, calc_air_mass=True, calc_scat_angle=True))
 
     # TOA reflectance (if not provided by the Level1), from F0 if provided by

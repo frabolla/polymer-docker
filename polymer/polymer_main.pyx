@@ -12,6 +12,7 @@ from core import tools
 from polymer.neldermead cimport dot
 from polymer.glint import glitter
 from polymer.atm import atm_func, weighted_pseudoinverse, pseudoinverse
+from eotools.geometry import reduce_geometry
 from polymer.polymer_minimizer cimport PolymerMinimizer
 
 '''
@@ -119,14 +120,14 @@ cdef class PolymerSolverCy:
               float[:,:,:] Rprime_noglint,
               float[:,:,:] Rmol,
               float[:,:] Rnir,
-              float[:,:] Rgli,
+              Rgli,
               float[:,:,:] Tmol,
               float[:,:,:] cwav,
               float[:] wav_norm,
               float[:,:] sza,
               float[:,:] vza,
               float[:,:] raa,
-              float[:,:] air_mass,
+              air_mass,
               float[:,:] wind_speed,
               unsigned short[:,:] bitmask,
               float[:,:,:] Rtoa_var,
@@ -134,6 +135,9 @@ cdef class PolymerSolverCy:
         '''
         cython method which does the main pixel loop
         (over a block)
+
+        Rgli and air_mass are only used in the atmospheric model (atm_func):
+        they are either (x, y), or (x, y, bands) for per-band viewing geometry.
         '''
 
         cdef int Nx = Rprime.shape[0]
@@ -663,6 +667,14 @@ cdef class PolymerSolverCy:
             assert ds.cwav.ndim == 1
             wav_norm = ds.cwav.astype('float32')
 
+        # Per-band viewing geometry (view angles with a `bands` dimension):
+        # the sun glint reflectance and the air mass are used per band in the
+        # atmospheric model, whereas the water model uses the geometry of the
+        # first band.
+        air_mass = 1/ds.mus + 1/ds.muv
+        def per_band(da):
+            return ['bands'] if 'bands' in da.dims else []
+
         ret = xr.apply_ufunc(
             self.loop,
             ds.Rprime,
@@ -674,18 +686,18 @@ cdef class PolymerSolverCy:
             cwav,
             wav_norm,
             ds.sza,
-            ds.vza,
-            ds.raa,
-            1/ds.mus + 1/ds.muv,
+            reduce_geometry(ds.vza),
+            reduce_geometry(ds.raa),
+            air_mass,
             ds.horizontal_wind.astype('float32'),
             ds.flags,
             Rtoa_var,
             dask='parallelized',
             input_core_dims=[
                 ['bands'], ['bands'], ['bands'],
-                [], [],
+                [], per_band(ds.Rgli),
                 ['bands'], ['bands'], ['bands'],
-                [], [], [], [], [], [],
+                [], [], [], per_band(air_mass), [], [],
                 ['bands'],
                 ],
             output_core_dims=[
