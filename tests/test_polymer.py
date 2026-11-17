@@ -15,6 +15,7 @@ from core.tests.graphics import xrimshow
 from tests.common import plot, plot_spectra, run_v4, run_v5
 from tests.test_samples import sample
 from eoread import autodetect
+from eoread.meris import Level1_MERIS
 from polymer.ancillary import Ancillary_NASA
 from polymer.ancillary_era5 import Ancillary_ERA5
 
@@ -44,6 +45,15 @@ TESTCASES = {
         # no v1_compat: browse the TOA reflectance computed from Ltoa
         "browse_band": "M13",
     },
+    "MERIS-N1": {
+        # MERIS 3rd reprocessing (ENVISAT N1 format)
+        "sample": "LEVEL1_SAMPLE_MERIS_N1",
+        "v5_reader": lambda p: Level1_MERIS(p),
+        "roi": {"x": slice(820, 1020), "y": slice(11370, 11570)},
+        "px": {"x": 920, "y": 11470},  # Absolute coordinates (center of ROI)
+        # no v1_compat: browse the TOA reflectance computed from Ltoa (band 13: 865 nm)
+        "browse_band": "13",
+    },
 }
 
 @pytest.fixture(params=TESTCASES.items(), ids=lambda x: x[0])
@@ -64,7 +74,8 @@ def test_browse(request, testcase):
     simple scene view for all testcases
     """
     if "browse_band" in testcase:
-        ds = autodetect.Level1(testcase['level1']).sel(bands=testcase["browse_band"])
+        reader = testcase.get("v5_reader", autodetect.Level1)
+        ds = reader(testcase['level1']).sel(bands=testcase["browse_band"])
         Rtoa = np.pi*ds.Ltoa/(ds.F0*np.cos(np.radians(ds.sza)))
     else:
         Rtoa = autodetect.Level1(testcase['level1'], v1_compat=True).Rtoa.sel(bands=865)
@@ -113,7 +124,7 @@ def test_v4_px(request, testcase: dict):
     }
     # Build a testcase with the 1x1 ROI so _px_roi computes (0, 0)
     tc = {**testcase, "roi": roi}
-    ds = run_v4(testcase, roi=roi)
+    ds = run_v4(tc, roi=roi)
     plot_spectra(request, tc, ds)
 
 
@@ -139,5 +150,5 @@ def test_v5_px(request, testcase: dict):
     }
     # Build a testcase with the 1x1 ROI so _px_roi computes (0, 0)
     tc = {**testcase, "roi": roi}
-    ds = run_v5(testcase, roi=roi)
+    ds = run_v5(tc, roi=roi)
     plot_spectra(request, tc, ds)
