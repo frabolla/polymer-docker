@@ -16,6 +16,7 @@ from tests.common import plot, plot_spectra, run_v4, run_v5
 from tests.test_samples import sample
 from eoread import autodetect
 from eoread.meris import Level1_MERIS
+from eoread.nasa import Level1_NASA
 from polymer.ancillary import Ancillary_NASA
 from polymer.ancillary_era5 import Ancillary_ERA5
 
@@ -54,6 +55,29 @@ TESTCASES = {
         # no v1_compat: browse the TOA reflectance computed from Ltoa (band 13: 865 nm)
         "browse_band": "13",
     },
+    # NASA sensors: Level-1C (l2gen) products, in the original orientation
+    # (as in v4); ROIs from test_v4_v5
+    "MODIS": {
+        "sample": "LEVEL1C_SAMPLE_MODIS",
+        "v5_reader": lambda p: Level1_NASA(p, normalize_orientation=False),
+        "roi": {"x": slice(570, 770), "y": slice(690, 890)},
+        "px": {"x": 670, "y": 790},  # Absolute coordinates (center of ROI)
+        "browse_band": 869,
+    },
+    "VIIRS": {
+        "sample": "LEVEL1C_SAMPLE_VIIRS",
+        "v5_reader": lambda p: Level1_NASA(p, normalize_orientation=False),
+        "roi": {"x": slice(1190, 1390), "y": slice(1290, 1490)},
+        "px": {"x": 1290, "y": 1390},  # Absolute coordinates (center of ROI)
+        "browse_band": 862,
+    },
+    "SeaWiFS": {
+        "sample": "LEVEL1C_SAMPLE_SEAWIFS",
+        "v5_reader": lambda p: Level1_NASA(p, normalize_orientation=False),
+        "roi": {"x": slice(48, 248), "y": slice(1190, 1390)},
+        "px": {"x": 148, "y": 1290},  # Absolute coordinates (center of ROI)
+        "browse_band": 865,
+    },
 }
 
 @pytest.fixture(params=TESTCASES.items(), ids=lambda x: x[0])
@@ -76,7 +100,10 @@ def test_browse(request, testcase):
     if "browse_band" in testcase:
         reader = testcase.get("v5_reader", autodetect.Level1)
         ds = reader(testcase['level1']).sel(bands=testcase["browse_band"])
-        Rtoa = np.pi*ds.Ltoa/(ds.F0*np.cos(np.radians(ds.sza)))
+        if "Rtoa" in ds:
+            Rtoa = ds.Rtoa
+        else:
+            Rtoa = np.pi*ds.Ltoa/(ds.F0*np.cos(np.radians(ds.sza)))
     else:
         Rtoa = autodetect.Level1(testcase['level1'], v1_compat=True).Rtoa.sel(bands=865)
     fig, ax, im = xrimshow(Rtoa, vmin=0, vmax=0.2)

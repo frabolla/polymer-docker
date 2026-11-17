@@ -237,10 +237,13 @@ def plot_images(request, testcase, ds: xr.Dataset):
     """
     px_roi = _px_roi(testcase, ds)
 
-    for label, data, vmin, vmax in [
-        ('Rtoa(865)', ds.Rtoa.sel(bands=865), 0, 0.07),
-        ('rho_w(560)', ds.rho_w.sel(bands=560), 0, 0.07),
+    # nearest band, for the sensors without 865 or 560 nm (e.g. MODIS 869/555)
+    for varname, band, vmin, vmax in [
+        ('Rtoa', 865, 0, 0.07),
+        ('rho_w', 560, 0, 0.07),
         ]:
+        data = ds[varname].sel(bands=band, method='nearest')
+        label = f'{varname}({data.bands.values})'
         fig, ax, im = xrimshow(data, vmin=vmin, vmax=vmax)
         if px_roi is not None:
             x_coord = float(data.x.values[px_roi['x']])
