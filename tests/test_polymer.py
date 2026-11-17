@@ -16,7 +16,14 @@ from tests.common import plot, plot_spectra, run_v4, run_v5
 from tests.test_samples import sample
 from eoread import autodetect
 from eoread.meris import Level1_MERIS
+from eoread.hico import Level1_HICO
 from eoread.nasa import Level1_NASA
+from eoread.oli import Level1_OLI
+from eoread.prisma import Level1_PRISMA
+
+from polymer.level1_hico import Level1_HICO as Level1_HICO_v4
+from polymer.level1_landsat8 import Level1_OLI as Level1_OLI_v4
+from polymer.level1_prisma import Level1_PRISMA as Level1_PRISMA_v4
 from polymer.ancillary import Ancillary_NASA
 from polymer.ancillary_era5 import Ancillary_ERA5
 
@@ -78,6 +85,42 @@ TESTCASES = {
         "px": {"x": 148, "y": 1290},  # Absolute coordinates (center of ROI)
         "browse_band": 865,
     },
+    # ROIs from test_v4_v5
+    "OLI": {
+        # Landsat 8
+        "sample": "LEVEL1_SAMPLE_OLI",
+        "v5_reader": lambda p: Level1_OLI(p),
+        "roi": {"x": slice(2950, 3150), "y": slice(2350, 2550)},
+        "px": {"x": 3050, "y": 2450},  # Absolute coordinates (center of ROI)
+        "browse_band": "5",  # 865 nm
+    },
+    "OLI-L9": {
+        # v4 does not detect Landsat 9 products, and uses the Landsat 8 SRF
+        "sample": "LEVEL1_SAMPLE_OLI_L9",
+        "v4_reader": Level1_OLI_v4,
+        "v5_reader": lambda p: Level1_OLI(p),
+        "roi": {"x": slice(3600, 3800), "y": slice(5200, 5400)},
+        "px": {"x": 3700, "y": 5300},  # Absolute coordinates (center of ROI)
+        "browse_band": "5",  # 865 nm
+    },
+    "PRISMA": {
+        "sample": "LEVEL1_SAMPLE_PRISMA",
+        "v4_reader": Level1_PRISMA_v4,
+        "v5_reader": lambda p: Level1_PRISMA(p),
+        "roi": {"x": slice(400, 600), "y": slice(400, 600)},
+        "px": {"x": 500, "y": 500},  # Absolute coordinates (center of ROI)
+        "browse_band": "859",
+    },
+    "HICO": {
+        # v4 Level1 autodetection does not handle HICO filenames
+        "sample": "LEVEL1_SAMPLE_HICO",
+        "v4_reader": Level1_HICO_v4,
+        "v5_reader": lambda p: Level1_HICO(p),
+        # open water in the northern Adriatic (Venice area)
+        "roi": {"x": slice(25, 225), "y": slice(1075, 1275)},
+        "px": {"x": 125, "y": 1175},  # Absolute coordinates (center of ROI)
+        "browse_band": "862",
+    },
 }
 
 @pytest.fixture(params=TESTCASES.items(), ids=lambda x: x[0])
@@ -101,12 +144,17 @@ def test_browse(request, testcase):
         reader = testcase.get("v5_reader", autodetect.Level1)
         ds = reader(testcase['level1']).sel(bands=testcase["browse_band"])
         if "Rtoa" in ds:
-            Rtoa = ds.Rtoa
+            data, vmax = ds.Rtoa, 0.2
+        elif "F0" in ds:
+            data, vmax = np.pi*ds.Ltoa/(ds.F0*np.cos(np.radians(ds.sza))), 0.2
         else:
-            Rtoa = np.pi*ds.Ltoa/(ds.F0*np.cos(np.radians(ds.sza)))
+            # no F0 in the Level1 (computed by polymer v5 from the SRF): browse Ltoa
+            data = ds.Ltoa.compute()
+            vmax = float(np.nanpercentile(data, 95))
     else:
-        Rtoa = autodetect.Level1(testcase['level1'], v1_compat=True).Rtoa.sel(bands=865)
-    fig, ax, im = xrimshow(Rtoa, vmin=0, vmax=0.2)
+        data = autodetect.Level1(testcase['level1'], v1_compat=True).Rtoa.sel(bands=865)
+        vmax = 0.2
+    fig, ax, im = xrimshow(data, vmin=0, vmax=vmax)
     fig.colorbar(im, ax=ax)
     rect = patches.Rectangle(
         (testcase["roi"]["x"].start, testcase["roi"]["y"].start),
