@@ -42,17 +42,12 @@ TOL_RTOA_MEDIAN = 1e-6
 TOL_RHOW_MEDIAN = 1e-4
 TOL_VALID_AGREEMENT = 0.99
 
-# Sensors for which the v5 processing time is broken down into
-# Level1 loading and processing (test_speed_v5_breakdown)
-SENSORS_BREAKDOWN = ["OLCI"]
-
 
 TESTCASES = {
     "OLCI": {
         "sample": "LEVEL1_SAMPLE_OLCI",
         "roi": {"x": slice(0, 500), "y": slice(3500, 4000)},
         "roi_speed": {"x": slice(0, 1000), "y": slice(3000, 4000)},
-        "chunks_breakdown": 250,
     },
     "MSI": {
         "sample": "LEVEL1_SAMPLE_MSI",
@@ -228,21 +223,6 @@ def write_report():
             + "".join(f"| {fmt(t[k], '{:.1f}')} " for k in t)
             + "|"
         )
-    lines += [
-        "",
-        "v5 time breakdown (Level1 loaded in memory before processing, see test_speed_v5_breakdown)",
-        "",
-        "| Sensor | Level1 load (s) | v5 sync processing (s) | v5 MP processing (s) |",
-        "|---|---|---|---|",
-    ]
-    for sensor in SENSORS_BREAKDOWN:
-        r = rows.get(sensor, {})
-        lines.append(
-            f"| {sensor} "
-            + "".join(f"| {fmt(r.get(k), '{:.1f}')} "
-                      for k in ["time_v5pre_load", "time_v5pre_0", "time_v5pre_-1"])
-            + "|"
-        )
     (DIR_REPORT / "report.md").write_text("\n".join(lines) + "\n")
 
 
@@ -329,35 +309,3 @@ def test_speed(testcase, version, multiprocessing):
     print(f"{name} {version} multiprocessing={multiprocessing}: {t:.1f}s")
     save_row(name, key, t)
 
-
-@pytest.mark.slow
-@pytest.mark.parametrize("multiprocessing", [0, -1], ids=["sync", "mp"])
-@pytest.mark.parametrize("name", SENSORS_BREAKDOWN)
-def test_speed_v5_breakdown(name, multiprocessing):
-    """
-    v5 processing time, excluding the Level1 reading
-
-    The Level1 is loaded in memory before running polymer, then rechunked with
-    `chunks_breakdown`. This separates the cost of the lazy Level1 reading (a
-    large dask graph, expensive to schedule) from the cost
-    of the polymer processing itself, to be compared with v4.
-    """
-    from eoread.autodetect import Level1
-
-    tc = get_testcase(name)
-    reader = tc.get("v5_reader", Level1)
-    chunks = tc.get("chunks_breakdown", 250)
-
-    t0 = time.perf_counter()
-    l1 = reader(tc["level1"]).isel(tc["roi_speed"]).compute()
-    l1 = l1.chunk(x=chunks, y=chunks)
-    t_load = time.perf_counter() - t0
-    save_row(name, "time_v5pre_load", t_load)
-
-    tc_loaded = dict(tc, v5_reader=lambda _: l1)
-    t0 = time.perf_counter()
-    run_v5(tc_loaded, roi={}, multiprocessing=multiprocessing)
-    t = time.perf_counter() - t0
-    print(f"{name} v5 (Level1 preloaded in {t_load:.1f}s) "
-          f"multiprocessing={multiprocessing}: {t:.1f}s")
-    save_row(name, f"time_v5pre_{multiprocessing}", t)
