@@ -135,6 +135,7 @@ def run_polymer(
     if split_bands:
         ds = split(ds, 'bands')
 
+
     if not isinstance(multiprocessing, int):
         raise TypeError('multiprocessing should be an int '
                         '(0: sync, -1: one thread per core, N: N threads)')
@@ -196,8 +197,14 @@ def init(
         # make sure there are no duplicates in bands_rw
         assert len(bands_rw) == len(set(bands_rw))
     
-    # Store the params in the object attributes
-    ds.attrs.update(params.items())
+    # Store the params in the object attributes, to be written in the output
+    # file: the values that can not be written to netcdf (lists, dicts,
+    # None...) are stored as strings, as in polymer v4
+    ds.attrs.update({
+        k: (v if isinstance(v, (str, bool, int, float, np.number, np.ndarray))
+            else str(v))
+        for k, v in params.items()
+    })
 
     return ds, srf
 

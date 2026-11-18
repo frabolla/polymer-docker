@@ -11,6 +11,7 @@ test_v4_v5_report/report.md (see `write_report`).
 """
 
 import json
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ import xarray as xr
 
 from polymer import prisma
 from polymer.hico import F0_hico, bands_hico
+from polymer.params import Params
 from polymer.utils import coeff_sun_earth_distance
 from tests import testcases
 from tests.common import compare_stats, diff, diff_flags, run_v4, run_v5
@@ -30,10 +32,35 @@ from . import conftest
 
 DIR_REPORT = Path(__file__).parent.parent / "test_v4_v5_report"
 
+# Global attributes: the processing parameters (keys of Params) are compared.
+# Parameters whose value may differ: platform (not known in v4), dem
+# (dem='zero' in v5 here, for the comparison)
+PARAMS_DIFFERENT = {"platform", "dem"}
+# Parameters whose value differs for some test cases
+PARAMS_DIFFERENT_TESTCASE = {
+    # v5.0 sets the v4 central wavelengths and Rayleigh optical depths
+    # explicitly (v4: None, internal tables)
+    "MSI": {"cwav", "odr"},
+    # v5 uses the Landsat 9 SRF (v4: Landsat 8)
+    "OLI_L9": {"cwav", "odr"},
+    # v4: function, v5: the list returned by this function
+    "PRISMA": {"bands_l1"},
+    # sensor name: VIIRSN in v4, VIIRS in v5
+    "VIIRS": {"sensor"},
+}
+
 # Tolerances for v4/v5 consistency
 TOL_RTOA_MEDIAN = 1e-6
 TOL_RHOW_MEDIAN = 1e-4
 TOL_VALID_AGREEMENT = 0.99
+
+
+def attr_str(value) -> str:
+    """
+    String of an attribute value, without the memory addresses of the objects
+    (e.g. "<Ancillary_NASA object at 0x7f...>")
+    """
+    return re.sub(r" at 0x[0-9a-f]+", "", str(value))
 
 
 def prisma_v4_F0(ds):
@@ -189,6 +216,25 @@ def test_v4_v5(testcase, request):
         failures.append(f"rho_w median diff {stats['rho_w_median']:.2e}")
     if not stats["valid_agreement"] > TOL_VALID_AGREEMENT:
         failures.append(f"valid pixels agreement {stats['valid_agreement']:.3f}")
+
+    # Global attributes: the processing parameters are stored as in v4
+    params = set(dict(Params(v5.attrs["sensor"], platform=v5.attrs.get("platform")).items()))
+    params_v4 = set(v4.attrs) & params
+    missing = sorted(params_v4 - set(v5.attrs))
+    allowed = PARAMS_DIFFERENT | PARAMS_DIFFERENT_TESTCASE.get(name, set())
+    different = sorted(
+        k for k in (params_v4 & set(v5.attrs)) - allowed
+        if attr_str(v4.attrs[k]) != attr_str(v5.attrs[k])
+    )
+    for k in different:
+        print(f"attribute {k}: v4 {str(v4.attrs[k])[:100]} | v5 {str(v5.attrs[k])[:100]}")
+    # other v4 attributes (Level1 metadata, run information): not compared
+    print("v4 attributes not in v5 (not parameters):",
+          sorted(set(v4.attrs) - set(v5.attrs) - params))
+    if missing:
+        failures.append(f"parameters missing in v5 attributes: {missing}")
+    if different:
+        failures.append(f"parameters differ in attributes: {different}")
 
     save_row(name, "consistency", {
         "status": "OK" if not failures else "FAIL: " + "; ".join(failures),
