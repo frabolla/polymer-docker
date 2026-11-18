@@ -75,6 +75,8 @@ TESTCASES = {
         "roi": {"x": slice(820, 1020), "y": slice(11370, 11570)},
         "px": {"x": 920, "y": 11470},
         "roi_speed": {"x": slice(121, 1121), "y": slice(11000, 12000)},
+        # see OLCI; full scene: v5 76.5s vs v4 88.1s (2026-11-18)
+        "chunks_speed": 250,
         # browse the TOA reflectance computed from Ltoa (band 13: 865 nm)
         "browse_band": "13",
     },
@@ -84,6 +86,8 @@ TESTCASES = {
         "roi": {"x": slice(200, 400), "y": slice(8750, 8950)},
         "px": {"x": 300, "y": 8850},
         "roi_speed": {"x": slice(121, 1121), "y": slice(8200, 9200)},
+        # see OLCI; full scene: v5 49.4s vs v4 71.5s (2026-11-18)
+        "chunks_speed": 250,
         # browse the TOA reflectance computed from Ltoa
         "browse_band": "M13",
     },
