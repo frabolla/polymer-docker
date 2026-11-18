@@ -12,7 +12,7 @@ from eotools.units import convert
 
 from polymer.main_v5 import run_polymer_dataset
 from polymer.params import Params
-from tests.test_v4_v5 import TESTCASES
+from tests.testcases import TESTCASES
 
 # 100x100 regions of valid water pixels in the samples of test_v4_v5
 ROIS = {
@@ -20,7 +20,7 @@ ROIS = {
     "MSI": {"x": slice(1000, 1100), "y": slice(500, 600)},
     "MODIS": {"x": slice(570, 670), "y": slice(690, 790)},
     "VIIRS": {"x": slice(1190, 1290), "y": slice(1290, 1390)},
-    "MERIS": {"x": slice(820, 920), "y": slice(11370, 11470)},
+    "MERIS_N1": {"x": slice(820, 920), "y": slice(11370, 11470)},
     "MERIS_SAFE": {"x": slice(250, 350), "y": slice(8750, 8850)},
 }
 

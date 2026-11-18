@@ -18,20 +18,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 import xarray as xr
-from core import env
-from eoread.hico import Level1_HICO as Level1_HICO_v5
-from eoread.meris import Level1_MERIS as Level1_MERIS_v5
-from eoread.nasa import Level1_NASA as Level1_NASA_v5
-from eoread.oli import Level1_OLI as Level1_OLI_v5
-from eoread.prisma import Level1_PRISMA as Level1_PRISMA_v5
 
 from polymer import prisma
 from polymer.hico import F0_hico, bands_hico
-from polymer.level1_hico import Level1_HICO as Level1_HICO_v4
-from polymer.level1_landsat8 import Level1_OLI
-from polymer.level1_prisma import Level1_PRISMA
 from polymer.utils import coeff_sun_earth_distance
+from tests import testcases
 from tests.common import compare_stats, diff, diff_flags, run_v4, run_v5
+from tests.testcases import TESTCASES
 
 from . import conftest
 
@@ -41,91 +34,6 @@ DIR_REPORT = Path(__file__).parent.parent / "test_v4_v5_report"
 TOL_RTOA_MEDIAN = 1e-6
 TOL_RHOW_MEDIAN = 1e-4
 TOL_VALID_AGREEMENT = 0.99
-
-
-TESTCASES = {
-    "OLCI": {
-        "sample": "LEVEL1_SAMPLE_OLCI",
-        "roi": {"x": slice(0, 500), "y": slice(3500, 4000)},
-        "roi_speed": {"x": slice(0, 1000), "y": slice(3000, 4000)},
-    },
-    "MSI": {
-        "sample": "LEVEL1_SAMPLE_MSI",
-        "roi": {"x": slice(1000, 1400), "y": slice(500, 800)},
-        "roi_speed": {"x": slice(0, 1000), "y": slice(500, 1500)},
-    },
-    "MERIS": {
-        "sample": "LEVEL1_SAMPLE_MERIS_N1",
-        "v5_reader": lambda p: Level1_MERIS_v5(p),
-        "roi": {"x": slice(820, 1020), "y": slice(11370, 11570)},
-        "roi_speed": {"x": slice(121, 1121), "y": slice(11000, 12000)},
-    },
-    "MERIS_SAFE": {
-        # MERIS 4th reprocessing (SAFE format)
-        "sample": "LEVEL1_SAMPLE_MERIS",
-        "roi": {"x": slice(200, 400), "y": slice(8750, 8950)},
-        "roi_speed": {"x": slice(121, 1121), "y": slice(8200, 9200)},
-    },
-    "MODIS": {
-        "sample": "LEVEL1C_SAMPLE_MODIS",
-        "v5_reader": lambda p: Level1_NASA_v5(p, normalize_orientation=False),
-        "roi": {"x": slice(570, 770), "y": slice(690, 890)},
-        "roi_speed": {"x": slice(300, 1300), "y": slice(300, 1300)},
-    },
-    "VIIRS": {
-        "sample": "LEVEL1C_SAMPLE_VIIRS",
-        "v5_reader": lambda p: Level1_NASA_v5(p, normalize_orientation=False),
-        "roi": {"x": slice(1190, 1390), "y": slice(1290, 1490)},
-        "roi_speed": {"x": slice(800, 1800), "y": slice(800, 1800)},
-    },
-    "SeaWiFS": {
-        "sample": "LEVEL1C_SAMPLE_SEAWIFS",
-        "v5_reader": lambda p: Level1_NASA_v5(p, normalize_orientation=False),
-        "roi": {"x": slice(48, 248), "y": slice(1190, 1390)},
-        "roi_speed": {"x": slice(0, 248), "y": slice(800, 2800)},
-    },
-    "OLI": {
-        "sample": "LEVEL1_SAMPLE_OLI",
-        "v5_reader": lambda p: Level1_OLI_v5(p),
-        "roi": {"x": slice(2950, 3150), "y": slice(2350, 2550)},
-        "roi_speed": {"x": slice(2500, 3500), "y": slice(2000, 3000)},
-    },
-    "OLI_cloud": {
-        # clouds and sun glint (tests the cloud mask)
-        "sample": "LEVEL1_SAMPLE_OLI",
-        "v5_reader": lambda p: Level1_OLI_v5(p),
-        "roi": {"x": slice(2700, 2900), "y": slice(2200, 2400)},
-    },
-    "OLI_L9": {
-        # v4 does not detect Landsat 9 products, and uses the Landsat 8 SRF
-        "sample": "LEVEL1_SAMPLE_OLI_L9",
-        "v4_reader": Level1_OLI,
-        "v5_reader": lambda p: Level1_OLI_v5(p),
-        "roi": {"x": slice(3600, 3800), "y": slice(5200, 5400)},
-        "roi_speed": {"x": slice(3200, 4200), "y": slice(4800, 5800)},
-    },
-    "PRISMA": {
-        "sample": "LEVEL1_SAMPLE_PRISMA",
-        "v4_reader": Level1_PRISMA,
-        # v5 F0 differs from v4 (TSIS-1 integrated over the actual band
-        # characteristics, instead of a fixed table): use the v4 F0 for the comparison
-        "v5_reader": lambda p: prisma_v4_F0(Level1_PRISMA_v5(p)),
-        "roi": {"x": slice(400, 600), "y": slice(400, 600)},
-        "roi_speed": {"x": slice(0, 1000), "y": slice(0, 1000)},
-    },
-    "HICO": {
-        # v4 Level1 autodetection does not handle HICO filenames, so the
-        # v4 reader is given explicitly; v5 relies on eoread autodetection
-        "sample": "LEVEL1_SAMPLE_HICO",
-        "v4_reader": Level1_HICO_v4,
-        # v5 F0 differs from v4 (LISIRD solar spectrum integrated over the
-        # iss_hico SRF, instead of a fixed table): use the v4 F0 for the
-        # comparison
-        "v5_reader": lambda p: hico_v4_F0(Level1_HICO_v5(p)),
-        # open water in the northern Adriatic (Venice area)
-        "roi": {"x": slice(25, 225), "y": slice(1075, 1275)},
-    },
-}
 
 
 def prisma_v4_F0(ds):
@@ -153,22 +61,25 @@ def hico_v4_F0(ds):
     return ds
 
 
+# v5 F0 differs from v4 for these sensors (solar spectrum integrated over the
+# actual band characteristics, instead of a fixed table): the v4 F0 is used in
+# v5 to compare the rest of the processing
+V4_F0 = {"PRISMA": prisma_v4_F0, "HICO": hico_v4_F0}
+
+
 def get_testcase(name: str) -> dict:
-    tc = dict(TESTCASES[name], name=name)
-    if "skip" in tc:
-        save_row(name, "skip", tc["skip"])
-        pytest.skip(tc["skip"])
+    """
+    Test case from tests.testcases, with the v4 F0 for the v4/v5 comparison;
+    the skips are written to the report
+    """
     try:
-        level1 = Path(env.getvar(tc["sample"]))
-    except KeyError:
-        reason = f'{tc["sample"]} is not defined'
-        save_row(name, "skip", reason)
-        pytest.skip(reason)
-    # Handle nested SEN3/SAFE structure
-    nested = level1 / level1.name
-    if nested.is_dir():
-        level1 = nested
-    tc["level1"] = level1
+        tc = testcases.get_testcase(name)
+    except pytest.skip.Exception as e:
+        save_row(name, "skip", str(e))
+        raise
+    if name in V4_F0:
+        reader = tc["v5_reader"]
+        tc["v5_reader"] = lambda p: V4_F0[name](reader(p))
     return tc
 
 
