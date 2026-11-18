@@ -8,6 +8,9 @@ Fields of each test case:
     roi: region of interest ({"x": slice, "y": slice}), in absolute coordinates
     px: pixel for the single-pixel tests, in absolute coordinates
     roi_speed (optional): larger ROI for the speed tests
+    chunks_speed (optional): chunk size of the v5 Level1 in the speed tests, so
+        that roi_speed has enough chunks for the workers, as a full scene
+        (passed as `chunks` to v5_reader, or to the eoread autodetection)
     v4_reader (optional): polymer v4 Level1 class (default: v4 autodetection)
     v5_reader (optional): function returning the v5 Level1 dataset from the
         product path (default: eoread autodetection)
@@ -48,6 +51,11 @@ TESTCASES = {
         "roi": {"x": slice(0, 500), "y": slice(3500, 4000)},
         "px": {"x": 200, "y": 3600},
         "roi_speed": {"x": slice(0, 1000), "y": slice(3000, 4000)},
+        # with the reader default (500), roi_speed has only 4 chunks for the
+        # workers, whereas a full scene has ~90: v5 multiprocessing appeared
+        # 1.8x slower than v4, while it is faster on the full scene
+        # (122-129s vs 143-146s, 8 CPUs, 2026-11-18)
+        "chunks_speed": 250,
     },
     "OLCI_inland": {
         "sample": "LEVEL1_SAMPLE_OLCI",

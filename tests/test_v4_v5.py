@@ -203,6 +203,9 @@ def test_v4_v5(testcase, request):
 def test_speed(testcase, version, multiprocessing):
     """
     Processing time of v4 and v5 on a larger ROI, writing the default datasets
+
+    The v5 chunk size can be set with `chunks_speed`, for a number of chunks
+    per worker representative of a full scene.
     """
     name = testcase["name"]
     key = f"time_{version}_{multiprocessing}"
@@ -211,6 +214,12 @@ def test_speed(testcase, version, multiprocessing):
     if (version == "v5") and ("v5_missing" in testcase):
         save_row(name, key, None)
         pytest.xfail(testcase["v5_missing"])
+
+    if (version == "v5") and ("chunks_speed" in testcase):
+        from eoread.autodetect import Level1
+        reader = testcase.get("v5_reader", Level1)
+        chunks = testcase["chunks_speed"]
+        testcase = dict(testcase, v5_reader=lambda p: reader(p, chunks=chunks))
 
     run = {"v4": run_v4, "v5": run_v5}[version]
     t0 = time.perf_counter()
