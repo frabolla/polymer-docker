@@ -13,6 +13,8 @@ Fields of each test case:
         product path (default: eoread autodetection)
     browse_band (optional): band label of the browse image, in the v5 reader
         (default: band 865 of the eoread v1_compat Rtoa)
+    v4 (optional, default True): False for the sensors processed only in v5
+    skip (optional): reason for skipping all the tests of this case
 """
 
 from pathlib import Path
@@ -20,10 +22,15 @@ from pathlib import Path
 import pytest
 from core import env
 from eoread.hico import Level1_HICO
+from eoread.hypso import Level1_HYPSO
+from eoread.make_L1C import makeL1C
 from eoread.meris import Level1_MERIS
 from eoread.nasa import Level1_NASA
 from eoread.oli import Level1_OLI
+from eoread.pace import Level1B_PACE_OCI
 from eoread.prisma import Level1_PRISMA
+from eoread.sgli import Level1_SGLI
+from eoread.venus import Level1_VENUS
 
 from polymer.level1_hico import Level1_HICO as Level1_HICO_v4
 from polymer.level1_landsat8 import Level1_OLI as Level1_OLI_v4
@@ -143,6 +150,53 @@ TESTCASES = {
         "px": {"x": 125, "y": 1175},
         "browse_band": "862",
     },
+    # Sensors processed only in v5
+    "VENUS": {
+        # VILAINE scene
+        "sample": "LEVEL1_SAMPLE_VENUS",
+        "v4": False,
+        "v5_reader": Level1_VENUS,
+        "roi": {"x": slice(6750, 7250), "y": slice(2250, 2750)},
+        "px": {"x": 7000, "y": 2500},
+        "browse_band": "B11",  # 861 nm
+    },
+    "PACE_OCI": {
+        "sample": "LEVEL1_SAMPLE_PACE_OCI",
+        "v4": False,
+        "v5_reader": Level1B_PACE_OCI,
+        "roi": {"x": slice(700, 900), "y": slice(1680, 1710)},
+        "px": {"x": 850, "y": 1695},
+        "browse_band": "867",
+    },
+    "SGLI": {
+        # clear water, off the south coast of Australia
+        "sample": "LEVEL1_SAMPLE_SGLI",
+        "v4": False,
+        "v5_reader": Level1_SGLI,
+        "roi": {"x": slice(1000, 1500), "y": slice(4000, 4500)},
+        "px": {"x": 1100, "y": 4350},
+        "browse_band": "VN10(S01)",  # 868 nm
+    },
+    "HYPSO": {
+        # Venice AERONET site
+        "sample": "LEVEL1_SAMPLE_HYPSO",
+        "v4": False,
+        "skip": "eoread Level1_HYPSO fails on the sample: chunks ('x', 'y') "
+                "not in the navigation dimensions ('lines', 'samples')",
+        "v5_reader": Level1_HYPSO,
+        # TODO: check roi and px on the browse once the reader works
+        "roi": {"x": slice(100, 300), "y": slice(300, 500)},
+        "px": {"x": 200, "y": 400},
+    },
+    "HawkEye": {
+        # Level-1A, converted to Level-1C with l2gen
+        "sample": "LEVEL1A_SAMPLE_HAWKEYE",
+        "v4": False,
+        "v5_reader": lambda p: Level1_NASA(makeL1C(p)),
+        "roi": {"x": slice(0, 500), "y": slice(4700, 5200)},
+        "px": {"x": 100, "y": 5000},
+        "browse_band": 867,
+    },
 }
 
 
@@ -151,9 +205,12 @@ def get_testcase(name: str) -> dict:
     Copy of the test case `name`, with its `name` and the path to its
     Level1 product (`level1`).
 
-    Skips the test if the environment variable of the sample is not defined.
+    Skips the test if the test case defines `skip`, or if the environment
+    variable of the sample is not defined.
     """
     tc = dict(TESTCASES[name], name=name)
+    if "skip" in tc:
+        pytest.skip(tc["skip"])
     try:
         level1 = Path(env.getvar(tc["sample"]))
     except KeyError:
@@ -165,3 +222,7 @@ def get_testcase(name: str) -> dict:
         level1 = nested
     tc["level1"] = level1
     return tc
+
+
+# test cases processed in v4 (for the v4/v5 comparisons)
+TESTCASES_V4 = [name for name, tc in TESTCASES.items() if tc.get("v4", True)]

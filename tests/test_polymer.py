@@ -55,12 +55,18 @@ def test_browse(request, testcase):
     conftest.savefig(request)
 
 
+def skip_v5_only(testcase: dict):
+    if not testcase.get("v4", True):
+        pytest.skip("sensor processed only in v5")
+
+
 @pytest.mark.parametrize("multiprocessing", **pytest_utils.parametrize_dict({
     'sync': 0,
     # 'para': -1,
 }))
 def test_v4(request, testcase, multiprocessing):
     """Run polymer v4 and plot results for the current testcase."""
+    skip_v5_only(testcase)
     ds = run_v4(testcase, BITMASK_INVALID=0, multiprocessing=multiprocessing)   # FIXME: BITMASK_INVALID
     plot(request, testcase, ds)
 
@@ -73,12 +79,14 @@ def test_v4_ancillary(request, testcase, ancillary):
     Run polymer v4 with external ancillary data (instead of the
     ancillary data embedded in the level1, when available)
     """
+    skip_v5_only(testcase)
     ds = run_v4(testcase, level1_kwargs={'ancillary': ancillary()})
     plot(request, testcase, ds)
 
 
 def test_v4_px(request, testcase: dict):
     """Run polymer v4 on a single central pixel only."""
+    skip_v5_only(testcase)
     px = testcase["px"]
     roi = {
         "x": slice(px["x"], px["x"] + 1),
@@ -101,6 +109,9 @@ def test_v4_px(request, testcase: dict):
 def test_v5(request, uncertainties: bool, testcase: dict, multiprocessing: int):
     ds = run_v5(testcase, uncertainties=uncertainties, multiprocessing=multiprocessing)
     plot(request, testcase, ds)
+
+    # some water pixels are processed
+    assert np.isfinite(ds.rho_w).all("bands").any()
 
 
 def test_v5_px(request, testcase: dict):

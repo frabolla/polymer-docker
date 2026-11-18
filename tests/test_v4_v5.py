@@ -24,7 +24,7 @@ from polymer.hico import F0_hico, bands_hico
 from polymer.utils import coeff_sun_earth_distance
 from tests import testcases
 from tests.common import compare_stats, diff, diff_flags, run_v4, run_v5
-from tests.testcases import TESTCASES
+from tests.testcases import TESTCASES_V4
 
 from . import conftest
 
@@ -83,7 +83,7 @@ def get_testcase(name: str) -> dict:
     return tc
 
 
-@pytest.fixture(params=TESTCASES, ids=str)
+@pytest.fixture(params=TESTCASES_V4, ids=str)
 def testcase(request):
     return get_testcase(request.param)
 
@@ -117,7 +117,7 @@ def write_report():
         "| v4 sync (s) | v5 sync (s) | v4 MP (s) | v5 MP (s) |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
-    for sensor in TESTCASES:
+    for sensor in TESTCASES_V4:
         r = rows.get(sensor, {})
         if "skip" in r:
             lines.append(f"| {sensor} | skipped: {r['skip']} |" + " |" * 7)
