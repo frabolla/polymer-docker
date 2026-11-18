@@ -138,7 +138,7 @@ class TOA_Uncertainties_PACE(BlockProcessor):
         self.c2 = interp(data_snr['c2'], wav=Linear(cwav))
         
     def input_vars(self) -> list[Var]:
-        return [Var('Ltoa')]
+        return [Var('Ltoa'), Var('Rtoa')]
 
     def created_vars(self) -> list[Var]:
         return [Var('Rtoa_var', dtype='float32', dims_like='Ltoa')]
@@ -149,8 +149,10 @@ class TOA_Uncertainties_PACE(BlockProcessor):
     def process_block(self, block: xr.Dataset):
         # Convert Ltoa to W/m^2/sr/um as required by c1 and c2
         Ltoa = convert(block.Ltoa, "W/m^2/sr/um")
-        Rtoa_var = (self.c1 + self.c2 * Ltoa) / Ltoa**2
-        block["Rtoa_var"] = Rtoa_var.astype('float32')
+        # SNR = L/sqrt(c1 + c2*L): the relative variance (c1 + c2*L)/L**2 is
+        # converted to the variance of Rtoa
+        Rtoa_var = block.Rtoa**2 * (self.c1 + self.c2 * Ltoa) / Ltoa**2
+        block["Rtoa_var"] = Rtoa_var.astype('float32').transpose(*block.Ltoa.dims)
 
 
 def toa_uncertainties(block, dir_common):
