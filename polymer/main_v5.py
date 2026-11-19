@@ -321,6 +321,12 @@ def compat(ds: xr.Dataset) -> xr.Dataset:
     '''
     # (bands_group is used in init to identify the bands, then dropped)
 
+    # cwav is a coordinate of the band variables in some eoread v2 readers:
+    # make it a variable, as it may be replaced (params.cwav, cwav_from_srf),
+    # which would otherwise leave conflicting values on the band variables
+    if 'cwav' in ds.coords:
+        ds = ds.reset_coords('cwav')
+
     for varname in ds:
         if ds[varname].dtype == 'float64':
             ds[varname] = ds[varname].astype('float32')
