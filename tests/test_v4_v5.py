@@ -53,6 +53,7 @@ PARAMS_DIFFERENT_TESTCASE = {
 TOL_RTOA_MEDIAN = 1e-6
 TOL_RHOW_MEDIAN = 1e-4
 TOL_VALID_AGREEMENT = 0.99
+TOL_LAND_AGREEMENT = 0.999
 
 
 def attr_str(value) -> str:
@@ -216,6 +217,9 @@ def test_v4_v5(testcase, request):
         failures.append(f"rho_w median diff {stats['rho_w_median']:.2e}")
     if not stats["valid_agreement"] > TOL_VALID_AGREEMENT:
         failures.append(f"valid pixels agreement {stats['valid_agreement']:.3f}")
+    if not stats["land_agreement"] > TOL_LAND_AGREEMENT:
+        failures.append(f"land flag agreement {stats['land_agreement']:.4f} "
+                        f"(land v4 {stats['land_v4']:.3f}, v5 {stats['land_v5']:.3f})")
 
     # Global attributes: the processing parameters are stored as in v4
     params = set(dict(Params(v5.attrs["sensor"], platform=v5.attrs.get("platform")).items()))

@@ -80,6 +80,16 @@ TESTCASES = {
         # browse the TOA reflectance computed from Ltoa (band 13: 865 nm)
         "browse_band": "13",
     },
+    "MERIS_N1_coast": {
+        # coast (21% land, Indonesia), clear waters (72%) and clouds (8%):
+        # tests the land and cloud masks (requires the LAND flag of the eoread
+        # MERIS N1 reader)
+        "sample": "LEVEL1_SAMPLE_MERIS_N1",
+        "v5_reader": Level1_MERIS,
+        "roi": {"x": slice(250, 450), "y": slice(11200, 11400)},
+        "px": {"x": 350, "y": 11350},   # clear water, >15 px from land and clouds
+        "browse_band": "13",
+    },
     "MERIS_SAFE": {
         # MERIS 4th reprocessing (SAFE format)
         "sample": "LEVEL1_SAMPLE_MERIS",

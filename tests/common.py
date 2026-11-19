@@ -323,4 +323,12 @@ def compare_stats(v4: xr.Dataset, v5: xr.Dataset) -> dict:
     stats['valid_v5'] = float(valid5.mean())
     stats['valid_agreement'] = float((valid4 == valid5).mean())
 
+    # agreement of the land flag (the LAND bit is 1 in both versions:
+    # L2FLAGS['LAND'] in v4, GenericFlags.LAND in v5)
+    land4 = (v4.flags.values.astype('int64') & 1) != 0
+    land5 = (v5.flags.values.astype('int64') & 1) != 0
+    stats['land_v4'] = float(land4.mean())
+    stats['land_v5'] = float(land5.mean())
+    stats['land_agreement'] = float((land4 == land5).mean())
+
     return stats
