@@ -12,7 +12,7 @@ from eotools.units import convert
 from polymer.main_v5 import run_polymer_dataset
 from polymer.params import Params
 from polymer.uncertainties import TOA_Uncertainties_PACE
-from tests.testcases import get_testcase
+from tests.testcases import get_testcase, read_v5
 
 # 100x100 regions with water pixels in the samples of tests/testcases.py
 ROIS = {
@@ -30,10 +30,7 @@ ROIS = {
 @pytest.mark.parametrize("name", list(ROIS))
 def test_uncertainties(name):
     tc = get_testcase(name)
-    reader = tc.get("v5_reader")
-    if reader is None:
-        from eoread.autodetect import Level1 as reader
-    ds = reader(tc["level1"])
+    ds = read_v5(tc)
 
     l2 = run_polymer_dataset(
         ds.isel(ROIS[name]), dem="zero", uncertainties=True, outputs="all"

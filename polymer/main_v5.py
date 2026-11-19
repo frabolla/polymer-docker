@@ -9,7 +9,6 @@ from core.tools import split
 from core.process.blockwise import BlockProcessor, CompoundProcessor
 from core.tools import Var
 from dask import config as dask_config
-from eoread.autodetect import Level1
 from eoread.flags import FlagsInit, GenericFlags
 from eotools.apply_ancillary import ApplyAncillary
 from eotools.cm.basic import Cloud_mask
@@ -46,6 +45,48 @@ additional_output_datasets = [
     "Rprime",
     "Ratm",
 ]
+
+
+def read_level1(path: Path, **kwargs) -> xr.Dataset:
+    """
+    Read a Level1 product with the eoread reader corresponding to its name
+
+    The eoread module is determined from the product name (core.geo patterns),
+    then the Level1 readers of this module are tried in turn (e.g. MERIS N1
+    and SAFE formats).
+
+    kwargs are passed to the reader (e.g. chunks).
+    """
+    import importlib
+    from core.geo import get_pattern
+    from eoread.reader import Reader
+
+    path = Path(path)
+    pattern = get_pattern(path.stem)
+    assert pattern['reader'], f"No reader for product {path.name} ({pattern['Name']})"
+    module_name = pattern['reader'].split()[0]
+    # eoread v2: one module per sensor in eoread.readers
+    module_name = {
+        'eoread.landsat8_oli': 'eoread.oli',
+        'eoread.landsat9_oli': 'eoread.oli',
+    }.get(module_name, module_name).replace('eoread.', 'eoread.readers.', 1)
+    module = importlib.import_module(module_name)
+    readers = [
+        obj for obj in vars(module).values()
+        if isinstance(obj, type) and issubclass(obj, Reader)
+        and (obj.__module__ == module.__name__)
+        and not obj.__name__.startswith('_')
+        and str(obj.level).startswith('L1')
+    ]
+    assert readers, f'No Level1 reader in {module_name}'
+    errors = []
+    for reader in readers:
+        try:
+            return reader(path, **kwargs)
+        except Exception as e:
+            errors.append(f'{reader.__name__}: {type(e).__name__}: {e}')
+    raise ValueError(f'Could not read {path} with any reader of {module_name}:\n'
+                     + '\n'.join(errors))
 
 
 def run_polymer(
@@ -104,7 +145,7 @@ def run_polymer(
     """
     if isinstance(level1, (Path, str)):
         kw = {"chunks": chunks} if chunks is not None else {}
-        ds = Level1(Path(level1), **kw, **(level1_kwargs or {}))
+        ds = read_level1(Path(level1), **kw, **(level1_kwargs or {}))
         basename = Path(level1).name
     elif isinstance(level1, xr.Dataset):
         ds = level1
@@ -152,6 +193,67 @@ def run_polymer(
     return Path(file_out)
 
 
+def band_labels(ds: xr.Dataset, params) -> list | None:
+    """
+    Polymer identifiers of the Level1 bands (nominal wavelengths in nm), in the
+    order of `ds.bands`, or None to keep the Level1 band labels
+
+    - `params.bands_l1` is a list: the nominal wavelengths of the sensor bands,
+      assigned to the Level1 bands in the order of their central wavelength
+      (the order of the bands in the Level1 is not assumed)
+    - `params.bands_l1` is a function of the Level1 dataset: it returns the
+      identifiers in the order of `ds.bands`
+    - `params.bands_l1` is not defined: the Level1 labels are kept if they are
+      wavelengths, otherwise (e.g. "B1") the integer part of the central
+      wavelengths is used
+
+    The identifiers are checked against the central wavelengths of the Level1
+    (`cwav`), when available.
+    """
+    bands_l1 = getattr(params, 'bands_l1', None)
+    has_cwav = ('cwav' in ds) and (ds.cwav.dims == ('bands',))
+
+    def is_number(x) -> bool:
+        try:
+            float(str(x))
+            return True
+        except ValueError:
+            return False
+
+    if bands_l1 is None:
+        if all(is_number(b) for b in ds.bands.values):
+            return None
+        assert has_cwav, 'Non-numeric Level1 band labels and no cwav: please define bands_l1'
+        return [int(c) for c in ds.cwav.values]
+
+    if callable(bands_l1):
+        labels = list(bands_l1(ds))
+        by_rank = False
+    else:
+        labels = list(bands_l1)
+        by_rank = True
+    assert len(labels) == len(ds.bands), \
+        f'bands_l1 has {len(labels)} bands, the Level1 has {len(ds.bands)}'
+
+    if has_cwav:
+        cwav = ds.cwav.values.astype('float64')
+        if by_rank:
+            order_ds = np.argsort(cwav, kind='stable')
+            order_l1 = np.argsort(np.array(labels, dtype='float64'), kind='stable')
+            ranked = np.empty(len(labels), dtype=object)
+            ranked[order_ds] = np.array(labels, dtype=object)[order_l1]
+            labels = ranked.tolist()
+        diff = np.abs(np.array(labels, dtype='float64') - cwav)
+        tol = np.maximum(15., 0.02*cwav)
+        if (diff > tol).any():
+            bad = [(str(b), lab, round(float(c), 1))
+                   for b, lab, c, d, t in zip(ds.bands.values, labels, cwav, diff, tol)
+                   if d > t]
+            raise ValueError('Band identifiers inconsistent with the central '
+                             f'wavelengths of the Level1 (band, id, cwav): {bad}')
+    return labels
+
+
 def init(
     ds: xr.Dataset, srf: xr.Dataset | None, params
 ) -> tuple[xr.Dataset, xr.Dataset | None]:
@@ -162,20 +264,22 @@ def init(
     Returns:
         Tuple of (ds, srf) with bands renamed if bands_l1 is defined.
     """
-    # Rename bands names if "bands_l1" is defined in params
-    # (either a list, or a function of the Level1 dataset returning a list)
-    if callable(getattr(params, 'bands_l1', None)):
-        setattr(params, 'bands_l1', params.bands_l1(ds))
-    if hasattr(params, 'bands_l1') and params.bands_l1 is not None:
-        assert len(params.bands_l1) == len(ds.bands)
-        ds = ds.assign_coords(
-            bands=params.bands_l1,
-        )
+    # Rename the bands with the polymer band identifiers (see band_labels)
+    labels = band_labels(ds, params)
+    if labels is not None:
+        setattr(params, 'bands_l1', labels)
+        old = list(ds.bands.values)
+        ds = ds.assign_coords(bands=labels)
         if srf is not None:
-            srf = rename(srf, params.bands_l1)
+            # the srf bands are named after the Level1 bands (get_SRF with
+            # rename_method="bands")
+            mapping = dict(zip(old, labels))
+            srf = rename(srf, [mapping[b] for b in srf if b != "id"])
+    if 'bands_group' in ds.coords:
+        ds = ds.drop_vars('bands_group')
 
     # Central wavelength
-    if 'cwav' not in ds:
+    if ('cwav' not in ds) or params.cwav_from_srf:
         assert srf is not None
         ds['cwav'] = xr.DataArray(
             list(integrate_srf(srf, lambda x: x).values()),
@@ -215,8 +319,7 @@ def compat(ds: xr.Dataset) -> xr.Dataset:
     This compatibility function may be removed eventually.
 
     '''
-    if 'bands_group' in ds:
-        ds = ds.drop_vars('bands_group')
+    # (bands_group is used in init to identify the bands, then dropped)
 
     for varname in ds:
         if ds[varname].dtype == 'float64':

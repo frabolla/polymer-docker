@@ -41,8 +41,12 @@ PARAMS_DIFFERENT_TESTCASE = {
     # v5.0 sets the v4 central wavelengths and Rayleigh optical depths
     # explicitly (v4: None, internal tables)
     "MSI": {"cwav", "odr"},
-    # v5 uses the Landsat 9 SRF (v4: Landsat 8)
-    "OLI_L9": {"cwav", "odr"},
+    # v5 uses the Landsat 9 SRF (v4: Landsat 8); bands_l1: see OLI
+    "OLI_L9": {"cwav", "odr", "bands_l1"},
+    # bands_l1 is written in the order of the Level1 bands (eoread v2: sorted by
+    # wavelength, so that B9 at 1375 nm comes before B6 at 1610 nm)
+    "OLI": {"bands_l1"},
+    "OLI_cloud": {"bands_l1"},
     # v4: function, v5: the list returned by this function
     "PRISMA": {"bands_l1"},
     # sensor name: VIIRSN in v4, VIIRS in v5
@@ -70,10 +74,17 @@ def prisma_v4_F0(ds):
     irradiance integrated over the actual band characteristics in v5, to
     compare the rest of the processing
     """
-    nvnir = int(np.argmax(np.diff(ds.cwav.values) < 0)) + 1  # VNIR bands come first
+    cwav = ds.cwav.values
+    if 'bands_group' in ds.coords:
+        # eoread v2: bands sorted by wavelength, VNIR/SWIR group in bands_group
+        ivnir = np.flatnonzero(ds.bands_group.values == 'bands_vnir')
+        ivnir = ivnir[np.argsort(cwav[ivnir], kind='stable')]
+    else:
+        # eoread v1: VNIR bands first
+        ivnir = np.arange(int(np.argmax(np.diff(cwav) < 0)) + 1)
     doy = datetime.fromisoformat(ds.datetime).timetuple().tm_yday
     F0 = np.full(len(ds.bands), np.nan, dtype='float32')  # SWIR bands are not used
-    F0[:nvnir] = [prisma.F0[b]*coeff_sun_earth_distance(doy) for b in prisma.bands[:nvnir]]
+    F0[ivnir] = [prisma.F0[b]*coeff_sun_earth_distance(doy) for b in prisma.bands[:len(ivnir)]]
     ds['F0'] = xr.DataArray(F0, dims=['bands'], attrs={'units': 'mW/cm^2/um'})
     return ds
 
@@ -84,7 +95,9 @@ def hico_v4_F0(ds):
     irradiance integrated over the actual band characteristics in v5, to
     compare the rest of the processing
     """
-    F0 = [F0_hico[bands_hico.index(int(b))] for b in ds.bands]
+    # band of the v4 table nearest to the central wavelength of each band
+    F0 = [F0_hico[int(np.abs(np.array(bands_hico) - c).argmin())] for b, c in
+          zip(ds.bands.values, ds.cwav.values)]
     ds['F0'] = xr.DataArray(F0, dims=['bands'], attrs={'units': 'mW/cm^2/um'})
     return ds
 
@@ -107,7 +120,7 @@ def get_testcase(name: str) -> dict:
         raise
     if name in V4_F0:
         reader = tc["v5_reader"]
-        tc["v5_reader"] = lambda p: V4_F0[name](reader(p))
+        tc["v5_reader"] = lambda p, **kw: V4_F0[name](reader(p, **kw))
     return tc
 
 
@@ -266,10 +279,10 @@ def test_speed(testcase, version, multiprocessing):
         pytest.xfail(testcase["v5_missing"])
 
     if (version == "v5") and ("chunks_speed" in testcase):
-        from eoread.autodetect import Level1
+        from polymer.main_v5 import read_level1 as Level1
         reader = testcase.get("v5_reader", Level1)
         chunks = testcase["chunks_speed"]
-        testcase = dict(testcase, v5_reader=lambda p: reader(p, chunks=chunks))
+        testcase = dict(testcase, v5_reader=lambda p, **kw: reader(p, chunks=chunks, **kw))
 
     run = {"v4": run_v4, "v5": run_v5}[version]
     t0 = time.perf_counter()

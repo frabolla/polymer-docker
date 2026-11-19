@@ -8,10 +8,9 @@ import numpy as np
 import pytest
 from core.tests import pytest_utils
 from core.tests.graphics import xrimshow
-from eoread import autodetect
 
 from tests.common import plot, plot_spectra, run_v4, run_v5
-from tests.testcases import TESTCASES, get_testcase
+from tests.testcases import TESTCASES, get_testcase, read_v5
 from polymer.ancillary import Ancillary_NASA
 from polymer.ancillary_era5 import Ancillary_ERA5
 
@@ -27,20 +26,17 @@ def test_browse(request, testcase):
     """
     simple scene view for all testcases
     """
-    if "browse_band" in testcase:
-        reader = testcase.get("v5_reader", autodetect.Level1)
-        ds = reader(testcase['level1']).sel(bands=testcase["browse_band"])
-        if "Rtoa" in ds:
-            data, vmax = ds.Rtoa, 0.2
-        elif "F0" in ds:
-            data, vmax = np.pi*ds.Ltoa/(ds.F0*np.cos(np.radians(ds.sza))), 0.2
-        else:
-            # no F0 in the Level1 (computed by polymer v5 from the SRF): browse Ltoa
-            data = ds.Ltoa.compute()
-            vmax = float(np.nanpercentile(data, 95))
+    ds = read_v5(testcase)
+    # band nearest to 865 nm
+    ds = ds.isel(bands=int(np.abs(ds.cwav.values - 865).argmin()))
+    if "Rtoa" in ds:
+        data, vmax = ds.Rtoa, 0.2
+    elif "F0" in ds:
+        data, vmax = np.pi*ds.Ltoa/(ds.F0*np.cos(np.radians(ds.sza))), 0.2
     else:
-        data = autodetect.Level1(testcase['level1'], v1_compat=True).Rtoa.sel(bands=865)
-        vmax = 0.2
+        # no F0 in the Level1 (computed by polymer v5 from the SRF): browse Ltoa
+        data = ds.Ltoa.compute()
+        vmax = float(np.nanpercentile(data, 95))
     fig, ax, im = xrimshow(data, vmin=0, vmax=vmax)
     fig.colorbar(im, ax=ax)
     rect = patches.Rectangle(

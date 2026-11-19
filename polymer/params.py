@@ -102,10 +102,14 @@ params_v3_5_OLCI_MM01 = {
 
 def pace_bands_l1(ds) -> list:
     '''
-    PACE OCI band names (eoread labels the bands by their integer central
-    wavelength, as str)
+    PACE OCI band names: integer part of the central wavelength (eoread v1
+    labels the bands by their integer central wavelength, as str; eoread v2
+    labels them B001...)
     '''
-    return [int(b) for b in ds.bands.values]
+    try:
+        return [int(b) for b in ds.bands.values]
+    except ValueError:
+        return [int(c) for c in ds.cwav.values]
 
 
 def odr_at_cwav(cwav: dict) -> dict:
@@ -268,6 +272,10 @@ class Params(object):
         # processing. If provided, it overrides the central wavelengths
         # provided by the Level1 reader or integrated over the SRF.
         self.cwav = None
+
+        # v5: compute the central wavelengths by integration over the SRF, even
+        # if the Level1 reader provides them (e.g. nominal wavelengths)
+        self.cwav_from_srf = False
 
         # Rayleigh optical depth of each band at 1013 hPa ({band: odr}), for v5
         # processing. If provided, it is scaled by the pressure at each pixel
@@ -640,7 +648,7 @@ class Params(object):
         # DEM source
         self.dem = "copernicus"
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
 
         self.ancillary = Ancillary_NASA()
 
@@ -685,7 +693,7 @@ class Params(object):
 
         self.band_cloudmask = 862
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
@@ -764,7 +772,7 @@ class Params(object):
 
         self.band_cloudmask = 868
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
@@ -827,7 +835,7 @@ class Params(object):
 
         self.band_cloudmask = 865
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
@@ -878,7 +886,7 @@ class Params(object):
 
         self.band_cloudmask = 869
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
@@ -1010,7 +1018,7 @@ class Params(object):
         # renamed to these integer identifiers
         self.bands_l1 = bands_hico
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
         self.K_OZ = K_OZ_HICO
@@ -1042,7 +1050,7 @@ class Params(object):
         # v5: VNIR bands named by position
         self.bands_l1 = prisma.bands_l1
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
         self.K_OZ = prisma.K_OZ
@@ -1143,7 +1151,7 @@ class Params(object):
 
         self.band_cloudmask = 865
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
     def defaults_sgli(self):
@@ -1164,7 +1172,7 @@ class Params(object):
         self.band_cloudmask = 868
         self.dem = 'zero'
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
     def defaults_venus(self):
@@ -1186,7 +1194,7 @@ class Params(object):
         # GSW land mask, at full resolution
         self.gsw_agg = 1
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
     def defaults_hypso(self):
@@ -1226,7 +1234,7 @@ class Params(object):
         self.band_cloudmask = 791
         self.gsw_agg = 8
         self.calib = None
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
     
 
@@ -1234,7 +1242,7 @@ class Params(object):
         """
         Defaults for SeaHawk Hawkeye
         """
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary=Ancillary_NASA()
         self.bands_corr=[     447, 488, 510, 556, 670, 752, 867]
         self.bands_oc=  [     447, 488, 510, 556, 670, 752, 867]
@@ -1243,6 +1251,9 @@ class Params(object):
         self.srf_getter="eotools.srf.get_SRF_NASA"
         self.srf_getter_arg="seahawk1_hawkeye"
         self.band_cloudmask=867
+        # the L1C provides the nominal wavelengths: use the central wavelengths
+        # integrated over the SRF
+        self.cwav_from_srf = True
 
         # DEM source (the L1C provides no altitude)
         self.dem = "copernicus"
@@ -1305,7 +1316,7 @@ class Params(object):
         self.calib = None
         self.band_cloudmask = 859
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
     def bands_read(self):

@@ -2,11 +2,10 @@ from pathlib import Path
 
 import numpy as np
 import xarray as xr
-from eoread import eo
 from matplotlib import pyplot as plt
 from tempfile import TemporaryDirectory
 from core.tests.graphics import xrimshow
-from eoread.common import timeit
+from core.tools import merge
 from polymer.main_v5 import run_polymer
 from polymer.main import run_atm_corr
 from polymer.level1 import Level1
@@ -14,6 +13,7 @@ from polymer.level2 import default_datasets, analysis_datasets
 from polymer.level2_nc import Level2_NETCDF
 
 from . import conftest
+from .testcases import read_v5
 
 # v5 equivalent of the v4 default datasets (polymer.level2.default_datasets)
 DEFAULT_DATASETS_V5 = [
@@ -39,7 +39,7 @@ def run_v4(testcase, roi=None, datasets="analysis", level1_kwargs=None,
     sy = roi['y']
     with TemporaryDirectory() as tmpdir:
         # Run polymer v4
-        with timeit('polymer v4'):
+        if True:
             l2 = run_atm_corr(
                 testcase.get("v4_reader", Level1)(
                     str(testcase["level1"]),
@@ -78,10 +78,9 @@ def run_v5(testcase, roi=None, datasets="analysis", **kwargs) -> xr.Dataset:
     if roi is None:
         roi = testcase["roi"]
     with TemporaryDirectory() as tmpdir:
-        with timeit('polymer v5'):
+        if True:
             file_v5 = run_polymer(
-                (testcase["v5_reader"](testcase["level1"])
-                 if "v5_reader" in testcase else testcase["level1"]),
+                read_v5(testcase),
                 dir_out=tmpdir,
                 roi=roi,
                 split_bands=(datasets == "default"),
@@ -115,11 +114,11 @@ def load_polymer(filename: Path):
 
     if "bitmask" in ds:
         # v4
-        ds = eo.merge(ds, 'bands', 'rho_w', r'Rw(\d+)')
-        ds = eo.merge(ds, 'bands', 'Rtoa', r'Rtoa(\d+)')
-        ds = eo.merge(ds, 'bands', 'rho_gc', r'Rtoa_gc(\d+)')
-        ds = eo.merge(ds, 'bands', 'Rprime', r'Rprime(\d+)')
-        ds = eo.merge(ds, 'bands', 'Ratm', r'Ratm(\d+)')
+        ds = merge(ds, 'bands', 'rho_w', r'Rw(\d+)')
+        ds = merge(ds, 'bands', 'Rtoa', r'Rtoa(\d+)')
+        ds = merge(ds, 'bands', 'rho_gc', r'Rtoa_gc(\d+)')
+        ds = merge(ds, 'bands', 'Rprime', r'Rprime(\d+)')
+        ds = merge(ds, 'bands', 'Ratm', r'Ratm(\d+)')
         ds = ds.rename({
             'bitmask': 'flags',
         }).rename_dims({

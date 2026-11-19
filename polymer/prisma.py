@@ -93,10 +93,24 @@ def bands_l1(ds) -> list:
     by position (as `bands`, independently of the actual central wavelengths
     of the product), the SWIR bands by their central wavelength
 
-    The VNIR bands come first, then the SWIR bands, each in ascending
-    wavelength order.
+    The names are returned in the order of `ds.bands`:
+    - eoread v2: the bands are sorted by wavelength, and their group (VNIR or
+      SWIR) is given by the `bands_group` coordinate; the SWIR bands are named
+      by the integer part of their central wavelength
+    - eoread v1: the VNIR bands come first, then the SWIR bands, each in
+      ascending wavelength order, and the SWIR bands are labelled by their
+      central wavelength
     """
     cwav = ds.cwav.values
+    if 'bands_group' in ds.coords:
+        vnir = ds.bands_group.values == 'bands_vnir'
+        assert vnir.sum() <= len(bands)
+        # VNIR band index -> name by position, in ascending wavelength order
+        ivnir = np.flatnonzero(vnir)
+        ivnir = ivnir[np.argsort(cwav[ivnir], kind='stable')]
+        names = dict(zip(ivnir, bands[:len(ivnir)]))
+        return [names[i] if vnir[i] else int(cwav[i]) for i in range(len(cwav))]
+
     decrease = np.where(np.diff(cwav) < 0)[0]
     assert len(decrease) == 1
     nvnir = decrease[0] + 1
