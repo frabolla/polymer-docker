@@ -8,7 +8,7 @@ from typing import Dict, Literal, Optional, Union
 import numpy as np
 import xarray as xr
 from core.files.save import to_netcdf
-from core.provenance import get_versions
+from core.provenance import version_attrs
 from core.tools import split
 from core.process.blockwise import BlockProcessor, CompoundProcessor
 from core.tools import Var
@@ -64,9 +64,7 @@ def provenance_attrs() -> dict[str, str]:
     polymer, of the hygeos modules and of the main dependencies, and
     processing date (UTC, ISO 8601)
     """
-    versions = get_versions(provenance_modules.values())
-    attrs = {f"{name}_version": versions[module]
-             for name, module in provenance_modules.items()}
+    attrs = version_attrs(provenance_modules)
     attrs["date_created"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     return attrs
 
@@ -235,9 +233,8 @@ def run_polymer(
         return Path(file_out)
 
     with dask_config.set(scheduler=scheduler, num_workers=num_workers):
-        # (git_comit=False: the versions are given by the *_version attributes)
         to_netcdf(ds, filename=Path(file_out), if_exists=if_exists,
-                  verbose=verbose, git_comit=False)
+                  verbose=verbose)
 
     # The processing duration is known once the file is written: append it
     import h5netcdf
