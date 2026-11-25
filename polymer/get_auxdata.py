@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 
-from core.download import download_url
+from hygeos_core.network.download import download_url
 from polymer.params import dir_static
 
 """

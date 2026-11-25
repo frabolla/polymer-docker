@@ -29,7 +29,7 @@ Fields of each test case:
 from pathlib import Path
 
 import pytest
-from core import env
+from hygeos_core import env
 from eoread.readers.hico import Level1B_HICO
 from eoread.readers.hypso import Level1B_HYPSO
 from eoread.readers.meris import Level1_MERIS
@@ -42,7 +42,7 @@ from eoread.readers.sgli import Level1B_SGLI
 from eoread.readers.venus import Level1C_VENUS
 from eoread.transforms.l1c import makeL1C
 
-from core.files import mdir
+from hygeos_core.files import mdir
 from polymer.gsw import GSW
 from polymer.level1_hico import Level1_HICO as Level1_HICO_v4
 from polymer.level1_landsat8 import Level1_OLI as Level1_OLI_v4

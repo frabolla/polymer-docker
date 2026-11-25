@@ -7,7 +7,7 @@ from cpython.exc cimport PyErr_CheckSignals
 import pandas as pd
 from pathlib import Path
 import xarray as xr
-from core import tools
+from hygeos_core import tools
 
 from polymer.neldermead cimport dot
 from polymer.glint import glitter

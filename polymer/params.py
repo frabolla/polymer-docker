@@ -11,7 +11,7 @@ from pyhdf.SD import SD
 from polymer.hico import bands_hico, K_OZ_HICO, K_NO2_HICO
 from polymer import prisma
 from scipy.interpolate import interp1d
-from core.env import getdir
+from hygeos_core.env import getdir
 from pathlib import Path
 
 # The directory with static auxiliary data is determined from the DIR_POLYMER_AUXDATA

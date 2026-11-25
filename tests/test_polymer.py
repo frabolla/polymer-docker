@@ -6,8 +6,8 @@ single-pixel spectra
 import matplotlib.patches as patches
 import numpy as np
 import pytest
-from core.tests import pytest_utils
-from core.tests.graphics import xrimshow
+from hygeos_core.tests import pytest_utils
+from hygeos_core.tests.graphics import xrimshow
 
 from tests.common import plot, plot_spectra, run_v4, run_v5
 from tests.testcases import TESTCASES, get_testcase, read_v5

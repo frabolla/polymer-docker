@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from core import env
+from hygeos_core import env
 
 """
 The path to these products should be provided in the file `.env`

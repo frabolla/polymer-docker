@@ -7,11 +7,11 @@ from typing import Dict, Literal, Optional, Union
 
 import numpy as np
 import xarray as xr
-from core.files.save import to_netcdf
-from core.provenance import version_attrs
-from core.tools import split
-from core.process.blockwise import BlockProcessor, CompoundProcessor
-from core.tools import Var
+from hygeos_core.files.save import to_netcdf
+from hygeos_core.provenance import version_attrs
+from hygeos_core.tools import split
+from hygeos_core.process.blockwise import BlockProcessor, CompoundProcessor
+from hygeos_core.tools import Var
 from dask import config as dask_config
 from eoread.flags import FlagsInit, GenericFlags
 from eotools.apply_ancillary import ApplyAncillary
@@ -47,7 +47,7 @@ default_output_datasets = [
 # "<name>_version", as {name: module name}
 provenance_modules = {
     "polymer": "polymer",
-    "hygeos_core": "core",
+    "hygeos_core": "hygeos_core",
     "eoread": "eoread",
     "eotools": "eotools",
     "python": "python",
@@ -81,14 +81,14 @@ def read_level1(path: Path, **kwargs) -> xr.Dataset:
     """
     Read a Level1 product with the eoread reader corresponding to its name
 
-    The eoread module is determined from the product name (core.geo patterns),
+    The eoread module is determined from the product name (hygeos_core.geo patterns),
     then the Level1 readers of this module are tried in turn (e.g. MERIS N1
     and SAFE formats).
 
     kwargs are passed to the reader (e.g. chunks).
     """
     import importlib
-    from core.geo import get_pattern
+    from hygeos_core.geo import get_pattern
     from eoread.reader import Reader
 
     path = Path(path)

@@ -3,11 +3,11 @@ import numpy as np
 import pandas as pd
 from scipy.interpolate import interp1d
 import xarray as xr
-from core.tools import Var
-from core.network.download import download_url
-from core.env import getdir
-from core.process.blockwise import BlockProcessor, CompoundProcessor
-from core.interpolate import interp, Linear
+from hygeos_core.tools import Var
+from hygeos_core.network.download import download_url
+from hygeos_core.env import getdir
+from hygeos_core.process.blockwise import BlockProcessor, CompoundProcessor
+from hygeos_core.interpolate import interp, Linear
 from eotools.solar_irradiance import solar_irradiance_lisird
 from eotools.units import convert
 

@@ -4,8 +4,8 @@
 import threading
 
 import xarray as xr
-from core.tools import Var
-from core.process.blockwise import BlockProcessor
+from hygeos_core.tools import Var
+from hygeos_core.process.blockwise import BlockProcessor
 
 from polymer.polymer_main import PolymerSolverCy
 
