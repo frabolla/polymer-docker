@@ -70,6 +70,20 @@ tau_r_seadas_viirsj1 = {
         2258: 3.285E-04,
         }
 
+# VIIRS JPSS-2 (NOAA-21): from the sensor_band_parameters of the NASA R2025 L2
+tau_r_seadas_viirsj2 = {
+        411 : 3.205E-01,
+        445 : 2.307E-01,
+        489 : 1.578E-01,
+        556 : 9.338E-02,
+        667 : 4.307E-02,
+        746 : 2.791E-02,
+        868 : 1.528E-02,
+        1238: 3.618E-03,
+        1604: 1.266E-03,
+        2258: 3.327E-04,
+        }
+
 
 def filled(A, ok=None, fill_value=np.nan):
     """
@@ -155,6 +169,9 @@ class Level1_NASA(Level1_base):
             bands = [410,443,486,551,671,745,862,1238,1601,2257]
         elif self.sensor == 'VIIRSJ1':
             self.tau_r_seadas = tau_r_seadas_viirsj1
+            bands = [411,445,489,556,667,746,868,1238,1604,2258]
+        elif self.sensor == 'VIIRSJ2':
+            self.tau_r_seadas = tau_r_seadas_viirsj2
             bands = [411,445,489,556,667,746,868,1238,1604,2258]
         else:
             raise Exception('Invalid sensor "{}"'.format(self.sensor))
@@ -296,6 +313,7 @@ class Level1_VIIRS(Level1_NASA):
         sensor = {
                 'Suomi-NPP':'VIIRSN',
                 'JPSS-1': 'VIIRSJ1',
+                'JPSS-2': 'VIIRSJ2',
                 }[platform]
         super(self.__class__, self).__init__(
                 filename, sensor=sensor, **kwargs)

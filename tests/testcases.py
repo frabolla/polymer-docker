@@ -133,6 +133,17 @@ TESTCASES = {
         "px": {"x": 1290, "y": 1390},
         "roi_speed": {"x": slice(800, 1800), "y": slice(800, 1800)},
     },
+    "VIIRS_J2": {
+        # JPSS-2 (NOAA-21), 2024-07-24: Gulf of Lion and Catalan coast
+        # (L1C generated from JPSS2_VIIRS.20240724T124200.L1A.nc with
+        # eoread.transforms.l1c.makeL1C)
+        "sample": "LEVEL1C_SAMPLE_VIIRS_J2",
+        "v5_flip": "x",
+        "v5_reader": _nasa,
+        "roi": {"x": slice(1350, 1550), "y": slice(1400, 1600)},
+        "px": {"x": 1450, "y": 1500},
+        "roi_speed": {"x": slice(800, 1800), "y": slice(800, 1800)},
+    },
     "SeaWiFS": {
         "sample": "LEVEL1C_SAMPLE_SEAWIFS",
         "v5_flip": "y",

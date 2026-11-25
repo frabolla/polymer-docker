@@ -318,10 +318,24 @@ class Params(object):
                 self.defaults_msiC()
         elif sensor == 'OLCI':
             self.defaults_olci()
-        elif sensor in ['VIIRS', 'VIIRSN']:
-            self.defaults_viirsn()
-        elif sensor == 'VIIRSJ1':
-            self.defaults_viirsj1()
+        elif sensor in ['VIIRS', 'VIIRSN', 'VIIRSJ1', 'VIIRSJ2']:
+            if sensor == 'VIIRS':
+                # v5 (eoread): the instrument is "VIIRS", identify the satellite
+                # from the platform
+                viirs_platforms = {
+                    None: 'VIIRSN',
+                    'Suomi-NPP': 'VIIRSN',
+                    'JPSS-1': 'VIIRSJ1',   # NOAA-20
+                    'JPSS-2': 'VIIRSJ2',   # NOAA-21
+                }
+                if platform not in viirs_platforms:
+                    raise ValueError(f'Unsupported VIIRS platform "{platform}"')
+                sensor = viirs_platforms[platform]
+            {
+                'VIIRSN': self.defaults_viirsn,
+                'VIIRSJ1': self.defaults_viirsj1,
+                'VIIRSJ2': self.defaults_viirsj2,
+            }[sensor]()
         elif sensor == 'MODIS':
             self.defaults_modis()
         elif sensor == 'SeaWiFS':
@@ -823,6 +837,69 @@ class Params(object):
                 }
 
         # https://www.star.nesdis.noaa.gov/jpss/VIIRS.php (M1-M7, high-gain mode)
+        self.Ltyp = {  # reference radiance (W/m²/µm/sr)
+                411: 44.9, 445: 40.0, 489: 32.0,
+                556: 21.0, 667: 10.0, 746:  9.6, 868: 6.4,
+                }
+        self.snr = {  # required SNR at Ltyp
+                411: 352, 445: 380, 489: 416,
+                556: 362, 667: 342, 746: 199, 868: 215,
+                }
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
+
+    def defaults_viirsj2(self):
+        '''
+        VIIRS on JPSS-2 (NOAA-21)
+        '''
+        self.bands_corr = [    445,489,556,667,746,868               ]
+        self.bands_oc   = [    445,489,556,667,746,868               ]
+        self.bands_rw   = [411,445,489,556,667,746,868               ]
+
+        self.band_cloudmask = 868
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # SeaDAS Rayleigh optical thicknesses and nominal central wavelengths
+        # (as VIIRSN and VIIRSJ1)
+        from polymer.level1_nasa import tau_r_seadas_viirsj2
+        self.odr = tau_r_seadas_viirsj2
+        self.cwav = {b: float(b) for b in tau_r_seadas_viirsj2}
+
+        self.thres_Rcloud_std = 0.005
+
+        # no vicarious calibration (as VIIRSJ1)
+        self.calib = None
+
+        # K_OZ and K_NO2 from SeaDAS (sensor_band_parameters of the NASA
+        # R2025 VIIRS-J2 L2 products)
+        self.K_OZ = {
+                411 : 2.293E-04,
+                445 : 3.226E-03,
+                489 : 2.097E-02,
+                556 : 9.796E-02,
+                667 : 4.371E-02,
+                746 : 1.058E-02,
+                868 : 2.019E-03,
+                1238: 5.452E-14,
+                1604: 2.223E-14,
+                2258: 1.501E-13,
+                }
+        self.K_NO2 = {
+                411 : 6.041E-19,
+                445 : 4.916E-19,
+                489 : 2.924E-19,
+                556 : 9.326E-20,
+                667 : 7.851E-21,
+                746 : 1.698E-21,
+                868 : 3.966E-23,
+                1238: 0.000E+00,
+                1604: 0.000E+00,
+                2258: 0.000E+00,
+                }
+
+        # https://www.star.nesdis.noaa.gov/jpss/VIIRS.php (M1-M7, high-gain
+        # mode): same specification as SNPP and JPSS-1
         self.Ltyp = {  # reference radiance (W/m²/µm/sr)
                 411: 44.9, 445: 40.0, 489: 32.0,
                 556: 21.0, 667: 10.0, 746:  9.6, 868: 6.4,
