@@ -105,6 +105,9 @@ def test_v5(request, testcase: dict, multiprocessing: int):
     # some water pixels are processed
     assert np.isfinite(ds.rho_w).all("bands").any()
 
+    # interpolation backend (numba by default) written to the output file
+    assert ds.attrs["interpolation_backend"] == "numba"
+
 
 def test_v5_attributes():
     """
@@ -144,3 +147,4 @@ def test_v5_px(request, testcase: dict):
     tc = {**testcase, "roi": roi}
     ds = run_v5(tc, roi=roi)
     plot_spectra(request, tc, ds)
+    assert ds.attrs["interpolation_backend"] == "numba"
