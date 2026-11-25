@@ -1,10 +1,14 @@
 import os
+import shlex
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Literal, Optional, Union
 
 import numpy as np
 import xarray as xr
-from core.save import to_netcdf
+from core.files.save import to_netcdf
+from core.provenance import get_versions
 from core.tools import split
 from core.process.blockwise import BlockProcessor, CompoundProcessor
 from core.tools import Var
@@ -38,6 +42,34 @@ default_output_datasets = [
     "Rnir",
     "flags",
 ]
+
+# Modules whose versions are stored in the output attributes
+# "<name>_version", as {name: module name}
+provenance_modules = {
+    "polymer": "polymer",
+    "hygeos_core": "core",
+    "eoread": "eoread",
+    "eotools": "eotools",
+    "python": "python",
+    "numpy": "numpy",
+    "xarray": "xarray",
+    "dask": "dask",
+    "h5netcdf": "h5netcdf",
+}
+
+
+def provenance_attrs() -> dict[str, str]:
+    """
+    Global attributes describing the processing environment: versions of
+    polymer, of the hygeos modules and of the main dependencies, and
+    processing date (UTC, ISO 8601)
+    """
+    versions = get_versions(provenance_modules.values())
+    attrs = {f"{name}_version": versions[module]
+             for name, module in provenance_modules.items()}
+    attrs["date_created"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return attrs
+
 
 additional_output_datasets = [
     "Rtoa",
@@ -143,7 +175,10 @@ def run_polymer(
     Returns:
         The path to the output product.
     """
+    t0 = datetime.now()
+    attrs = {}
     if isinstance(level1, (Path, str)):
+        attrs["l1_filename"] = str(level1)
         kw = {"chunks": chunks} if chunks is not None else {}
         ds = read_level1(Path(level1), **kw, **(level1_kwargs or {}))
         basename = Path(level1).name
@@ -176,6 +211,14 @@ def run_polymer(
     if split_bands:
         ds = split(ds, 'bands')
 
+    attrs["l2_filename"] = str(file_out)
+    attrs["l2_format"] = "NETCDF4"
+    attrs["history"] = (f"{ds.attrs['date_created']}: "
+                        f"{shlex.join([Path(sys.argv[0]).name] + sys.argv[1:])}")
+    # Private attributes (starting with "_") are used internally, and not
+    # written to the output product
+    ds.attrs = {k: v for k, v in {**ds.attrs, **attrs}.items()
+                if not k.startswith('_')}
 
     if not isinstance(multiprocessing, int):
         raise TypeError('multiprocessing should be an int '
@@ -187,8 +230,19 @@ def run_polymer(
     else:
         scheduler, num_workers = "threads", multiprocessing
 
+    if (if_exists == "skip") and Path(file_out).exists():
+        # the existing output file is left untouched
+        return Path(file_out)
+
     with dask_config.set(scheduler=scheduler, num_workers=num_workers):
-        to_netcdf(ds, filename=Path(file_out), if_exists=if_exists, verbose=verbose)
+        # (git_comit=False: the versions are given by the *_version attributes)
+        to_netcdf(ds, filename=Path(file_out), if_exists=if_exists,
+                  verbose=verbose, git_comit=False)
+
+    # The processing duration is known once the file is written: append it
+    import h5netcdf
+    with h5netcdf.File(file_out, "a") as f:
+        f.attrs["processing_duration"] = str(datetime.now() - t0)
     
     return Path(file_out)
 
@@ -536,6 +590,9 @@ def run_polymer_dataset(
         outputs_names=outputs_names,
     )
     res = compound.map_blocks(ds)
+
+    # Processing environment (versions, date)
+    res.attrs.update(provenance_attrs())
 
     return res
 

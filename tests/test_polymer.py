@@ -106,6 +106,33 @@ def test_v5(request, testcase: dict, multiprocessing: int):
     assert np.isfinite(ds.rho_w).all("bands").any()
 
 
+def test_v5_attributes():
+    """
+    The output product stores the processing parameters and the processing
+    environment (versions, date, duration)
+    """
+    from polymer.main_v5 import provenance_modules
+    from polymer.params import Params
+
+    tc = get_testcase("OLCI")
+    px = tc["px"]
+    roi = {"x": slice(px["x"], px["x"] + 1), "y": slice(px["y"], px["y"] + 1)}
+    ds = run_v5(tc, roi=roi)
+
+    for name in provenance_modules:
+        assert ds.attrs[f"{name}_version"] != "unknown", name
+
+    for k in ["date_created", "history", "processing_duration",
+              "l2_filename", "l2_format"]:
+        assert k in ds.attrs, k
+
+    params = Params("OLCI")
+    missing = [k for k, _ in params.items() if k not in ds.attrs]
+    assert not missing, missing
+
+    assert not [k for k in ds.attrs if k.startswith("_")]
+
+
 def test_v5_px(request, testcase: dict):
     """Run polymer v5 on a single central pixel only."""
     px = testcase["px"]
