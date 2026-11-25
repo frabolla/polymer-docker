@@ -12,6 +12,9 @@ Fields of each test case:
         that roi_speed has enough chunks for the workers, as a full scene
         (passed as `chunks` to v5_reader, or to polymer.main_v5.read_level1)
     v4_reader (optional): polymer v4 Level1 class (default: v4 autodetection)
+    v4_level1_kwargs (optional): function returning additional keyword
+        arguments for the v4 Level1 reader (e.g. a land mask, for consistency
+        with v5)
     v5_reader (optional): function returning the v5 Level1 dataset from the
         product path, accepting keyword arguments such as chunks (default:
         polymer.main_v5.read_level1)
@@ -39,6 +42,8 @@ from eoread.readers.sgli import Level1B_SGLI
 from eoread.readers.venus import Level1C_VENUS
 from eoread.transforms.l1c import makeL1C
 
+from core.files import mdir
+from polymer.gsw import GSW
 from polymer.level1_hico import Level1_HICO as Level1_HICO_v4
 from polymer.level1_landsat8 import Level1_OLI as Level1_OLI_v4
 from polymer.level1_prisma import Level1_PRISMA as Level1_PRISMA_v4
@@ -72,6 +77,10 @@ TESTCASES = {
         "v5_flip": "y",
         # 60 m grid, as v4 (the eoread v2 MSI reader default is 10 m)
         "v5_reader": lambda p, **kw: Level1C_MSI(p, resolution=60, **kw),
+        # v5 uses a GSW land mask by default for MSI (params.gsw_agg): use
+        # also a GSW land mask in v4, at full resolution
+        "v4_level1_kwargs": lambda: {"landmask": GSW(
+            directory=mdir(env.getdir("DIR_ANCILLARY") / "GSW_v4"), agg=1)},
         "roi": {"x": slice(1000, 1400), "y": slice(500, 800)},
         "px": {"x": 1100, "y": 600},
         "roi_speed": {"x": slice(0, 1000), "y": slice(500, 1500)},

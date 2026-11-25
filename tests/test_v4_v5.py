@@ -58,6 +58,12 @@ TOL_RTOA_MEDIAN = 1e-6
 TOL_RHOW_MEDIAN = 1e-4
 TOL_VALID_AGREEMENT = 0.99
 TOL_LAND_AGREEMENT = 0.999
+# Land flag agreement for some test cases
+TOL_LAND_AGREEMENT_TESTCASE = {
+    # GSW land mask in both versions, but v4 uses the first GSW release (and
+    # floor indexing), v5 the GSW v1.4 2021 (nearest neighbour): agreement 0.997
+    "MSI": 0.995,
+}
 
 
 def attr_str(value) -> str:
@@ -230,7 +236,7 @@ def test_v4_v5(testcase, request):
         failures.append(f"rho_w median diff {stats['rho_w_median']:.2e}")
     if not stats["valid_agreement"] > TOL_VALID_AGREEMENT:
         failures.append(f"valid pixels agreement {stats['valid_agreement']:.3f}")
-    if not stats["land_agreement"] > TOL_LAND_AGREEMENT:
+    if not stats["land_agreement"] > TOL_LAND_AGREEMENT_TESTCASE.get(name, TOL_LAND_AGREEMENT):
         failures.append(f"land flag agreement {stats['land_agreement']:.4f} "
                         f"(land v4 {stats['land_v4']:.3f}, v5 {stats['land_v5']:.3f})")
 

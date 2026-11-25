@@ -29,7 +29,8 @@ def run_v4(testcase, roi=None, datasets="analysis", level1_kwargs=None,
     datasets: "analysis" (default and analysis datasets, for the comparison
         with v5) or "default" (default datasets only)
     level1_kwargs: additional arguments passed to the Level1 reader
-        (for example `ancillary`)
+        (for example `ancillary`), in addition to those of the testcase
+        (`v4_level1_kwargs`)
     other kwargs are passed to run_atm_corr
     """
     assert testcase["level1"].exists()
@@ -47,6 +48,7 @@ def run_v4(testcase, roi=None, datasets="analysis", level1_kwargs=None,
                     eline=sy.stop,
                     scol=sx.start,
                     ecol=sx.stop,
+                    **testcase.get("v4_level1_kwargs", dict)(),
                     **(level1_kwargs or {}),
                 ),
                 Level2_NETCDF(

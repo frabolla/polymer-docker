@@ -648,6 +648,11 @@ class Params(object):
         # DEM source
         self.dem = "copernicus"
 
+        # GSW land mask, at full resolution (~30 m), for v5 processing: the MSI
+        # Level1 does not provide a land flag (in v4, the land mask is optional,
+        # see the `landmask` argument of Level1_MSI)
+        self.gsw_agg = 1
+
         from eoread.ancillary.nasa import Ancillary_NASA
 
         self.ancillary = Ancillary_NASA()
