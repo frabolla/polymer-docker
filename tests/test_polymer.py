@@ -94,16 +94,12 @@ def test_v4_px(request, testcase: dict):
     plot_spectra(request, tc, ds)
 
 
-@pytest.mark.parametrize("uncertainties", **pytest_utils.parametrize_dict({
-    # 'unc': True,
-    'nounc': False,
-}))
 @pytest.mark.parametrize("multiprocessing", **pytest_utils.parametrize_dict({
     'sync': 0,
     # 'para': -1,
 }))
-def test_v5(request, uncertainties: bool, testcase: dict, multiprocessing: int):
-    ds = run_v5(testcase, uncertainties=uncertainties, multiprocessing=multiprocessing)
+def test_v5(request, testcase: dict, multiprocessing: int):
+    ds = run_v5(testcase, multiprocessing=multiprocessing)
     plot(request, testcase, ds)
 
     # some water pixels are processed
