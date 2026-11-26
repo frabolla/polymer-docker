@@ -17,6 +17,21 @@ This is the python/cython implementation of the Polymer atmospheric correction
 algorithm.
 http://www.opticsinfobase.org/oe/abstract.cfm?uri=oe-19-10-9783
 
+Polymer v5 is a full rewrite of the processing framework (input, output and data
+structure management) around the Polymer atmospheric correction:
+
+- The internal data structure is based on xarray and dask, which facilitates modularity,
+  blockwise processing and parallel processing.
+- The Polymer code base, besides this repository which contains the main Polymer
+  atmospheric correction code, is split into several packages:
+  - [eoread](https://github.com/hygeos/eoread): Level1 product readers and ancillary data
+  - [eotools](https://github.com/hygeos/eotools): atmospheric correction modules, such as
+    Rayleigh correction, correction for gaseous absorption, spectral response functions...
+  - [hygeos-core](https://github.com/hygeos/core): low level utilities (blockwise
+    processing, environment, downloads, file output...)
+
+The previous processing chain (Polymer v4) is still available in the `polymer.v4`
+subpackage, see [section 4](#4-polymer-v4).
 
 
 ## 1. Installation
@@ -50,25 +65,38 @@ Note: after updating Polymer, it may be necessary to recreate this environment.
 
 #### 1.1.3 As a python package
 
-Polymer can be installed directly in your python environment with the following command
+Polymer can be installed directly in your python environment, with its HYGEOS
+dependencies (eoread, eotools, hygeos-core), with the following command:
+```
+pip install "polymer[git] @ git+https://github.com/hygeos/polymer"
+```
 
-pip install git+https://github.com/hygeos/polymer
+The extra `all` additionally installs the optional dependencies of some sensors and
+ancillary data sources (glymur, gdal, cdsapi, pyepr).
 
 ### 1.2 Auxiliary data
 
-Two directories are necessary to store data files required by Polymer. These files are located
-using environment variables - please define these variables where is appropriate in your system:
+Polymer and its dependencies store their data files (look-up tables, spectral response
+functions, absorption spectra, ancillary meteorological data...) in a data directory,
+given by the environment variable `$DIR_DATA` (by default, `data` in the current
+directory). Static data files are stored in `$DIR_DATA/static`, and ancillary data
+downloaded on the fly in `$DIR_DATA/ancillary`.
 
-- A directory for storing static data files, `$DIR_POLYMER_AUXDATA`, or if this environment variable is not provided, in `auxdata` in the current directory.
-- A directory for storing ancillary meteo files downloaded on the fly, `$DIR_POLYMER_ANCILLARY`, or if this environment variable is not provided, in `ANCILLARY` in the current directory.
-
-Please define these variables (`$DIR_POLYMER_AUXDATA` and `$DIR_POLYMER_ANCILLARY`) to existing empty directories it in your `.bashrc` or in a `.env` file at the root of the Polymer repository.
+Please define this variable in your `.bashrc` or in a `.env` file at the root of the
+Polymer repository:
 
 ```
-DIR_POLYMER_AUXDATA=/path/to/polymer_auxdata/
-DIR_POLYMER_ANCILLARY=/path/to/polymer_ancillary/
+DIR_DATA=/path/to/data/
 ```
-The auxiliary data can then be downloaded in this folder with the following command:
+
+These locations can be further customized with the following variables:
+- `$DIR_STATIC` and `$DIR_ANCILLARY` (used by eoread and eotools), defaulting to
+  `$DIR_DATA/static` and `$DIR_DATA/ancillary`
+- `$DIR_POLYMER_AUXDATA` and `$DIR_POLYMER_ANCILLARY` (used by Polymer), defaulting to
+  `$DIR_DATA/static` and `$DIR_DATA/ancillary`
+
+The Polymer auxiliary data can then be downloaded with the following command (other files
+are downloaded on the fly when necessary):
 ```
 $ make auxdata
 ```
@@ -87,51 +115,91 @@ NOTE: the command `make all` will download the auxiliary files and proceed to th
 
 ## 2. Usage
 
-Note: for version 5 preview, see README_v5.md
+### 2.1 Command line interface
 
-### 2.1 How to run the algorithm
-
-There is a minimalistic command line interface `polymer_cli.py`
+The `polymer` command (or the script `polymer_cli.py` in the Polymer repository)
+processes a Level1 product:
 ```
-./polymer_cli.py <level1> <level2>
+polymer <level1> <level2.nc>
+polymer <level1> -o <output_directory>
 ```
 
-Where <level1> is a level1 file or directory for any of the supported sensors,
-and <level2> is the result to be generated.
+Where `<level1>` is a Level1 file or directory for any of the supported sensors,
+and `<level2.nc>` is the output file to be generated. With `-o`, the output file is
+written to the output directory and named after the Level1 product.
 
-See `./polymer_cli.py -h` for more help
+Additional options, for example:
+- `-j -1`: one thread per CPU core (`-j N`: N threads)
+- `--roi y=0:500,x=0:500`: region of interest, in pixels
+- `-p key=value`: processing parameter (see `polymer.params.Params`), the value being a
+  python literal; can be repeated
+
+```
+polymer <level1> -o <output_directory> -j -1 --roi y=0:500,x=0:500 \
+    -p thres_Rcloud=0.1 -p "bands_rw=[412, 443, 490]"
+```
+
+See `polymer -h` for more help.
 
 
-More options are available by running polymer directly from your own python script.
+### 2.2 Python interface
+
+More options are available by running polymer directly from your own python script,
+with the function `run_polymer`:
 
 ```python
-from polymer.main import run_atm_corr
-from polymer.level1 import Level1
-from polymer.level2 import Level2
-run_atm_corr(Level1('MER_RR__1PRACR20050501_092849_000026372036_00480_16566_0000.N1',
-                    <other optional level1 arguments>),
-                Level2('output.nc',
-                    <other optional level2 arguments>),
-                <optional polymer arguments>)
+from polymer.main import run_polymer
+
+run_polymer(
+    'S3B_OL_1_EFR____[...].SEN3',
+    dir_out='/path/to/output_directory/',
+    multiprocessing=-1,
+    roi={'y': slice(0, 500), 'x': slice(0, 500)},
+    # other processing parameters, see polymer.params.Params
+)
 ```
 
-See `example.py` for more details...
+The main arguments of `run_polymer` are:
+- `level1`: path to the Level1 product, or an `xarray.Dataset` read with eoread
+- `file_out`, or `dir_out` and `ext`: output file, or output directory and extension
+- `roi`: region of interest (dictionary of slices in the `x` and `y` dimensions)
+- `chunks`: size of the processing blocks
+- `level1_kwargs`: additional arguments to the Level1 reader
+- `multiprocessing`: 0 for single-threaded processing (default), -1 for one thread per
+  CPU core, or N > 0 for N threads. The dask threaded scheduler is used, as the Polymer
+  solver releases the GIL.
+- `split_bands`: whether to write the spectral variables as one variable per band
+  (`rho_w_443`...) or as 3D variables (`rho_w`). The default depends on the sensor (one
+  variable per band, except for the hyperspectral sensors).
+- `outputs`, `outputs_tags` and `outputs_names`: selection of the output variables
+- `if_exists`: what to do if the output file exists (`skip`, `overwrite`, `backup` or
+  `error`)
+- other keyword arguments are processing parameters (see `polymer.params.Params`)
 
+Please refer to the docstring of `run_polymer` for more details.
 
-**Multiprocessing**
+The Level1 product can also be read and processed as an `xarray.Dataset`, with the function
+`run_polymer_dataset`:
+```python
+from polymer.main import read_level1, run_polymer_dataset
 
-One option is `multiprocessing`, which controls the number of threads available for Polymer processing (by default, multiprocessing is disactivated). To activate the processing on as many threads as there are cores on the CPU, pass the value `-1`:
+l1 = read_level1('S3B_OL_1_EFR____[...].SEN3')
+l2 = run_polymer_dataset(l1)
 ```
-run_atm_corr(..., multiprocessing=-1)
-```
 
-This option controls the parallelization of the core Polymer processing. However, Polymer relies on numpy, which can also use parallel processing, and results in a moderate usage of multiple cores. To also disactivate numpy multiprocessing, you can pass the environment variable `OMP_NUM_THREADS=1` (or use the [threadpoolctl](https://github.com/joblib/threadpoolctl) library)
+Note: Polymer relies on numpy, which can also use parallel processing, and results in a
+moderate usage of multiple cores. To deactivate numpy multiprocessing, you can pass the
+environment variable `OMP_NUM_THREADS=1` (or use the
+[threadpoolctl](https://github.com/joblib/threadpoolctl) library).
 
 
+### 2.3 Ancillary data
 
-### 2.2 Ancillary data
-
-#### 2.2.1 NASA Ancillary data
+Polymer uses the following ancillary data: ozone total column, wind speed, surface
+pressure. By default:
+- MERIS and OLCI: the meteorological data embedded in the Level1 product are used
+- other sensors: NASA ancillary data are downloaded on the fly
+  (`eoread.ancillary.nasa.Ancillary_NASA`)
 
 The credentials for accessing NASA ancillary data should be provided in your ~/.netrc file:
 ```
@@ -143,134 +211,51 @@ chmod 0600 .netrc
 
 More information here: https://urs.earthdata.nasa.gov/documentation/for_users/data_access/curl_and_wget
 
-Ancillary data (ozone total column, wind speed, surface pressure) can be
-provided to the level1 class through the class Ancillary_NASA (NASA files in
-hdf4 format):
+The ancillary data provider can be set with the `ancillary` parameter, for example to use
+ECMWF's [ERA5](https://www.ecmwf.int/en/forecasts/datasets/reanalysis-datasets/era5)
+reanalysis (this requires the `cdsapi` module and a
+[CDS API key](https://cds.climate.copernicus.eu/how-to-api)):
 
 ```python
-    from polymer.ancillary import Ancillary_NASA
-    Level1(<filename>, ancillary=Ancillary_NASA())
+from eoread.ancillary.era5 import ERA5
+from polymer.main import run_polymer
+
+run_polymer(<level1>, dir_out=<output_directory>, ancillary=ERA5())
 ```
 
-**NOTE**: the class `Ancillary_NASA` has default options to automatically download and select
-the closest available dataset, in the folder `ANCILLARY/METEO/`
-
-This folder is initialized with the command `make ancillary` or `make all`.
-
-For more information about the optional parameters, please look at the help of
-`Ancillary_NASA`.
+For more information about the optional parameters, please look at the docstrings of
+`Ancillary_NASA` and `ERA5`.
 
 
-#### 2.2.2 ERA Interim ancillary data
+### 2.4 Input data
 
-Optionnally, the ancillary data (ozone total column, wind speed, surface
-pressure) can be provided by ECMWF's global reanalysis ERA-Interim.
+The Level1 products are read with the eoread library: the reader is selected
+automatically from the product name (`polymer.main.read_level1`).
 
-See https://www.ecmwf.int/en/forecasts/datasets/reanalysis-datasets/era-interim
+Supported sensors:
 
-The following python modules are necessary to interface Polymer with ERA-Interim:
-    * ecmwf python api client (to download ERA-Interim files on the fly)
-      A ECMWF key is necessary.
-      See https://software.ecmwf.int/wiki/display/WEBAPI/Access+ECMWF+Public+Datasets
-    * pygrib, to read the ERA-Interim files in grib format.
+| Sensor                     | Level1 input                     | v5  | v4  |
+| -------------------------- | -------------------------------- | --- | --- |
+| Sentinel-3 OLCI            | Level1 (EFR, ERR) `.SEN3`        | X   | X   |
+| ENVISAT MERIS              | Level1 (N1, or SAFE `.SEN3`)     | X   | X   |
+| Sentinel-2 MSI             | Level1C `.SAFE`                  | X   | X   |
+| Landsat 8/9 OLI            | Level1 (Collection 2)            | X   | X   |
+| MODIS Aqua                 | Level1C (see 2.5)                | X   | X   |
+| SeaWiFS                    | Level1C (see 2.5)                | X   | X   |
+| VIIRS (SNPP, JPSS-1, JPSS-2) | Level1C (see 2.5)              | X   | X   |
+| ISS HICO                   | Level1B                          | X   | X   |
+| PRISMA                     | Level1                           | X   | X   |
+| PACE OCI                   | Level1B                          | X   |     |
+| GCOM-C SGLI                | Level1B                          | X   |     |
+| VENµS                      | Level1C                          | X   |     |
+| HYPSO HSI                  | Level1C                          | X   |     |
+| SeaHawk HawkEye            | Level1A                          | X   |     |
 
-The ERA-Interim ancillary data is used by passing the class Ancillary_ERA to
-the parameter ancillary of the Level1.
-
-```python
-    from polymer.ancillary_era import Ancillary_ERA
-    Level1(<filename>, ancillary=Ancillary_ERA())
-```
-
-By default, the closest data in time is automatically used, and downloaded on
-the fly if necessary.
-For more information, please look at the docstring of Ancillary_ERA.
-
-#### 2.2.3 ERA5 ancillary data
-
-The ancillary data can also be provided by ECMWF's ERA5 dataset:
-https://www.ecmwf.int/en/forecasts/datasets/reanalysis-datasets/era5
-
-The following python modules are required:
-* cdsapi. A CDS API key is required.
-  Please see https://cds.climate.copernicus.eu/api-how-to for more details.
-* xarray
-
-```python
-    from polymer.ancillary_era5 import Ancillary_ERA5
-    Level1(<filename>, ancillary=Ancillary_ERA5())
-```
-
-### 2.3 Input data
-
-This section provides information about the supported file formats and sensors.
-
-**NOTE**: The class `Level1` (`from polymer.level1 import Level1`) autodetects the file
-format and returns the appropriate specific level1 object (Level1_MERIS, Level1_OLCI, etc).
-
-#### 2.3.1 MERIS/Envisat
-
-Both FF (reduced resolution) and FR (full resolution) are supported.
-
-Example:
-```python
-from polymer.level1_meris import Level1_MERIS
-Level1_MERIS('MER_RR__1PRACR20050501_092849_000026372036_00480_16566_0000.N1')
-    # optional arguments: sline, eline, ancillary
-```
-
-#### 2.3.2 OLCI/Sentinel3
-
-Both RR and FR are supported.
-The name of the Level1 product is the name of the directory.
-
-Example:
-```python
-from polymer.level1_olci import Level1_OLCI
-Level1_OLCI('S3A_OL_1_EFR____20170123T102747_20170123T103047_20170124T155459_0179_013_279_2160_LN1_O_NT_002.SEN3')
-    # optional arguments: sline, eline, scol, ecol, ancillary
-```
+**Match-up databases**: the EUMETSAT OC-DB match-up database files (OLCI) can be processed
+with `polymer.mdb.run_polymer_mdb`, see the docstring of the `polymer.mdb` module.
 
 
-#### 2.3.3 MODIS/Aqua, SeaWiFS, VIIRS
-
-MODIS, SeaWiFS and VIIRS requires Level1C files as input.
-See next section about Level 1C files for more information.
-
-Example:
-```python
-from polymer.level1_nasa import *
-Level1_MODIS('A2010120124000.L1C')
-Level1_SeaWiFS('S2000116121145.L1C')
-Level1_VIIRS('V2013339115400.L1C')
-    # optional arguments: sline, eline, scol, ecol, ancillary
-```
-
-
-#### 2.3.4 MSI/Sentinel-2
-
-The name of the level1 product refers to the path to the granule (in
-the "GRANULE/" directory).
-
-Example:
-
-```python
-from polymer.level1_msi import Level1_MSI
-Level1_MSI('S2A_OPER_PRD_MSIL1C_PDMC_20160504T225644_R094_V20160504T105917_20160504T105917.SAFE/GRANULE/S2A_OPER_MSI_L1C_TL_SGS__20160504T163055_A004524_T30TXR_N02.02')
-    # optional arguments: sline, eline, ancillary
-```
-
-#### 2.3.5 Ascii input
-
-Polymer supports ascii (CSV) data input from multiple sensors through the level1 class Level1_ASCII.
-
-#### 2.3.6 Subsetted products produced by SNAP
-
-Level1_NETCDF can be used to read MERIS, OLCI or Sentinel2 products in
-netCDF4 format, written by SNAP, in particular when used for subsetting.
-
-
-### 2.4 Level 1C files
+### 2.5 Level 1C files
 
 NASA OBPG L1A and L1B don't include all necessary radiometric corrections.
 Thus it is necessary to apply `l2gen` with custom options to write the TOA
@@ -285,13 +270,15 @@ l2gen ifile=<level1a> ofile=<level1c> gain="1 1 1 1 1 1 1 1" oformat="netcdf4" l
 See `tools/make_L1C.py`, which is a helper script to generate level 1c products.
 
 
-### 2.5 Output
+### 2.6 Output
 
-The output files can be in format hdf4 or netcdf.
-They contain the water reflectance (dimensionless, fully-normalized for sun and
-sensor at nadir) and other self-explanatory parameters.
+The output files are in NetCDF4 format.
+They contain the water reflectance `rho_w` (dimensionless, fully-normalized for sun and
+sensor at nadir), the flags (`flags`) and other self-explanatory parameters. The
+processing parameters and the versions of the main modules are stored as global
+attributes.
 
-### 2.6 Flagging
+### 2.7 Flagging
 
 The Polymer flags are the following:
 
@@ -321,34 +308,35 @@ The Polymer flags are the following:
 ```
 
 The recommended flagging of output pixels is the following ('&' represents
-the bitwise AND operator):
+the bitwise AND operator; the flags variable is `flags` in v5, `bitmask` in v4):
 
 ```
 -------------------------------------------------------------------------------
 | Sensor   | Recommended flagging          | Notes                            |
 |          | (valid pixels)                |                                  |
 |----------|-------------------------------|----------------------------------|
-| OLCI     | bitmask & 1023+2048+8192 == 0 | Run postprocess_olci.py first    |
+| OLCI     | flags & 1023+2048+8192 == 0   | Run postprocess_olci.py first    |
 |          |                               | (sets CLOUD_EDGE and STREAK).    |
 |          |                               |                                  |
-| MSI      | bitmask & 1023 == 0           |                                  |
+| MSI      | flags & 1023 == 0             |                                  |
 |          |                               |                                  |
-| MERIS    | bitmask & 1023 == 0           |                                  |
+| MERIS    | flags & 1023 == 0             |                                  |
 |          |                               |                                  |
-| VIIRS    | bitmask & 1023+4096 == 0      | Sun glint and bright (cloudy)    |
-|          | (see postprocess_viirs.py)    | pixels are discarded             |
+| VIIRS    | flags & 1023+4096 == 0        | Sun glint and bright (cloudy)    |
+|          | (see v4/postprocess_viirs.py) | pixels are discarded             |
 |          |                               | ANOMALY_RWMOD_BLUE (4096)        |
 |          |                               | removes some outliers.           |
 |          |                               |                                  |
-| SeaWiFS  | bitmask & 1023+2048 == 0      | The INCONSISTENCY flag           |
+| SeaWiFS  | flags & 1023+2048 == 0        | The INCONSISTENCY flag           |
 |          |                               | cleans up most noisy pixels      |
 |          |                               |                                  |
-| MODIS    | bitmask & 1023+4096 == 0      | The ANOMALY_RWMOD_BLUE removes   |
-|          | (see postprocess_modis.py)    | outliers appearing on MODIS      |
+| MODIS    | flags & 1023+4096 == 0        | The ANOMALY_RWMOD_BLUE removes   |
+|          | (see v4/postprocess_modis.py) | outliers appearing on MODIS      |
 |          |                               | results at high SZA              |
 ------------------------------------------------------------------------------|
 ```
 Note: additional cloud masking using IdePix (https://github.com/bcdev/snap-idepix) is recommended.
+
 
 ## 3. Licencing information
 
@@ -356,8 +344,50 @@ This software is available under the Polymer licence v2.0, available in the
 LICENCE.TXT file.
 
 
+## 4. Polymer v4
 
-## 4. Referencing
+The Polymer v4 processing chain (Level1 readers, block-wise processing and Level2 writers)
+is available in the `polymer.v4` subpackage. It is kept for reference and for
+comparison, and new developments are made in v5.
+
+Command line interface:
+```
+python -m polymer.v4.cli <level1> <level2>
+```
+
+Python interface:
+```python
+from polymer.v4.main import run_atm_corr
+from polymer.v4.level1 import Level1
+from polymer.v4.level2 import Level2
+
+run_atm_corr(
+    Level1('MER_RR__1PRACR20050501_092849_000026372036_00480_16566_0000.N1',
+           <other optional level1 arguments>),
+    Level2('output.nc', <other optional level2 arguments>),
+    multiprocessing=-1,
+    <optional polymer arguments>,
+)
+```
+
+See `example.py` for more details.
+
+In v4:
+- The class `Level1` (`polymer.v4.level1`) autodetects the file format and returns the
+  appropriate specific Level1 object: `Level1_MERIS`, `Level1_OLCI`, `Level1_MSI`,
+  `Level1_OLI`, `Level1_MODIS`, `Level1_SeaWiFS`, `Level1_VIIRS` (in the modules
+  `polymer.v4.level1_*`). `Level1_HICO`, `Level1_PRISMA`, `Level1_ASCII` (ascii/CSV input)
+  and `Level1_NETCDF` (MERIS, OLCI or MSI products subsetted with SNAP) can be used
+  explicitly. The Level1 classes accept the optional arguments `sline`, `eline`, `scol`,
+  `ecol` (region of interest) and `ancillary`.
+- The ancillary data are provided to the Level1 classes with the `ancillary` argument:
+  `polymer.v4.ancillary.Ancillary_NASA` (default for the NASA sensors),
+  `polymer.v4.ancillary_era5.Ancillary_ERA5` or `polymer.v4.ancillary_era.Ancillary_ERA`
+  (ERA-Interim).
+- The output files can be in NetCDF4 (`Level2_NETCDF`) or HDF4 (`Level2_HDF`) format.
+
+
+## 5. Referencing
 
 When acknowledging the use of Polymer for scientific papers, reports etc please
 cite the following reference:
@@ -369,5 +399,3 @@ cite the following reference:
 * François Steinmetz and Didier Ramon "Sentinel-2 MSI and Sentinel-3 OLCI consistent
   ocean colour products using POLYMER", Proc. SPIE 10778, Remote Sensing of the Open
   and Coastal Ocean and Inland Waters, 107780E (30 October 2018); https://doi.org/10.1117/12.2500232
-
-
