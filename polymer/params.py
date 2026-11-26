@@ -8,8 +8,6 @@ import numpy as np
 from os.path import join, dirname
 from collections import OrderedDict
 from pyhdf.SD import SD
-from polymer.hico import bands_hico
-from polymer import prisma
 from scipy.interpolate import interp1d
 from hygeos_core.env import getdir
 from pathlib import Path
@@ -98,6 +96,65 @@ params_v3_5_OLCI_MM01 = {
         'water_model' : 'MM01_FOQ',
         'atm_model' : 'T0,-1,-4',
         }
+
+
+# Nominal central wavelengths (nm) of the HICO bands, used as band identifiers
+bands_hico = [
+    353,  358,  364,  370,  375,  381,  387,  393,  398,  404,  410,
+    416,  421,  427,  433,  438,  444,  450,  456,  461,  467,  473,
+    479,  484,  490,  496,  501,  507,  513,  519,  524,  530,  536,
+    542,  547,  553,  559,  564,  570,  576,  582,  587,  593,  599,
+    605,  610,  616,  622,  627,  633,  639,  645,  650,  656,  662,
+    668,  673,  679,  685,  690,  696,  702,  708,  713,  719,  725,
+    731,  736,  742,  748,  753,  759,  765,  771,  776,  782,  788,
+    794,  799,  805,  811,  816,  822,  828,  834,  839,  845,  851,
+    857,  862,  868,  874,  880,  885,  891,  897,  902,  908,  914,
+    920,  925,  931,  937,  943,  948,  954,  960,  965,  971,  977,
+    983,  988,  994, 1000, 1006, 1011, 1017, 1023, 1028, 1034, 1040,
+    1046, 1051, 1057,1063, 1069, 1074, 1080]
+
+# Identifiers (nm) of the PRISMA VNIR bands, which are named by position
+bands_prisma = [
+    406, 415, 423, 431, 438, 446, 453, 460, 468, 475,
+    482, 489, 497, 504, 512, 519, 527, 535, 542, 550,
+    559, 567, 575, 583, 592, 601, 609, 618, 627, 636,
+    645, 655, 664, 674, 684, 694, 703, 713, 723, 733,
+    744, 754, 764, 775, 785, 796, 806, 817, 827, 838,
+    849, 859, 870, 881, 892, 902, 913, 923, 934, 944,
+    956, 967, 977,
+    1000, 1001, 1002
+]
+
+
+def prisma_bands_l1(ds) -> list:
+    """
+    Band names of a PRISMA Level1 dataset (eoread): the VNIR bands are named
+    by position (as `bands`, independently of the actual central wavelengths
+    of the product), the SWIR bands by their central wavelength
+
+    The names are returned in the order of `ds.bands`:
+    - eoread v2: the bands are sorted by wavelength, and their group (VNIR or
+      SWIR) is given by the `bands_group` coordinate; the SWIR bands are named
+      by the integer part of their central wavelength
+    - eoread v1: the VNIR bands come first, then the SWIR bands, each in
+      ascending wavelength order, and the SWIR bands are labelled by their
+      central wavelength
+    """
+    cwav = ds.cwav.values
+    if 'bands_group' in ds.coords:
+        vnir = ds.bands_group.values == 'bands_vnir'
+        assert vnir.sum() <= len(bands_prisma)
+        # VNIR band index -> name by position, in ascending wavelength order
+        ivnir = np.flatnonzero(vnir)
+        ivnir = ivnir[np.argsort(cwav[ivnir], kind='stable')]
+        names = dict(zip(ivnir, bands_prisma[:len(ivnir)]))
+        return [names[i] if vnir[i] else int(cwav[i]) for i in range(len(cwav))]
+
+    decrease = np.where(np.diff(cwav) < 0)[0]
+    assert len(decrease) == 1
+    nvnir = decrease[0] + 1
+    assert nvnir <= len(bands_prisma)
+    return bands_prisma[:nvnir] + [int(b) for b in ds.bands.values[nvnir:]]
 
 
 def pace_bands_l1(ds) -> list:
@@ -1138,7 +1195,7 @@ class Params(object):
         ]
 
         # v5: VNIR bands named by position
-        self.bands_l1 = prisma.bands_l1
+        self.bands_l1 = prisma_bands_l1
 
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()

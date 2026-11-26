@@ -4,16 +4,8 @@ import numpy as np
 import pandas as pd
 
 
-bands = [
-    406, 415, 423, 431, 438, 446, 453, 460, 468, 475,
-    482, 489, 497, 504, 512, 519, 527, 535, 542, 550,
-    559, 567, 575, 583, 592, 601, 609, 618, 627, 636,
-    645, 655, 664, 674, 684, 694, 703, 713, 723, 733,
-    744, 754, 764, 775, 785, 796, 806, 817, 827, 838,
-    849, 859, 870, 881, 892, 902, 913, 923, 934, 944,
-    956, 967, 977,
-    1000, 1001, 1002
-]
+# VNIR band identifiers: defined in polymer.params
+from polymer.params import bands_prisma as bands
 
 wav = [
     406.993, 415.839, 423.785, 431.335, 438.657, 446.015,
@@ -85,37 +77,6 @@ K_OZ = {
     913: 0.000651535, 923: 0.000450258, 934: 0.000515713, 944: 0.000886834,
     956: 0.0004022, 967: 0.000193117, 977: 0.00011366
 }
-
-
-def bands_l1(ds) -> list:
-    """
-    Band names of a PRISMA Level1 dataset (eoread): the VNIR bands are named
-    by position (as `bands`, independently of the actual central wavelengths
-    of the product), the SWIR bands by their central wavelength
-
-    The names are returned in the order of `ds.bands`:
-    - eoread v2: the bands are sorted by wavelength, and their group (VNIR or
-      SWIR) is given by the `bands_group` coordinate; the SWIR bands are named
-      by the integer part of their central wavelength
-    - eoread v1: the VNIR bands come first, then the SWIR bands, each in
-      ascending wavelength order, and the SWIR bands are labelled by their
-      central wavelength
-    """
-    cwav = ds.cwav.values
-    if 'bands_group' in ds.coords:
-        vnir = ds.bands_group.values == 'bands_vnir'
-        assert vnir.sum() <= len(bands)
-        # VNIR band index -> name by position, in ascending wavelength order
-        ivnir = np.flatnonzero(vnir)
-        ivnir = ivnir[np.argsort(cwav[ivnir], kind='stable')]
-        names = dict(zip(ivnir, bands[:len(ivnir)]))
-        return [names[i] if vnir[i] else int(cwav[i]) for i in range(len(cwav))]
-
-    decrease = np.where(np.diff(cwav) < 0)[0]
-    assert len(decrease) == 1
-    nvnir = decrease[0] + 1
-    assert nvnir <= len(bands)
-    return bands[:nvnir] + [int(b) for b in ds.bands.values[nvnir:]]
 
 
 def gen_spectral_quantities(level1):
