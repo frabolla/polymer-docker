@@ -447,6 +447,22 @@ def blockiterator(level1, params, multi=False):
 
 
 
+def gas_tables(sensor) -> dict:
+    """
+    Ozone and NO2 absorption coefficients (SeaDAS) of the sensors for which
+    they are not defined in Params (computed from the central wavelengths
+    in v5)
+    """
+    if sensor == 'HICO':
+        from polymer.hico import K_OZ_HICO, K_NO2_HICO
+        return {'K_OZ': K_OZ_HICO, 'K_NO2': K_NO2_HICO}
+    elif sensor == 'PRISMA':
+        from polymer import prisma
+        return {'K_OZ': prisma.K_OZ, 'K_NO2': prisma.K_NO2}
+    else:
+        return {}
+
+
 def run_atm_corr(level1, level2, **kwargs):
     '''
     Polymer atmospheric correction: main function
@@ -504,6 +520,9 @@ def run_atm_corr(level1, level2, **kwargs):
 
         platform = getattr(l1, 'platform', None)
         params = Params(sensor=l1.sensor, platform=platform, **kwargs)
+        for k, v in gas_tables(l1.sensor).items():
+            if k not in kwargs:
+                params.update(**{k: v})
         params.preprocess(l1)
 
         l2.init(l1)

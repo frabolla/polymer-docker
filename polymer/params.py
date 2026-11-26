@@ -8,7 +8,7 @@ import numpy as np
 from os.path import join, dirname
 from collections import OrderedDict
 from pyhdf.SD import SD
-from polymer.hico import bands_hico, K_OZ_HICO, K_NO2_HICO
+from polymer.hico import bands_hico
 from polymer import prisma
 from scipy.interpolate import interp1d
 from hygeos_core.env import getdir
@@ -1109,8 +1109,9 @@ class Params(object):
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
-        self.K_OZ = K_OZ_HICO
-        self.K_NO2 = K_NO2_HICO
+        # K_OZ and K_NO2 are not defined: in v5, the O3 and NO2 absorption
+        # coefficients are computed at the central wavelengths of the Level1
+        # (v4 uses the SeaDAS tables of polymer.hico)
 
         self.band_cloudmask = 862
     
@@ -1142,8 +1143,9 @@ class Params(object):
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
-        self.K_OZ = prisma.K_OZ
-        self.K_NO2 = prisma.K_NO2
+        # K_OZ and K_NO2 are not defined: in v5, the O3 and NO2 absorption
+        # coefficients are computed at the central wavelengths of the Level1
+        # (v4 uses the SeaDAS tables of polymer.prisma)
         self.calib = {k: 1. for k in prisma.bands}
         self.band_cloudmask = 859
         self.thres_Rcloud = 0.1
