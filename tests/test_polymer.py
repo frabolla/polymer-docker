@@ -11,8 +11,8 @@ from hygeos_core.tests.graphics import xrimshow
 
 from tests.common import plot, plot_spectra, run_v4, run_v5
 from tests.testcases import TESTCASES, get_testcase, read_v5
-from polymer.ancillary import Ancillary_NASA
-from polymer.ancillary_era5 import Ancillary_ERA5
+from polymer.v4.ancillary import Ancillary_NASA
+from polymer.v4.ancillary_era5 import Ancillary_ERA5
 
 from . import conftest
 

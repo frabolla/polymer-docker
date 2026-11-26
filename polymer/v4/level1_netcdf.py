@@ -2,17 +2,17 @@
 # -*- coding: utf-8 -*-
 
 from __future__ import print_function, division, absolute_import
-from polymer.level1 import Level1_base
-from polymer.block import Block
+from polymer.v4.level1 import Level1_base
+from polymer.v4.block import Block
 from netCDF4 import Dataset
 import numpy as np
 import xarray as xr
 from datetime import datetime
 from polymer.common import L2FLAGS
-from polymer.utils import raiseflag, coeff_sun_earth_distance
-from polymer.ancillary import Ancillary_NASA
-from polymer.level1_meris import central_wavelength_meris
-from polymer.level1_olci import central_wavelength_olci
+from polymer.v4.utils import raiseflag, coeff_sun_earth_distance
+from polymer.v4.ancillary import Ancillary_NASA
+from polymer.v4.level1_meris import central_wavelength_meris
+from polymer.v4.level1_olci import central_wavelength_olci
 from os.path import join
 from collections import OrderedDict
 import pandas as pd

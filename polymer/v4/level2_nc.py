@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 
 from __future__ import print_function, division, absolute_import
-from polymer.level2 import Level2_file
-from polymer.utils import safemove
+from polymer.v4.level2 import Level2_file
+from polymer.v4.utils import safemove
 from netCDF4 import Dataset, default_fillvals
 import tempfile
 import numpy as np

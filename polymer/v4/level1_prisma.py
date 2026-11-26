@@ -11,13 +11,13 @@ import pytest
 import xarray as xr
 import netCDF4
 from matplotlib import pyplot as plt
-from polymer.ancillary import Ancillary_NASA
+from polymer.v4.ancillary import Ancillary_NASA
 
-from polymer.block import Block
+from polymer.v4.block import Block
 from polymer.common import L2FLAGS
-from polymer.level1_nasa import filled
-from polymer.utils import coeff_sun_earth_distance, raiseflag
-from polymer import prisma
+from polymer.v4.level1_nasa import filled
+from polymer.v4.utils import coeff_sun_earth_distance, raiseflag
+from polymer.v4 import prisma
 
 
 

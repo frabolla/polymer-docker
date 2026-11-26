@@ -5,8 +5,8 @@
 from pathlib import Path
 import pytest
 from datetime import datetime, timedelta
-from polymer.ancillary import Ancillary_NASA
-from polymer.ancillary_era5 import Ancillary_ERA5
+from polymer.v4.ancillary import Ancillary_NASA
+from polymer.v4.ancillary_era5 import Ancillary_ERA5
 from matplotlib import pyplot as plt
 from . import conftest
 from os import system

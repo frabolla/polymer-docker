@@ -12,7 +12,7 @@ import os
 import numpy as np
 import cdsapi
 import xarray as xr
-from polymer.ancillary import LUT_LatLon
+from polymer.v4.ancillary import LUT_LatLon
 from polymer.params import dir_ancillary
 
 

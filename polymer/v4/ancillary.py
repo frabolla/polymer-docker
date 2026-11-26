@@ -8,7 +8,7 @@ import numpy as np
 from os import makedirs, system, remove
 from os.path import join, exists, dirname, basename
 from pyhdf.SD import SD
-from polymer.luts import LUT, Idx
+from polymer.v4.luts import LUT, Idx
 from warnings import warn
 import sys
 import bz2

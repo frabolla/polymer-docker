@@ -4,14 +4,14 @@
 from __future__ import print_function, division, absolute_import
 import numpy as np
 import pandas as pd
-from polymer.block import Block
+from polymer.v4.block import Block
 from datetime import datetime
 from os.path import join
 from polymer.params import dir_static
-from polymer.level1_meris import BANDS_MERIS
+from polymer.v4.level1_meris import BANDS_MERIS
 from polymer.common import L2FLAGS
-from polymer.utils import raiseflag, coeff_sun_earth_distance
-from polymer.level1_meris import central_wavelength_meris
+from polymer.v4.utils import raiseflag, coeff_sun_earth_distance
+from polymer.v4.level1_meris import central_wavelength_meris
 from polymer.params import tau_r_seadas_modis, tau_r_seadas_seawifs, tau_r_seadas_viirsn, tau_r_seadas_viirsj1
 
 # bands stored in the ASCII extractions

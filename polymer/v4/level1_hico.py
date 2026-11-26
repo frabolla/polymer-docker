@@ -2,17 +2,17 @@
 # -*- coding: utf-8 -*-
 
 from __future__ import print_function, division, absolute_import
-from polymer.level1 import Level1_base
-from polymer.level1_nasa import filled
-from polymer.block import Block
-from polymer.hico import bands_hico, wav_hico, F0_hico
+from polymer.v4.level1 import Level1_base
+from polymer.v4.level1_nasa import filled
+from polymer.v4.block import Block
+from polymer.v4.hico import bands_hico, wav_hico, F0_hico
 import numpy as np
 from warnings import warn
 #import h5py
 from netCDF4 import Dataset
 from datetime import datetime
-from polymer.ancillary import Ancillary_NASA
-from polymer.utils import raiseflag
+from polymer.v4.ancillary import Ancillary_NASA
+from polymer.v4.utils import raiseflag
 from polymer.common import L2FLAGS
 #from numpy import interp
 from os.path import basename, join, dirname

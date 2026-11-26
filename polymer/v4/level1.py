@@ -79,31 +79,31 @@ class Level1(object):
 
         assert self.level1 is None
         if self.sensor == 'meris':
-            from polymer.level1_meris import Level1_MERIS
+            from polymer.v4.level1_meris import Level1_MERIS
             L1 = Level1_MERIS
 
         elif self.sensor == 'olci':
-            from polymer.level1_olci import Level1_OLCI
+            from polymer.v4.level1_olci import Level1_OLCI
             L1 = Level1_OLCI
 
         elif self.sensor == 'viirs':
-            from polymer.level1_nasa import Level1_VIIRS
+            from polymer.v4.level1_nasa import Level1_VIIRS
             L1 = Level1_VIIRS
 
         elif self.sensor == 'modis':
-            from polymer.level1_nasa import Level1_MODIS
+            from polymer.v4.level1_nasa import Level1_MODIS
             L1 = Level1_MODIS
 
         elif self.sensor == 'seawifs':
-            from polymer.level1_nasa import Level1_SeaWiFS
+            from polymer.v4.level1_nasa import Level1_SeaWiFS
             L1 = Level1_SeaWiFS
 
         elif self.sensor == 'msi':
-            from polymer.level1_msi import Level1_MSI
+            from polymer.v4.level1_msi import Level1_MSI
             L1 = Level1_MSI
 
         elif self.sensor == 'landsat8':
-            from polymer.level1_landsat8 import Level1_OLI
+            from polymer.v4.level1_landsat8 import Level1_OLI
             L1 = Level1_OLI
 
         else:

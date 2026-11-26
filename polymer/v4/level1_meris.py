@@ -1,17 +1,17 @@
 #!/usr/bin/env python
 # encoding: utf-8
 
-from polymer.level1_safe import Level1_SAFE
+from polymer.v4.level1_safe import Level1_SAFE
 import epr
-from polymer.block import Block
+from polymer.v4.block import Block
 import numpy as np
 from datetime import datetime
 from polymer.common import L2FLAGS
 from os.path import basename, join
 from polymer.params import dir_static
 from collections import OrderedDict
-from polymer.utils import raiseflag, coeff_sun_earth_distance
-from polymer.level1 import Level1_base
+from polymer.v4.utils import raiseflag, coeff_sun_earth_distance
+from polymer.v4.level1 import Level1_base
 
 BANDS_MERIS = [412, 443, 490, 510, 560,
                620, 665, 681, 709, 754,

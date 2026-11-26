@@ -11,14 +11,14 @@ from os.path import join, exists
 from polymer.params import dir_static
 from datetime import datetime
 import numpy as np
-from polymer.block import Block
-from polymer.utils import rectBivariateSpline
+from polymer.v4.block import Block
+from polymer.v4.utils import rectBivariateSpline
 import pyproj
 import pandas as pd
-from polymer.ancillary import Ancillary_NASA
+from polymer.v4.ancillary import Ancillary_NASA
 from polymer.common import L2FLAGS
-from polymer.level1 import Level1_base
-from polymer.utils import raiseflag
+from polymer.v4.level1 import Level1_base
+from polymer.v4.utils import raiseflag
 import xarray as xr
 
 '''

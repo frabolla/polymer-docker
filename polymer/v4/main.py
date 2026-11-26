@@ -5,14 +5,14 @@
 from __future__ import print_function, division, absolute_import
 
 import numpy as np
-from polymer.luts import read_mlut_hdf, Idx
-from polymer.utils import stdNxN, raiseflag
+from polymer.v4.luts import read_mlut_hdf, Idx
+from polymer.v4.utils import stdNxN, raiseflag
 from polymer.common import L2FLAGS, L2FLAGS_POLYMER
 from pyhdf.SD import SD
 from multiprocessing import Pool
 from datetime import datetime
 from polymer.params import Params
-from polymer.bodhaine import rod
+from polymer.v4.bodhaine import rod
 from polymer.polymer_main import PolymerSolverCy
 from polymer.water import ParkRuddick, MorelMaritorena
 from warnings import warn
@@ -454,10 +454,10 @@ def gas_tables(sensor) -> dict:
     in v5)
     """
     if sensor == 'HICO':
-        from polymer.hico import K_OZ_HICO, K_NO2_HICO
+        from polymer.v4.hico import K_OZ_HICO, K_NO2_HICO
         return {'K_OZ': K_OZ_HICO, 'K_NO2': K_NO2_HICO}
     elif sensor == 'PRISMA':
-        from polymer import prisma
+        from polymer.v4 import prisma
         return {'K_OZ': prisma.K_OZ, 'K_NO2': prisma.K_NO2}
     else:
         return {}

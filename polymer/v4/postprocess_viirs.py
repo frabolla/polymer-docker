@@ -14,7 +14,7 @@ import numpy as np
 import xarray as xr
 
 from polymer.common import L2FLAGS, L2FLAGS_POLYMER
-from polymer.utils import stdNxN
+from polymer.v4.utils import stdNxN
 
 
 def viirs_cloud_mask(

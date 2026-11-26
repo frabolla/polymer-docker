@@ -4,13 +4,13 @@
 from __future__ import print_function, division, absolute_import
 from netCDF4 import Dataset
 import numpy as np
-from polymer.block import Block
+from polymer.v4.block import Block
 from datetime import datetime
-from polymer.ancillary import Ancillary_NASA
+from polymer.v4.ancillary import Ancillary_NASA
 from polymer.common import L2FLAGS
 from collections import OrderedDict
-from polymer.utils import raiseflag
-from polymer.level1 import Level1_base
+from polymer.v4.utils import raiseflag
+from polymer.v4.level1 import Level1_base
 from polymer.params import (
     tau_r_seadas_modis, tau_r_seadas_seawifs, tau_r_seadas_viirsn,
     tau_r_seadas_viirsj1, tau_r_seadas_viirsj2,

@@ -1,15 +1,15 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
-from polymer.main import run_atm_corr
-from polymer.level1 import Level1
-from polymer.level2 import Level2
-from polymer.level2_hdf import Level2_HDF
-from polymer.level2_nc import Level2_NETCDF
-from polymer.level1_ascii import Level1_ASCII
-from polymer.level1_nasa import Level1_NASA
-from polymer.level1_olci import Level1_OLCI
-from polymer.level1_msi import Level1_MSI
+from polymer.v4.main import run_atm_corr
+from polymer.v4.level1 import Level1
+from polymer.v4.level2 import Level2
+from polymer.v4.level2_hdf import Level2_HDF
+from polymer.v4.level2_nc import Level2_NETCDF
+from polymer.v4.level1_ascii import Level1_ASCII
+from polymer.v4.level1_nasa import Level1_NASA
+from polymer.v4.level1_olci import Level1_OLCI
+from polymer.v4.level1_msi import Level1_MSI
 from pylab import plot
 
 

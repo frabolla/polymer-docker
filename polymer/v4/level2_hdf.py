@@ -2,15 +2,15 @@
 # -*- coding: utf-8 -*-
 
 from __future__ import print_function, division, absolute_import
-from polymer.level2 import Level2_file
+from polymer.v4.level2 import Level2_file
 from pyhdf.SD import SD, SDC
 import numpy as np
 from os import remove
 from os.path import exists, dirname, join, basename
 import tempfile
-from polymer.utils import safemove
+from polymer.v4.utils import safemove
 from shutil import rmtree
-from polymer.utils import pstr
+from polymer.v4.utils import pstr
 from warnings import warn
 
 

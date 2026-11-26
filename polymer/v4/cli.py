@@ -1,8 +1,8 @@
 import argparse
 import sys
-from polymer.main import run_atm_corr
-from polymer.level1 import Level1
-from polymer.level2 import Level2
+from polymer.v4.main import run_atm_corr
+from polymer.v4.level1 import Level1
+from polymer.v4.level2 import Level2
 
 
 def main(args=None):

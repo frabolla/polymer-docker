@@ -5,7 +5,7 @@
 from __future__ import print_function, division, absolute_import
 import numpy as np
 from datetime import datetime, timedelta
-from polymer.ancillary import LUT_LatLon, LockFile
+from polymer.v4.ancillary import LUT_LatLon, LockFile
 from os.path import join, exists, dirname
 from polymer.params import dir_ancillary
 from os import makedirs

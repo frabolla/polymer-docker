@@ -15,7 +15,7 @@ import xarray as xr
 from scipy import ndimage
 from scipy.signal import convolve2d
 from polymer.common import L2FLAGS, L2FLAGS_POLYMER
-from polymer.utils import stdNxN
+from polymer.v4.utils import stdNxN
 
 
 def modis_cloud_mask(

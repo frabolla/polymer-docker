@@ -20,10 +20,10 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from polymer import prisma
-from polymer.hico import F0_hico, bands_hico
+from polymer.v4 import prisma
+from polymer.v4.hico import F0_hico, bands_hico
 from polymer.params import Params
-from polymer.utils import coeff_sun_earth_distance
+from polymer.v4.utils import coeff_sun_earth_distance
 from tests import testcases
 from tests.common import compare_stats, diff, diff_flags, run_v4, run_v5
 from tests.testcases import TESTCASES_V4

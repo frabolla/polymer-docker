@@ -51,13 +51,13 @@ class Level2(object):
         self.l2 = None
 
         if fmt == 'hdf4':
-            from polymer.level2_hdf import Level2_HDF
+            from polymer.v4.level2_hdf import Level2_HDF
             self.Level2 = Level2_HDF
         elif fmt == 'netcdf4':
-            from polymer.level2_nc import Level2_NETCDF
+            from polymer.v4.level2_nc import Level2_NETCDF
             self.Level2 = Level2_NETCDF
         elif fmt == 'memory':
-            from polymer.level2 import Level2_base
+            from polymer.v4.level2 import Level2_base
             self.Level2 = Level2_base
         else:
             raise Exception('Invalid format "{}"'.format(fmt))

@@ -7,15 +7,15 @@ from tempfile import TemporaryDirectory
 from hygeos_core.tests.graphics import xrimshow
 from hygeos_core.tools import merge
 from polymer.main_v5 import run_polymer
-from polymer.main import run_atm_corr
-from polymer.level1 import Level1
-from polymer.level2 import default_datasets, analysis_datasets
-from polymer.level2_nc import Level2_NETCDF
+from polymer.v4.main import run_atm_corr
+from polymer.v4.level1 import Level1
+from polymer.v4.level2 import default_datasets, analysis_datasets
+from polymer.v4.level2_nc import Level2_NETCDF
 
 from . import conftest
 from .testcases import read_v5
 
-# v5 equivalent of the v4 default datasets (polymer.level2.default_datasets)
+# v5 equivalent of the v4 default datasets (polymer.v4.level2.default_datasets)
 DEFAULT_DATASETS_V5 = [
     "latitude", "longitude", "rho_w", "Rnir", "flags", "logchl", "logfb", "Rgli",
 ]

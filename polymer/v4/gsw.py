@@ -10,7 +10,7 @@ except ImportError:  # python2
     from urllib2 import urlopen, HTTPError
 import sys
 import numpy as np
-from polymer.utils import ListOnDisk
+from polymer.v4.utils import ListOnDisk
 from os.path import exists, join
 from os import rename
 from osgeo import gdal
