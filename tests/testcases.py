@@ -190,12 +190,13 @@ TESTCASES = {
         "roi_speed": {"x": slice(3200, 4200), "y": slice(4800, 5800)},   # TODO: check roi_speed
     },
     "PRISMA": {
+        # Lake Garda (94% valid pixels in the roi)
         "sample": "LEVEL1_SAMPLE_PRISMA",
         "v5_flip": "x",
         "v4_reader": Level1_PRISMA_v4,
         "v5_reader": Level1_PRISMA,
-        "roi": {"x": slice(400, 600), "y": slice(400, 600)},
-        "px": {"x": 500, "y": 500},
+        "roi": {"x": slice(50, 250), "y": slice(400, 600)},
+        "px": {"x": 100, "y": 430},   # open water, >30 px from flagged pixels
         "roi_speed": {"x": slice(0, 1000), "y": slice(0, 1000)},
     },
     "HICO": {
