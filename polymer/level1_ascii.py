@@ -309,7 +309,7 @@ class Level1_ASCII(object):
                     'MODIS': tau_r_seadas_modis,
                     'SeaWiFS': tau_r_seadas_seawifs,
                     'VIIRS': tau_r_seadas_viirsn,
-                    'VIIRSN': tau_r_seadas_virrsn,
+                    'VIIRSN': tau_r_seadas_viirsn,
                     'VIIRSJ1': tau_r_seadas_viirsj1
                 }[self.sensor]
             block.tau_ray = np.zeros((ysize, xsize, nbands), dtype='float32') + np.nan
