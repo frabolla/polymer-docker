@@ -1146,7 +1146,7 @@ class Params(object):
         # K_OZ and K_NO2 are not defined: in v5, the O3 and NO2 absorption
         # coefficients are computed at the central wavelengths of the Level1
         # (v4 uses the SeaDAS tables of polymer.prisma)
-        self.calib = {k: 1. for k in prisma.bands}
+        self.calib = None
         self.band_cloudmask = 859
         self.thres_Rcloud = 0.1
 
