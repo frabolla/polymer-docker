@@ -114,7 +114,7 @@ def test_v5_attributes():
     The output product stores the processing parameters and the processing
     environment (versions, date, duration)
     """
-    from polymer.main_v5 import provenance_modules
+    from polymer.main import provenance_modules
     from polymer.params import Params
 
     tc = get_testcase("OLCI")

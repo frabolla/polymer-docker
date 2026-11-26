@@ -6,7 +6,7 @@ from matplotlib import pyplot as plt
 from tempfile import TemporaryDirectory
 from hygeos_core.tests.graphics import xrimshow
 from hygeos_core.tools import merge
-from polymer.main_v5 import run_polymer
+from polymer.main import run_polymer
 from polymer.v4.main import run_atm_corr
 from polymer.v4.level1 import Level1
 from polymer.v4.level2 import default_datasets, analysis_datasets

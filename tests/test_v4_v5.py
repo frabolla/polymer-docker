@@ -1,5 +1,5 @@
 """
-Non-regression between polymer v4 (main.py) and v5 (main_v5.py)
+Non-regression between polymer v4 (polymer/v4/main.py) and v5 (polymer/main.py)
 
 For each sensor supported in v4:
     - test_v4_v5: consistency of the results (assertions on difference statistics)
@@ -287,7 +287,7 @@ def test_speed(testcase, version, multiprocessing):
         pytest.xfail(testcase["v5_missing"])
 
     if (version == "v5") and ("chunks_speed" in testcase):
-        from polymer.main_v5 import read_level1 as Level1
+        from polymer.main import read_level1 as Level1
         reader = testcase.get("v5_reader", Level1)
         chunks = testcase["chunks_speed"]
         testcase = dict(testcase, v5_reader=lambda p, **kw: reader(p, chunks=chunks, **kw))

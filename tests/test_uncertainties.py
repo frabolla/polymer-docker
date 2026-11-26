@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from eotools.units import convert
 
-from polymer.main_v5 import run_polymer_dataset
+from polymer.main import run_polymer_dataset
 from polymer.params import Params
 from polymer.uncertainties import TOA_Uncertainties_PACE
 from tests.testcases import get_testcase, read_v5

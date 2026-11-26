@@ -10,14 +10,14 @@ Fields of each test case:
     roi_speed (optional): larger ROI for the speed tests
     chunks_speed (optional): chunk size of the v5 Level1 in the speed tests, so
         that roi_speed has enough chunks for the workers, as a full scene
-        (passed as `chunks` to v5_reader, or to polymer.main_v5.read_level1)
+        (passed as `chunks` to v5_reader, or to polymer.main.read_level1)
     v4_reader (optional): polymer v4 Level1 class (default: v4 autodetection)
     v4_level1_kwargs (optional): function returning additional keyword
         arguments for the v4 Level1 reader (e.g. a land mask, for consistency
         with v5)
     v5_reader (optional): function returning the v5 Level1 dataset from the
         product path, accepting keyword arguments such as chunks (default:
-        polymer.main_v5.read_level1)
+        polymer.main.read_level1)
     v4 (optional, default True): False for the sensors processed only in v5
     v5_flip: axes ("y", "x", "yx" or "") flipped by the v5 reader (eoread v2
         canonical orientation: south-up, west to east) with respect to the
@@ -297,7 +297,7 @@ def read_v5(tc: dict, **kwargs):
     kwargs are passed to the reader (e.g. chunks)
     """
     import numpy as np
-    from polymer.main_v5 import read_level1
+    from polymer.main import read_level1
 
     reader = tc.get("v5_reader", read_level1)
     ds = reader(tc["level1"], **kwargs)
