@@ -49,9 +49,10 @@ PARAMS_DIFFERENT_TESTCASE = {
     "OLI_cloud": {"bands_l1"},
     # v4: function, v5: the list returned by this function
     "PRISMA": {"bands_l1"},
-    # sensor name: VIIRSN (VIIRSJ2) in v4, VIIRS in v5
-    "VIIRS": {"sensor"},
-    "VIIRS_J2": {"sensor"},
+    # sensor name: VIIRSN, VIIRSJ1 or VIIRSJ2 in v4, VIIRS in v5
+    "VIIRSN": {"sensor"},
+    "VIIRSJ1": {"sensor"},
+    "VIIRSJ2": {"sensor"},
 }
 
 # Tolerances for v4/v5 consistency

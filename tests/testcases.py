@@ -125,19 +125,29 @@ TESTCASES = {
         "px": {"x": 670, "y": 790},
         "roi_speed": {"x": slice(300, 1300), "y": slice(300, 1300)},
     },
-    "VIIRS": {
-        "sample": "LEVEL1C_SAMPLE_VIIRS",
+    "VIIRSN": {
+        # Suomi-NPP
+        "sample": "LEVEL1C_SAMPLE_VIIRSN",
         "v5_flip": "x",
         "v5_reader": _nasa,
         "roi": {"x": slice(1190, 1390), "y": slice(1290, 1490)},
         "px": {"x": 1290, "y": 1390},
         "roi_speed": {"x": slice(800, 1800), "y": slice(800, 1800)},
     },
-    "VIIRS_J2": {
+    "VIIRSJ1": {
+        # JPSS-1 (NOAA-20), 2019-06-13: Bering Sea, coast near Cape Navarin
+        # (mostly cloudy scene: no roi_speed)
+        "sample": "LEVEL1C_SAMPLE_VIIRSJ1",
+        "v5_flip": "",
+        "v5_reader": _nasa,
+        "roi": {"x": slice(1850, 2050), "y": slice(2950, 3150)},
+        "px": {"x": 1950, "y": 3050},
+    },
+    "VIIRSJ2": {
         # JPSS-2 (NOAA-21), 2024-07-24: Gulf of Lion and Catalan coast
         # (L1C generated from JPSS2_VIIRS.20240724T124200.L1A.nc with
         # eoread.transforms.l1c.makeL1C)
-        "sample": "LEVEL1C_SAMPLE_VIIRS_J2",
+        "sample": "LEVEL1C_SAMPLE_VIIRSJ2",
         "v5_flip": "x",
         "v5_reader": _nasa,
         "roi": {"x": slice(1350, 1550), "y": slice(1400, 1600)},
