@@ -98,6 +98,76 @@ params_v3_5_OLCI_MM01 = {
         }
 
 
+# Rayleigh optical thicknesses as defined in SeaDAS
+tau_r_seadas_modis = {
+        412: 3.099E-01,
+        443: 2.367E-01,
+        469: 1.914E-01,
+        488: 1.592E-01,
+        531: 1.126E-01,
+        547: 9.906E-02,
+        555: 9.432E-02,
+        645: 5.082E-02,
+        667: 4.443E-02,
+        678: 4.146E-02,
+        748: 2.849E-02,
+        859: 1.613E-02,
+        869: 1.540E-02,
+        1240: 3.617E-03,
+        }
+
+tau_r_seadas_seawifs = {
+        412: 3.128E-01,
+        443: 2.329E-01,
+        490: 1.542E-01,
+        510: 1.326E-01,
+        555: 9.444E-02,
+        670: 4.444E-02,
+        765: 2.553E-02,
+        865: 1.690E-02,
+        }
+
+tau_r_seadas_viirsn = {
+        410 : 3.175E-01,
+        443 : 2.328E-01,
+        486 : 1.600E-01,
+        551 : 9.738E-02,
+        671 : 4.395E-02,
+        745 : 2.865E-02,
+        862 : 1.594E-02,
+        1238: 3.650E-03,
+        1601: 1.305E-03,
+        2257: 3.294E-04,
+        }
+
+tau_r_seadas_viirsj1 = {
+        411 : 3.210E-01,
+        445 : 2.312E-01,
+        489 : 1.573E-01,
+        556 : 9.252E-02,
+        667 : 4.420E-02,
+        746 : 2.815E-02,
+        868 : 1.533E-02,
+        1238: 3.650E-03,
+        1604: 1.296E-03,
+        2258: 3.285E-04,
+        }
+
+# VIIRS JPSS-2 (NOAA-21): from the sensor_band_parameters of the NASA R2025 L2
+tau_r_seadas_viirsj2 = {
+        411 : 3.205E-01,
+        445 : 2.307E-01,
+        489 : 1.578E-01,
+        556 : 9.338E-02,
+        667 : 4.307E-02,
+        746 : 2.791E-02,
+        868 : 1.528E-02,
+        1238: 3.618E-03,
+        1604: 1.266E-03,
+        2258: 3.327E-04,
+        }
+
+
 # Nominal central wavelengths (nm) of the HICO bands, used as band identifiers
 bands_hico = [
     353,  358,  364,  370,  375,  381,  387,  393,  398,  404,  410,
@@ -779,7 +849,6 @@ class Params(object):
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
         # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
-        from polymer.level1_nasa import tau_r_seadas_viirsn
         self.odr = tau_r_seadas_viirsn
         self.cwav = {b: float(b) for b in tau_r_seadas_viirsn}
 
@@ -858,7 +927,6 @@ class Params(object):
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
         # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
-        from polymer.level1_nasa import tau_r_seadas_viirsj1
         self.odr = tau_r_seadas_viirsj1
         self.cwav = {b: float(b) for b in tau_r_seadas_viirsj1}
 
@@ -924,7 +992,6 @@ class Params(object):
 
         # SeaDAS Rayleigh optical thicknesses and nominal central wavelengths
         # (as VIIRSN and VIIRSJ1)
-        from polymer.level1_nasa import tau_r_seadas_viirsj2
         self.odr = tau_r_seadas_viirsj2
         self.cwav = {b: float(b) for b in tau_r_seadas_viirsj2}
 
@@ -984,7 +1051,6 @@ class Params(object):
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
         # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
-        from polymer.level1_nasa import tau_r_seadas_seawifs
         self.odr = tau_r_seadas_seawifs
         self.cwav = {b: float(b) for b in tau_r_seadas_seawifs}
 
@@ -1035,7 +1101,6 @@ class Params(object):
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
         # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
-        from polymer.level1_nasa import tau_r_seadas_modis
         self.odr = tau_r_seadas_modis
         self.cwav = {b: float(b) for b in tau_r_seadas_modis}
 
