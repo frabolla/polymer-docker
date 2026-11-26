@@ -6,7 +6,7 @@
 A basic command line interface for Polymer
 '''
 
-from polymer.v4 import cli
+from polymer import cli
 import sys
 
 if __name__ == "__main__":

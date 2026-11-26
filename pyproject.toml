@@ -35,7 +35,7 @@ all = ["polymer[git]",
        ]
 
 [project.scripts]
-polymer = "polymer.v4.cli:main"
+polymer = "polymer.cli:main"
 
 [build-system]
 requires = [
