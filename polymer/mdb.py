@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from polymer.main_v5 import run_polymer_dataset
+from polymer.main import run_polymer_dataset
 from polymer.params import Params
 
 OLCI_BANDS = [f'Oa{i:02d}' for i in range(1, 22)]

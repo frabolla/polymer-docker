@@ -156,7 +156,7 @@ def test_v5_split_bands(name: str, split: bool, override):
     """
     from tempfile import TemporaryDirectory
     import xarray as xr
-    from polymer.main_v5 import run_polymer
+    from polymer.main import run_polymer
 
     tc = get_testcase(name)
     px = tc["px"]
