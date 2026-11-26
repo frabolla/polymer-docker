@@ -136,6 +136,46 @@ def test_v5_attributes():
     assert not [k for k in ds.attrs if k.startswith("_")]
 
 
+@pytest.mark.parametrize("sensor,expected", [
+    ("OLCI", True), ("MSI", True), ("VIIRS", True), ("HAWKEYE", True),
+    ("HICO", False), ("PRISMA", False), ("HYPSO", False), ("OCI", False),
+])
+def test_split_bands_default(sensor: str, expected: bool):
+    """The output bands are not split by default for hyperspectral sensors"""
+    from polymer.params import Params
+    assert Params(sensor).split_bands is expected
+    assert Params(sensor, split_bands=not expected).split_bands is (not expected)
+
+
+@pytest.mark.parametrize("name,split", [("OLCI", True), ("PACE_OCI", False)])
+@pytest.mark.parametrize("override", [None, True, False])
+def test_v5_split_bands(name: str, split: bool, override):
+    """
+    run_polymer splits the output bands according to the sensor default,
+    unless split_bands is provided
+    """
+    from tempfile import TemporaryDirectory
+    import xarray as xr
+    from polymer.main_v5 import run_polymer
+
+    tc = get_testcase(name)
+    px = tc["px"]
+    roi = {"x": slice(px["x"], px["x"] + 1), "y": slice(px["y"], px["y"] + 1)}
+    expected = split if override is None else override
+    with TemporaryDirectory() as tmpdir:
+        file_out = run_polymer(
+            read_v5(tc), dir_out=tmpdir, roi=roi, split_bands=override,
+            outputs="named", outputs_names=["rho_w"], verbose=False,
+            dem="zero",
+        )
+        ds = xr.open_dataset(file_out)
+        assert ("rho_w" not in ds) is expected
+        assert any(v.startswith("rho_w_") for v in ds.data_vars) is expected
+        # (boolean attributes are written as strings)
+        assert ds.attrs["split_bands"] == str(expected)
+        ds.close()
+
+
 def test_v5_px(request, testcase: dict):
     """Run polymer v5 on a single central pixel only."""
     px = testcase["px"]

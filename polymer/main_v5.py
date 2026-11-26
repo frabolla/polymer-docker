@@ -129,7 +129,7 @@ def run_polymer(
     ext: str = ".polymer.nc",
     dir_out: Optional[Path | str] = None,
     multiprocessing: int = 0,
-    split_bands: bool = True,
+    split_bands: Optional[bool] = None,
     if_exists: Literal["skip", "overwrite", "backup", "error"] = "error",
     verbose: bool = True,
     outputs: Literal["created_modified", "all", "tags", "named"] = "tags",
@@ -163,8 +163,10 @@ def run_polymer(
             The polymer solver releases the GIL, so that threads run in
             parallel in a single process (no data transfers between workers,
             auxiliary data read once).
-        split_bands (bool): whether to split the output spectral bands into individual
-            variables. Example: rho_w -> [rho_w_412, rho_w_443, ...]
+        split_bands (bool, optional): whether to split the output spectral bands
+            into individual variables. Example: rho_w -> [rho_w_412, rho_w_443, ...]
+            None (default): sensor default (params.split_bands), which is
+            False for hyperspectral sensors and True otherwise.
         output_datasets: list of datasets to write to the output product.
             In case of empty list, print all available datasets and exit.
         if_exists: how to deal with existing output file
@@ -197,6 +199,10 @@ def run_polymer(
                       else slice(*v))
                       for k, v in roi.items()})
 
+    if split_bands is not None:
+        # override the sensor default (Params.split_bands)
+        kwargs["split_bands"] = split_bands
+
     # Run polymer main function
     ds = run_polymer_dataset(
         ds,
@@ -206,7 +212,8 @@ def run_polymer(
         **kwargs,
     )
 
-    if split_bands:
+    # params are stored in the dataset attributes (see init)
+    if ds.attrs["split_bands"]:
         ds = split(ds, 'bands')
 
     attrs["l2_filename"] = str(file_out)

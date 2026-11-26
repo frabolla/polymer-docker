@@ -302,6 +302,11 @@ class Params(object):
         # uncertainties
         self.uncertainties = 0
 
+        # v5: write each spectral band as an individual output variable
+        # (rho_w -> rho_w_412, rho_w_443, ...). Disabled by default for
+        # hyperspectral sensors, whose outputs keep a "bands" dimension.
+        self.split_bands = True
+
     def sensor_specific(self, sensor, platform):
         '''
         define sensor-specific default parameters
@@ -1059,6 +1064,7 @@ class Params(object):
         self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
 
     def defaults_hico(self):
+        self.split_bands = False  # hyperspectral
         bands_to_use = [
                                                                         410,
             416,  421,  427,  433,  438,  444,  450,  456,  461,  467,  473,
@@ -1110,6 +1116,7 @@ class Params(object):
     
 
     def defaults_prisma(self):
+        self.split_bands = False  # hyperspectral
         self.bands_corr = [
                                           453, 460, 468, 475,
             482, 489, 497, 504, 512, 519, 527, 535, 542, 550,
@@ -1280,6 +1287,7 @@ class Params(object):
         self.ancillary = Ancillary_NASA()
 
     def defaults_hypso(self):
+        self.split_bands = False  # hyperspectral
         # hypso_bands = [
         #     379, 383, 386, 390, 393, 397, 401, 404, 408, 411, 415, 418, 422, 425,
         #     429, 432, 436, 439, 443, 446, 450, 453, 457, 460, 464, 467, 471, 474,
@@ -1342,6 +1350,7 @@ class Params(object):
 
 
     def defaults_pace_oci(self):
+        self.split_bands = False  # hyperspectral
 
         def filter_pace_bands(A: List) -> List:
             return [
