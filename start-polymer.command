@@ -640,8 +640,23 @@ do_stop() {
 quit_docker_desktop() {
   case "$HOST_OS" in
     macos)
+      # Wait briefly for compose teardown before asking Docker Desktop's menu-bar app to quit.
+      sleep 1
       if command -v osascript >/dev/null 2>&1; then
-        osascript -e 'quit app "Docker"' >/dev/null 2>&1 || osascript -e 'quit app "Docker Desktop"' >/dev/null 2>&1 || true
+        if pgrep -x "Docker Desktop" >/dev/null 2>&1; then
+          osascript -e 'tell application "Docker Desktop" to quit' >/dev/null 2>&1 || true
+        else
+          osascript -e 'tell application "Docker" to quit' >/dev/null 2>&1 || true
+        fi
+        # Wait up to 20s for the VM / backend to shut down cleanly.
+        local w=0
+        while [ "$w" -lt 20 ]; do
+          if ! pgrep -x "com.docker.virtualization" >/dev/null 2>&1 && ! pgrep -x "Docker" >/dev/null 2>&1; then
+            break
+          fi
+          sleep 1
+          w=$((w + 1))
+        done
       fi
       ;;
     linux)

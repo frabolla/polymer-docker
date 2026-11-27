@@ -120,7 +120,23 @@
     shutdownBusy: false,
     shutdownError: "",
     shutdownDone: false,
+
+    // Sidebar collapse state
+    sidebarCollapsed: (() => {
+      try { return localStorage.getItem("polymer_sidebar_collapsed") === "1"; } catch (_) { return false; }
+    })(),
   };
+
+  function toggleSidebar(collapsed) {
+    state.sidebarCollapsed = Boolean(collapsed);
+    try {
+      localStorage.setItem("polymer_sidebar_collapsed", state.sidebarCollapsed ? "1" : "0");
+    } catch (_) {}
+    const layout = document.querySelector(".layout");
+    if (layout) layout.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    renderMainArea();
+    renderSidebar();
+  }
 
   // ------------------------------------------------------------------ i18n & escaping
   function t(key, vars) {
@@ -707,7 +723,7 @@
     }
 
     root.innerHTML = `
-      <div class="layout">
+      <div class="layout${state.sidebarCollapsed ? " sidebar-collapsed" : ""}">
         <aside class="sidebar" id="sidebar-mount"></aside>
         <main class="main-area" id="main-mount"></main>
       </div>
@@ -730,6 +746,9 @@
           <div class="brand-wordmark">POLYMER</div>
           <p class="brand-caption">${escapeHtml(t("app.caption"))}</p>
         </div>
+        <button type="button" class="sidebar-toggle-btn" id="sidebar-collapse-btn"
+          title="${escapeHtml(t("sidebar.collapse"))}" aria-label="${escapeHtml(t("sidebar.collapse"))}"
+          aria-expanded="${!state.sidebarCollapsed}">«</button>
       </div>
 
       <div class="field">
@@ -757,6 +776,10 @@
     document.getElementById("lang-select").addEventListener("change", (e) => {
       changeLanguage(e.target.value);
     });
+    const collapseBtn = document.getElementById("sidebar-collapse-btn");
+    if (collapseBtn) {
+      collapseBtn.addEventListener("click", () => toggleSidebar(true));
+    }
     document.getElementById("quit-polymer-btn").addEventListener("click", () => {
       state.shutdownModalOpen = true;
       state.shutdownBusy = false;
@@ -888,6 +911,23 @@
   }
 
   // ------------------------------------------------------------------ Main Area (First-Run vs 5-Tab)
+  function renderSidebarExpandBar() {
+    if (!state.sidebarCollapsed) return "";
+    return `
+      <div class="sidebar-expand-bar">
+        <button type="button" class="btn btn-sm btn-subtle" id="sidebar-expand-btn">
+          <span aria-hidden="true">☰</span>
+          <span>${escapeHtml(t("sidebar.expand"))}</span>
+        </button>
+      </div>
+    `;
+  }
+
+  function bindSidebarExpandBar() {
+    const btn = document.getElementById("sidebar-expand-btn");
+    if (btn) btn.addEventListener("click", () => toggleSidebar(false));
+  }
+
   function renderMainArea() {
     const main = document.getElementById("main-mount");
     if (!main || !state.setup) return;
@@ -896,6 +936,7 @@
       const s = state.setup;
       const hasCreds = Boolean(s.credentials && (s.credentials.earthdata || s.credentials.cds));
       main.innerHTML = `
+        ${renderSidebarExpandBar()}
         <div class="card card-accent">
           <h2 class="card-title" style="font-size:18px;margin-bottom:8px;">${escapeHtml(t("firstrun.title"))}</h2>
           <div class="markdown-block" style="margin-bottom:14px;">${renderMarkdown(t("firstrun.intro"))}</div>
@@ -929,17 +970,19 @@
       renderWorkdirsPanel();
       const skipBtn = document.getElementById("skip-creds-btn");
       if (skipBtn) skipBtn.addEventListener("click", skipCredentials);
+      bindSidebarExpandBar();
       return;
     }
 
     const tabs = [
+      { id: "config", key: "tab.config" },
       { id: "process", key: "tab.process", primary: true },
       { id: "results", key: "tab.results" },
-      { id: "config", key: "tab.config" },
       { id: "history", key: "tab.history" },
       { id: "guide", key: "tab.guide" },
     ];
     main.innerHTML = `
+      ${renderSidebarExpandBar()}
       <div id="workflow-stepper-mount"></div>
       <nav class="tabs" role="tablist">
         ${tabs.map((tb) => `
@@ -958,6 +1001,7 @@
         if (state.activeTab === "history") refreshHistory();
       });
     });
+    bindSidebarExpandBar();
     renderWorkflowStepper();
     renderMainContent();
   }
@@ -983,9 +1027,9 @@
             <span class="stepper-label">${escapeHtml(t("workflow.phase1"))}</span>
           </span>
         </button>
-        <button type="button" class="stepper-step${step2Active ? " active" : ""}" id="step-nav-2">
+        <button type="button" class="stepper-step${step3Active ? " done" : ""}${step2Active ? " active" : ""}" id="step-nav-2">
           <span class="stepper-step-main">
-            <span class="stepper-num">2</span>
+            <span class="stepper-num">${step3Active ? "✓" : "2"}</span>
             <span class="stepper-label">${escapeHtml(t("workflow.phase2"))}</span>
           </span>
         </button>

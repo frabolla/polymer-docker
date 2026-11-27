@@ -111,6 +111,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "check.saved_short": {"en": "saved", "it": "salvata"},
     "sidebar.language": {"en": "Language", "it": "Lingua"},
+    "sidebar.collapse": {"en": "Collapse sidebar", "it": "Comprimi barra laterale"},
+    "sidebar.expand": {"en": "Show sidebar", "it": "Mostra barra laterale"},
     "sidebar.version": {"en": "Version {v}", "it": "Versione {v}"},
     "sidebar.freespace": {"en": "Free space: {mb:.0f} MB", "it": "Spazio libero: {mb:.0f} MB"},
     "tab.process": {"en": "Processing", "it": "Elaborazione"},
