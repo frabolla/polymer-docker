@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 import i18n
+import params_schema
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
@@ -27,16 +28,37 @@ def test_no_empty_translations():
     assert not empty
 
 
-def test_streamlit_app_only_uses_defined_keys():
-    src = (APP / "streamlit_app.py").read_text()
+def test_get_bundle_returns_all_keys():
+    for lang in i18n.LANGUAGES:
+        bundle = i18n.get_bundle(lang)
+        assert set(bundle) == set(i18n._STRINGS)
+        assert all(isinstance(v, str) and v.strip() for v in bundle.values())
+
+
+def test_param_schema_keys_defined():
     keys = set(i18n._STRINGS)
+    missing = []
+    for group in params_schema.PARAM_GROUPS:
+        gkey = f"group.{group['id']}"
+        if gkey not in keys:
+            missing.append(gkey)
+        for param in group["params"]:
+            name = param["name"]
+            for suffix in ("label", "help"):
+                pkey = f"param.{name}.{suffix}"
+                if pkey not in keys:
+                    missing.append(pkey)
+    assert not missing, f"missing schema translation keys: {missing}"
 
-    static = set(re.findall(r"i18n\.t\(\s*[\"']([a-zA-Z0-9_.]+)[\"']", src))
-    assert not (static - keys), f"undefined i18n keys: {sorted(static - keys)}"
 
-    # dynamic families like i18n.t(f"ancillary.{k}")
-    for prefix in set(re.findall(r"i18n\.t\(\s*f[\"']([a-z_]+)\.\{", src)):
-        assert any(k.startswith(prefix + ".") for k in keys), f"no keys for prefix {prefix!r}"
+def test_frontend_only_uses_defined_keys():
+    app_js = APP / "static" / "app.js"
+    if not app_js.is_file():
+        return
+    src = app_js.read_text()
+    keys = set(i18n._STRINGS)
+    static = set(re.findall(r"""(?<![\w.$])t\(\s*["']([a-zA-Z0-9_.]+)["']""", src))
+    assert not (static - keys), f"undefined i18n keys in app.js: {sorted(static - keys)}"
 
 
 def test_translate_formats_and_falls_back():

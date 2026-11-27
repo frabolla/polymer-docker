@@ -1,5 +1,7 @@
 """State-machine tests for job_runner, with the subprocess mocked out."""
 import json
+import time
+from pathlib import Path
 
 import pytest
 
@@ -9,33 +11,44 @@ import job_runner
 @pytest.fixture
 def runner(tmp_path, monkeypatch):
     job_runner.configure(tmp_path)
-    alive = {"v": True}
+    alive: dict[int, bool] = {}
+    next_pid = {"v": 424242}
     started = []
 
     class FakePopen:
         def __init__(self, argv, **kw):
-            self.pid = 424242
+            pid = next_pid["v"]
+            next_pid["v"] += 1
+            self.pid = pid
             self.argv = argv
+            alive[pid] = True
             started.append(argv)
 
     monkeypatch.setattr(job_runner.subprocess, "Popen", FakePopen)
-    monkeypatch.setattr(job_runner, "_pid_alive", lambda pid: alive["v"])
+    monkeypatch.setattr(job_runner, "_pid_alive", lambda pid: alive.get(int(pid), False))
+    monkeypatch.setattr(
+        job_runner,
+        "_kill_process_group",
+        lambda pid: alive.__setitem__(int(pid), False),
+    )
 
     def finish(run_id, rc, output=""):
+        for cur in job_runner._read_active_unlocked():
+            if cur.get("run_id") == run_id:
+                alive[int(cur["pid"])] = False
         (job_runner.RUN_DIR / f"{run_id}.result.json").write_text(
             json.dumps({"run_id": run_id, "rc": rc, "output": output, "error": "" if rc == 0 else "boom"})
         )
-        alive["v"] = False
         job_runner.poll()
-        alive["v"] = True
 
     job_runner._runner_started = started
+    job_runner._runner_alive = alive
     job_runner._runner_finish = finish
     return job_runner
 
 
-def _cfg(name):
-    return {"input": f"/data/input/{name}", "sensor": "auto", "fmt": "netcdf4"}
+def _cfg(name, **extra):
+    return {"input": f"/data/input/{name}", "sensor": "auto", "fmt": "netcdf4", **extra}
 
 
 def test_queue_runs_sequentially(runner):
@@ -109,3 +122,181 @@ def test_jobs_log_is_capped(runner, monkeypatch):
     job_runner.JOBS_LOG.write_text("\n".join(f'{{"n":{i}}}' for i in range(50)) + "\n")
     job_runner._prune()
     assert len(job_runner.JOBS_LOG.read_text().splitlines()) == 5
+
+
+def test_parallel_runs_multiple_jobs_concurrently(runner):
+    bid = runner.enqueue([_cfg("A"), _cfg("B"), _cfg("C")], mode="parallel", max_workers=2)
+    st = runner.state()
+    assert st["running"]
+    assert st["max_workers"] == 2
+    assert len(st["active"]) == 2
+    assert st["queued"] == 1
+    assert [a["input_name"] for a in st["active"]] == ["A", "B"]
+
+    first_id = st["active"][0]["run_id"]
+    runner._runner_finish(first_id, 0, "/data/output/A.nc")
+
+    st2 = runner.state()
+    assert len(st2["active"]) == 2
+    assert st2["queued"] == 0
+    assert {a["input_name"] for a in st2["active"]} == {"B", "C"}
+
+    for act in list(st2["active"]):
+        runner._runner_finish(act["run_id"], 0)
+
+    assert not runner.state()["running"]
+    hist = runner.read_history()
+    assert len(hist) == 3
+    assert all(h["batch_id"] == bid and h["result"] == "ok" for h in hist)
+
+
+def test_parallel_balances_cpu_cores(monkeypatch):
+    monkeypatch.setattr(job_runner.os, "cpu_count", lambda: 8)
+    cfg_auto = _cfg("A", polymer_kwargs={"multiprocessing": -1})
+    out = job_runner._prepare_cfg_for_slot(cfg_auto, max_workers=2)
+    assert out["polymer_kwargs"]["multiprocessing"] == 4
+    assert out["_balanced_from_mp"] == -1
+
+    cfg_preserved = _cfg("B", balance_cores=False, polymer_kwargs={"multiprocessing": -1})
+    out_preserved = job_runner._prepare_cfg_for_slot(cfg_preserved, max_workers=2)
+    assert out_preserved["polymer_kwargs"]["multiprocessing"] == -1
+    assert "_balanced_from_mp" not in out_preserved
+
+
+def test_cancel_single_active_job_starts_next(runner):
+    runner.enqueue([_cfg("A"), _cfg("B"), _cfg("C")], mode="parallel", max_workers=2)
+    st = runner.state()
+    rid_a = st["active"][0]["run_id"]
+    rid_b = st["active"][1]["run_id"]
+    rid_c = st["queue"][0]["run_id"]
+
+    assert runner.cancel(rid_a) is True
+    st2 = runner.state()
+    assert len(st2["active"]) == 2
+    assert st2["queued"] == 0
+    assert {a["run_id"] for a in st2["active"]} == {rid_b, rid_c}
+
+    hist = runner.read_history()
+    assert len(hist) == 1
+    assert hist[0]["run_id"] == rid_a
+    assert hist[0]["error"] == "cancelled"
+
+
+def test_cancel_single_queued_job(runner):
+    runner.enqueue([_cfg("A"), _cfg("B"), _cfg("C")], mode="serial")
+    st = runner.state()
+    running_id = st["active"][0]["run_id"]
+    queued_b = st["queue"][0]["run_id"]
+    queued_c = st["queue"][1]["run_id"]
+
+    assert runner.cancel(queued_b) is True
+    st2 = runner.state()
+    assert len(st2["active"]) == 1
+    assert st2["active"][0]["run_id"] == running_id
+    assert [q["run_id"] for q in st2["queue"]] == [queued_c]
+
+
+def test_set_max_workers_starts_queued_jobs(runner):
+    runner.enqueue([_cfg("A"), _cfg("B"), _cfg("C")], mode="serial")
+    st = runner.state()
+    assert len(st["active"]) == 1
+    assert st["queued"] == 2
+    assert st["max_workers"] == 1
+
+    assert runner.set_max_workers(2) == 2
+    st2 = runner.state()
+    assert st2["max_workers"] == 2
+    assert len(st2["active"]) == 2
+    assert st2["queued"] == 1
+
+
+def test_get_log_rejects_traversal(runner):
+    secret = runner.OUTPUT_DIR / "secret.log"
+    secret.write_text("top-secret")
+    assert runner.get_log("../secret") == ""
+    assert runner.get_log("../../etc/passwd") == ""
+
+    runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    (runner.RUN_DIR / "abcd1234.log").write_text("hello log\n")
+    assert "hello log" in runner.get_log("abcd1234")
+
+
+def test_legacy_current_json_migration(runner):
+    runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    legacy = {
+        "run_id": "legacy01",
+        "cfg": _cfg("LEGACY_PRODUCT"),
+        "batch_id": "b1234567",
+        "index": 1,
+        "total": 1,
+        "pid": 999999,
+        "log": str(runner.RUN_DIR / "legacy01.log"),
+        "result": str(runner.RUN_DIR / "legacy01.result.json"),
+        "started": "2026-01-01T00:00:00",
+        "started_ts": 1.0,
+    }
+    runner.LEGACY_CURRENT.write_text(json.dumps(legacy))
+    runner._runner_alive[999999] = True
+
+    st = runner.state()
+    assert not runner.LEGACY_CURRENT.exists()
+    assert runner.ACTIVE.exists()
+    assert st["running"]
+    assert len(st["active"]) == 1
+    assert st["active"][0]["run_id"] == "legacy01"
+
+
+def test_batch_progress_and_eta_serial(runner):
+    runner.enqueue([_cfg("A"), _cfg("B"), _cfg("C")], mode="serial", max_workers=1)
+    active = runner._read_active_unlocked()
+    assert len(active) == 1
+    Path(active[0]["log"]).write_text(
+        "[polymer_job] BLOCKS_TOTAL 10\n"
+        + "Processing block: 1\n" * 5
+    )
+    active[0]["started_ts"] = time.time() - 50
+    runner._write_json(runner.ACTIVE, active)
+
+    st = runner.state()
+    bp = st["batch_progress"]
+    assert bp["total_tasks"] == 3
+    assert bp["completed_tasks"] == 0
+    assert bp["active_tasks"] == 1
+    assert bp["queued_tasks"] == 2
+    assert bp["overall_pct"] > 0
+    assert 45 <= st["active"][0]["eta_s"] <= 55
+    assert 240 <= bp["batch_eta_s"] <= 260
+
+
+def test_batch_progress_and_eta_parallel(runner):
+    runner.enqueue(
+        [_cfg("A"), _cfg("B"), _cfg("C"), _cfg("D")],
+        mode="parallel",
+        max_workers=2,
+    )
+    active = runner._read_active_unlocked()
+    assert len(active) == 2
+    now = time.time()
+    for cur in active:
+        cur["started_ts"] = now - 60
+    runner._write_json(runner.ACTIVE, active)
+    for cur in active:
+        runner._runner_finish(cur["run_id"], 0)
+
+    active2 = runner._read_active_unlocked()
+    assert len(active2) == 2
+    now2 = time.time()
+    for cur in active2:
+        cur["started_ts"] = now2 - 20
+    runner._write_json(runner.ACTIVE, active2)
+
+    st = runner.state()
+    bp = st["batch_progress"]
+    assert bp["completed_tasks"] == 2
+    assert bp["active_tasks"] == 2
+    assert bp["queued_tasks"] == 0
+    assert bp["overall_pct"] > 50
+    assert 35 <= bp["batch_eta_s"] <= 45
+    for av in st["active"]:
+        assert av["eta_estimated"] is True
+        assert 35 <= av["eta_s"] <= 45

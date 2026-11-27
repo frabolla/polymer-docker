@@ -1,14 +1,16 @@
 """
 Structural description of the Polymer parameters exposed in the interface.
 
-Only names, types and defaults live here. All user-facing labels and help texts
-are translated in i18n.py (keys "param.<name>.label" / "param.<name>.help",
-"watermodel.*", "normalize.*", "ancillary.*").
+Only names, types, constraints, and defaults live here. All user-facing labels
+and help texts are translated in i18n.py (keys "param.<name>.label" /
+"param.<name>.help", "group.<id>", "watermodel.*", "normalize.*",
+"ancillary.*", "atm_model.*", "min_abs.*", "bbopt.*", "partial.*", "dem.*",
+"v5_mode.*", "v5_tag.*").
 
-Meanings come from the ``run_atm_corr`` docstring (polymer/main.py) and
-``polymer/params.py``. Anything not listed here is still reachable through the
-"Advanced parameters" section of the interface (passed as **kwargs).
+Meanings and defaults come from ``run_atm_corr`` (polymer/main.py),
+``polymer/params.py``, and Polymer v5 configuration.
 """
+from __future__ import annotations
 
 # Sensors known to the interface. "auto" = detect from the file name.
 SENSORS = [
@@ -22,17 +24,29 @@ SENSORS = [
     "PRISMA",
     "LANDSAT8",
     "HICO",
+    "PACE_OCI",
+    "HYPSO",
 ]
+
+# Sensors supported exclusively by the Polymer v5 pipeline.
+V5_ONLY_SENSORS = {"PACE_OCI", "HYPSO"}
+
+# Sensors supported by the Polymer v5 pipeline.
+V5_SUPPORTED_SENSORS = {"OLCI", "PACE_OCI", "HYPSO"}
 
 # Sensors whose file-name auto-detection is NOT supported by polymer.level1.Level1
 NEEDS_EXPLICIT_SENSOR = {"PRISMA", "HICO"}
+
+# Processing API choices.
+APIS = ["auto", "v4", "v5"]
 
 # HDF is Polymer's native Level-2 format and the default here; NetCDF is offered
 # for portability. The interface lists the first entry as the default.
 OUTPUT_FORMATS = ["hdf4", "netcdf4"]
 
 # Codes only; descriptions come from i18n ("watermodel.<code>").
-WATER_MODELS = ["PR05", "MM01", "MM01_FOQ"]
+# MM01/MM01_FOQ raise NotImplementedError in upstream Polymer params.py.
+WATER_MODELS = ["PR05"]
 
 # Codes only; descriptions come from i18n ("normalize.<code>").
 NORMALIZE = [0, 1, 2, 3]
@@ -49,13 +63,49 @@ ANCILLARY_SOURCES = ["NASA", "ERA5", "none"]
 #             (needs the GSW tiles in data/auxdata/gsw)
 LANDMASK_MODES = ["mask", "process", "gsw"]
 
+# Spatial aggregation factors supported for the GSW mask.
+GSW_AGG_VALUES = [1, 2, 4, 8, 16]
+
 # Polymer's default `BITMASK_INVALID` is 1+2+4+32+512 (polymer/params.py):
 # LAND | CLOUD_BASE | L1_INVALID | EXCEPTION | EXTERNAL_MASK. Removing LAND (1)
 # lets land pixels be corrected while still skipping clouds / invalid data.
-BITMASK_INVALID_PROCESS_LAND = 2 + 4 + 32 + 512
+BITMASK_INVALID_DEFAULT = 1 + 2 + 4 + 32 + 512  # 551
+BITMASK_INVALID_PROCESS_LAND = 2 + 4 + 32 + 512  # 550
+BITMASK_REJECT_DEFAULT = 1023
 
-# Common fields, always shown in the processing form.
-# type: int (only int is used for now)
+# Supported external mask file extensions and rectangular mask region modes.
+MASK_EXTENSIONS = [".nc", ".hdf", ".h5", ".tif", ".tiff", ".npy"]
+MASK_REGION_MODES = ["exclude", "include"]
+
+# Atmospheric model choices.
+ATM_MODELS = ["T0,-1,Rmol", "T0,-1,-4", "none"]
+
+# Cost-function metric choices.
+METRICS_OPTIONS = ["W_dR2_norm", "polymer_3_5"]
+
+# Phytoplankton absorption parameterization choices.
+ABSORPTION_OPTIONS = ["bricaud98_aphy", "bricaud95_aphy"]
+
+# Particulate absorption mode choices.
+MIN_ABS_OPTIONS = [0, 1, 2, -2]
+
+# Particulate backscattering model choices.
+BBOPT_OPTIONS = [0, 1]
+
+# Partial processing stop stages.
+PARTIAL_OPTIONS = [0, 1, 2, 3, 4, 5]
+
+# Digital Elevation Model sources for v5 processing.
+DEM_OPTIONS = ["", "zero", "gtopo30", "copernicus"]
+
+# Polymer v5 output selection modes and tags.
+V5_OUTPUT_MODES = ["tags", "created_modified", "all", "named"]
+V5_OUTPUT_TAGS = ["level2", "ancillary", "geometry", "debug"]
+
+# Curated parameter presets from polymer/params.py.
+PRESETS = ["none", "v3_5", "minabs2_OLCI", "minabs2_MSI"]
+
+# Common fields, kept for backward compatibility.
 COMMON_PARAMS = [
     {"name": "multiprocessing", "type": "int", "default": -1},
     {"name": "sline", "type": "int", "default": 0},
@@ -69,7 +119,7 @@ L2_FLAGS = {
     "LAND": 1,
     "CLOUD_BASE": 2,
     "L1_INVALID": 4,
-    "NEGATIVE_BB": 8,
+    "CLOUD_EDGE": 8,
     "OUT_OF_BOUNDS": 16,
     "EXCEPTION": 32,
     "THICK_AEROSOL": 64,
@@ -79,3 +129,122 @@ L2_FLAGS = {
     "INCONSISTENCY": 2048,
     "ANOMALY_RWMOD_BLUE": 4096,
 }
+
+# Full structured parameter groups exposed to the web UI via /api/bootstrap.
+PARAM_GROUPS = [
+    {
+        "id": "crop",
+        "api": "both",
+        "params": [
+            {"name": "multiprocessing", "type": "int", "default": -1, "min": -1, "max": 128},
+            {"name": "sline", "type": "int", "default": 0, "min": 0},
+            {"name": "eline", "type": "int", "default": -1, "min": -1},
+            {"name": "scol", "type": "int", "default": 0, "min": 0},
+            {"name": "ecol", "type": "int", "default": -1, "min": -1},
+        ],
+    },
+    {
+        "id": "atmosphere",
+        "api": "both",
+        "params": [
+            {"name": "atm_model", "type": "select", "default": "T0,-1,Rmol", "options": ATM_MODELS},
+            {"name": "glint_precorrection", "type": "bool", "default": True},
+            {"name": "thres_Rcloud", "type": "float", "default": 0.2, "step": 0.01},
+            {"name": "thres_Rcloud_std", "type": "float", "default": 0.04, "step": 0.005},
+            {"name": "band_cloudmask", "type": "int", "default": None, "min": 400, "max": 2500, "step": 1},
+            {"name": "altitude", "type": "float", "default": 0.0, "step": 10.0},
+            {"name": "Rprime_consistency", "type": "bool", "default": True},
+        ],
+    },
+    {
+        "id": "water",
+        "api": "both",
+        "params": [
+            {"name": "water_model", "type": "select", "default": "PR05", "options": WATER_MODELS},
+            {"name": "normalize", "type": "select", "default": 3, "options": NORMALIZE},
+            {"name": "sza0", "type": "float", "default": 0.0, "min": 0, "max": 88, "step": 1.0},
+            {"name": "vza0", "type": "float", "default": 0.0, "min": 0, "max": 88, "step": 1.0},
+            {"name": "raa0", "type": "float", "default": 0.0, "min": 0, "max": 180, "step": 1.0},
+            {"name": "min_abs", "type": "select", "default": 0, "options": MIN_ABS_OPTIONS},
+            {"name": "bbopt", "type": "select", "default": 0, "options": BBOPT_OPTIONS},
+            {"name": "absorption", "type": "select", "default": "bricaud98_aphy", "options": ABSORPTION_OPTIONS},
+        ],
+    },
+    {
+        "id": "optimization",
+        "api": "both",
+        "params": [
+            {"name": "force_initialization", "type": "bool", "default": False},
+            {"name": "reinit_rw_neg", "type": "bool", "default": False},
+            {"name": "firstguess_method", "type": "select", "default": 1, "options": [0, 1]},
+            {"name": "max_iter", "type": "int", "default": 100, "min": 1, "max": 1000},
+            {"name": "size_end_iter", "type": "float", "default": 0.005, "min": 0.0001, "step": 0.001},
+            {"name": "metrics", "type": "select", "default": "W_dR2_norm", "options": METRICS_OPTIONS},
+            {"name": "thres_chi2", "type": "float", "default": 0.005, "min": 0.0, "step": 0.001},
+            {"name": "uncertainties", "type": "int", "default": 0, "min": 0, "max": 1},
+            {"name": "partial", "type": "select", "default": 0, "options": PARTIAL_OPTIONS},
+            {"name": "BITMASK_INVALID", "type": "bitmask", "default": BITMASK_INVALID_DEFAULT},
+            {"name": "BITMASK_REJECT", "type": "bitmask", "default": BITMASK_REJECT_DEFAULT},
+        ],
+    },
+    {
+        "id": "v5",
+        "api": "v5",
+        "params": [
+            {"name": "dem", "type": "select", "default": "", "options": DEM_OPTIONS},
+            {"name": "split_bands", "type": "bool", "default": True},
+            {"name": "outputs", "type": "select", "default": "tags", "options": V5_OUTPUT_MODES},
+            {"name": "outputs_tags", "type": "multiselect", "default": ["level2"], "options": V5_OUTPUT_TAGS},
+            {"name": "chunks", "type": "json", "default": None},
+        ],
+    },
+    {
+        "id": "bands",
+        "api": "both",
+        "params": [
+            {"name": "bands_corr", "type": "json", "default": None},
+            {"name": "bands_oc", "type": "json", "default": None},
+            {"name": "bands_rw", "type": "json", "default": None},
+            {"name": "calib", "type": "json", "default": None},
+            {"name": "weights_corr", "type": "json", "default": None},
+            {"name": "weights_oc", "type": "json", "default": None},
+            {"name": "bounds", "type": "json", "default": None},
+            {"name": "constraint_logfb", "type": "json", "default": None},
+        ],
+    },
+]
+
+
+def to_dict() -> dict:
+    """Return all schema constants and parameter groups ready for JSON serialization."""
+    return {
+        "SENSORS": list(SENSORS),
+        "V5_ONLY_SENSORS": sorted(V5_ONLY_SENSORS),
+        "V5_SUPPORTED_SENSORS": sorted(V5_SUPPORTED_SENSORS),
+        "NEEDS_EXPLICIT_SENSOR": sorted(NEEDS_EXPLICIT_SENSOR),
+        "APIS": list(APIS),
+        "OUTPUT_FORMATS": list(OUTPUT_FORMATS),
+        "WATER_MODELS": list(WATER_MODELS),
+        "NORMALIZE": list(NORMALIZE),
+        "ANCILLARY_SOURCES": list(ANCILLARY_SOURCES),
+        "LANDMASK_MODES": list(LANDMASK_MODES),
+        "GSW_AGG_VALUES": list(GSW_AGG_VALUES),
+        "BITMASK_INVALID_DEFAULT": BITMASK_INVALID_DEFAULT,
+        "BITMASK_INVALID_PROCESS_LAND": BITMASK_INVALID_PROCESS_LAND,
+        "BITMASK_REJECT_DEFAULT": BITMASK_REJECT_DEFAULT,
+        "MASK_EXTENSIONS": list(MASK_EXTENSIONS),
+        "MASK_REGION_MODES": list(MASK_REGION_MODES),
+        "ATM_MODELS": list(ATM_MODELS),
+        "METRICS_OPTIONS": list(METRICS_OPTIONS),
+        "ABSORPTION_OPTIONS": list(ABSORPTION_OPTIONS),
+        "MIN_ABS_OPTIONS": list(MIN_ABS_OPTIONS),
+        "BBOPT_OPTIONS": list(BBOPT_OPTIONS),
+        "PARTIAL_OPTIONS": list(PARTIAL_OPTIONS),
+        "DEM_OPTIONS": list(DEM_OPTIONS),
+        "V5_OUTPUT_MODES": list(V5_OUTPUT_MODES),
+        "V5_OUTPUT_TAGS": list(V5_OUTPUT_TAGS),
+        "PRESETS": list(PRESETS),
+        "COMMON_PARAMS": list(COMMON_PARAMS),
+        "L2_FLAGS": dict(L2_FLAGS),
+        "PARAM_GROUPS": PARAM_GROUPS,
+    }

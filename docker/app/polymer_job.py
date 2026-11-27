@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-Run a single Polymer job as an independent subprocess.
+Run a single Polymer job as an independent subprocess (v4 or v5 API).
 
 Usage:
     python polymer_job.py --config /path/to/job.json [--run-id ID] [--result PATH]
@@ -9,19 +9,29 @@ Structure of job.json:
 {
     "input":   "/data/input/S3A_..._.SEN3",
     "sensor":  "auto" | "OLCI" | "MSI" | "MERIS" | "MODIS" | "VIIRS"
-                     | "SeaWiFS" | "PRISMA" | "LANDSAT8" | "HICO",
+                     | "SeaWiFS" | "PRISMA" | "LANDSAT8" | "HICO"
+                     | "PACE_OCI" | "HYPSO",
+    "api":     "auto" | "v4" | "v5",
     "output_dir": "/data/output",
-    "output_name": "" ,          # optional: explicit file name
+    "output_name": "",           # optional: explicit file name
     "fmt":     "netcdf4" | "hdf4",
     "resolution": "60",          # MSI only: "10" | "20" | "60"
     "ancillary": "auto" | "NASA" | "ERA5" | "none",
+    "landmask": "mask" | "process" | "gsw",
+    "process_land": false,       # optional: clear LAND bit even when using GSW/default
+    "gsw_threshold": 50.0,       # GSW water-% threshold (0..100)
+    "gsw_agg": 1,                # GSW aggregation factor (power of 2: 1,2,4,8,16)
+    "external_mask_path": "",    # optional: path inside /data/ to an .nc/.hdf mask file
+    "preset": "none" | "v3_5" | "minabs2_OLCI" | "minabs2_MSI",
     "l1_kwargs":     {"sline": 0, "eline": -1, "scol": 0, "ecol": -1},
-    "polymer_kwargs": {"multiprocessing": -1, "normalize": 0, ...}
+    "polymer_kwargs": {"multiprocessing": -1, "normalize": 3, ...},
+    "v5_kwargs":     {"dem": "", "split_bands": true, "outputs": "tags",
+                      "outputs_tags": ["level2"], "chunks": null}
 }
 
 The subprocess prints progress to stdout:
   [polymer_job] BLOCKS_TOTAL <n|unknown>   once, near the start
-  Processing block: ...                     one line per block (from Polymer)
+  Processing block: ...                     one line per block (from Polymer v4)
   [polymer_job] COMPLETED -> <path>         on success
 It exits 0 on success, 1 on error (full traceback on stderr). If --result is
 given, a small JSON summary is written there on exit.
@@ -36,25 +46,41 @@ import sys
 import traceback
 from pathlib import Path
 
+DATA_ROOT = Path(os.environ.get("DIR_DATA", "/data"))
+GSW_DIR = DATA_ROOT / "auxdata" / "gsw"
+
+# Readers whose constructor accepts `landmask=` (Level1_NASA / the generic
+# Level1 dispatcher do not).
+_LANDMASK_SENSORS = {"olci", "msi", "meris", "prisma", "hico", "landsat8"}
+_V5_ONLY_SENSORS = {"pace_oci", "hypso"}
+_V5_SUPPORTED_SENSORS = {"olci", "pace_oci", "hypso"}
+_KEEP = object()  # sentinel: leave the reader's own landmask default alone
+
 
 def resolve_sensor(cfg: dict) -> str:
     """Sensor to use: the explicit choice, or a name-based guess for 'auto'."""
     sensor = (cfg.get("sensor") or "auto").lower()
     if sensor in ("", "auto"):
         name = Path(cfg["input"]).name
-        if name.startswith("PRS_L1_STD_OFFL_"):
+        upper = name.upper()
+        if name.startswith("PRS_L1_STD_OFFL_") or name.startswith(("PRS_L2C", "PRS_L2D")):
             return "prisma"
-        if name.startswith(("PRS_L2C", "PRS_L2D")):
-            return "prisma"
+        if upper.startswith("PACE_OCI"):
+            return "pace_oci"
+        if "HYPSO" in upper:
+            return "hypso"
     return sensor
 
 
-# Readers whose constructor accepts `landmask=` (Level1_NASA / the generic
-# Level1 dispatcher do not).
-_LANDMASK_SENSORS = {"olci", "msi", "meris", "prisma", "hico", "landsat8"}
-# Where GSW tiles live if the user picked the "gsw" land mask.
-GSW_DIR = Path(os.environ.get("DIR_DATA", "/data")) / "auxdata" / "gsw"
-_KEEP = object()  # sentinel: leave the reader's own landmask default alone
+def resolve_api(cfg: dict) -> str:
+    """Determine Polymer API ('v4' or 'v5') from explicit choice and sensor."""
+    api = (cfg.get("api") or "auto").lower()
+    sensor = resolve_sensor(cfg)
+    if api in ("v4", "v5"):
+        return api
+    if sensor in _V5_ONLY_SENSORS:
+        return "v5"
+    return "v4"
 
 
 def _land_mode(cfg: dict) -> str:
@@ -72,21 +98,156 @@ def _resolve_landmask(cfg: dict):
     if mode == "gsw":
         from polymer.gsw import GSW
 
-        return GSW(directory=str(GSW_DIR))
+        GSW_DIR.mkdir(parents=True, exist_ok=True)
+        threshold = float(cfg.get("gsw_threshold", 50.0))
+        agg = int(cfg.get("gsw_agg", 1))
+        return GSW(directory=str(GSW_DIR), threshold=threshold, agg=agg)
     return _KEEP
 
 
 def apply_land_mode(cfg: dict, pk: dict) -> None:
     """
-    'process' land handling also needs BITMASK_INVALID without the LAND bit, or
-    Polymer still skips land pixels flagged by the reader (PRISMA reads them from
-    the product's own LandCover_Mask regardless of the geographic mask). A value
-    the user typed in Advanced parameters wins.
+    'process' land handling (or explicit `process_land=True`) also needs
+    BITMASK_INVALID without the LAND bit (1), or Polymer still skips land pixels
+    flagged by the reader (PRISMA reads them from LandCover_Mask regardless of
+    the geographic mask). A value the user typed explicitly wins.
     """
-    if _land_mode(cfg) == "process":
+    if _land_mode(cfg) == "process" or bool(cfg.get("process_land")):
         from params_schema import BITMASK_INVALID_PROCESS_LAND
 
         pk.setdefault("BITMASK_INVALID", BITMASK_INVALID_PROCESS_LAND)
+
+
+def apply_preset(cfg: dict, pk: dict) -> None:
+    """Merge a named Polymer parameter preset under explicit user kwargs."""
+    preset = (cfg.get("preset") or "none").strip()
+    if not preset or preset == "none":
+        return
+    from polymer import params as _pp
+
+    mapping = {
+        "v3_5": getattr(_pp, "params_v3_5", None),
+        "minabs2_OLCI": getattr(_pp, "params_minabs2_OLCI", None),
+        "minabs2_MSI": getattr(_pp, "params_minabs2_MSI", None),
+    }
+    base = mapping.get(preset)
+    if not isinstance(base, dict):
+        raise ValueError(f"Unknown preset: {preset!r}")
+    for k, v in base.items():
+        pk.setdefault(k, v)
+
+
+def _resolve_external_mask_path(path_str: str) -> Path:
+    """Validate that an external mask path stays inside DATA_ROOT."""
+    p = Path(path_str)
+    if not p.is_absolute():
+        p = DATA_ROOT / "input" / p
+    resolved = p.resolve()
+    root = DATA_ROOT.resolve()
+    if resolved != root and not resolved.is_relative_to(root):
+        raise ValueError("External mask path must be inside /data/.")
+    return resolved
+
+
+def apply_cloud_mode(cfg: dict, pk: dict) -> None:
+    """Disable Polymer's cloud mask cleanly when `cloudmask_enabled` is False."""
+    if cfg.get("cloudmask_enabled") is False:
+        pk["thres_Rcloud"] = -1.0
+        pk["thres_Rcloud_std"] = -1.0
+
+
+def load_external_mask(
+    path_str: str,
+    var_name: str = "",
+    invert: bool = False,
+):
+    """Load a 2D mask array from NetCDF, HDF, GeoTIFF, or NumPy inside /data/."""
+    import numpy as np
+
+    resolved = _resolve_external_mask_path(path_str)
+    if not resolved.exists():
+        raise FileNotFoundError(f"External mask file not found: {resolved.name}")
+
+    ext = resolved.suffix.lower()
+    arr = None
+    if ext == ".npy":
+        arr = np.load(str(resolved))
+    elif ext in (".tif", ".tiff"):
+        try:
+            import rasterio
+
+            with rasterio.open(str(resolved)) as src:
+                bidx = int(var_name) if (var_name and var_name.isdigit()) else 1
+                arr = src.read(bidx)
+        except ImportError:
+            from osgeo import gdal
+
+            ds = gdal.Open(str(resolved))
+            if ds is None:
+                raise RuntimeError(f"Could not open GeoTIFF mask: {resolved.name}")
+            arr = ds.ReadAsArray()
+    elif ext == ".hdf":
+        from pyhdf.SD import SD
+
+        sd = SD(str(resolved))
+        try:
+            datasets = sd.datasets()
+            key = var_name if (var_name and var_name in datasets) else (
+                "mask" if "mask" in datasets else next(iter(datasets))
+            )
+            arr = sd.select(key).get()
+        finally:
+            sd.end()
+    else:
+        import xarray as xr
+
+        ds = xr.open_dataset(str(resolved))
+        try:
+            key = var_name if (var_name and var_name in ds.data_vars) else (
+                "mask" if "mask" in ds.data_vars else next(iter(ds.data_vars))
+            )
+            arr = ds[key].values
+        finally:
+            ds.close()
+
+    arr = np.asarray(arr)
+    if arr.ndim > 2:
+        arr = np.squeeze(arr)
+    if arr.ndim != 2:
+        raise ValueError(f"External mask must be 2D, got shape {arr.shape}")
+    mask_bool = (arr != 0)
+    if invert:
+        mask_bool = ~mask_bool
+    return mask_bool.astype(np.uint8)
+
+
+def build_regions_mask(
+    shape: tuple[int, int],
+    regions: list[dict],
+    mode: str = "exclude",
+):
+    """
+    Build a 2D uint8 mask from user-defined rectangular regions.
+
+    Each region is `{"sline": int, "eline": int, "scol": int, "ecol": int}`.
+    - mode="exclude": pixels INSIDE any region are masked (1); outside are 0.
+    - mode="include": pixels INSIDE any region are kept (0); outside are masked (1).
+    """
+    import numpy as np
+
+    h, w = int(shape[0]), int(shape[1])
+    hit = np.zeros((h, w), dtype=bool)
+    for reg in regions or []:
+        r0 = max(0, int(reg.get("sline", 0)))
+        r1 = int(reg.get("eline", h))
+        r1 = h if r1 < 0 else min(h, r1)
+        c0 = max(0, int(reg.get("scol", 0)))
+        c1 = int(reg.get("ecol", w))
+        c1 = w if c1 < 0 else min(w, c1)
+        if r0 < r1 and c0 < c1:
+            hit[r0:r1, c0:c1] = True
+    mask_bool = (~hit) if (mode or "exclude").lower() == "include" else hit
+    return mask_bool.astype(np.uint8)
 
 
 def build_level1(cfg: dict):
@@ -192,11 +353,29 @@ def build_level2(cfg: dict):
     return Level2(fmt=fmt, outdir=out_dir, ext=ext, overwrite=True)
 
 
+def build_v5_roi(l1_kwargs: dict) -> dict | None:
+    """Convert crop bounds (sline/eline/scol/ecol) into Polymer v5 roi dict."""
+    sline = l1_kwargs.get("sline")
+    eline = l1_kwargs.get("eline")
+    scol = l1_kwargs.get("scol")
+    ecol = l1_kwargs.get("ecol")
+    roi: dict = {}
+    if (sline is not None and int(sline) > 0) or (eline is not None and int(eline) >= 0):
+        y0 = int(sline) if sline is not None else 0
+        y1 = int(eline) if (eline is not None and int(eline) >= 0) else None
+        roi["y"] = slice(y0, y1)
+    if (scol is not None and int(scol) > 0) or (ecol is not None and int(ecol) >= 0):
+        x0 = int(scol) if scol is not None else 0
+        x1 = int(ecol) if (ecol is not None and int(ecol) >= 0) else None
+        roi["x"] = slice(x0, x1)
+    return roi or None
+
+
 def estimate_total_blocks(cfg: dict) -> int | None:
     """Best-effort: open the Level-1 once to read its shape and block size."""
     # PRISMA's reader downloads ancillary data in __init__ and has no context
     # manager, so probing it would do that expensive work twice. Skip it.
-    if resolve_sensor(cfg) == "prisma":
+    if resolve_api(cfg) == "v5" or resolve_sensor(cfg) == "prisma":
         return None
     try:
         with build_level1(cfg) as probe:
@@ -247,6 +426,18 @@ def _preflight(cfg: dict) -> str | None:
         return f"Input file not found: {src.name} (in data/input/)."
 
     sensor = resolve_sensor(cfg)
+    api = resolve_api(cfg)
+
+    if api == "v4" and sensor in _V5_ONLY_SENSORS:
+        return (
+            f"Sensor '{sensor}' requires Polymer API v5. Switch API to 'auto' "
+            "or 'v5' in the Processing tab."
+        )
+    if api == "v5" and sensor not in ("", "auto") and sensor not in _V5_SUPPORTED_SENSORS:
+        return (
+            f"Polymer API v5 currently supports OLCI, PACE OCI and HYPSO only "
+            f"(not '{sensor}'). Switch API to 'auto' or 'v4'."
+        )
 
     name = safe_output_name(cfg.get("output_name") or "")
     if name:
@@ -288,18 +479,28 @@ def _preflight(cfg: dict) -> str | None:
             )
 
     if (cfg.get("landmask") or "").lower() == "gsw":
-        if sensor not in _LANDMASK_SENSORS:
+        if api == "v4" and sensor not in _LANDMASK_SENSORS and sensor not in ("", "auto"):
             return (
                 f"The '{sensor}' reader does not support the GSW land mask. Pick "
                 "'Mask land out (default)' or 'Correct land pixels too' for "
                 "Land handling."
             )
-        if not GSW_DIR.is_dir() or not any(GSW_DIR.iterdir()):
-            return (
-                "The Global Surface Water land mask needs its dataset, which is "
-                f"not present ({GSW_DIR}). Put the GSW tiles there, or choose a "
-                "different land mask."
-            )
+        agg = int(cfg.get("gsw_agg", 1))
+        if agg <= 0 or (agg & (agg - 1)) != 0:
+            return f"GSW aggregation factor must be a power of 2 (got {agg})."
+        thr = float(cfg.get("gsw_threshold", 50.0))
+        if not (0.0 <= thr <= 100.0):
+            return f"GSW water threshold must be between 0 and 100 (got {thr})."
+
+    ext_mask = (cfg.get("external_mask_path") or "").strip()
+    if ext_mask:
+        try:
+            mp = _resolve_external_mask_path(ext_mask)
+        except ValueError as exc:
+            return str(exc)
+        if not mp.exists():
+            return f"External mask file not found: {mp.name}."
+
     return None
 
 
@@ -357,20 +558,65 @@ _ERROR_HINTS = [
     ),
     (
         ("MemoryError", "Cannot allocate memory", "Killed"),
-        "The container ran out of memory. In Docker Desktop → Settings → "
-        "Resources, raise the memory limit (8 GB or more), then run again.",
+        "The container ran out of memory. Reduce parallel jobs or raise the "
+        "memory limit in Docker Desktop -> Settings -> Resources, then run again.",
     ),
 ]
 
 
 def _humanize_error(text: str) -> str:
     """Turn a raw traceback / message into one plain-language sentence for the user."""
-    low = text
     for needles, message in _ERROR_HINTS:
-        if any(n in low for n in needles):
+        if any(n in text for n in needles):
             return message
     last = text.strip().splitlines()[-1] if text.strip() else "unknown error"
     return f"Processing failed: {last}"
+
+
+def _run_v5(cfg: dict, pk: dict) -> Path:
+    from polymer.main_v5 import run_polymer
+
+    out_dir = Path(cfg.get("output_dir") or "/data/output")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    name = safe_output_name(cfg.get("output_name") or "")
+    file_out = (out_dir / name) if name else None
+
+    v5 = dict(cfg.get("v5_kwargs") or {})
+    mp = int(pk.pop("multiprocessing", 0) or 0)
+    roi = build_v5_roi(dict(cfg.get("l1_kwargs") or {}))
+
+    call_kw: dict = {
+        "dir_out": None if file_out else out_dir,
+        "file_out": file_out,
+        "roi": roi,
+        "multiprocessing": mp,
+        "split_bands": bool(v5.get("split_bands", True)),
+        "if_exists": "overwrite",
+        "outputs": v5.get("outputs") or "tags",
+        "outputs_tags": v5.get("outputs_tags") or ["level2"],
+        "verbose": True,
+    }
+    if v5.get("chunks"):
+        call_kw["chunks"] = v5["chunks"]
+    if v5.get("outputs_names"):
+        call_kw["outputs_names"] = v5["outputs_names"]
+
+    dem = (v5.get("dem") or "").strip()
+    if dem:
+        pk["dem"] = dem
+
+    if _land_mode(cfg) == "gsw":
+        pk["gsw_agg"] = int(cfg.get("gsw_agg", 1))
+
+    anc_kind = (cfg.get("ancillary") or "auto").lower()
+    if anc_kind == "none":
+        pk["ancillary"] = None
+    elif anc_kind in ("nasa", "era5"):
+        anc = build_ancillary(anc_kind)
+        if anc is not None:
+            pk["ancillary"] = anc
+
+    return run_polymer(Path(cfg["input"]), **call_kw, **pk)
 
 
 def run(args) -> int:
@@ -378,18 +624,27 @@ def run(args) -> int:
 
     pk = dict(cfg.get("polymer_kwargs") or {})
     apply_land_mode(cfg, pk)
+    apply_cloud_mode(cfg, pk)
     mp = int(pk.get("multiprocessing", 0) or 0)
     os.environ.setdefault("OMP_NUM_THREADS", "1" if mp != 0 else str(os.cpu_count() or 1))
 
     resolved = resolve_sensor(cfg)
+    api = resolve_api(cfg)
     print(f"[polymer_job] run-id  = {args.run_id or '-'}", flush=True)
     print(f"[polymer_job] input   = {cfg['input']}", flush=True)
     print(
         f"[polymer_job] sensor  = {cfg.get('sensor', 'auto')}"
-        + (f" -> {resolved}" if resolved != (cfg.get('sensor') or 'auto').lower() else ""),
+        + (f" -> {resolved}" if resolved != (cfg.get('sensor') or 'auto').lower() else "")
+        + f"  (api={api})",
         flush=True,
     )
     print(f"[polymer_job] output  = {cfg.get('output_dir')}  ({cfg.get('fmt')})", flush=True)
+    if "_balanced_from_mp" in cfg:
+        print(
+            f"[polymer_job] parallel core balance: multiprocessing "
+            f"{cfg['_balanced_from_mp']} -> {mp}",
+            flush=True,
+        )
     print(f"[polymer_job] kwargs  = {pk}", flush=True)
 
     err = _preflight(cfg)
@@ -398,15 +653,58 @@ def run(args) -> int:
         _write_result(args.result, args.run_id, 1, None, err)
         return 1
 
+    try:
+        apply_preset(cfg, pk)
+        ext_mask = (cfg.get("external_mask_path") or "").strip()
+        if ext_mask:
+            pk["external_mask"] = load_external_mask(
+                ext_mask,
+                var_name=str(cfg.get("external_mask_var") or "").strip(),
+                invert=bool(cfg.get("invert_external_mask", False)),
+            )
+    except Exception:
+        tb = traceback.format_exc()
+        traceback.print_exc()
+        friendly = _humanize_error(tb)
+        print(f"[polymer_job] ERROR: {friendly}", flush=True)
+        _write_result(args.result, args.run_id, 1, None, friendly)
+        return 1
+
     total = estimate_total_blocks(cfg)
     print(f"[polymer_job] BLOCKS_TOTAL {total if total else 'unknown'}", flush=True)
 
-    from polymer.main import run_atm_corr
-
     try:
-        l1 = build_level1(cfg)
-        l2 = build_level2(cfg)
-        result = run_atm_corr(l1, l2, **pk)
+        if api == "v5":
+            out = str(_run_v5(cfg, pk))
+        else:
+            from polymer.main import run_atm_corr
+
+            l1 = build_level1(cfg)
+            regions = cfg.get("custom_mask_regions") or []
+            if regions:
+                import numpy as np
+
+                # PRISMA sets height/width in __init__ (avoid double-init / ancillary fetch).
+                if getattr(l1, "height", None) is not None and getattr(l1, "width", None) is not None:
+                    shape = (int(l1.height), int(l1.width))
+                else:
+                    with l1 as opened:
+                        shape = (int(opened.height), int(opened.width))
+                    l1 = build_level1(cfg)
+                reg_mask = build_regions_mask(
+                    shape,
+                    regions,
+                    mode=str(cfg.get("custom_mask_mode") or "exclude"),
+                )
+                if "external_mask" in pk and pk["external_mask"] is not None:
+                    pk["external_mask"] = np.logical_or(
+                        pk["external_mask"] != 0, reg_mask != 0
+                    ).astype(np.uint8)
+                else:
+                    pk["external_mask"] = reg_mask
+            l2 = build_level2(cfg)
+            result = run_atm_corr(l1, l2, **pk)
+            out = str(getattr(result, "filename", None) or cfg.get("output_dir"))
     except Exception:
         tb = traceback.format_exc()
         traceback.print_exc()  # full detail stays in the job log
@@ -415,9 +713,8 @@ def run(args) -> int:
         _write_result(args.result, args.run_id, 1, None, friendly)
         return 1
 
-    out = getattr(result, "filename", None) or cfg.get("output_dir")
     print(f"[polymer_job] COMPLETED -> {out}", flush=True)
-    _write_result(args.result, args.run_id, 0, str(out), "")
+    _write_result(args.result, args.run_id, 0, out, "")
     return 0
 
 

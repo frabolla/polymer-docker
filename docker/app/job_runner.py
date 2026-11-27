@@ -1,17 +1,29 @@
 """
-Background job runner for Polymer processing.
+Background job runner for Polymer processing (serial and parallel).
 
-A job is a subprocess (`polymer_job.py`) started detached, with its output going
-to a log file. State lives in files under /data/output/_run/ so a job survives
-Streamlit reruns, tab switches and language changes. One job runs at a time;
-extra jobs wait in a queue (used for batch processing).
+Each job is an independent detached subprocess (`polymer_job.py`) whose output
+streams to a per-run log file. State persists in files under `/data/output/_run/`
+so jobs survive browser refreshes, tab closes, and server restarts.
+
+Supports:
+- Serial mode (`max_workers = 1`): runs one image at a time sequentially.
+- Parallel mode (`max_workers = N`): runs up to N images concurrently, with
+  automatic per-job CPU core balancing to avoid oversubscription / OOM.
+- Enqueueing new batches while jobs are already running.
+- Per-job or full-queue cancellation.
 
 Public API:
-    enqueue(cfgs, version="")  -> batch_id
-    poll()                     -> None      (heartbeat: finalize done jobs, start next)
-    state()                    -> dict      (what to show in the UI)
-    cancel()                   -> None      (kill current job, clear the queue)
+    enqueue(cfgs, version="", max_workers=None, mode=None) -> batch_id
+    poll()                     -> None
+    state()                    -> dict
+    cancel(run_id=None)        -> bool
+    get_max_workers()          -> int
+    set_max_workers(n)         -> int
+    get_log(run_id, tail=400)  -> str
     batch_rows(batch_id)       -> list[dict]
+    failed_cfgs(batch_id)      -> list[dict]
+    read_history()             -> list[dict]
+    system_resources()         -> dict
 """
 from __future__ import annotations
 
@@ -30,26 +42,32 @@ from pathlib import Path
 APP_DIR = Path(__file__).parent
 OUTPUT_DIR = Path("/data/output")
 RUN_DIR = OUTPUT_DIR / "_run"
-CURRENT = RUN_DIR / "current.json"
+ACTIVE = RUN_DIR / "active.json"
+LEGACY_CURRENT = RUN_DIR / "current.json"
 QUEUE = RUN_DIR / "queue.json"
+SETTINGS = RUN_DIR / "settings.json"
 LOCK = RUN_DIR / ".lock"
 JOBS_LOG = OUTPUT_DIR / "_jobs.log"
 
 # Housekeeping limits.
-KEEP_RUNS = 25          # per-run file sets kept under _run/
+KEEP_RUNS = 40          # per-run file sets kept under _run/
 JOBS_LOG_MAX_LINES = 500
+MAX_WORKERS_HARD_CAP = 32
 
 _PROC_RE = re.compile(r"Processing block:")
 _TOTAL_RE = re.compile(r"BLOCKS_TOTAL (\d+)")
+_RUN_ID_RE = re.compile(r"^[a-fA-F0-9_-]{4,64}$")
 
 
 def configure(output_dir) -> None:
     """Repoint all paths at `output_dir` (used by the test suite)."""
-    global OUTPUT_DIR, RUN_DIR, CURRENT, QUEUE, LOCK, JOBS_LOG
+    global OUTPUT_DIR, RUN_DIR, ACTIVE, LEGACY_CURRENT, QUEUE, SETTINGS, LOCK, JOBS_LOG
     OUTPUT_DIR = Path(output_dir)
     RUN_DIR = OUTPUT_DIR / "_run"
-    CURRENT = RUN_DIR / "current.json"
+    ACTIVE = RUN_DIR / "active.json"
+    LEGACY_CURRENT = RUN_DIR / "current.json"
     QUEUE = RUN_DIR / "queue.json"
+    SETTINGS = RUN_DIR / "settings.json"
     LOCK = RUN_DIR / ".lock"
     JOBS_LOG = OUTPUT_DIR / "_jobs.log"
 
@@ -83,8 +101,8 @@ def _pid_alive(pid: int) -> bool:
         return False
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
-        state = stat.rsplit(")", 1)[1].split()[0]
-        if state in ("Z", "X", "x"):  # zombie / dead
+        state_char = stat.rsplit(")", 1)[1].split()[0]
+        if state_char in ("Z", "X", "x"):  # zombie / dead
             return False
         cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
         return b"polymer_job" in cmd  # guard against PID reuse
@@ -92,13 +110,60 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
+def system_resources() -> dict:
+    """Best-effort host/container CPU and memory info (for UI guidance)."""
+    cpus = max(1, os.cpu_count() or 1)
+    total_mb: int | None = None
+    avail_mb: int | None = None
+    try:
+        meminfo = Path("/proc/meminfo").read_text()
+        vals: dict[str, int] = {}
+        for line in meminfo.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].endswith(":"):
+                vals[parts[0][:-1]] = int(parts[1])  # kB
+        if "MemTotal" in vals:
+            total_mb = vals["MemTotal"] // 1024
+        if "MemAvailable" in vals:
+            avail_mb = vals["MemAvailable"] // 1024
+        elif "MemFree" in vals:
+            avail_mb = vals["MemFree"] // 1024
+    except Exception:
+        pass
+
+    # Respect cgroup memory limit inside Docker containers when lower than host RAM.
+    for cgroup_max, cgroup_cur in (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+    ):
+        try:
+            raw_max = Path(cgroup_max).read_text().strip()
+            if raw_max.isdigit():
+                lim_mb = int(raw_max) // (1024 * 1024)
+                if 64 <= lim_mb < (total_mb or 10**9):
+                    total_mb = lim_mb
+                    raw_cur = Path(cgroup_cur).read_text().strip()
+                    if raw_cur.isdigit():
+                        used_mb = int(raw_cur) // (1024 * 1024)
+                        avail_mb = max(0, lim_mb - used_mb)
+            break
+        except Exception:
+            continue
+
+    return {
+        "cpu_count": cpus,
+        "mem_total_mb": total_mb,
+        "mem_available_mb": avail_mb,
+    }
+
+
 class _Lock:
     """
     Exclusive lock on RUN_DIR/.lock (flock).
 
-    The kernel releases it when the holder exits, so a crashed Streamlit process
-    can never leave it stuck. Each `with _Lock()` opens its own file description,
-    so it also serialises threads of the same process (one per browser tab).
+    The kernel releases it when the holder exits, so a crashed process can never
+    leave it stuck. Each `with _Lock()` opens its own file description, so it
+    also serialises concurrent threads/requests in the same process.
     """
 
     def __enter__(self):
@@ -112,6 +177,46 @@ class _Lock:
             fcntl.flock(self._fd, fcntl.LOCK_UN)
         finally:
             os.close(self._fd)
+
+
+# ------------------------------------------------------------------ concurrency
+def _read_settings_unlocked() -> dict:
+    s = _read_json(SETTINGS, {})
+    if not isinstance(s, dict):
+        s = {}
+    mw = s.get("max_workers", 1)
+    try:
+        mw = int(mw)
+    except Exception:
+        mw = 1
+    s["max_workers"] = max(1, min(mw, MAX_WORKERS_HARD_CAP))
+    return s
+
+
+def get_max_workers() -> int:
+    return _read_settings_unlocked()["max_workers"]
+
+
+def set_max_workers(n: int) -> int:
+    val = max(1, min(int(n), MAX_WORKERS_HARD_CAP))
+    with _Lock():
+        s = _read_settings_unlocked()
+        s["max_workers"] = val
+        _write_json(SETTINGS, s)
+    poll()
+    return val
+
+
+def _read_active_unlocked() -> list[dict]:
+    # Migrate legacy single-job current.json if found on disk.
+    if LEGACY_CURRENT.exists() and not ACTIVE.exists():
+        legacy = _read_json(LEGACY_CURRENT, None)
+        LEGACY_CURRENT.unlink(missing_ok=True)
+        if isinstance(legacy, dict):
+            _write_json(ACTIVE, [legacy])
+            return [legacy]
+    data = _read_json(ACTIVE, [])
+    return data if isinstance(data, list) else []
 
 
 # ------------------------------------------------------------------- job history
@@ -138,7 +243,44 @@ def batch_rows(batch_id: str) -> list[dict]:
 
 
 # --------------------------------------------------------------------- lifecycle
-def enqueue(cfgs: list[dict], version: str = "") -> str:
+def _prepare_cfg_for_slot(cfg: dict, max_workers: int) -> dict:
+    """
+    Copy cfg and balance per-job `multiprocessing` when running multiple images
+    in parallel (unless the user explicitly disabled `balance_cores`).
+    """
+    out = json.loads(json.dumps(cfg))
+    pk = dict(out.get("polymer_kwargs") or {})
+    if max_workers > 1 and out.get("balance_cores", True):
+        req_mp = pk.get("multiprocessing", -1)
+        try:
+            req_mp = int(req_mp)
+        except Exception:
+            req_mp = -1
+        cpus = max(1, os.cpu_count() or 1)
+        per_job = cpus // max_workers
+        # When running multiple images concurrently, using 0 (single-process per
+        # image) whenever per_job <= 1 avoids spawning worker pools and cuts RAM
+        # dramatically. If the user asked for -1 (all cores) or more than per_job,
+        # clamp to the balanced share.
+        balanced = 0 if per_job <= 1 else per_job
+        if req_mp < 0 or req_mp > max(1, per_job):
+            pk["multiprocessing"] = balanced
+            out["_balanced_from_mp"] = req_mp
+    out["polymer_kwargs"] = pk
+    return out
+
+
+def enqueue(
+    cfgs: list[dict],
+    version: str = "",
+    max_workers: int | None = None,
+    mode: str | None = None,
+) -> str:
+    """
+    Add a batch of job configs to the queue and start workers up to `max_workers`.
+
+    `mode`: optional "serial" (sets max_workers=1) or "parallel" (uses max_workers>=2).
+    """
     batch_id = uuid.uuid4().hex[:8]
     total = len(cfgs)
     items = []
@@ -155,6 +297,23 @@ def enqueue(cfgs: list[dict], version: str = "") -> str:
         )
     with _Lock():
         RUN_DIR.mkdir(parents=True, exist_ok=True)
+        if mode == "serial":
+            s = _read_settings_unlocked()
+            s["max_workers"] = 1
+            _write_json(SETTINGS, s)
+        elif max_workers is not None:
+            s = _read_settings_unlocked()
+            val = max(1, min(int(max_workers), MAX_WORKERS_HARD_CAP))
+            if mode == "parallel":
+                val = max(2, val)
+            s["max_workers"] = val
+            _write_json(SETTINGS, s)
+        elif mode == "parallel":
+            s = _read_settings_unlocked()
+            if s["max_workers"] < 2:
+                s["max_workers"] = 2
+                _write_json(SETTINGS, s)
+
         _write_json(RUN_DIR / f"batch_{batch_id}.json", items)  # for "re-run failed"
         q = _read_json(QUEUE, [])
         q.extend(items)
@@ -172,13 +331,15 @@ def failed_cfgs(batch_id: str) -> list[dict]:
     return [it["cfg"] for it in items if it["run_id"] in bad]
 
 
-def _start(item: dict) -> None:
+def _start(item: dict, max_workers: int) -> dict:
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     rid = item["run_id"]
     cfg_path = RUN_DIR / f"{rid}.cfg.json"
     log_path = RUN_DIR / f"{rid}.log"
     res_path = RUN_DIR / f"{rid}.result.json"
-    _write_json(cfg_path, item["cfg"])
+
+    effective_cfg = _prepare_cfg_for_slot(item["cfg"], max_workers)
+    _write_json(cfg_path, effective_cfg)
 
     res_path.unlink(missing_ok=True)  # clear any result from a previous run_id collision
     log_fh = open(log_path, "wb")
@@ -198,17 +359,16 @@ def _start(item: dict) -> None:
         )
     finally:
         log_fh.close()  # the child holds its own copy of the fd
-    _write_json(
-        CURRENT,
-        {
-            **item,
-            "pid": proc.pid,
-            "log": str(log_path),
-            "result": str(res_path),
-            "started": datetime.now().isoformat(timespec="seconds"),
-            "started_ts": time.time(),
-        },
-    )
+
+    return {
+        **item,
+        "cfg": effective_cfg,
+        "pid": proc.pid,
+        "log": str(log_path),
+        "result": str(res_path),
+        "started": datetime.now().isoformat(timespec="seconds"),
+        "started_ts": time.time(),
+    }
 
 
 def _finalize(cur: dict) -> None:
@@ -216,17 +376,18 @@ def _finalize(cur: dict) -> None:
     rc = res.get("rc")
     err = res.get("error") or ""
     if rc is None:
-        # the process ended without writing a result (container stopped, OOM kill…)
+        # Process ended without writing a result (container stopped, OOM kill...)
         rc = 1
         err = err or (
             "The job did not finish — the container was stopped, or it was killed "
-            "(often out of memory: raise the memory limit in Docker Desktop → "
-            "Settings → Resources)."
+            "(often out of memory: reduce parallel jobs or raise the memory limit "
+            "in Docker Desktop -> Settings -> Resources)."
         )
     row = {
         "when": cur.get("started", datetime.now().isoformat(timespec="seconds")),
         "input": cur["cfg"].get("input", ""),
         "sensor": cur["cfg"].get("sensor", "auto"),
+        "api": cur["cfg"].get("api", "auto"),
         "format": cur["cfg"].get("fmt", ""),
         "duration_s": round(time.time() - cur.get("started_ts", time.time()), 1),
         "result": "ok" if rc == 0 else f"error ({rc})",
@@ -237,16 +398,17 @@ def _finalize(cur: dict) -> None:
         "version": cur.get("version", ""),
     }
     _append_history(row)
-    CURRENT.unlink(missing_ok=True)
-    _prune()
 
 
-def _prune() -> None:
+def _prune(active_ids: set[str] | None = None) -> None:
     """Cap the size of _run/ and _jobs.log so they do not grow forever."""
+    keep_ids = active_ids or set()
     try:
         cfgs = sorted(RUN_DIR.glob("*.cfg.json"), key=lambda p: p.stat().st_mtime)
         for old in cfgs[:-KEEP_RUNS]:
             rid = old.name[: -len(".cfg.json")]
+            if rid in keep_ids:
+                continue
             for suffix in (".cfg.json", ".log", ".result.json", ".result.json.tmp"):
                 (RUN_DIR / f"{rid}{suffix}").unlink(missing_ok=True)
         batches = sorted(RUN_DIR.glob("batch_*.json"), key=lambda p: p.stat().st_mtime)
@@ -263,57 +425,140 @@ def _prune() -> None:
         pass
 
 
+def _kill_process_group(pid: int) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(os.getpgid(pid), sig)
+        except (OSError, ProcessLookupError):
+            break
+        time.sleep(0.5)
+        if not _pid_alive(pid):
+            break
+
+
 def poll() -> None:
-    """Heartbeat: finalize a finished job and start the next queued one."""
+    """Heartbeat: finalize finished jobs and start queued ones up to max_workers."""
     with _Lock():
-        cur = _read_json(CURRENT, None)
-        if cur is not None:
+        active = _read_active_unlocked()
+        still_running: list[dict] = []
+        finalized_any = False
+
+        for cur in active:
             done = Path(cur["result"]).exists() or not _pid_alive(int(cur["pid"]))
-            if not done:
-                return  # still running
-            _finalize(cur)
+            if done:
+                _finalize(cur)
+                finalized_any = True
+            else:
+                still_running.append(cur)
 
+        max_workers = _read_settings_unlocked()["max_workers"]
         q = _read_json(QUEUE, [])
-        if q:
+        started_any = False
+        while len(still_running) < max_workers and q:
             nxt = q.pop(0)
+            still_running.append(_start(nxt, max_workers))
+            started_any = True
+
+        if finalized_any or started_any or len(still_running) != len(active):
+            _write_json(ACTIVE, still_running)
             _write_json(QUEUE, q)
-            _start(nxt)
+        if finalized_any:
+            _prune({c["run_id"] for c in still_running})
 
 
-def cancel() -> None:
+def cancel(run_id: str | None = None) -> bool:
+    """
+    Cancel a single job (`run_id` active or queued), or cancel ALL jobs & clear
+    the queue when `run_id` is None.
+    """
+    cancelled = False
     with _Lock():
-        cur = _read_json(CURRENT, None)
-        _write_json(QUEUE, [])
-        if cur is None:
-            return
-        pid = int(cur["pid"])
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(os.getpgid(pid), sig)
-            except (OSError, ProcessLookupError):
-                break
-            time.sleep(0.5)
-            if not _pid_alive(pid):
-                break
-        # Record the cancellation, unless the job finished on its own meanwhile
-        # (its real result must not be overwritten).
-        res = Path(cur["result"])
-        if not res.exists():
-            _write_json(
-                res, {"run_id": cur["run_id"], "rc": 130, "output": None, "error": "cancelled"}
-            )
-        _finalize(cur)
+        active = _read_active_unlocked()
+        q = _read_json(QUEUE, [])
+
+        if run_id is None:
+            _write_json(QUEUE, [])
+            for cur in active:
+                _kill_process_group(int(cur["pid"]))
+                res = Path(cur["result"])
+                if not res.exists():
+                    _write_json(
+                        res,
+                        {
+                            "run_id": cur["run_id"],
+                            "rc": 130,
+                            "output": None,
+                            "error": "cancelled",
+                        },
+                    )
+                _finalize(cur)
+                cancelled = True
+            if q:
+                cancelled = True
+            _write_json(ACTIVE, [])
+            if active:
+                _prune()
+            return cancelled
+
+        # Try removing from queue first.
+        new_q = [item for item in q if item.get("run_id") != run_id]
+        if len(new_q) != len(q):
+            _write_json(QUEUE, new_q)
+            return True
+
+        # Otherwise look among active jobs.
+        remaining: list[dict] = []
+        for cur in active:
+            if cur.get("run_id") == run_id:
+                _kill_process_group(int(cur["pid"]))
+                res = Path(cur["result"])
+                if not res.exists():
+                    _write_json(
+                        res,
+                        {
+                            "run_id": cur["run_id"],
+                            "rc": 130,
+                            "output": None,
+                            "error": "cancelled",
+                        },
+                    )
+                _finalize(cur)
+                cancelled = True
+            else:
+                remaining.append(cur)
+
+        if cancelled:
+            # Fill freed slot immediately from queue if anything is waiting.
+            max_workers = _read_settings_unlocked()["max_workers"]
+            while len(remaining) < max_workers and q:
+                nxt = q.pop(0)
+                remaining.append(_start(nxt, max_workers))
+            _write_json(ACTIVE, remaining)
+            _write_json(QUEUE, q)
+            _prune({c["run_id"] for c in remaining})
+
+    return cancelled
 
 
-def _progress(log_path: str) -> tuple[int, int | None]:
+def _progress(log_path: str) -> tuple[int, int | None, str]:
     try:
         text = Path(log_path).read_text(errors="replace")
     except Exception:
-        return 0, None
+        return 0, None, "reading"
     done = len(_PROC_RE.findall(text))
     m = _TOTAL_RE.search(text)
     total = int(m.group(1)) if m else None
-    return done, total
+    if done > 0:
+        phase = "processing"
+    else:
+        low = text.lower()
+        if "download" in low and ("era5" in low or "meteo" in low or "ancillary" in low):
+            phase = "meteo"
+        elif "initializing output" in low or "starting processing" in low:
+            phase = "starting"
+        else:
+            phase = "reading"
+    return done, total, phase
 
 
 def log_tail(log_path: str, n: int = 400) -> str:
@@ -324,25 +569,249 @@ def log_tail(log_path: str, n: int = 400) -> str:
         return ""
 
 
-def state() -> dict:
-    """Snapshot for the UI. Call poll() first."""
-    cur = _read_json(CURRENT, None)
-    q = _read_json(QUEUE, [])
-    if cur is None:
-        return {"running": False, "queued": len(q)}
-    done, total = _progress(cur["log"])
+def get_log(run_id: str, tail: int = 400) -> str:
+    """Safely read the log of `run_id`."""
+    if not _RUN_ID_RE.match(run_id or ""):
+        return ""
+    return log_tail(str(RUN_DIR / f"{run_id}.log"), n=tail)
+
+
+def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
+    done, total, phase = _progress(cur["log"])
+    elapsed = max(0, round(time.time() - cur.get("started_ts", time.time())))
+    eta_s: int | None = None
+    eta_estimated = False
+    progress_pct: float | None = None
+
+    if total and total > 0:
+        progress_pct = round(min(100.0, (done / total) * 100.0), 1)
+        if done > 0 and done < total:
+            eta_s = max(1, int(elapsed / done * (total - done)))
+        elif done >= total:
+            eta_s = 0
+    elif fallback_dur_s and fallback_dur_s > 0:
+        eta_s = max(0, int(round(fallback_dur_s - elapsed)))
+        eta_estimated = True
+        progress_pct = round(min(95.0, (elapsed / fallback_dur_s) * 100.0), 1)
+
     return {
-        "running": True,
         "run_id": cur["run_id"],
         "input": cur["cfg"].get("input", ""),
+        "input_name": Path(cur["cfg"].get("input", "")).name,
         "sensor": cur["cfg"].get("sensor", "auto"),
+        "api": cur["cfg"].get("api", "auto"),
         "batch_id": cur.get("batch_id", ""),
         "index": cur.get("index", 1),
         "total_in_batch": cur.get("total", 1),
-        "queued": len(q),
         "started": cur.get("started", ""),
-        "elapsed_s": round(time.time() - cur.get("started_ts", time.time())),
+        "elapsed_s": elapsed,
+        "eta_s": eta_s,
+        "eta_estimated": eta_estimated,
+        "progress_pct": progress_pct,
         "blocks_done": done,
         "blocks_total": total,
+        "phase": phase,
         "log": cur["log"],
+        "mp": (cur["cfg"].get("polymer_kwargs") or {}).get("multiprocessing", 0),
     }
+
+
+def _estimate_avg_task_duration(
+    active_views: list[dict],
+    completed_rows: list[dict],
+    history_rows: list[dict],
+) -> float | None:
+    """Estimate typical duration (s) of a single task from batch/active/history."""
+    # 1) Completed successful tasks from the active batch(es)
+    batch_ok = [
+        float(r["duration_s"])
+        for r in completed_rows
+        if r.get("result") == "ok" and float(r.get("duration_s") or 0) > 0
+    ]
+    if batch_ok:
+        return sum(batch_ok) / len(batch_ok)
+
+    # 2) Projected total duration of active tasks that report block progress
+    projected: list[float] = []
+    for av in active_views:
+        if av.get("blocks_total") and av.get("blocks_done", 0) > 0 and av.get("elapsed_s", 0) > 0:
+            projected.append(av["elapsed_s"] * av["blocks_total"] / av["blocks_done"])
+    if projected:
+        return sum(projected) / len(projected)
+
+    # 3) Recent successful runs in history (prefer matching sensor)
+    active_sensors = {av.get("sensor", "auto") for av in active_views}
+    hist_ok = [
+        float(r["duration_s"])
+        for r in history_rows[:30]
+        if r.get("result") == "ok"
+        and float(r.get("duration_s") or 0) > 0
+        and (not active_sensors or r.get("sensor", "auto") in active_sensors)
+    ]
+    if not hist_ok:
+        hist_ok = [
+            float(r["duration_s"])
+            for r in history_rows[:30]
+            if r.get("result") == "ok" and float(r.get("duration_s") or 0) > 0
+        ]
+    if hist_ok:
+        return sum(hist_ok[:10]) / min(len(hist_ok), 10)
+    return None
+
+
+def _compute_batch_progress(
+    active_views: list[dict],
+    queue_views: list[dict],
+    max_workers: int,
+    history_rows: list[dict],
+) -> dict:
+    """Overall multi-task progress bar and parallel-aware total ETA."""
+    active_batches = sorted(
+        {
+            x.get("batch_id", "")
+            for x in (*active_views, *queue_views)
+            if x.get("batch_id")
+        }
+    )
+    if not active_batches:
+        return {
+            "active_batches": [],
+            "total_tasks": 0,
+            "completed_tasks": 0,
+            "ok_tasks": 0,
+            "failed_tasks": 0,
+            "active_tasks": 0,
+            "queued_tasks": 0,
+            "overall_pct": 0.0,
+            "batch_eta_s": None,
+            "avg_task_s": None,
+        }
+
+    batch_set = set(active_batches)
+    done_rows = [r for r in history_rows if r.get("batch_id") in batch_set]
+    ok_tasks = sum(1 for r in done_rows if r.get("result") == "ok")
+    failed_tasks = len(done_rows) - ok_tasks
+    completed_tasks = len(done_rows)
+    active_tasks = len(active_views)
+    queued_tasks = len(queue_views)
+    total_tasks = max(completed_tasks + active_tasks + queued_tasks, 1)
+
+    avg_dur = _estimate_avg_task_duration(active_views, done_rows, history_rows)
+
+    # Fractional progress across active tasks
+    active_frac_sum = 0.0
+    for av in active_views:
+        if av.get("progress_pct") is not None:
+            active_frac_sum += min(1.0, max(0.0, av["progress_pct"] / 100.0))
+        elif avg_dur and avg_dur > 0:
+            active_frac_sum += min(0.95, av.get("elapsed_s", 0) / avg_dur)
+
+    overall_pct = round(
+        min(100.0, ((completed_tasks + active_frac_sum) / total_tasks) * 100.0), 1
+    )
+
+    # Greedy worker-slot simulation for total ETA across serial (W=1) and parallel (W>1)
+    batch_eta_s: int | None = None
+    slots: list[float] = []
+    can_estimate = True
+    for av in active_views:
+        if av.get("eta_s") is not None:
+            slots.append(float(av["eta_s"]))
+        elif avg_dur is not None:
+            slots.append(max(0.0, avg_dur - float(av.get("elapsed_s", 0))))
+        else:
+            can_estimate = False
+            break
+
+    if can_estimate:
+        w = max(1, int(max_workers))
+        while len(slots) < w and queued_tasks > 0:
+            slots.append(0.0)
+        if queued_tasks > 0:
+            if avg_dur is None:
+                can_estimate = False
+            else:
+                for _ in range(queued_tasks):
+                    idx = min(range(len(slots)), key=lambda i: slots[i])
+                    slots[idx] += avg_dur
+        if can_estimate and slots:
+            batch_eta_s = max(0, int(round(max(slots))))
+
+    return {
+        "active_batches": active_batches,
+        "total_tasks": total_tasks,
+        "completed_tasks": completed_tasks,
+        "ok_tasks": ok_tasks,
+        "failed_tasks": failed_tasks,
+        "active_tasks": active_tasks,
+        "queued_tasks": queued_tasks,
+        "overall_pct": overall_pct,
+        "batch_eta_s": batch_eta_s,
+        "avg_task_s": round(avg_dur, 1) if avg_dur is not None else None,
+    }
+
+
+def state() -> dict:
+    """Snapshot for the UI. Call poll() first."""
+    active = _read_active_unlocked()
+    q = _read_json(QUEUE, [])
+    max_workers = _read_settings_unlocked()["max_workers"]
+    history_rows = read_history() if (active or q) else []
+
+    # First pass for active views (to discover block-based duration estimates)
+    prelim_views = [_format_active(c) for c in active]
+    active_batches = {
+        x.get("batch_id", "") for x in (*active, *q) if x.get("batch_id")
+    }
+    done_in_batches = [r for r in history_rows if r.get("batch_id") in active_batches]
+    avg_dur = _estimate_avg_task_duration(prelim_views, done_in_batches, history_rows)
+
+    # Second pass fills fallback ETA for tasks without blocks_total (e.g. PRISMA/v5)
+    active_views = [_format_active(c, fallback_dur_s=avg_dur) for c in active]
+    queue_views = [
+        {
+            "run_id": it.get("run_id", ""),
+            "input": it.get("cfg", {}).get("input", ""),
+            "input_name": Path(it.get("cfg", {}).get("input", "")).name,
+            "sensor": it.get("cfg", {}).get("sensor", "auto"),
+            "api": it.get("cfg", {}).get("api", "auto"),
+            "batch_id": it.get("batch_id", ""),
+            "index": it.get("index", 1),
+            "total_in_batch": it.get("total", 1),
+        }
+        for it in q
+    ]
+
+    batch_progress = _compute_batch_progress(
+        active_views, queue_views, max_workers, history_rows
+    )
+
+    snap: dict = {
+        "running": len(active_views) > 0,
+        "active": active_views,
+        "queued": len(queue_views),
+        "queue": queue_views,
+        "max_workers": max_workers,
+        "batch_progress": batch_progress,
+        "resources": system_resources(),
+    }
+    # Backward-compatible top-level summary from the first active job.
+    if active_views:
+        first = active_views[0]
+        snap.update(
+            {
+                "run_id": first["run_id"],
+                "input": first["input"],
+                "sensor": first["sensor"],
+                "batch_id": first["batch_id"],
+                "index": first["index"],
+                "total_in_batch": first["total_in_batch"],
+                "started": first["started"],
+                "elapsed_s": first["elapsed_s"],
+                "eta_s": first["eta_s"],
+                "blocks_done": first["blocks_done"],
+                "blocks_total": first["blocks_total"],
+                "log": first["log"],
+            }
+        )
+    return snap

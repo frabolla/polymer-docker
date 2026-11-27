@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Container startup: prepare the data folders, link the credentials and launch
-# the Polymer web interface.
+# the lightweight Polymer web interface (FastAPI + Uvicorn).
 set -euo pipefail
 
 echo "==> Preparing data folders in /data ..."
 # METEO holds NASA GEOS-5 files (Ancillary_NASA); ERA5 holds Copernicus files
-# (Ancillary_ERA5). Both readers raise if their folder is absent.
-mkdir -p /data/input /data/output /data/auxdata/static /data/config \
-         /data/ancillary /data/ancillary/METEO /data/ancillary/ERA5 || true
+# (Ancillary_ERA5); gsw holds Global Surface Water tiles.
+mkdir -p /data/input /data/output /data/auxdata/static /data/auxdata/gsw \
+         /data/auxdata/masks /data/config /data/ancillary \
+         /data/ancillary/METEO /data/ancillary/ERA5 || true
 chmod 700 /data/config 2>/dev/null || true
 
 # Credentials (.netrc for NASA Earthdata, .cdsapirc for Copernicus CDS) are saved
@@ -49,10 +50,11 @@ if [ "$(id -u)" = "0" ] && [ -n "${POLYMER_UID:-}" ] && [ "${POLYMER_UID}" != "0
     esac
 fi
 
-# Run from /app so Streamlit reads /app/.streamlit/config.toml (theme, etc.).
 cd /app
 
 echo "==> Interface available at http://localhost:8501"
-exec "${RUN_AS[@]}" micromamba run -n polymer streamlit run /app/streamlit_app.py \
-    --server.port=8501 \
-    --server.address=0.0.0.0
+exec "${RUN_AS[@]}" micromamba run -n polymer uvicorn server:app \
+    --host 0.0.0.0 \
+    --port 8501 \
+    --workers 1 \
+    --log-level warning

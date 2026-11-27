@@ -72,3 +72,44 @@ def test_zip_larger_than_free_space_is_refused(tmp_path, monkeypatch):
     msgs = uploads.save_uploads([FakeUpload("p.zip", _zip({"P/a.txt": b"1"}))])
     assert any("free space" in m for m in msgs)
     assert not (tmp_path / "P").exists()
+
+
+def test_save_upload_stream_single_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
+    monkeypatch.setattr(uploads, "_CHUNK_SIZE", 4)
+    msg = uploads.save_upload_stream("scene.nc", io.BytesIO(b"hello-stream-world"))
+    assert msg == "saved: scene.nc"
+    assert (tmp_path / "scene.nc").read_bytes() == b"hello-stream-world"
+    assert not (tmp_path / ".scene.nc.part").exists()
+
+
+def test_save_upload_stream_zip(tmp_path, monkeypatch):
+    monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
+    z = _zip({"S3B_Y.SEN3/xfdumanifest.xml": b"xml"})
+    msg = uploads.save_upload_stream("S3B_Y.zip", io.BytesIO(z))
+    assert msg == "extracted: S3B_Y.SEN3"
+    assert (tmp_path / "S3B_Y.SEN3" / "xfdumanifest.xml").read_bytes() == b"xml"
+    assert not (tmp_path / ".S3B_Y.upload.zip").exists()
+
+
+def test_save_upload_stream_rejects_traversal(tmp_path, monkeypatch):
+    monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
+    # Traversal inside a streamed zip archive is rejected.
+    z = _zip({"../../evil.txt": b"nope", "ok.txt": b"ok"})
+    msg = uploads.save_upload_stream("bad.zip", io.BytesIO(z))
+    assert "failed to extract" in msg
+    assert not (tmp_path.parent / "evil.txt").exists()
+    assert not (tmp_path.parent.parent / "evil.txt").exists()
+
+    # Path components on the uploaded filename itself cannot escape INPUT_DIR.
+    msg2 = uploads.save_upload_stream("../../escaped.nc", io.BytesIO(b"data"))
+    assert msg2 == "saved: escaped.nc"
+    assert (tmp_path / "escaped.nc").read_bytes() == b"data"
+    assert not (tmp_path.parent / "escaped.nc").exists()
+
+
+def test_save_upload_stream_empty_filename(tmp_path, monkeypatch):
+    monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
+    assert uploads.save_upload_stream("", io.BytesIO(b"x")) == "ignored: empty filename"
+    assert uploads.save_upload_stream(".", io.BytesIO(b"x")) == "ignored: empty filename"
+    assert uploads.save_upload_stream("..", io.BytesIO(b"x")) == "ignored: empty filename"

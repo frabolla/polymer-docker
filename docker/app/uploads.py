@@ -1,24 +1,27 @@
 """
-Save products uploaded through the interface into /data/input.
+Save products uploaded through the web interface into /data/input.
 
-Streamlit's uploader cannot receive a folder, so satellite products that are
-directories (`.SEN3`, `.SAFE`) must be uploaded as a `.zip`. Single-file
-products (`.nc`, `.he5`, `.N1`, `.L1C`, …) are saved as-is.
+Folder-based satellite products (`.SEN3`, `.SAFE`) must be uploaded as a `.zip`.
+Single-file products (`.nc`, `.he5`, `.N1`, `.L1C`, ...) are saved as-is.
+
+Supports streaming uploads directly to disk in fixed chunks so multi-GB files
+never reside in RAM.
 """
 from __future__ import annotations
 
 import shutil
 import zipfile
 from pathlib import Path
+from typing import BinaryIO
 
 INPUT_DIR = Path("/data/input")
 
 # Extensions accepted directly (no unzip).
 SINGLE_FILE_EXT = {".nc", ".he5", ".h5", ".hdf", ".n1", ".l1c", ".csv"}
 
-
-# Free space kept in reserve after an extraction (bytes).
+# Free space kept in reserve after a save/extraction (bytes).
 _SPACE_MARGIN = 500 * 1024 * 1024
+_CHUNK_SIZE = 1024 * 1024  # 1 MB streaming chunks
 
 
 def _is_junk(name: str) -> bool:
@@ -53,43 +56,99 @@ def _safe_extract(zf: zipfile.ZipFile, dest: Path, members: list[zipfile.ZipInfo
     zf.extractall(dest, members=members)
 
 
+def _copy_stream_to_path(stream: BinaryIO, target: Path) -> None:
+    """Stream chunks to `target` without loading the file into RAM."""
+    free = shutil.disk_usage(str(target.parent)).free
+    written = 0
+    tmp = target.with_name(f".{target.name}.part")
+    try:
+        with tmp.open("wb") as out:
+            while True:
+                chunk = stream.read(_CHUNK_SIZE)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written + _SPACE_MARGIN > free:
+                    raise ValueError(
+                        f"not enough free space ({free / 1e6:.0f} MB available)"
+                    )
+                out.write(chunk)
+        tmp.replace(target)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _extract_zip_file(tmp_zip: Path, orig_name: str) -> str:
+    stem = Path(orig_name).stem
+    try:
+        with zipfile.ZipFile(tmp_zip) as zf:
+            members = _members(zf)
+            if not members:
+                raise ValueError("the archive is empty")
+            tops = {Path(m.filename).parts[0] for m in members}
+            if len(tops) == 1:
+                _safe_extract(zf, INPUT_DIR, members)
+                return f"extracted: {next(iter(tops))}"
+            out = INPUT_DIR / stem
+            out.mkdir(exist_ok=True)
+            _safe_extract(zf, out, members)
+            return f"extracted: {stem}/"
+    except Exception as exc:
+        return f"failed to extract {orig_name}: {exc}"
+    finally:
+        tmp_zip.unlink(missing_ok=True)
+
+
+def save_upload_stream(filename: str, stream: BinaryIO) -> str:
+    """Persist a single file-like stream into INPUT_DIR with bounded RAM."""
+    INPUT_DIR.mkdir(parents=True, exist_ok=True)
+    name = Path(filename or "").name
+    if not name or name in (".", ".."):
+        return "ignored: empty filename"
+    ext = Path(name).suffix.lower()
+
+    if ext == ".zip":
+        tmp_zip = INPUT_DIR / f".{Path(name).stem}.upload.zip"
+        try:
+            _copy_stream_to_path(stream, tmp_zip)
+        except Exception as exc:
+            tmp_zip.unlink(missing_ok=True)
+            return f"failed to save {name}: {exc}"
+        return _extract_zip_file(tmp_zip, name)
+
+    if ext in SINGLE_FILE_EXT:
+        try:
+            _copy_stream_to_path(stream, INPUT_DIR / name)
+            return f"saved: {name}"
+        except Exception as exc:
+            return f"failed to save {name}: {exc}"
+
+    return (
+        f"ignored {name}: use a .zip for folder products, or one of "
+        + ", ".join(sorted(SINGLE_FILE_EXT))
+    )
+
+
 def save_uploads(uploaded_files) -> list[str]:
-    """Persist the given Streamlit UploadedFile objects. Returns status messages."""
+    """Persist uploaded file objects (supporting `.file` stream or `.getbuffer()`)."""
     INPUT_DIR.mkdir(parents=True, exist_ok=True)
     messages: list[str] = []
 
     for uf in uploaded_files or []:
-        name = Path(uf.name).name
+        name = Path(getattr(uf, "filename", None) or getattr(uf, "name", "")).name
+        if hasattr(uf, "file") and uf.file is not None:
+            messages.append(save_upload_stream(name, uf.file))
+            continue
+
         ext = Path(name).suffix.lower()
-
         if ext == ".zip":
-            stem = Path(name).stem
-            tmp_zip = INPUT_DIR / f".{stem}.upload.zip"
+            tmp_zip = INPUT_DIR / f".{Path(name).stem}.upload.zip"
             tmp_zip.write_bytes(uf.getbuffer())
-            try:
-                with zipfile.ZipFile(tmp_zip) as zf:
-                    members = _members(zf)
-                    if not members:
-                        raise ValueError("the archive is empty")
-                    tops = {Path(m.filename).parts[0] for m in members}
-                    if len(tops) == 1:
-                        # zip already contains a single top-level folder/file
-                        _safe_extract(zf, INPUT_DIR, members)
-                        messages.append(f"extracted: {next(iter(tops))}")
-                    else:
-                        out = INPUT_DIR / stem
-                        out.mkdir(exist_ok=True)
-                        _safe_extract(zf, out, members)
-                        messages.append(f"extracted: {stem}/")
-            except Exception as exc:
-                messages.append(f"failed to extract {name}: {exc}")
-            finally:
-                tmp_zip.unlink(missing_ok=True)
-
+            messages.append(_extract_zip_file(tmp_zip, name))
         elif ext in SINGLE_FILE_EXT:
             (INPUT_DIR / name).write_bytes(uf.getbuffer())
             messages.append(f"saved: {name}")
-
         else:
             messages.append(
                 f"ignored {name}: use a .zip for folder products, or one of "

@@ -57,17 +57,16 @@ services:
       - ../data/auxdata:/data/auxdata
       - ../data/ancillary:/data/ancillary
       - ../data/config:/data/config
-    # Shared-memory cap for dask / numpy. 1 GB is plenty at the default
-    # 1-core setting; raise it if you process very large scenes with several
-    # cores. It is a ceiling, not a reservation — idle use is ~0.
-    shm_size: "1gb"
+    # Shared-memory cap for dask / numpy / parallel jobs. It is a ceiling, not
+    # a reservation — idle use is ~0.
+    shm_size: "2gb"
     # Optional hard memory cap for the whole container. Left unset so large
-    # scenes are not OOM-killed; uncomment (e.g. 4g) to bound RAM use.
-    # mem_limit: "4g"
+    # scenes or parallel batches are not OOM-killed; uncomment (e.g. 6g) to bound RAM.
+    # mem_limit: "6g"
     restart: "no"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
-      interval: 10s
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/api/health"]
+      interval: 5s
       timeout: 5s
       retries: 30
-      start_period: 20s
+      start_period: 10s

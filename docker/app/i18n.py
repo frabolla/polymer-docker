@@ -51,6 +51,12 @@ def get_lang() -> str:
     return _current
 
 
+def get_bundle(lang: str | None = None) -> dict[str, str]:
+    """Return the full translation dictionary for `lang` (or the current language)."""
+    lg = lang if lang in LANGUAGES else _current
+    return {k: v.get(lg) or v["en"] for k, v in _STRINGS.items()}
+
+
 def t(key: str, **fmt) -> str:
     """Translate `key` into the current language, formatting with `fmt` if given."""
     entry = _STRINGS.get(key)
@@ -70,8 +76,8 @@ def t(key: str, **fmt) -> str:
 _STRINGS: dict[str, dict[str, str]] = {
     # -- generic / layout
     "app.caption": {
-        "en": "Atmospheric correction of ocean colour",
-        "it": "Correzione atmosferica del colore dell'oceano",
+        "en": "Atmospheric corrector",
+        "it": "Correttore atmosferico",
     },
     "app.fork_note": {
         "en": "This tool is a fork of the open-source **Polymer** algorithm by "
@@ -878,4 +884,682 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Mappa di '{name}' (log clorofilla)",
     },
     "quicklook.map_var": {"en": "Map of '{name}'", "it": "Mappa di '{name}'"},
+    "results.generating": {
+        "en": "Generating quicklook preview…",
+        "it": "Generazione dell'anteprima in corso…",
+    },
+    "results.var_label": {"en": "Variable", "it": "Variabile"},
+
+    # -- execution mode & queue
+    "exec.header": {
+        "en": "Execution mode & queue",
+        "it": "Modalità di esecuzione e coda",
+    },
+    "exec.mode": {"en": "Execution mode", "it": "Modalità di esecuzione"},
+    "exec.serial": {
+        "en": "Serial (one product at a time)",
+        "it": "Sequenziale (un prodotto alla volta)",
+    },
+    "exec.serial_help": {
+        "en": "Process products one after another, giving all configured CPU cores to each job.",
+        "it": "Elabora i prodotti uno dopo l'altro, dedicando tutti i core CPU configurati a ciascun job.",
+    },
+    "exec.parallel": {
+        "en": "Parallel (multiple workers)",
+        "it": "Parallelo (più worker)",
+    },
+    "exec.parallel_help": {
+        "en": "Process multiple products concurrently using separate worker processes.",
+        "it": "Elabora più prodotti contemporaneamente usando processi worker separati.",
+    },
+    "exec.workers": {"en": "Parallel workers", "it": "Worker paralleli"},
+    "exec.workers_help": {
+        "en": "Maximum number of products processed simultaneously.",
+        "it": "Numero massimo di prodotti elaborati contemporaneamente.",
+    },
+    "exec.balance_cores": {
+        "en": "Auto-balance CPU cores",
+        "it": "Bilancia automaticamente i core CPU",
+    },
+    "exec.balance_cores_help": {
+        "en": "Divide available CPU cores evenly across active workers to avoid oversubscription.",
+        "it": "Distribuisce equamente i core CPU disponibili tra i worker attivi per evitare sovraccarichi.",
+    },
+    "exec.ram_hint": {
+        "en": "Available memory: {avail} / {total} GB.",
+        "it": "Memoria disponibile: {avail} / {total} GB.",
+    },
+    "exec.ram_warn": {
+        "en": "Running {n} parallel workers may exceed available RAM; consider fewer workers or serial mode.",
+        "it": "Eseguire {n} worker paralleli potrebbe superare la RAM disponibile; valuta meno worker o la modalità sequenziale.",
+    },
+    "exec.active_title": {"en": "Active jobs ({n})", "it": "Elaborazioni attive ({n})"},
+    "exec.queue_title": {"en": "Queued jobs ({n})", "it": "Elaborazioni in coda ({n})"},
+    "exec.cancel_one": {"en": "Cancel job", "it": "Annulla elaborazione"},
+    "exec.cancel_all": {"en": "Cancel all", "it": "Annulla tutto"},
+    "exec.remove_queued": {"en": "Remove from queue", "it": "Rimuovi dalla coda"},
+    "exec.live_workers": {"en": "Live workers", "it": "Worker attivi"},
+    "exec.enqueue_more": {"en": "Enqueue more products", "it": "Accoda altri prodotti"},
+    "exec.status_running": {"en": "Running", "it": "In esecuzione"},
+    "exec.status_queued": {"en": "Queued", "it": "In coda"},
+    "exec.no_jobs": {
+        "en": "No active or queued jobs.",
+        "it": "Nessuna elaborazione attiva o in coda.",
+    },
+
+    # -- per-image overrides
+    "override.toggle": {
+        "en": "Per-product overrides",
+        "it": "Personalizzazione per singolo prodotto",
+    },
+    "override.hint": {
+        "en": "Override sensor, output name, or Polymer parameters for individual selected products.",
+        "it": "Sovrascrivi sensore, nome di output o parametri Polymer per i singoli prodotti selezionati.",
+    },
+    "override.product": {"en": "Product", "it": "Prodotto"},
+    "override.inherit": {"en": "Inherit global setting", "it": "Usa impostazione globale"},
+    "override.custom_params": {
+        "en": "Custom parameters (JSON or key=value)",
+        "it": "Parametri personalizzati (JSON o chiave=valore)",
+    },
+    "override.reset": {"en": "Reset overrides", "it": "Ripristina predefiniti"},
+
+    # -- API & presets
+    "process.api": {"en": "Polymer API", "it": "API Polymer"},
+    "process.api_help": {
+        "en": "Auto uses v5 for v5-only sensors (PACE_OCI, HYPSO) and v4 otherwise.",
+        "it": "Auto usa v5 per i sensori solo v5 (PACE_OCI, HYPSO) e v4 negli altri casi.",
+    },
+    "api.auto": {"en": "Auto (recommended)", "it": "Automatico (consigliato)"},
+    "api.v4": {"en": "v4 (classic pipeline)", "it": "v4 (pipeline classica)"},
+    "api.v5": {"en": "v5 (xarray / Dask pipeline)", "it": "v5 (pipeline xarray / Dask)"},
+    "process.preset": {"en": "Parameter preset", "it": "Preset parametri"},
+    "process.preset_help": {
+        "en": "Load a curated parameter preset from polymer/params.py (fills matching fields).",
+        "it": "Carica un preset di parametri da polymer/params.py (compila i campi corrispondenti).",
+    },
+    "preset.none": {"en": "None (defaults)", "it": "Nessuno (predefiniti)"},
+    "preset.v3_5": {"en": "Polymer v3.5 compatibility", "it": "Compatibilità Polymer v3.5"},
+    "preset.minabs2_OLCI": {
+        "en": "minabs2 — OLCI (with 1020 nm)",
+        "it": "minabs2 — OLCI (con 1020 nm)",
+    },
+    "preset.minabs2_MSI": {
+        "en": "minabs2 — MSI (with 1610 nm)",
+        "it": "minabs2 — MSI (con 1610 nm)",
+    },
+
+    # -- landmask extras
+    "process.gsw_threshold": {
+        "en": "GSW water occurrence threshold (%)",
+        "it": "Soglia di occorrenza acqua GSW (%)",
+    },
+    "process.gsw_threshold_help": {
+        "en": "Minimum GSW water occurrence percentage (0-100) required to consider a pixel water.",
+        "it": "Percentuale minima di occorrenza acqua GSW (0-100) necessaria per considerare un pixel come acqua.",
+    },
+    "process.gsw_agg": {
+        "en": "GSW spatial aggregation",
+        "it": "Aggregazione spaziale GSW",
+    },
+    "process.gsw_agg_help": {
+        "en": "Spatial aggregation factor applied to GSW tiles (1 = native 30 m).",
+        "it": "Fattore di aggregazione spaziale applicato alle tile GSW (1 = 30 m nativi).",
+    },
+    "process.process_land_extra": {
+        "en": "Also clears the LAND bit in BITMASK_INVALID (550) so land pixels are processed.",
+        "it": "Azzera anche il bit LAND in BITMASK_INVALID (550) per elaborare i pixel di terra.",
+    },
+    "process.external_mask": {"en": "External mask file", "it": "File maschera esterna"},
+    "process.external_mask_help": {
+        "en": "Optional external mask file in data/input/ or data/auxdata/ (sets external_mask).",
+        "it": "File maschera esterna facoltativo in data/input/ o data/auxdata/ (imposta external_mask).",
+    },
+    "process.external_mask_none": {"en": "None", "it": "Nessuna"},
+
+    # -- product controls
+    "process.select_all": {"en": "Select all", "it": "Seleziona tutti"},
+    "process.select_none": {"en": "Clear selection", "it": "Deseleziona tutti"},
+    "process.refresh": {"en": "Refresh", "it": "Aggiorna"},
+    "process.selected_count": {
+        "en": "{n} product(s) selected",
+        "it": "{n} prodotti selezionati",
+    },
+    "process.v5_hint": {
+        "en": "Uses Polymer v5 pipeline (supports OLCI, PACE_OCI, HYPSO; NetCDF output).",
+        "it": "Usa la pipeline Polymer v5 (supporta OLCI, PACE_OCI, HYPSO; output NetCDF).",
+    },
+
+    # -- sidebar resources & first-run skip
+    "sidebar.resources": {"en": "System resources", "it": "Risorse di sistema"},
+    "sidebar.cpus": {"en": "CPUs: {n}", "it": "CPU: {n}"},
+    "sidebar.ram": {
+        "en": "RAM: {avail} / {total} GB free",
+        "it": "RAM: {avail} / {total} GB liberi",
+    },
+    "firstrun.skip_creds": {
+        "en": "Skip meteorological credentials for now",
+        "it": "Salta le credenziali meteo per ora",
+    },
+    "firstrun.skip_creds_note": {
+        "en": "Built-in climatologies will be used (works for OLCI/MSI/MERIS; PRISMA still requires NASA or CDS credentials).",
+        "it": "Verranno usate le climatologie interne (funziona per OLCI/MSI/MERIS; PRISMA richiede comunque credenziali NASA o CDS).",
+    },
+
+    # -- parameter group headers
+    "group.crop": {
+        "en": "Multiprocessing & spatial crop",
+        "it": "Multiprocessing e ritaglio spaziale",
+    },
+    "group.atmosphere": {
+        "en": "Atmosphere & cloud masking",
+        "it": "Atmosfera e mascheratura nuvole",
+    },
+    "group.water": {
+        "en": "Water model & normalization",
+        "it": "Modello dell'acqua e normalizzazione",
+    },
+    "group.optimization": {
+        "en": "Optimization & quality bitmasks",
+        "it": "Ottimizzazione e bitmask di qualità",
+    },
+    "group.v5": {
+        "en": "Polymer v5 options",
+        "it": "Opzioni Polymer v5",
+    },
+    "group.bands": {
+        "en": "Bands, calibration & bounds (JSON)",
+        "it": "Bande, calibrazione e limiti (JSON)",
+    },
+
+    # -- atmosphere parameters
+    "param.atm_model.label": {"en": "Atmospheric model", "it": "Modello atmosferico"},
+    "param.atm_model.help": {
+        "en": "Polynomial model used to represent the atmospheric reflectance.",
+        "it": "Modello polinomiale usato per rappresentare la riflettanza atmosferica.",
+    },
+    "param.glint_precorrection.label": {
+        "en": "Glint pre-correction",
+        "it": "Pre-correzione del sun glint",
+    },
+    "param.glint_precorrection.help": {
+        "en": "Subtract sun-glint estimate using wind speed before atmospheric inversion.",
+        "it": "Sottrae una stima del sun glint basata sul vento prima dell'inversione atmosferica.",
+    },
+    "param.thres_Rcloud.label": {
+        "en": "Cloud reflectance threshold",
+        "it": "Soglia riflettanza nuvole",
+    },
+    "param.thres_Rcloud.help": {
+        "en": "Pixels above this Rayleigh-corrected NIR threshold are masked as clouds (negative disables).",
+        "it": "I pixel sopra questa soglia NIR corretta per Rayleigh vengono mascherati come nuvole (negativo per disattivare).",
+    },
+    "param.thres_Rcloud_std.label": {
+        "en": "Cloud spatial std threshold",
+        "it": "Soglia deviazione standard nuvole",
+    },
+    "param.thres_Rcloud_std.help": {
+        "en": "Spatial standard-deviation threshold for cloud masking (negative disables).",
+        "it": "Soglia di deviazione standard spaziale per il mascheramento nuvole (negativo per disattivare).",
+    },
+    "param.altitude.label": {"en": "Scene altitude (m)", "it": "Altitudine della scena (m)"},
+    "param.altitude.help": {
+        "en": "Constant surface elevation in meters used for Rayleigh pressure correction.",
+        "it": "Quota superficiale costante in metri usata per la correzione della pressione di Rayleigh.",
+    },
+    "param.Rprime_consistency.label": {
+        "en": "Rprime consistency check",
+        "it": "Controllo coerenza Rprime",
+    },
+    "param.Rprime_consistency.help": {
+        "en": "Verify spectral consistency of Rayleigh-corrected reflectance during optimization.",
+        "it": "Verifica la coerenza spettrale della riflettanza corretta per Rayleigh durante l'ottimizzazione.",
+    },
+
+    # -- water parameters
+    "param.water_model.label": {"en": "Water model", "it": "Modello dell'acqua"},
+    "param.water_model.help": {
+        "en": "Bio-optical water reflectance model used in the inversion.",
+        "it": "Modello bio-ottico di riflettanza dell'acqua usato nell'inversione.",
+    },
+    "param.normalize.label": {"en": "Normalization", "it": "Normalizzazione"},
+    "param.normalize.help": {
+        "en": "Apply bidirectional (BRDF) nadir geometry and/or spectral wavelength normalization.",
+        "it": "Applica la normalizzazione bidirezionale (BRDF) al nadir e/o spettrale in lunghezza d'onda.",
+    },
+    "param.sza0.label": {
+        "en": "Target solar zenith angle (deg)",
+        "it": "Angolo zenitale solare target (gradi)",
+    },
+    "param.sza0.help": {
+        "en": "Target solar zenith angle for BRDF normalization (used when normalize includes bit 1).",
+        "it": "Angolo zenitale solare target per la normalizzazione BRDF (usato quando normalize include il bit 1).",
+    },
+    "param.vza0.label": {
+        "en": "Target viewing zenith angle (deg)",
+        "it": "Angolo zenitale di vista target (gradi)",
+    },
+    "param.vza0.help": {
+        "en": "Target viewing zenith angle for BRDF normalization (used when normalize includes bit 1).",
+        "it": "Angolo zenitale di vista target per la normalizzazione BRDF (usato quando normalize include il bit 1).",
+    },
+    "param.raa0.label": {
+        "en": "Target relative azimuth angle (deg)",
+        "it": "Angolo azimutale relativo target (gradi)",
+    },
+    "param.raa0.help": {
+        "en": "Target relative azimuth angle for BRDF normalization (used when normalize includes bit 1).",
+        "it": "Angolo azimutale relativo target per la normalizzazione BRDF (usato quando normalize include il bit 1).",
+    },
+    "param.min_abs.label": {
+        "en": "Particle absorption mode (min_abs)",
+        "it": "Modalità assorbimento particellare (min_abs)",
+    },
+    "param.min_abs.help": {
+        "en": "Controls how non-algal or mineral particle absorption is included in PR05.",
+        "it": "Controlla come viene incluso l'assorbimento da particelle non algali o minerali in PR05.",
+    },
+    "param.bbopt.label": {
+        "en": "Backscattering option (bbopt)",
+        "it": "Opzione backscattering (bbopt)",
+    },
+    "param.bbopt.help": {
+        "en": "Selects the particle backscattering spectral parameterization in PR05.",
+        "it": "Seleziona la parametrizzazione spettrale del backscattering particellare in PR05.",
+    },
+    "param.absorption.label": {
+        "en": "Phytoplankton absorption",
+        "it": "Assorbimento del fitoplancton",
+    },
+    "param.absorption.help": {
+        "en": "Phytoplankton specific absorption coefficient parameterization (Bricaud 1998 or 1995).",
+        "it": "Parametrizzazione del coefficiente di assorbimento specifico del fitoplancton (Bricaud 1998 o 1995).",
+    },
+
+    # -- optimization parameters
+    "param.force_initialization.label": {
+        "en": "Force initialization",
+        "it": "Forza inizializzazione",
+    },
+    "param.force_initialization.help": {
+        "en": "Re-initialize optimization from the starting points at every pixel instead of reusing neighbors.",
+        "it": "Re-inizializza l'ottimizzazione dai punti iniziali a ogni pixel invece di riutilizzare i pixel vicini.",
+    },
+    "param.reinit_rw_neg.label": {
+        "en": "Re-initialize on negative Rw",
+        "it": "Re-inizializza su Rw negativa",
+    },
+    "param.reinit_rw_neg.help": {
+        "en": "Trigger re-initialization when retrieved water reflectance is negative.",
+        "it": "Ripete l'inizializzazione quando la riflettanza dell'acqua stimata risulta negativa.",
+    },
+    "param.max_iter.label": {
+        "en": "Max Nelder-Mead iterations",
+        "it": "Numero massimo di iterazioni",
+    },
+    "param.max_iter.help": {
+        "en": "Maximum number of simplex iterations per pixel.",
+        "it": "Numero massimo di iterazioni del simplesso per ciascun pixel.",
+    },
+    "param.size_end_iter.label": {
+        "en": "Convergence simplex size",
+        "it": "Dimensione simplesso di convergenza",
+    },
+    "param.size_end_iter.help": {
+        "en": "Simplex size stopping tolerance for Nelder-Mead optimization.",
+        "it": "Tolleranza sulla dimensione del simplesso per l'arresto dell'ottimizzazione Nelder-Mead.",
+    },
+    "param.metrics.label": {"en": "Cost-function metric", "it": "Metrica funzione di costo"},
+    "param.metrics.help": {
+        "en": "Spectral residual weighting metric minimized during optimization.",
+        "it": "Metrica di pesatura dei residui spettrali minimizzata durante l'ottimizzazione.",
+    },
+    "param.thres_chi2.label": {"en": "Chi-square threshold", "it": "Soglia chi-quadro"},
+    "param.thres_chi2.help": {
+        "en": "Residual threshold above which the CASE2 / inconsistency flag is raised.",
+        "it": "Soglia del residuo oltre la quale viene attivato il flag CASE2 / inconsistenza.",
+    },
+    "param.uncertainties.label": {
+        "en": "Compute uncertainties",
+        "it": "Calcola incertezze",
+    },
+    "param.uncertainties.help": {
+        "en": "0 = disabled, 1 = estimate pixel-level retrieval uncertainties (slower).",
+        "it": "0 = disattivato, 1 = stima le incertezze per pixel (più lento).",
+    },
+    "param.partial.label": {"en": "Partial processing stage", "it": "Elaborazione parziale"},
+    "param.partial.help": {
+        "en": "Stop processing early at an intermediate stage (0 = full atmospheric correction).",
+        "it": "Interrompe l'elaborazione a uno stadio intermedio (0 = correzione atmosferica completa).",
+    },
+    "param.BITMASK_INVALID.label": {
+        "en": "BITMASK_INVALID (skip pixels)",
+        "it": "BITMASK_INVALID (salta pixel)",
+    },
+    "param.BITMASK_INVALID.help": {
+        "en": "Bitmask of L2 flags for which pixels are skipped and filled with NaN (default 551).",
+        "it": "Bitmask dei flag L2 per cui i pixel vengono saltati e impostati a NaN (predefinito 551).",
+    },
+    "param.BITMASK_REJECT.label": {
+        "en": "BITMASK_REJECT (recommended mask)",
+        "it": "BITMASK_REJECT (maschera consigliata)",
+    },
+    "param.BITMASK_REJECT.help": {
+        "en": "Bitmask stored for recommended pixel quality rejection (default 1023).",
+        "it": "Bitmask salvata per il filtraggio consigliato della qualità dei pixel (predefinito 1023).",
+    },
+
+    # -- v5 parameters
+    "param.dem.label": {"en": "DEM source (v5)", "it": "Sorgente DEM (v5)"},
+    "param.dem.help": {
+        "en": "Digital Elevation Model source used by Polymer v5 (empty = from dataset).",
+        "it": "Sorgente del modello digitale di elevazione usata da Polymer v5 (vuoto = dal dataset).",
+    },
+    "param.split_bands.label": {"en": "Split spectral bands", "it": "Separa bande spettrali"},
+    "param.split_bands.help": {
+        "en": "Write each spectral band as an individual variable in the v5 output dataset.",
+        "it": "Scrive ogni banda spettrale come variabile separata nel dataset di output v5.",
+    },
+    "param.outputs.label": {"en": "Output selection mode", "it": "Modalità selezione output"},
+    "param.outputs.help": {
+        "en": "How Polymer v5 selects variables to include in the output file.",
+        "it": "Come Polymer v5 seleziona le variabili da includere nel file di output.",
+    },
+    "param.outputs_tags.label": {"en": "Output variable tags", "it": "Tag variabili di output"},
+    "param.outputs_tags.help": {
+        "en": "Variable groups to include when output selection mode is 'tags'.",
+        "it": "Gruppi di variabili da includere quando la modalità di selezione output è 'tags'.",
+    },
+    "param.chunks.label": {"en": "Dask chunks (JSON)", "it": "Chunk Dask (JSON)"},
+    "param.chunks.help": {
+        "en": "Optional JSON object specifying chunk sizes for v5 processing, e.g. {\"y\": 512, \"x\": 512}.",
+        "it": "Oggetto JSON facoltativo per le dimensioni dei chunk in v5, es. {\"y\": 512, \"x\": 512}.",
+    },
+
+    # -- bands / calibration / bounds JSON parameters
+    "param.bands_corr.label": {
+        "en": "Atmospheric correction bands (bands_corr)",
+        "it": "Bande correzione atmosferica (bands_corr)",
+    },
+    "param.bands_corr.help": {
+        "en": "Optional JSON list of wavelengths (nm) used in the atmospheric fit; null uses sensor default.",
+        "it": "Lista JSON facoltativa di lunghezze d'onda (nm) per il fit atmosferico; null usa il predefinito del sensore.",
+    },
+    "param.bands_oc.label": {
+        "en": "Cost-function bands (bands_oc)",
+        "it": "Bande funzione di costo (bands_oc)",
+    },
+    "param.bands_oc.help": {
+        "en": "Optional JSON list of wavelengths (nm) evaluated in the cost function; null uses sensor default.",
+        "it": "Lista JSON facoltativa di lunghezze d'onda (nm) valutate nella funzione di costo; null usa il predefinito del sensore.",
+    },
+    "param.bands_rw.label": {
+        "en": "Output reflectance bands (bands_rw)",
+        "it": "Bande riflettanza in output (bands_rw)",
+    },
+    "param.bands_rw.help": {
+        "en": "Optional JSON list of wavelengths (nm) written to the Level-2 product; null uses sensor default.",
+        "it": "Lista JSON facoltativa di lunghezze d'onda (nm) salvate nel prodotto Level-2; null usa il predefinito del sensore.",
+    },
+    "param.calib.label": {
+        "en": "Vicarious calibration gains (calib)",
+        "it": "Coefficienti calibrazione vicaria (calib)",
+    },
+    "param.calib.help": {
+        "en": "Optional JSON object mapping band wavelengths (nm) to gain factors; null uses sensor default.",
+        "it": "Oggetto JSON facoltativo che associa le lunghezze d'onda (nm) ai fattori di guadagno; null usa il predefinito del sensore.",
+    },
+    "param.weights_corr.label": {
+        "en": "Atmospheric fit weights (weights_corr)",
+        "it": "Pesi fit atmosferico (weights_corr)",
+    },
+    "param.weights_corr.help": {
+        "en": "Optional JSON list of weights matching bands_corr; null uses equal weights.",
+        "it": "Lista JSON facoltativa di pesi corrispondenti a bands_corr; null usa pesi uguali.",
+    },
+    "param.weights_oc.label": {
+        "en": "Cost-function weights (weights_oc)",
+        "it": "Pesi funzione di costo (weights_oc)",
+    },
+    "param.weights_oc.help": {
+        "en": "Optional JSON list of weights matching bands_oc; null uses sensor default.",
+        "it": "Lista JSON facoltativa di pesi corrispondenti a bands_oc; null usa il predefinito del sensore.",
+    },
+    "param.bounds.label": {
+        "en": "Optimization parameter bounds (bounds)",
+        "it": "Limiti dei parametri di ottimizzazione (bounds)",
+    },
+    "param.bounds.help": {
+        "en": "Optional JSON 2x2 array [[log_chl_min, log_chl_max], [log_fb_min, log_fb_max]].",
+        "it": "Array JSON 2x2 facoltativo [[log_chl_min, log_chl_max], [log_fb_min, log_fb_max]].",
+    },
+    "param.constraint_logfb.label": {
+        "en": "Backscattering constraint (constraint_logfb)",
+        "it": "Vincolo su backscattering (constraint_logfb)",
+    },
+    "param.constraint_logfb.help": {
+        "en": "Optional JSON 3-element list [amplitude, sigma_chl_0.01, sigma_chl_0.1]; null uses default.",
+        "it": "Lista JSON facoltativa di 3 elementi [ampiezza, sigma_chl_0.01, sigma_chl_0.1]; null usa il predefinito.",
+    },
+
+    # -- option labels
+    "atm_model.T0,-1,Rmol": {
+        "en": "T0, -1, Rmol (standard 3-component)",
+        "it": "T0, -1, Rmol (standard a 3 componenti)",
+    },
+    "atm_model.T0,-1,-4": {
+        "en": "T0, -1, -4 (classic Polymer v3.5)",
+        "it": "T0, -1, -4 (classico Polymer v3.5)",
+    },
+    "atm_model.none": {
+        "en": "None (skip atmospheric model)",
+        "it": "Nessuno (salta modello atmosferico)",
+    },
+    "min_abs.0": {
+        "en": "0 — No particle absorption",
+        "it": "0 — Nessun assorbimento particellare",
+    },
+    "min_abs.1": {
+        "en": "1 — Mineral absorption (HZG)",
+        "it": "1 — Assorbimento minerale (HZG)",
+    },
+    "min_abs.2": {
+        "en": "2 — NAP absorption (Babin 2003)",
+        "it": "2 — Assorbimento NAP (Babin 2003)",
+    },
+    "min_abs.-2": {
+        "en": "-2 — Merge mineral absorption with Chl",
+        "it": "-2 — Combina assorbimento minerale con Chl",
+    },
+    "bbopt.0": {"en": "0 — Standard PR05 bbp", "it": "0 — Standard PR05 bbp"},
+    "bbopt.1": {"en": "1 — Alternative bbp model", "it": "1 — Modello bbp alternativo"},
+    "partial.0": {
+        "en": "0 — Full processing (default)",
+        "it": "0 — Elaborazione completa (predefinito)",
+    },
+    "partial.1": {
+        "en": "1 — Stop before optimization",
+        "it": "1 — Ferma prima dell'ottimizzazione",
+    },
+    "partial.2": {
+        "en": "2 — Stop before Rayleigh correction",
+        "it": "2 — Ferma prima della correzione Rayleigh",
+    },
+    "partial.3": {
+        "en": "3 — Stop before cloud mask",
+        "it": "3 — Ferma prima della maschera nuvole",
+    },
+    "partial.4": {
+        "en": "4 — Stop before gaseous correction",
+        "it": "4 — Ferma prima della correzione gassosa",
+    },
+    "partial.5": {
+        "en": "5 — Stop before reflectance conversion",
+        "it": "5 — Ferma prima della conversione in riflettanza",
+    },
+    "dem.": {
+        "en": "Dataset altitude (default)",
+        "it": "Altitudine dal dataset (predefinito)",
+    },
+    "dem.zero": {"en": "Zero elevation (sea level)", "it": "Quota zero (livello del mare)"},
+    "dem.gtopo30": {"en": "GTOPO30 global DEM", "it": "DEM globale GTOPO30"},
+    "dem.copernicus": {"en": "Copernicus DEM", "it": "DEM Copernicus"},
+    "v5_mode.tags": {"en": "By tags", "it": "Per tag"},
+    "v5_mode.created_modified": {
+        "en": "Created & modified variables",
+        "it": "Variabili create e modificate",
+    },
+    "v5_mode.all": {"en": "All variables", "it": "Tutte le variabili"},
+    "v5_mode.named": {"en": "Explicitly named variables", "it": "Variabili nominate esplicitamente"},
+    "v5_tag.level2": {"en": "Level-2 products", "it": "Prodotti Level-2"},
+    "v5_tag.ancillary": {"en": "Ancillary meteo data", "it": "Dati meteo ausiliari"},
+    "v5_tag.geometry": {"en": "Viewing & solar geometry", "it": "Geometria di vista e solare"},
+    "v5_tag.debug": {"en": "Debug variables", "it": "Variabili di debug"},
+
+    # -- workflow stepper & phases
+    "workflow.phase1": {"en": "1. Initial Setup", "it": "1. Configurazione iniziale"},
+    "workflow.phase2": {"en": "2. Parameters & Masks", "it": "2. Scelta parametri"},
+    "workflow.phase3": {"en": "3. Operations & Results", "it": "3. Fase operativa"},
+    "phase.1_1": {"en": "1.1 Static auxiliary data", "it": "1.1 Dati ausiliari statici"},
+    "phase.1_2": {"en": "1.2 Meteorological credentials", "it": "1.2 Credenziali dati meteo"},
+    "phase.1_3": {"en": "1.3 Working folders", "it": "1.3 Cartelle di lavoro"},
+    "phase.2_1": {"en": "2.1 Input satellite products", "it": "2.1 Selezione prodotti Level-1"},
+    "phase.2_2": {
+        "en": "2.2 Execution mode (serial / parallel)",
+        "it": "2.2 Modalita' di esecuzione (serie / parallelo)",
+    },
+    "phase.2_3": {"en": "2.3 Core correction settings", "it": "2.3 Impostazioni principali"},
+    "phase.2_4": {
+        "en": "2.4 Masks (land, clouds, external & bitmask)",
+        "it": "2.4 Maschere (terra, nuvole, esterna e bitmask)",
+    },
+    "phase.2_5": {"en": "2.5 Crop & CPU cores", "it": "2.5 Ritaglio e core CPU"},
+    "phase.2_6": {
+        "en": "2.6 Advanced atmospheric & water parameters",
+        "it": "2.6 Parametri avanzati di correzione",
+    },
+    "phase.2_7": {"en": "2.7 Per-image overrides", "it": "2.7 Personalizzazione per singola immagine"},
+    "phase.3_1": {"en": "3.1 Overall batch progress", "it": "3.1 Avanzamento globale dei task"},
+    "phase.3_2": {"en": "3.2 Running tasks", "it": "3.2 Task in esecuzione"},
+    "phase.3_3": {"en": "3.3 Queued tasks", "it": "3.3 Coda in attesa"},
+    "phase.3_4": {"en": "3.4 Output files & quick preview", "it": "3.4 Risultati e anteprima rapida"},
+
+    # -- simplified folder selection buttons
+    "folders.select_input": {"en": "Select Input folder", "it": "Seleziona cartella Input"},
+    "folders.select_output": {"en": "Select Output folder", "it": "Seleziona cartella Output"},
+    "folders.copy": {"en": "Copy path", "it": "Copia percorso"},
+    "folders.copied": {"en": "Copied", "it": "Copiato"},
+    "folders.paste": {"en": "Paste path", "it": "Incolla percorso"},
+    "folders.browse_sub": {"en": "Browse subfolders", "it": "Sfoglia sottocartelle"},
+    "folders.use_this": {"en": "Use this folder", "it": "Usa questa cartella"},
+    "folders.up_dir": {"en": "Parent folder", "it": "Cartella superiore"},
+    "folders.new_folder_ph": {"en": "New subfolder name...", "it": "Nome nuova sottocartella..."},
+    "folders.create_folder": {"en": "Create folder", "it": "Crea cartella"},
+    "folders.no_subfolders": {"en": "No subfolders here.", "it": "Nessuna sottocartella presente."},
+    "folders.mac_finder_tip": {
+        "en": "Tip: on macOS you can also pick folders with the native Finder dialog from the launcher TUI (option 7).",
+        "it": "Suggerimento: su macOS puoi anche scegliere le cartelle col Finder nativo dal launcher TUI (opzione 7).",
+    },
+
+    # -- mask manager
+    "mask.land_title": {"en": "Land mask", "it": "Maschera terra"},
+    "mask.cloud_title": {"en": "Cloud mask", "it": "Maschera nuvole"},
+    "mask.cloud_enabled": {"en": "Enable cloud mask", "it": "Attiva maschera nuvole"},
+    "mask.cloud_disabled_note": {
+        "en": "Cloud masking disabled (thres_Rcloud = -1, thres_Rcloud_std = -1).",
+        "it": "Maschera nuvole disattivata (thres_Rcloud = -1, thres_Rcloud_std = -1).",
+    },
+    "mask.external_title": {"en": "External mask file", "it": "File maschera esterna"},
+    "mask.upload_btn": {"en": "Add mask file", "it": "Aggiungi file maschera"},
+    "mask.upload_hint": {
+        "en": "Upload .nc, .hdf, .h5, .tif, .tiff or .npy mask files into data/auxdata/masks.",
+        "it": "Carica file maschera .nc, .hdf, .h5, .tif, .tiff o .npy in data/auxdata/masks.",
+    },
+    "mask.delete_btn": {"en": "Remove", "it": "Rimuovi"},
+    "mask.none_uploaded": {
+        "en": "No custom mask files uploaded yet.",
+        "it": "Nessun file maschera caricato finora.",
+    },
+    "mask.var_name": {
+        "en": "Mask dataset / band (optional)",
+        "it": "Variabile / banda maschera (facoltativo)",
+    },
+    "mask.var_name_ph": {
+        "en": "auto ('mask' or band 1)",
+        "it": "auto ('mask' o banda 1)",
+    },
+    "mask.invert": {
+        "en": "Invert mask (swap masked / valid pixels)",
+        "it": "Inverti maschera (scambia pixel mascherati / validi)",
+    },
+    "mask.regions_title": {
+        "en": "Define rectangular mask regions (optional)",
+        "it": "Definisci regioni di maschera rettangolari (facoltativo)",
+    },
+    "mask.regions_hint": {
+        "en": "Define pixel coordinate boxes [row start..end, col start..end] to mask out or keep exclusively.",
+        "it": "Definisci rettangoli in coordinate pixel [riga inizio..fine, col inizio..fine] da escludere o mantenere.",
+    },
+    "mask.region_mode": {"en": "Region rule", "it": "Regola regioni"},
+    "mask.mode_exclude": {
+        "en": "Mask out inside regions (exclude)",
+        "it": "Escludi pixel dentro le regioni",
+    },
+    "mask.mode_include": {
+        "en": "Process only inside regions (mask outside)",
+        "it": "Elabora solo dentro le regioni (maschera fuori)",
+    },
+    "mask.region_add": {"en": "+ Add region", "it": "+ Aggiungi regione"},
+    "mask.region_remove": {"en": "Remove", "it": "Rimuovi"},
+    "mask.bitmask_title": {
+        "en": "Pixel quality bitmask flags",
+        "it": "Flag bitmask qualita' pixel",
+    },
+    "mask.preset_default": {"en": "Default (551)", "it": "Predefinito (551)"},
+    "mask.preset_no_land": {"en": "Include land (550)", "it": "Includi terra (550)"},
+    "mask.preset_no_cloud": {"en": "Include clouds", "it": "Includi nuvole"},
+    "mask.preset_none": {"en": "Clear all (0)", "it": "Nessun flag (0)"},
+
+    # -- new parameter labels & options
+    "param.band_cloudmask.label": {
+        "en": "Cloud mask NIR band (nm)",
+        "it": "Banda NIR maschera nuvole (nm)",
+    },
+    "param.band_cloudmask.help": {
+        "en": "Optional NIR wavelength in nm used for cloud masking; leave empty to use the sensor default.",
+        "it": "Lunghezza d'onda NIR facoltativa in nm usata per la maschera nuvole; lascia vuoto per il predefinito del sensore.",
+    },
+    "param.firstguess_method.label": {
+        "en": "First-guess initialization method",
+        "it": "Metodo di inizializzazione (first guess)",
+    },
+    "param.firstguess_method.help": {
+        "en": "Selects whether optimization starts from one (0) or two (1, default) initial points.",
+        "it": "Seleziona se l'ottimizzazione parte da uno (0) o due (1, predefinito) punti iniziali.",
+    },
+    "firstguess.0": {
+        "en": "Single initial point (method 0)",
+        "it": "Singolo punto iniziale (metodo 0)",
+    },
+    "firstguess.1": {
+        "en": "Two initial points (method 1, default)",
+        "it": "Due punti iniziali (metodo 1, predefinito)",
+    },
+
+    # -- batch overall progress & ETA
+    "batch.progress_counts": {
+        "en": "{done} / {total} tasks completed · {active} running · {queued} queued",
+        "it": "{done} / {total} task completati · {active} in corso · {queued} in coda",
+    },
+    "batch.eta_total": {
+        "en": "Total remaining: ~{t}",
+        "it": "Tempo residuo totale: ~{t}",
+    },
+    "batch.eta_calculating": {
+        "en": "Estimating remaining time...",
+        "it": "Calcolo tempo residuo...",
+    },
+    "run.eta_task": {"en": "Task ETA: ~{t}", "it": "Stima task: ~{t}"},
+    "run.eta_task_est": {"en": "Task ETA (est.): ~{t}", "it": "Stima task (media): ~{t}"},
+    "run.elapsed_fmt": {"en": "Elapsed: {t}", "it": "Trascorso: {t}"},
 }

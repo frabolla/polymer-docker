@@ -1,4 +1,4 @@
-# Polymer + web GUI, in a single container.
+# Polymer + lightweight web GUI, in a single container.
 #
 # LICENCE NOTE: this image must NOT be redistributed (LICENCE.TXT, Section 2).
 # Every user builds it locally from this repository.
@@ -38,14 +38,24 @@ RUN set -eux; \
     esac; \
     echo "Using $ENVFILE for TARGETARCH=${TARGETARCH:-amd64}"; \
     micromamba create -y -n polymer -f "$ENVFILE"; \
-    micromamba run -n polymer pip install --no-cache-dir "streamlit>=1.40,<2"; \
+    micromamba run -n polymer pip install --no-cache-dir \
+        "fastapi>=0.115,<1" "uvicorn>=0.32,<1" "python-multipart>=0.0.12,<1"; \
     micromamba clean -y --all
+
+# Pin HYGEOS packages to the exact pixi.lock commits expected by Polymer v4+v5
+# (environment.yml uses '#sha' fragments which pip ignores, pulling newer HEAD
+# where e.g. eoread.autodetect was removed/moved).
+RUN micromamba run -n polymer pip install --no-cache-dir --no-deps --force-reinstall \
+        "core @ git+https://github.com/hygeos/core@552e142aced6b7af70f13c32cee747350697011d" \
+        "eoread @ git+https://github.com/hygeos/eoread@0892b312656ac28a3b9382db0de08f26f94ea76b" \
+        "eotools @ git+https://github.com/hygeos/eotools@f5dc1f6d262b9d601be6537746ceb70a8946b624" \
+        "luts @ git+https://github.com/hygeos/luts@1d6452697e65af60304cf49448a6ce336b498b69"
 
 ENV DIR_DATA=/data \
     DIR_POLYMER_AUXDATA=/data/auxdata/static \
     DIR_POLYMER_ANCILLARY=/data/ancillary \
     HOME=/data/config
-RUN mkdir -p /data/auxdata/static /data/ancillary
+RUN mkdir -p /data/auxdata/static /data/auxdata/gsw /data/ancillary
 
 # --- Polymer source + Cython module compilation ---
 WORKDIR /opt/polymer
@@ -98,11 +108,12 @@ ENV DIR_DATA=/data \
 # The *_NUM_THREADS caps keep numpy's BLAS backends from spawning one thread pool
 # per CPU (Polymer parallelises with processes, not threads). MALLOC_ARENA_MAX
 # limits glibc malloc arenas, which trims resident memory for this workload.
-RUN mkdir -p /data/input /data/output /data/auxdata/static /data/config \
-             /data/ancillary /data/ancillary/METEO /data/ancillary/ERA5 \
-    && micromamba run -n polymer python -c "import polymer.polymer_main, polymer.water; from polymer.main import run_atm_corr; print('Polymer import OK')"
+RUN mkdir -p /data/input /data/output /data/auxdata/static /data/auxdata/gsw \
+             /data/auxdata/masks /data/config /data/ancillary \
+             /data/ancillary/METEO /data/ancillary/ERA5 \
+    && micromamba run -n polymer python -c "import polymer.polymer_main, polymer.water; from polymer.main import run_atm_corr; from polymer.main_v5 import run_polymer; print('Polymer v4+v5 import OK')"
 
-# --- web GUI + licence + version (shown inside the app) ---
+# --- lightweight web GUI + licence + version (shown inside the app) ---
 COPY docker/app/  /app/
 COPY LICENCE.TXT  /app/LICENCE.TXT
 COPY VERSION      /app/VERSION
