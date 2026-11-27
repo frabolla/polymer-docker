@@ -9,7 +9,7 @@ dependencies = [
     "h5py",
     "pyhdf",
     "cython",
-    "pandas",
+    "pandas<3",  # eotools 1.0.0 (gaseous_absorption) is incompatible with pandas 3
     "scipy",
     "netcdf4",
     "xarray",

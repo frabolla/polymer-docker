@@ -4012,7 +4012,7 @@ packages:
   - h5py
   - pyhdf
   - cython
-  - pandas
+  - pandas<3
   - scipy
   - netcdf4
   - xarray
