@@ -1159,8 +1159,8 @@ do_tui() {
     local rc=0
     IFS= read -r -s -n 1 -t 1 key || rc=$?
     if [ "$rc" -ne 0 ]; then
-      # In bash, read -t timeout returns >128 (typically 142); EOF returns 1.
-      if [ "$rc" -le 128 ]; then
+      # In Bash 3.2 (macOS), read -t timeout returns 1 (same as EOF); only break if stdin is closed.
+      if [ ! -t 0 ]; then
         break
       fi
       continue
