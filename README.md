@@ -41,7 +41,21 @@ subpackage, see [section 4](#4-polymer-v4).
 Polymer is written in python. It requires the installation of a python environment with the
 required dependencies.
 
-#### 1.1.1 Pixi (recommended)
+#### 1.1.1 From conda-forge
+
+The released versions of Polymer are available on [conda-forge](https://anaconda.org/conda-forge/polymer)
+(Linux, macOS, Windows), as a compiled package with its dependencies:
+```
+conda install -c conda-forge polymer
+```
+or, in a [pixi](https://pixi.sh/) project:
+```
+pixi add polymer
+```
+
+In this case, the compilation (section 1.3) is not necessary.
+
+#### 1.1.2 From the source code, with pixi (recommended for development)
 
 A python environment for Polymer can be installed with the [pixi](https://pixi.sh/) package
 manager.
@@ -52,27 +66,6 @@ pixi shell
 ```
 
 Note: after Polymer update, pixi automatically updates the environment.
-
-#### 1.1.2 Conda/mamba
-
-The file `environment.yml` can be used to create a conda environment with Polymer dependencies:
-```
-conda env create -n polymer -f environment.yml
-conda activate polymer
-```
-
-Note: after updating Polymer, it may be necessary to recreate this environment.
-
-#### 1.1.3 As a python package
-
-Polymer can be installed directly in your python environment, with its HYGEOS
-dependencies (eoread, eotools, hygeos-core), with the following command:
-```
-pip install "polymer[git] @ git+https://github.com/hygeos/polymer"
-```
-
-The extra `all` additionally installs the optional dependencies of some sensors and
-ancillary data sources (glymur, gdal, cdsapi, pyepr).
 
 ### 1.2 Auxiliary data
 
@@ -118,7 +111,8 @@ These locations can be further customized with the following variables:
 
 ### 1.3 Compilation
 
-The pyx files are cython files which need to be converted to C, then compiled.
+When Polymer is installed from the source code, the pyx files are cython files which need to
+be converted to C, then compiled.
 A makefile is provided, so just type:
 ```
 $ make
