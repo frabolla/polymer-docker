@@ -350,7 +350,9 @@ def init(
     if not isinstance(params.bands_corr, list):
         assert not isinstance(params.bands_oc, list)
         assert not isinstance(params.bands_rw, list)
-        bands_level1 = ds.bands.values
+        # as a list of python scalars, so that the attributes written to the
+        # output file read [412, ...] instead of [np.int64(412), ...]
+        bands_level1 = ds.bands.values.tolist()
         bands_rw = params.bands_rw(bands_level1)
         setattr(params, "bands_rw", bands_rw)
         setattr(params, "bands_corr", params.bands_corr(bands_rw))
