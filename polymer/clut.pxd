@@ -4,7 +4,7 @@ cdef class CLUT:
     cdef float[:] data
     cdef int ndim
     cdef float[:,:] axes   # (axis index, values)
-    cdef long int [:,:] invax  # (axis index, indices)
+    cdef long long [:,:] invax  # (axis index, indices)
     cdef int[:] shape
 
     cdef int[:] _index

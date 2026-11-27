@@ -148,7 +148,7 @@ cdef class CLUT:
 
         in case of out-of-bounds, set up the axes by clipping
         '''
-        cdef long int j, jj
+        cdef long long j, jj
         cdef float lower, upper
 
         if isnan(v):
@@ -183,7 +183,7 @@ cdef class CLUT:
         self._interp[i] = 1
 
         # index in the lookup array
-        j = <long int>((v - self.bounds[i,0])*self.scaling[i])
+        j = <long long>((v - self.bounds[i,0])*self.scaling[i])
         if (j < 0) or (j > self.invax.shape[1]):
             raise Exception('Index error in lookup: index={}, value={}'.format(j, v))
         if j == self.invax.shape[1]:
