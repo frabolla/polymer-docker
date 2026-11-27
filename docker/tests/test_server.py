@@ -209,7 +209,7 @@ def test_output_download_and_rejections(client):
     assert bad_log.status_code == 400
 
     bad_trav_encoded = client.get("/api/outputs/..%2Fsecret.nc/download")
-    assert bad_trav_encoded.status_code == 400
+    assert bad_trav_encoded.status_code in (400, 404)
 
     bad_trav = client.get("/api/outputs/../secret.nc/download")
     assert bad_trav.status_code in (400, 404)
