@@ -4,7 +4,7 @@ Automatically detects CPU architecture, downloads the repository, unblocks files
 installs Docker Desktop if missing, builds/starts Polymer, and opens http://localhost:8501.
 
 Usage:
-  irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/install.ps1 | iex
+  irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
 #>
 $ErrorActionPreference = "Stop"
 

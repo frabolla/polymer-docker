@@ -5,7 +5,7 @@
 # (or guides installation), and launches Polymer.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/frabolla/polymer-docker/master/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-macOS-Linux.sh | bash
 set -euo pipefail
 
 REPO_URL="https://github.com/frabolla/polymer-docker.git"

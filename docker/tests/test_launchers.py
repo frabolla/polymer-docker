@@ -8,8 +8,10 @@ UNIX_LAUNCHER = ROOT / "docker" / "launchers" / "Start-Polymer-macOS-Linux.comma
 WIN_TUI = ROOT / "docker" / "launchers" / "polymer-tui.ps1"
 WIN_LAUNCHER = ROOT / "docker" / "launchers" / "Start-Polymer-Windows.bat"
 WIN_ROOT_LAUNCHER = ROOT / "start-polymer.bat"
-UNIX_INSTALL = ROOT / "install.sh"
-WIN_INSTALL = ROOT / "install.ps1"
+UNIX_INSTALL = ROOT / "Install" / "install-macOS-Linux.sh"
+WIN_INSTALL = ROOT / "Install" / "install-Windows.ps1"
+INSTALL_README = ROOT / "Install" / "README.md"
+INSTALL_LEGGIMI = ROOT / "Install" / "LEGGIMI.md"
 
 
 def test_launchers_exist_and_reference_upstream():
@@ -21,6 +23,8 @@ def test_launchers_exist_and_reference_upstream():
         WIN_ROOT_LAUNCHER,
         UNIX_INSTALL,
         WIN_INSTALL,
+        INSTALL_README,
+        INSTALL_LEGGIMI,
     ):
         assert path.is_file(), f"Missing launcher: {path}"
 

@@ -1,6 +1,7 @@
 # Minimal build context: only the Polymer source, environment.yml, the docker/
 # folder and the licence are needed.
 data/
+Install/
 tests/
 docs/
 docker/tests/

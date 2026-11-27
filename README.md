@@ -28,15 +28,16 @@ command line.
 
 Automatically detects your OS and CPU architecture (`arm64` / `amd64`), downloads
 this repository, installs Docker Desktop if missing, builds the container, and
-opens the interface:
+opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
+[`Install/LEGGIMI.md`](Install/LEGGIMI.md)):
 
 - **Windows (PowerShell):**
   ```powershell
-  irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/install.ps1 | iex
+  irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
   ```
 - **macOS / Linux (Terminal):**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/frabolla/polymer-docker/master/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-macOS-Linux.sh | bash
   ```
 
 ### Option B — Manual download
