@@ -5,7 +5,7 @@ from scipy.interpolate import interp1d
 import xarray as xr
 from hygeos_core.tools import Var
 from hygeos_core.network.download import download_url
-from hygeos_core.env import getdir
+from polymer.params import dir_static
 from hygeos_core.process.blockwise import BlockProcessor, CompoundProcessor
 from hygeos_core.interpolate import interp, Linear
 from eotools.solar_irradiance import solar_irradiance_lisird
@@ -110,7 +110,9 @@ class TOA_Uncertainties_PACE(BlockProcessor):
         # Load PACE uncerainty model
 
         url = 'https://oceancolor.gsfc.nasa.gov/images/data/PACE_OCI_L1B_LUT_baseline_SNR_1.1.txt'
-        f = download_url(url, dirname=getdir('DIR_STATIC')/'PACE_OCI')
+        dir_pace = dir_static/'PACE_OCI'
+        dir_pace.mkdir(parents=True, exist_ok=True)
+        f = download_url(url, dirname=dir_pace)
 
         # Find the start of data after /end_header
         with open(f, 'r') as file:

@@ -9,24 +9,32 @@ from os.path import join, dirname
 from collections import OrderedDict
 from pyhdf.SD import SD
 from scipy.interpolate import interp1d
-from hygeos_core.env import getdir
+from os import environ
 from pathlib import Path
+import hygeos_core.env  # noqa: F401 (loads the .env files)
 
-# The directory with static auxiliary data is determined from the DIR_POLYMER_AUXDATA
-# environment variable, or $DIR_DATA/static, defaulting to "auxdata" in the current
-# directory.
-dir_static = getdir(
-    "DIR_POLYMER_AUXDATA",
-    getdir("DIR_DATA", Path("auxdata")) / "static"
-)
 
-# The directory with ancillary meteo data is determined from the DIR_POLYMER_ANCILLARY
-# environment variable, or $DIR_DATA/ancillary, defaulting to "ANCILLARY" in the current
-# directory.
-dir_ancillary = getdir(
-    "DIR_POLYMER_ANCILLARY",
-    getdir("DIR_DATA", Path("ANCILLARY")) / "ancillary"
-)
+def _data_dir(envvars: list[str], subdir: str) -> Path:
+    """
+    Returns the directory given by the first defined environment variable in
+    `envvars`, defaulting to $DIR_DATA/<subdir>, or data/<subdir> in the current
+    directory if DIR_DATA is undefined.
+
+    The directory is not required to exist: it is created when downloading data.
+    """
+    for envvar in envvars:
+        if envvar in environ:
+            return Path(environ[envvar])
+    return Path(environ.get("DIR_DATA", "data")) / subdir
+
+
+# The directory with static auxiliary data: $DIR_POLYMER_AUXDATA, or $DIR_STATIC, or
+# $DIR_DATA/static (consistently with eoread and eotools).
+dir_static = _data_dir(["DIR_POLYMER_AUXDATA", "DIR_STATIC"], "static")
+
+# The directory with ancillary meteo data (used in v4): $DIR_POLYMER_ANCILLARY, or
+# $DIR_ANCILLARY, or $DIR_DATA/ancillary.
+dir_ancillary = _data_dir(["DIR_POLYMER_ANCILLARY", "DIR_ANCILLARY"], "ancillary")
 
 # pass these parameters to polymer to obtain the quasi-same results as polymer v3.5
 # polymer(<level>, <level2>, **params_v3_5)
@@ -265,6 +273,10 @@ class Params(object):
 
         self.dir_static = dir_static
         self.dir_common = dir_static/'common'
+
+        # download the missing auxiliary data files
+        from polymer.get_auxdata import get_auxdata, AUXDATA_V5
+        get_auxdata(AUXDATA_V5, self.dir_static)
 
         # define common parameters
         self.common(**kwargs)

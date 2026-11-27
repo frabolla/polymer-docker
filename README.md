@@ -78,28 +78,42 @@ ancillary data sources (glymur, gdal, cdsapi, pyepr).
 
 Polymer and its dependencies store their data files (look-up tables, spectral response
 functions, absorption spectra, ancillary meteorological data...) in a data directory,
-given by the environment variable `$DIR_DATA` (by default, `data` in the current
-directory). Static data files are stored in `$DIR_DATA/static`, and ancillary data
-downloaded on the fly in `$DIR_DATA/ancillary`.
+given by the environment variable `$DIR_DATA`. Static data files are stored in
+`$DIR_DATA/static`, and ancillary data in `$DIR_DATA/ancillary`.
 
-Please define this variable in your `.bashrc` or in a `.env` file at the root of the
-Polymer repository:
+`$DIR_DATA` defaults to `data` in the current working directory: it is therefore
+recommended to define it, so that the data files are shared across all your working
+directories. This variable can be defined in your `.bashrc`:
+
+```
+export DIR_DATA=/path/to/data/
+```
+
+or in a `.env` file, located in the directory where Polymer is run, or in any of its
+parent directories (for example in your home directory):
 
 ```
 DIR_DATA=/path/to/data/
 ```
 
-These locations can be further customized with the following variables:
-- `$DIR_STATIC` and `$DIR_ANCILLARY` (used by eoread and eotools), defaulting to
-  `$DIR_DATA/static` and `$DIR_DATA/ancillary`
-- `$DIR_POLYMER_AUXDATA` and `$DIR_POLYMER_ANCILLARY` (used by Polymer), defaulting to
-  `$DIR_DATA/static` and `$DIR_DATA/ancillary`
+The data files are downloaded on the fly when first needed, and the directories are
+created if necessary. This includes the Polymer auxiliary data (about 100 MB, downloaded
+from https://download.hygeos.com/POLYMER/auxdata/ to `$DIR_DATA/static`); together with
+the data files of eoread and eotools, the first run downloads about 300 MB.
 
-The Polymer auxiliary data can then be downloaded with the following command (other files
-are downloaded on the fly when necessary):
+These files can also be downloaded beforehand (for example, before processing on a
+machine without internet access) with the following command, which also downloads the
+files required by Polymer v4:
 ```
-$ make auxdata
+python -m polymer.get_auxdata
 ```
+(or `make auxdata` in the Polymer repository).
+
+These locations can be further customized with the following variables:
+- `$DIR_STATIC` and `$DIR_ANCILLARY` (used by Polymer, eoread and eotools), defaulting to
+  `$DIR_DATA/static` and `$DIR_DATA/ancillary`
+- `$DIR_POLYMER_AUXDATA` and `$DIR_POLYMER_ANCILLARY` (used by Polymer only), defaulting
+  to `$DIR_STATIC` and `$DIR_ANCILLARY`
 
 
 ### 1.3 Compilation

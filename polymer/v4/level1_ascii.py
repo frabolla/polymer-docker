@@ -98,7 +98,7 @@ class Level1_ASCII(object):
 
         if sensor in ['MERIS', 'MERIS_RR', 'MERIS_FR'] and not ('F0' in self.headers):
             if dir_smile is None:
-                dir_smile = dir_static / '/meris/smile/v2/'
+                dir_smile = dir_static / 'meris/smile/v2/'
 
             if sensor == 'MERIS_FR':
                 self.F0 = np.genfromtxt(join(dir_smile, 'sun_spectral_flux_fr.txt'), names=True)
