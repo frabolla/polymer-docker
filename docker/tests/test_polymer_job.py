@@ -75,6 +75,49 @@ def test_preflight_prisma_needs_credentials(tmp_path, monkeypatch):
     assert err and ("Earthdata" in err or "CDS" in err)
 
 
+def test_preflight_prisma_rejects_climatology_even_with_credentials(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "_has_meteo_credentials", lambda: True)
+    l1 = tmp_path / "PRS_L1_STD_OFFL_a_b_0001.he5"
+    l1.write_bytes(b"x")
+    (tmp_path / "PRS_L2C_STD_a_b_0001.he5").write_bytes(b"x")
+    err = pj._preflight({"input": str(l1), "sensor": "PRISMA", "ancillary": "none"})
+    assert err and "climatologies" in err
+
+
+def test_preflight_v5_rejects_hdf_and_external_masks(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    inp = tmp_path / "input"
+    inp.mkdir()
+    pace = inp / "PACE_OCI_scene.nc"
+    pace.write_bytes(b"x")
+    mask = inp / "m.npy"
+    mask.write_bytes(b"x")
+
+    err_hdf = pj._preflight({
+        "input": str(pace),
+        "sensor": "PACE_OCI",
+        "api": "v5",
+        "output_name": "out.hdf",
+    })
+    assert err_hdf and "NetCDF" in err_hdf
+
+    err_mask = pj._preflight({
+        "input": str(pace),
+        "sensor": "PACE_OCI",
+        "api": "v5",
+        "external_mask_path": "m.npy",
+    })
+    assert err_mask and "v4 only" in err_mask
+
+    err_reg = pj._preflight({
+        "input": str(pace),
+        "sensor": "PACE_OCI",
+        "api": "v5",
+        "custom_mask_regions": [{"sline": 0, "eline": 10, "scol": 0, "ecol": 10}],
+    })
+    assert err_reg and "v4 only" in err_reg
+
+
 def test_resolve_landmask_modes():
     assert pj._resolve_landmask({}) is pj._KEEP
     assert pj._resolve_landmask({"landmask": "mask"}) is pj._KEEP

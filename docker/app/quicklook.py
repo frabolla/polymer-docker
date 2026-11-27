@@ -36,13 +36,51 @@ _UNINTERESTING = {"latitude", "longitude", "lat", "lon"}
 _BANDNAME_RE = re.compile(r"^(.+?)(\d{3,4})$")
 
 
+def _open_hdf4(path: str):
+    """Fallback HDF4 reader via pyhdf.SD, returning an in-memory xarray Dataset."""
+    import xarray as xr
+    from pyhdf.SD import SD, SDC
+
+    sd = SD(path, SDC.READ)
+    try:
+        data_vars = {}
+        for name, info in sd.datasets().items():
+            dims_names, shape, _, _ = info
+            if len(shape) != 2:
+                continue
+            sds = sd.select(name)
+            raw = sds.get()
+            attrs = sds.attributes()
+            arr = np.asarray(raw, dtype="float32")
+            fill = attrs.get("_FillValue")
+            if fill is not None:
+                arr = np.where(raw == fill, np.nan, arr)
+            slope = attrs.get("slope") or attrs.get("scale_factor")
+            intercept = attrs.get("intercept") or attrs.get("add_offset") or 0.0
+            if slope is not None and float(slope) != 1.0:
+                arr = arr * float(slope) + float(intercept)
+            d0 = dims_names[0] if dims_names and dims_names[0] else "height"
+            d1 = dims_names[1] if len(dims_names) > 1 and dims_names[1] else "width"
+            if d0 == d1:
+                d0, d1 = "height", "width"
+            data_vars[name] = ((d0, d1), arr)
+        return xr.Dataset(data_vars)
+    finally:
+        sd.end()
+
+
 def _open(path: str):
     import xarray as xr
 
     try:
         return xr.open_dataset(path)
     except Exception:
-        return xr.open_dataset(path, engine="netcdf4")
+        try:
+            return xr.open_dataset(path, engine="netcdf4")
+        except Exception:
+            if str(path).lower().endswith(".hdf"):
+                return _open_hdf4(path)
+            raise
 
 
 def _is_spatial_2d(da, ds) -> bool:

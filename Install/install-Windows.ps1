@@ -41,6 +41,14 @@ if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) {
         $ErrorActionPreference = "Stop"
     }
 } else {
+    if (Test-Path $Dest) {
+        $existingItems = @(Get-ChildItem -Path $Dest -Force -ErrorAction SilentlyContinue)
+        if ($existingItems.Count -eq 0) {
+            Remove-Item -Path $Dest -Force
+        } else {
+            throw "$Dest already exists and is not a Polymer Docker installation. Remove/rename it or set POLYMER_INSTALL_DIR."
+        }
+    }
     if (Get-Command git -ErrorAction SilentlyContinue) {
         Write-Host "==> Cloning repository..."
         & git clone $RepoUrl $Dest

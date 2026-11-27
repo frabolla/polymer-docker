@@ -171,6 +171,22 @@ def test_enqueue_serial_parallel_and_rejects_traversal(client):
     assert st_par["queued"] == 1
 
 
+def test_enqueue_v5_normalizes_fmt_to_netcdf4(client):
+    r_v5 = client.post(
+        "/api/jobs/enqueue",
+        json={
+            "mode": "serial",
+            "max_workers": 1,
+            "jobs": [{"input": "PACE_OCI.20240401.nc", "fmt": "hdf4"}],
+        },
+    )
+    assert r_v5.status_code == 200
+    rid = r_v5.json()["state"]["active"][0]["run_id"]
+    cfg_saved = server.json.loads((job_runner.RUN_DIR / f"{rid}.cfg.json").read_text())
+    assert cfg_saved["fmt"] == "netcdf4"
+    client.post("/api/jobs/cancel", json={})
+
+
 def test_cancel_single_and_all_jobs(client):
     enq = client.post(
         "/api/jobs/enqueue",

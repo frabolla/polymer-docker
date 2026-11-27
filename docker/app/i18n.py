@@ -714,6 +714,10 @@ _STRINGS: dict[str, dict[str, str]] = {
               "**NASA Earthdata** (o una chiave **Copernicus CDS**) nella scheda "
               "**Configurazione**.",
     },
+    "process.prisma_no_climatology": {
+        "en": "PRISMA cannot use built-in climatologies ('None'). Choose **NASA Earthdata** or **Copernicus ERA5** as the meteorological data source.",
+        "it": "PRISMA non può usare le climatologie interne ('Nessuno'). Scegli **NASA Earthdata** oppure **Copernicus ERA5** come fonte dei dati meteo.",
+    },
     "process.ancillary": {"en": "Auxiliary meteorological data", "it": "Dati meteo ausiliari"},
     "process.common_params": {"en": "**Common parameters**", "it": "**Parametri comuni**"},
     "process.water_model": {"en": "Water model", "it": "Modello dell'acqua"},

@@ -327,6 +327,28 @@ def build_ancillary(kind: str):
     raise ValueError(f"Unknown ancillary source: {kind!r}")
 
 
+def build_v5_ancillary(kind: str):
+    """Build an eoread-compatible ancillary reader for Polymer v5."""
+    kind = (kind or "auto").lower()
+    if kind == "auto":
+        kind = _auto_ancillary_kind() or "none"
+    if kind == "none":
+        return None
+    if kind == "nasa":
+        from eoread.ancillary_nasa import Ancillary_NASA
+        return Ancillary_NASA()
+    if kind == "era5":
+        try:
+            from eoread.ancillary_era5 import Ancillary_ERA5
+            return Ancillary_ERA5()
+        except ImportError as exc:
+            raise ValueError(
+                "Polymer API v5 does not support ERA5 in this eoread version; "
+                "use NASA Earthdata or built-in climatologies ('none'), or switch API to v4."
+            ) from exc
+    raise ValueError(f"Unknown ancillary source: {kind!r}")
+
+
 def safe_output_name(name: str) -> str:
     """
     Reduce a user-typed output name to a bare file name inside the output folder.
@@ -441,6 +463,11 @@ def _preflight(cfg: dict) -> str | None:
 
     name = safe_output_name(cfg.get("output_name") or "")
     if name:
+        if api == "v5" and name.lower().endswith(".hdf"):
+            return (
+                "Polymer API v5 writes NetCDF (.nc) files only. Remove the '.hdf' "
+                "extension from the output file name."
+            )
         out = Path(cfg.get("output_dir") or "/data/output") / name
         if out.resolve() == src.resolve():
             return (
@@ -461,6 +488,11 @@ def _preflight(cfg: dict) -> str | None:
         )
 
     if sensor == "prisma":
+        if kind == "none":
+            return (
+                "PRISMA cannot use built-in climatologies ('none'). Choose NASA "
+                "Earthdata or Copernicus ERA5 as the meteorological source."
+            )
         if src.name.startswith("PRS_L1_STD_OFFL_"):
             companion = src.with_name(
                 src.name.replace("PRS_L1_STD_OFFL_", "PRS_L2C_STD_", 1)
@@ -493,6 +525,12 @@ def _preflight(cfg: dict) -> str | None:
             return f"GSW water threshold must be between 0 and 100 (got {thr})."
 
     ext_mask = (cfg.get("external_mask_path") or "").strip()
+    regions = cfg.get("custom_mask_regions") or []
+    if api == "v5" and (ext_mask or regions):
+        return (
+            "External mask files and rectangular mask regions are supported with "
+            "Polymer API v4 only."
+        )
     if ext_mask:
         try:
             mp = _resolve_external_mask_path(ext_mask)
@@ -583,6 +621,7 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
 
     v5 = dict(cfg.get("v5_kwargs") or {})
     mp = int(pk.pop("multiprocessing", 0) or 0)
+    pk.pop("external_mask", None)
     roi = build_v5_roi(dict(cfg.get("l1_kwargs") or {}))
 
     call_kw: dict = {
@@ -612,7 +651,7 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     if anc_kind == "none":
         pk["ancillary"] = None
     elif anc_kind in ("nasa", "era5"):
-        anc = build_ancillary(anc_kind)
+        anc = build_v5_ancillary(anc_kind)
         if anc is not None:
             pk["ancillary"] = anc
 

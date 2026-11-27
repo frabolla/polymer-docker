@@ -24,6 +24,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import uuid as _uuid
+
 import aux_job
 import credentials as cred
 import i18n
@@ -32,7 +34,7 @@ import params_schema
 import quicklook
 import setup_status as status
 import uploads
-from polymer_job import safe_output_name
+from polymer_job import resolve_api, safe_output_name
 from sound import chime_wav_bytes
 
 APP_DIR = Path(__file__).parent
@@ -265,13 +267,18 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     v5_kwargs = dict(item.get("v5_kwargs") or {})
     v5_kwargs = {k: v for k, v in v5_kwargs.items() if v is not None and v != ""}
 
+    sensor_val = str(item.get("sensor") or "auto")
+    api_val = str(item.get("api") or "auto")
+    eff_api = resolve_api({"input": input_path, "sensor": sensor_val, "api": api_val})
+    fmt_val = "netcdf4" if eff_api == "v5" else str(item.get("fmt") or "hdf4")
+
     return {
         "input": input_path,
-        "sensor": str(item.get("sensor") or "auto"),
-        "api": str(item.get("api") or "auto"),
+        "sensor": sensor_val,
+        "api": api_val,
         "output_dir": str(OUTPUT_DIR),
         "output_name": safe_output_name(str(item.get("output_name") or "")),
-        "fmt": str(item.get("fmt") or "hdf4"),
+        "fmt": fmt_val,
         "resolution": str(item.get("resolution") or "60"),
         "ancillary": str(item.get("ancillary") or "none"),
         "landmask": str(item.get("landmask") or "mask"),
@@ -760,14 +767,17 @@ async def output_vars(filename: str):
 @app.get("/api/outputs/{filename}/preview")
 async def output_preview(filename: str, var: str | None = Query(default=None)):
     target = _safe_existing_output(filename)
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    png = CONFIG_DIR / "_preview.png"
+    job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    png = job_runner.RUN_DIR / f"_preview_{_uuid.uuid4().hex[:10]}.png"
     try:
         desc = await asyncio.to_thread(quicklook.make_png, str(target), str(png), var or None)
+        png_bytes = png.read_bytes()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
-    return FileResponse(
-        str(png),
+    finally:
+        png.unlink(missing_ok=True)
+    return Response(
+        content=png_bytes,
         media_type="image/png",
         headers={"X-Preview-Caption": _url_quote(desc, safe=""), "Cache-Control": "no-store"},
     )

@@ -241,6 +241,54 @@
   }
 
   // ------------------------------------------------------------------ Schema helpers
+  const PRESET_VALUES = {
+    v3_5: {
+      reinit_rw_neg: true,
+      constraint_logfb: JSON.stringify([1e-3, 0.2258, 0.9233]),
+      metrics: "polymer_3_5",
+      Rprime_consistency: false,
+      absorption: "bricaud95_aphy",
+    },
+    minabs2_OLCI: {
+      min_abs: -2,
+      bounds: JSON.stringify([[-2, 4], [-2, 3.5]]),
+      bands_corr: JSON.stringify([443, 490, 510, 560, 620, 665, 754, 779, 865, 1020]),
+      bands_oc: JSON.stringify([443, 490, 510, 560, 620, 665, 754, 779, 865, 1020]),
+    },
+    minabs2_MSI: {
+      min_abs: -2,
+      bounds: JSON.stringify([[-2, 4], [-2, 3.5]]),
+      bands_corr: JSON.stringify([443, 490, 560, 665, 705, 740, 783, 865, 1610]),
+      bands_oc: JSON.stringify([443, 490, 560, 665, 705, 740, 783, 865, 1610]),
+      weights_corr: JSON.stringify([1, 1, 1, 1, 1, 1, 1, 1, 0.01]),
+      weights_oc: JSON.stringify([1, 1, 1, 1, 1, 1, 1, 1, 0.01]),
+    },
+  };
+
+  function applyPresetToForm(presetCode) {
+    if (!state.schema || !state.schema.PARAM_GROUPS) return;
+    // Reset non-dirty fields back to schema defaults first
+    for (const grp of state.schema.PARAM_GROUPS) {
+      for (const p of grp.params) {
+        if (state.dirtyParams.has(p.name)) continue;
+        if (p.type === "multiselect") {
+          state.paramValues[p.name] = Array.isArray(p.default) ? [...p.default] : [];
+        } else if (p.type === "json") {
+          state.paramValues[p.name] = p.default ? JSON.stringify(p.default) : "";
+        } else {
+          state.paramValues[p.name] = p.default;
+        }
+      }
+    }
+    const vals = PRESET_VALUES[presetCode];
+    if (!vals) return;
+    for (const [k, v] of Object.entries(vals)) {
+      if (!state.dirtyParams.has(k)) {
+        state.paramValues[k] = v;
+      }
+    }
+  }
+
   function initParamDefaults() {
     if (!state.schema || !state.schema.PARAM_GROUPS) return;
     for (const grp of state.schema.PARAM_GROUPS) {
@@ -2241,8 +2289,8 @@
 
           <div class="field">
             <label for="opt-fmt">${escapeHtml(t("process.fmt"))}</label>
-            <select id="opt-fmt">
-              ${sc.OUTPUT_FORMATS.map((f) => `<option value="${escapeHtml(f)}"${state.fmt === f ? " selected" : ""}>${escapeHtml(formatFmtOption(f))}</option>`).join("")}
+            <select id="opt-fmt" ${effApi === "v5" ? "disabled" : ""}>
+              ${sc.OUTPUT_FORMATS.map((f) => `<option value="${escapeHtml(f)}"${(effApi === "v5" ? f === "netcdf4" : state.fmt === f) ? " selected" : ""}>${escapeHtml(formatFmtOption(f))}</option>`).join("")}
             </select>
             <span class="field-help">${escapeHtml(t("process.fmt_help"))}</span>
           </div>
@@ -2309,6 +2357,9 @@
     if (resEl) resEl.addEventListener("change", (e) => { state.resolution = e.target.value; });
     document.getElementById("opt-preset").addEventListener("change", (e) => {
       state.preset = e.target.value;
+      applyPresetToForm(state.preset);
+      renderMasksManager();
+      renderParamGroups();
     });
     document.getElementById("opt-ancillary").addEventListener("change", (e) => {
       state.ancillary = e.target.value;
@@ -3084,6 +3135,9 @@
       const isPrisma = effSensor === "PRISMA" || (effSensor === "auto" && p && p.detected_sensor === "PRISMA");
       if (isPrisma && !creds.earthdata && !creds.cds) {
         errs.push(t("process.prisma_needs_creds"));
+      }
+      if (isPrisma && effAnc === "none") {
+        errs.push(t("process.prisma_no_climatology"));
       }
     }
 

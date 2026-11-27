@@ -39,6 +39,15 @@ if [ -d "$DEST" ] && [ -f "$DEST/docker/docker-compose.yml" ]; then
     git -C "$DEST" pull --ff-only || true
   fi
 else
+  if [ -d "$DEST" ]; then
+    if [ -z "$(ls -A "$DEST" 2>/dev/null)" ]; then
+      rmdir "$DEST"
+    else
+      echo "ERROR: $DEST already exists and is not a Polymer Docker installation." >&2
+      echo "       Remove/rename it or set POLYMER_INSTALL_DIR to another path." >&2
+      exit 1
+    fi
+  fi
   if command -v git >/dev/null 2>&1; then
     echo "==> Cloning repository..."
     git clone "$REPO_URL" "$DEST"
