@@ -28,6 +28,7 @@ Set-Location $RepoRoot
 
 $Url = "http://localhost:8501"
 $Container = "polymer-gui"
+$ShutdownReqFile = Join-Path $RepoRoot "data\config\.polymer_shutdown_request"
 $BaseImage = "mambaorg/micromamba:1.5-jammy"
 $UpstreamRepo = "https://github.com/hygeos/polymer"
 $ForkRepo = "https://github.com/frabolla/polymer-docker"
@@ -458,6 +459,7 @@ function Wait-Healthy {
 # ------------------------------------------------------------------ Actions
 function Do-Start {
     param([string]$ForceBuild = "auto")
+    if (Test-Path $ShutdownReqFile) { Remove-Item -Path $ShutdownReqFile -Force -ErrorAction SilentlyContinue }
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
     if (-not (Prepull-Base)) { return $false }
@@ -953,6 +955,34 @@ function Invoke-TuiAction {
     return $true
 }
 
+function Stop-DockerDesktop {
+    try {
+        Get-Process -Name "Docker Desktop" -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
+    } catch {}
+}
+
+function Invoke-WebShutdown {
+    $quitDesktop = $false
+    if (Test-Path $ShutdownReqFile) {
+        try {
+            $raw = Get-Content -Path $ShutdownReqFile -Raw -ErrorAction SilentlyContinue
+            if ($raw) {
+                $obj = $raw | ConvertFrom-Json -ErrorAction SilentlyContinue
+                if ($obj -and $obj.quit_docker_desktop) { $quitDesktop = $true }
+            }
+        } catch {}
+        Remove-Item -Path $ShutdownReqFile -Force -ErrorAction SilentlyContinue
+    }
+    Restore-Cursor
+    if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
+    $null = Do-Stop
+    if ($quitDesktop) {
+        Write-Host "${C_TEAL}> $(Msg 'Quitting Docker Desktop...' 'Chiusura di Docker Desktop...')${C_RESET}"
+        Stop-DockerDesktop
+        Write-Host "${C_GREEN}v $(Msg 'Docker Desktop closed.' 'Docker Desktop chiuso.')${C_RESET}"
+    }
+}
+
 function Do-Tui {
     if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
         $null = Do-Start "auto"
@@ -961,13 +991,26 @@ function Do-Tui {
 
     $selected = 0
     $count = 10
+    $needDraw = $true
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
 
     try {
         Update-TuiStatus
         while ($true) {
-            Draw-Tui $selected
+            if ($needDraw) {
+                Draw-Tui $selected
+                $needDraw = $false
+            }
+            if (Test-Path $ShutdownReqFile) {
+                Invoke-WebShutdown
+                break
+            }
+            if (-not [Console]::KeyAvailable) {
+                Start-Sleep -Milliseconds 300
+                continue
+            }
+            $needDraw = $true
             $keyInfo = [Console]::ReadKey($true)
             $k = $keyInfo.Key
             $ch = $keyInfo.KeyChar

@@ -1574,4 +1574,62 @@ _STRINGS: dict[str, dict[str, str]] = {
     "run.eta_task": {"en": "Task ETA: ~{t}", "it": "Stima task: ~{t}"},
     "run.eta_task_est": {"en": "Task ETA (est.): ~{t}", "it": "Stima task (media): ~{t}"},
     "run.elapsed_fmt": {"en": "Elapsed: {t}", "it": "Trascorso: {t}"},
+
+    # -- shutdown / quit Polymer & Docker
+    "shutdown.btn": {
+        "en": "Quit Polymer",
+        "it": "Chiudi Polymer",
+    },
+    "shutdown.title": {
+        "en": "Quit Polymer",
+        "it": "Chiudi Polymer",
+    },
+    "shutdown.desc": {
+        "en": "This will stop the Polymer Docker container, close the launcher script, and close this web page.",
+        "it": "Verranno arrestati il container Docker di Polymer, lo script iniziale e questa pagina web.",
+    },
+    "shutdown.active_jobs_warn": {
+        "en": "Warning: {n} task(s) are currently running or queued and will be stopped.",
+        "it": "Attenzione: {n} task risultano ancora in corso o in coda e verranno interrotti.",
+    },
+    "shutdown.ask_docker_desktop": {
+        "en": "Also quit Docker Desktop on this computer",
+        "it": "Chiudi anche l'applicazione Docker Desktop sul computer",
+    },
+    "shutdown.ask_docker_desktop_hint": {
+        "en": "Recommended if you are not using other Docker containers, to free up RAM and CPU.",
+        "it": "Consigliato se non usi altri container Docker, per liberare RAM e CPU.",
+    },
+    "shutdown.confirm": {
+        "en": "Shut down",
+        "it": "Spegni tutto",
+    },
+    "shutdown.cancel": {
+        "en": "Cancel",
+        "it": "Annulla",
+    },
+    "shutdown.working": {
+        "en": "Shutting down...",
+        "it": "Arresto in corso...",
+    },
+    "shutdown.done_title": {
+        "en": "Polymer has been shut down",
+        "it": "Polymer è stato arrestato",
+    },
+    "shutdown.done_desc": {
+        "en": "The Docker container and launcher script are stopping. You can close this browser tab.",
+        "it": "Il container Docker e lo script iniziale si stanno chiudendo. Ora puoi chiudere questa scheda del browser.",
+    },
+    "shutdown.done_desc_desktop": {
+        "en": "The Docker container, Docker Desktop, and launcher script are closing. You can close this browser tab.",
+        "it": "Il container Docker, Docker Desktop e lo script iniziale si stanno chiudendo. Ora puoi chiudere questa scheda del browser.",
+    },
+    "shutdown.close_tab": {
+        "en": "Close this page",
+        "it": "Chiudi questa pagina",
+    },
+    "shutdown.error": {
+        "en": "Could not reach the server to shut down: {err}",
+        "it": "Impossibile contattare il server per l'arresto: {err}",
+    },
 }

@@ -113,6 +113,13 @@
     sse: null,
     sseBatchId: null,
     sseRetryTimer: null,
+
+    // Shutdown modal & state
+    shutdownModalOpen: false,
+    shutdownQuitDesktop: false,
+    shutdownBusy: false,
+    shutdownError: "",
+    shutdownDone: false,
   };
 
   // ------------------------------------------------------------------ i18n & escaping
@@ -679,6 +686,18 @@
   // ------------------------------------------------------------------ Rendering: Shell & Sidebar
   function render() {
     const root = document.getElementById("app-root");
+    if (state.shutdownDone) {
+      root.innerHTML = renderShutdownScreen();
+      const closeBtn = document.getElementById("shutdown-close-tab-btn");
+      if (closeBtn) {
+        closeBtn.addEventListener("click", () => {
+          try { window.open("", "_self"); window.close(); } catch (_e) {}
+        });
+      }
+      const modalMount = document.getElementById("modal-root");
+      if (modalMount) modalMount.innerHTML = "";
+      return;
+    }
     if (!state.setup) return;
 
     if (!state.setup.licence_accepted) {
@@ -721,6 +740,13 @@
       <div class="sidebar-section" id="sidebar-status-mount"></div>
       <div class="sidebar-section" id="sidebar-resources-mount"></div>
 
+      <div class="sidebar-actions">
+        <button type="button" class="btn btn-danger btn-quit" id="quit-polymer-btn">
+          <span aria-hidden="true">⏻</span>
+          <span>${escapeHtml(t("shutdown.btn"))}</span>
+        </button>
+      </div>
+
       <div class="sidebar-footer">
         <p>${escapeHtml(t("sidebar.version", { v: state.setup.version || "dev" }))}</p>
         <div class="markdown-block">${renderMarkdown(t("app.fork_note"))}</div>
@@ -730,6 +756,12 @@
 
     document.getElementById("lang-select").addEventListener("change", (e) => {
       changeLanguage(e.target.value);
+    });
+    document.getElementById("quit-polymer-btn").addEventListener("click", () => {
+      state.shutdownModalOpen = true;
+      state.shutdownBusy = false;
+      state.shutdownError = "";
+      renderModal();
     });
     renderSidebarStatus();
     renderSidebarResources();
@@ -1385,9 +1417,103 @@
     });
   }
 
+  function renderShutdownScreen() {
+    const descKey = state.shutdownQuitDesktop ? "shutdown.done_desc_desktop" : "shutdown.done_desc";
+    return `
+      <div class="shutdown-screen">
+        <div class="card card-accent shutdown-card">
+          <div class="shutdown-icon" aria-hidden="true">⏻</div>
+          <h2>${escapeHtml(t("shutdown.done_title"))}</h2>
+          <p>${escapeHtml(t(descKey))}</p>
+          <button type="button" class="btn btn-primary" id="shutdown-close-tab-btn">${escapeHtml(t("shutdown.close_tab"))}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderShutdownModal(mount) {
+    const counts = (state.jobs && state.jobs.counts) || {};
+    const activeJobs = (counts.running || 0) + (counts.queued || 0);
+
+    mount.innerHTML = `
+      <div class="modal-backdrop" id="shutdown-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="shutdown-modal-title">
+          <h3 id="shutdown-modal-title">${escapeHtml(t("shutdown.title"))}</h3>
+          <p class="section-sub">${escapeHtml(t("shutdown.desc"))}</p>
+          ${activeJobs > 0 ? `<div class="banner banner-warn">${escapeHtml(t("shutdown.active_jobs_warn", { n: activeJobs }))}</div>` : ""}
+          ${state.shutdownError ? `<div class="banner banner-err">${escapeHtml(state.shutdownError)}</div>` : ""}
+          <label class="shutdown-check-box">
+            <input type="checkbox" id="shutdown-quit-desktop"${state.shutdownQuitDesktop ? " checked" : ""}${state.shutdownBusy ? " disabled" : ""}>
+            <div>
+              <div class="shutdown-check-title">${escapeHtml(t("shutdown.ask_docker_desktop"))}</div>
+              <div class="shutdown-check-hint">${escapeHtml(t("shutdown.ask_docker_desktop_hint"))}</div>
+            </div>
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn" id="shutdown-cancel-btn"${state.shutdownBusy ? " disabled" : ""}>${escapeHtml(t("shutdown.cancel"))}</button>
+            <button type="button" class="btn btn-danger" id="shutdown-confirm-btn"${state.shutdownBusy ? " disabled" : ""}>${escapeHtml(state.shutdownBusy ? t("shutdown.working") : t("shutdown.confirm"))}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("shutdown-backdrop").addEventListener("click", (e) => {
+      if (e.target.id === "shutdown-backdrop" && !state.shutdownBusy) {
+        state.shutdownModalOpen = false;
+        renderModal();
+      }
+    });
+    document.getElementById("shutdown-cancel-btn").addEventListener("click", () => {
+      if (state.shutdownBusy) return;
+      state.shutdownModalOpen = false;
+      renderModal();
+    });
+    document.getElementById("shutdown-quit-desktop").addEventListener("change", (e) => {
+      state.shutdownQuitDesktop = Boolean(e.target.checked);
+    });
+    document.getElementById("shutdown-confirm-btn").addEventListener("click", async () => {
+      if (state.shutdownBusy) return;
+      state.shutdownBusy = true;
+      state.shutdownError = "";
+      renderModal();
+
+      if (state.sse) {
+        try { state.sse.close(); } catch (_e) {}
+        state.sse = null;
+      }
+      if (state.sseRetryTimer) {
+        clearTimeout(state.sseRetryTimer);
+        state.sseRetryTimer = null;
+      }
+
+      try {
+        await apiJson("/api/shutdown", {
+          method: "POST",
+          body: JSON.stringify({ quit_docker_desktop: state.shutdownQuitDesktop }),
+        });
+        state.shutdownModalOpen = false;
+        state.shutdownBusy = false;
+        state.shutdownDone = true;
+        render();
+        try {
+          window.open("", "_self");
+          window.close();
+        } catch (_e) {}
+      } catch (err) {
+        state.shutdownBusy = false;
+        state.shutdownError = t("shutdown.error", { err: err.detail || err.message || String(err) });
+        renderModal();
+      }
+    });
+  }
+
   function renderModal() {
     const mount = document.getElementById("modal-root");
     if (!mount) return;
+    if (state.shutdownModalOpen) {
+      renderShutdownModal(mount);
+      return;
+    }
     if (!state.workdirModalOpen) {
       mount.innerHTML = "";
       return;

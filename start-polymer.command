@@ -25,6 +25,7 @@ cd "$REPO_ROOT"
 
 URL="http://localhost:8501"
 CONTAINER="polymer-gui"
+SHUTDOWN_REQ_FILE="data/config/.polymer_shutdown_request"
 BASE_IMAGE="mambaorg/micromamba:1.5-jammy"
 UPSTREAM_REPO="https://github.com/hygeos/polymer"
 FORK_REPO="https://github.com/frabolla/polymer-docker"
@@ -600,6 +601,7 @@ wait_healthy() {
 # ------------------------------------------------------------------ Actions
 do_start() {
   local force_build="${1:-auto}"
+  rm -f "$SHUTDOWN_REQ_FILE"
   ensure_docker || return 1
   setup_compose_env
   prepull_base || return 1
@@ -633,6 +635,49 @@ do_stop() {
   echo "${C_TEAL}▸ $(msg "Stopping Polymer container..." "Arresto container Polymer...")${C_RESET}"
   docker compose "${COMPOSE_ARGS[@]}" down
   echo "${C_GREEN}✓ $(msg "Polymer stopped." "Polymer fermato.")${C_RESET}"
+}
+
+quit_docker_desktop() {
+  case "$HOST_OS" in
+    macos)
+      if command -v osascript >/dev/null 2>&1; then
+        osascript -e 'quit app "Docker"' >/dev/null 2>&1 || osascript -e 'quit app "Docker Desktop"' >/dev/null 2>&1 || true
+      fi
+      ;;
+    linux)
+      if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user stop docker-desktop >/dev/null 2>&1 || true
+      fi
+      pkill -f docker-desktop >/dev/null 2>&1 || true
+      ;;
+    wsl|windows)
+      if command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command "Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue | Stop-Process" >/dev/null 2>&1 || true
+      fi
+      ;;
+  esac
+}
+
+handle_web_shutdown() {
+  local raw=""
+  local quit_desktop=0
+  if [ -f "$SHUTDOWN_REQ_FILE" ]; then
+    raw="$(cat "$SHUTDOWN_REQ_FILE" 2>/dev/null || true)"
+    rm -f "$SHUTDOWN_REQ_FILE"
+    case "$raw" in
+      *'"quit_docker_desktop": true'*|*'"quit_docker_desktop":true'*) quit_desktop=1 ;;
+    esac
+  fi
+
+  tput cnorm 2>/dev/null || printf '\033[?25h'
+  printf '\033[2J\033[H'
+  do_stop || true
+  if [ "$quit_desktop" -eq 1 ]; then
+    echo "${C_TEAL}▸ $(msg "Quitting Docker Desktop..." "Chiusura di Docker Desktop...")${C_RESET}"
+    quit_docker_desktop
+    echo "${C_GREEN}✓ $(msg "Docker Desktop closed." "Docker Desktop chiuso.")${C_RESET}"
+  fi
+  exit 0
 }
 
 do_restart() {
@@ -1095,15 +1140,32 @@ do_tui() {
 
   local selected=0
   local count=10
+  local need_draw=1
   tput civis 2>/dev/null || printf '\033[?25l'
   printf '\033[2J\033[H'
   tui_collect_status
 
   while true; do
-    tui_draw "$selected"
+    if [ "$need_draw" -eq 1 ]; then
+      tui_draw "$selected"
+      need_draw=0
+    fi
+
+    if [ -f "$SHUTDOWN_REQ_FILE" ]; then
+      handle_web_shutdown
+    fi
 
     local key=""
-    IFS= read -r -s -n 1 key || break
+    local rc=0
+    IFS= read -r -s -n 1 -t 1 key || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      # In bash, read -t timeout returns >128 (typically 142); EOF returns 1.
+      if [ "$rc" -le 128 ]; then
+        break
+      fi
+      continue
+    fi
+    need_draw=1
 
     if [ "$key" = $'\x1b' ]; then
       local seq=""

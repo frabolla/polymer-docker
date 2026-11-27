@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import stat as _stat
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -67,6 +68,7 @@ async def _poll_loop() -> None:
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    _shutdown_flag_path().unlink(missing_ok=True)
     i18n.set_lang(i18n.load_saved_lang())
     task = asyncio.create_task(_poll_loop())
     try:
@@ -356,6 +358,27 @@ class WorkersReq(BaseModel):
 
 class CancelReq(BaseModel):
     run_id: str | None = None
+
+
+class ShutdownReq(BaseModel):
+    quit_docker_desktop: bool = False
+
+
+SHUTDOWN_FLAG_NAME = ".polymer_shutdown_request"
+
+
+def _shutdown_flag_path() -> Path:
+    return CONFIG_DIR / SHUTDOWN_FLAG_NAME
+
+
+async def _delayed_self_shutdown(delay: float = 2.5) -> None:
+    """Fallback: stop the container process if no host launcher runs `docker compose down`."""
+    await asyncio.sleep(delay)
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _schedule_self_shutdown() -> None:
+    asyncio.create_task(_delayed_self_shutdown())
 
 
 # -------------------------------------------------------------------- endpoints
@@ -786,3 +809,21 @@ async def output_preview(filename: str, var: str | None = Query(default=None)):
 @app.get("/api/chime.wav")
 def chime():
     return Response(content=chime_wav_bytes(), media_type="audio/wav")
+
+
+@app.post("/api/shutdown")
+async def shutdown_app(req: ShutdownReq | None = None):
+    """Signal the host launcher to stop Docker/script and gracefully terminate the server."""
+    quit_desktop = bool(req.quit_docker_desktop) if req else False
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "quit_docker_desktop": quit_desktop,
+        "requested_at": datetime.now().isoformat(),
+    }
+    _shutdown_flag_path().write_text(json.dumps(payload), encoding="utf-8")
+    try:
+        job_runner.cancel(run_id=None)
+    except Exception:
+        pass
+    _schedule_self_shutdown()
+    return {"ok": True, "quit_docker_desktop": quit_desktop}

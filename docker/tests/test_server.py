@@ -285,3 +285,20 @@ def test_folders_browse_and_create(client):
 
     r_trav = client.get("/api/folders/browse", params={"root": "input", "sub": "../config"})
     assert r_trav.status_code == 400
+
+
+def test_shutdown_writes_signal_and_schedules_exit(client, monkeypatch):
+    import json as _json
+
+    scheduled = []
+    monkeypatch.setattr(server, "_schedule_self_shutdown", lambda: scheduled.append(True))
+
+    resp = client.post("/api/shutdown", json={"quit_docker_desktop": True})
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True, "quit_docker_desktop": True}
+    assert scheduled == [True]
+
+    flag = server._shutdown_flag_path()
+    assert flag.is_file()
+    data = _json.loads(flag.read_text(encoding="utf-8"))
+    assert data["quit_docker_desktop"] is True
