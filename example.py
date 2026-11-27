@@ -1,125 +1,124 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
-from polymer.v4.main import run_atm_corr
-from polymer.v4.level1 import Level1
-from polymer.v4.level2 import Level2
-from polymer.v4.level2_hdf import Level2_HDF
-from polymer.v4.level2_nc import Level2_NETCDF
-from polymer.v4.level1_ascii import Level1_ASCII
-from polymer.v4.level1_nasa import Level1_NASA
-from polymer.v4.level1_olci import Level1_OLCI
-from polymer.v4.level1_msi import Level1_MSI
-from pylab import plot
+"""
+Examples of Polymer processing
 
+The Level1 products are read with eoread: the reader is selected from the
+product name. The processing parameters (see polymer.params.Params) are passed
+as keyword arguments.
+"""
 
-def example_meris():
-    """
-    Process a MERIS file
-    using the generic (autodetecting) Level1 class
-    and the generic level2 class (netcdf4 by default)
+from pathlib import Path
 
-    input file can be obtained with:
-    wget http://www.brockmann-consult.de/beam/tutorials/BeamJavaWS/data/MERIS-Test-Data.zip
-    unzip MERIS-Test-Data.zip
-    """
-    run_atm_corr(Level1('MER_RR__1P_TEST.N1'),
-                 Level2(filename='output.nc'),  # output file name can be explicit, otherwise it is inferred from Level1 file name
-                 multiprocessing=-1,   # activate multiprocessing
-                 )
+from polymer.main import read_level1, run_polymer, run_polymer_dataset
 
-    # NOTES:
-    # * netcdf4 output can be selected with
-    #   Level2(filename='output.nc', fmt='netcdf4')
-    # * instead of the generic Level1 and Level2 you can use directly
-    #   the appropriate Level1 and Level2 classes (see other examples)
-
-def example_msi():
-    """
-    Sentinel-2 MSI processing
-
-    Level1 can be specified as as granule name, like:
-    * S2A_OPER_PRD_MSIL1C_20160318T145513.SAFE/GRANULE/S2A_OPER_MSI_L1C_TL_SGS__20160318T232756_A003854_T19LDC_N02.01/
-        (as downloaded on https://scihub.copernicus.eu/)
-    * L1C_T51RTQ_A010954_20170728T024856/
-        (as downloaded with Sentinelhub: https://github.com/sentinel-hub/sentinelhub-py)
-    """
-    run_atm_corr(
-            Level1_MSI('S2A_OPER_PRD_MSIL1C_20160318T145513.SAFE/GRANULE/S2A_OPER_MSI_L1C_TL_SGS__20160318T232756_A003854_T19LDC_N02.01/',
-                       resolution='10'  # if not provided, use the 60m resolution
-                       ),
-            Level2_NETCDF()  # by default, output in the same folder as input
-            )
 
 def example_olci():
     """
     Sentinel-3 OLCI processing
 
-    The name of the Level1 is the uncompressed product folder
+    The Level1 is the uncompressed product folder. The output file is written
+    to `dir_out`, and named after the Level1 product (with extension `ext`).
     """
-    run_atm_corr(
-            Level1_OLCI('S3A_OL_1_ERR____20170114T124027_20170114T132421_20170115T181225_2633_013_152______LN1_O_NT_002.SEN3',
-                        sline=9000, eline=10000),
-            Level2_NETCDF(outdir='/tmp/')
-            )
+    run_polymer(
+        'S3A_OL_1_EFR____20160720T093226_20160720T093526_20241003T153523_0179_006_307_1980_MAR_R_NT_004.SEN3',
+        dir_out='/path/to/level2/',
+        multiprocessing=-1,  # one thread per CPU core (0: single-threaded)
+    )
+
+
+def example_msi():
+    """
+    Sentinel-2 MSI processing, on a region of interest
+
+    `level1_kwargs` are passed to the eoread reader: here, resampling to 20 m
+    (default: 10 m)
+    """
+    run_polymer(
+        'S2B_MSIL1C_20250320T104639_N0511_R051_T31UDS_20250320T142408.SAFE',
+        file_out='/path/to/level2/output.nc',  # explicit output file name
+        level1_kwargs={'resolution': 20},
+        roi={'y': slice(0, 1000), 'x': slice(0, 1000)},  # in pixels
+        if_exists='overwrite',  # or "skip", "backup", "error" (default)
+    )
 
 
 def example_modis():
     """
-    MODIS processing
-    including some custom parameters
+    MODIS processing, including some custom parameters and output variables
+
+    The NASA Level1C products (MODIS, SeaWiFS, VIIRS, see README.md) are read
+    with the eoread reader Level1_NASA, and passed to run_polymer as a dataset.
     """
-    run_atm_corr(Level1_NASA('A2004181120500.L1C', sensor='MODIS',
-                              sline=1500, eline=2000, scol=100, ecol=500),
-                 Level2_HDF(outdir='/data/',    # directory for result
-                            ext='.polymer.hdf', # determine output filename from level1,
-                                                # appending this extension
-                            overwrite=True,     # overwrite existing output
-                            compress=False,     # disactivate hdf compression
-                            tmpdir='/tmp/',     # use temporary directory /tmp/
-                            datasets=['Rw', 'latitude', 'longitude'],  # specify datasets to write
-                           ),
-                 # see params.py for exhaustive options
-                 force_initialization=True,
-                 normalize=0,
-                 water_model='PR05',
-                 )
+    from eoread.readers.nasa import Level1_NASA
+    run_polymer(
+        Level1_NASA('A2008106124500.L1C'),
+        dir_out='/path/to/level2/',
+        # processing parameters (see polymer.params.Params)
+        dem='copernicus',  # altitude from the Copernicus DEM (not in the Level1C)
+        thres_Rcloud=0.1,
+        calib=None,  # deactivate the vicarious calibration
+        # output variables: tags "level2" (default), "ancillary", "geometry", "debug"
+        outputs_tags=['level2', 'ancillary'],
+        split_bands=False,  # spectral variables as 3D variables (rho_w)
+    )
 
 
-def example_ascii():
+def example_ancillary_era5():
     """
-    Process an ASCII file (here for MERIS)
-    using custom calibration coefficients
-    returns in-memory level2 (do not write file)
+    Use ERA5 ancillary data, instead of the default (NASA ancillary data, or the
+    meteorological data embedded in the MERIS and OLCI products)
+
+    Requires the cdsapi module and a CDS API key.
     """
-    l2 = run_atm_corr(Level1_ASCII('extraction.csv', square=5, sensor='MERIS'),
-                      Level2('memory'),
-                      force_initialization=True,
-                      calib={
-                         412: 1.01, 443: 0.99,
-                         490: 1.0 , 510: 1.0,
-                         560: 1.0 , 620: 1.0,
-                         665: 1.0 , 681: 1.0,
-                         709: 1.0 , 754: 1.0,
-                         760: 1.0 , 779: 1.0,
-                         865: 1.0 , 885: 1.0,
-                         900: 1.0 ,
-                         }  # or calib=None to set all coefficients to 1
-                            # (default calibration: use per-sensor defaults as defined in
-                            #  param.py)
-                      )
-    plot(l2.bands, l2.Rw[0,0,:])  # plot spectrum of pixel at (0,0)
+    from eoread.ancillary.era5 import ERA5
+    run_polymer(
+        'S2B_MSIL1C_20250320T104639_N0511_R051_T31UDS_20250320T142408.SAFE',
+        dir_out='/path/to/level2/',
+        ancillary=ERA5(),
+    )
+
+
+def example_dataset():
+    """
+    Process a Level1 dataset in memory (xarray), without writing an output file
+
+    The processing is lazy (dask): the results are computed when accessed.
+    """
+    import matplotlib.pyplot as plt
+
+    l1 = read_level1('S3A_OL_1_EFR____[...].SEN3')
+    l1 = l1.isel(y=slice(1000, 1100), x=slice(1000, 1100))
+    l2 = run_polymer_dataset(l1, outputs='tags', outputs_tags=['level2'])
+
+    # spectrum of the pixel at (0, 0)
+    px = dict(y=0, x=0)
+    rho_w = l2.rho_w.isel(px).compute()
+    cwav = l2.cwav.isel(px) if 'y' in l2.cwav.dims else l2.cwav
+    plt.plot(cwav, rho_w, '.-')
+    plt.xlabel('Wavelength (nm)')
+    plt.ylabel('Water reflectance')
+    plt.show()
+
 
 def example_batch_processing():
     """
-    Batch processing of Sentinel-3 OLCI
+    Batch processing of Sentinel-3 OLCI: the products already processed are skipped
     """
-    from glob import glob
-    for filename in glob('path/to/level1/S3*.SEN3'):
-        run_atm_corr(Level1_OLCI(filename),
-                     Level2_NETCDF(outdir='/path/to/level2/'))
+    for filename in sorted(Path('/path/to/level1/').glob('S3*.SEN3')):
+        run_polymer(filename, dir_out='/path/to/level2/', if_exists='skip')
+
+
+def example_mdb():
+    """
+    Processing of an OC-DB match-up database file (OLCI), and extraction of the
+    match-ups
+    """
+    from polymer.mdb import run_polymer_mdb, extract_matchups
+    l2 = run_polymer_mdb('MDB_S3B_OLCI_L1_AERONET_Venise.nc')
+    return extract_matchups(l2, 'MDB_S3B_OLCI_L1_AERONET_Venise.nc')
 
 
 if __name__ == "__main__":
-    example_msi()
-
+    example_olci()

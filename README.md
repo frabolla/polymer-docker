@@ -184,7 +184,8 @@ The main arguments of `run_polymer` are:
   `error`)
 - other keyword arguments are processing parameters (see `polymer.params.Params`)
 
-Please refer to the docstring of `run_polymer` for more details.
+Please refer to the docstring of `run_polymer` for more details, and to `example.py` for
+more examples.
 
 The Level1 product can also be read and processed as an `xarray.Dataset`, with the function
 `run_polymer_dataset`:
@@ -377,8 +378,6 @@ run_atm_corr(
     <optional polymer arguments>,
 )
 ```
-
-See `example.py` for more details.
 
 In v4:
 - The class `Level1` (`polymer.v4.level1`) autodetects the file format and returns the
