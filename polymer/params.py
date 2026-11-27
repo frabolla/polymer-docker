@@ -480,6 +480,8 @@ class Params(object):
                 self.defaults_oli_landsat9()
         elif sensor == 'PRISMA':
             self.defaults_prisma()
+        elif sensor == 'ENMAP':
+            self.defaults_enmap()
         elif sensor == 'OCI':
             self.defaults_pace_oci()
         elif sensor == 'HAWKEYE':
@@ -1271,6 +1273,30 @@ class Params(object):
         self.calib = None
         self.band_cloudmask = 859
         self.thres_Rcloud = 0.1
+
+    def defaults_enmap(self):
+        self.split_bands = False  # hyperspectral
+        from polymer.sensors.enmap import bands_enmap
+        self.bands_corr = [
+                                               454, 458, 463, 468, 472, 477, 482,
+            486, 491, 496, 500, 505, 510, 515, 520, 525, 530, 535, 540, 545, 550,
+            555, 560, 566, 571, 576, 582, 587, 593, 599, 604, 610, 616, 622, 628,
+            634, 640, 647, 653, 659, 666,
+                                                   785, 793, 800, 808, 816, 823,
+            831, 839, 847, 855, 863, 871, 879, 887,
+        ]
+        self.bands_oc = self.bands_corr
+        self.bands_rw = bands_enmap
+
+        # v5: VNIR bands named by position, identified by their nominal
+        # wavelengths
+        self.bands_l1 = bands_enmap
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        self.calib = None
+        self.band_cloudmask = 847
 
     def defaults_oli_landsat9(self):
         '''

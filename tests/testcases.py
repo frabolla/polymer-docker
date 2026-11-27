@@ -43,6 +43,7 @@ from eoread.readers.venus import Level1C_VENUS
 from eoread.transforms.l1c import makeL1C
 
 from hygeos_core.files.fileutils import mdir
+from polymer.sensors.enmap import Level1B_EnMAP
 from polymer.v4.gsw import GSW
 from polymer.v4.level1_hico import Level1_HICO as Level1_HICO_v4
 from polymer.v4.level1_landsat8 import Level1_OLI as Level1_OLI_v4
@@ -249,6 +250,15 @@ TESTCASES = {
         # TODO: check roi and px on the browse once the reader works
         "roi": {"x": slice(100, 300), "y": slice(300, 500)},
         "px": {"x": 200, "y": 400},
+    },
+    "EnMAP": {
+        # AAOT (northern Adriatic)
+        "sample": "LEVEL1_SAMPLE_ENMAP",
+        "v5_flip": "",
+        "v4": False,
+        "v5_reader": Level1B_EnMAP,
+        "roi": {"x": slice(391, 591), "y": slice(179, 379)},
+        "px": {"x": 491, "y": 279},   # AAOT (12.508E, 45.314N)
     },
     "HawkEye": {
         # Level-1A, converted to Level-1C with l2gen

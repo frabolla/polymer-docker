@@ -138,7 +138,8 @@ def test_v5_attributes():
 
 @pytest.mark.parametrize("sensor,expected", [
     ("OLCI", True), ("MSI", True), ("VIIRS", True), ("HAWKEYE", True),
-    ("HICO", False), ("PRISMA", False), ("HYPSO", False), ("OCI", False),
+    ("HICO", False), ("PRISMA", False), ("ENMAP", False), ("HYPSO", False),
+    ("OCI", False),
 ])
 def test_split_bands_default(sensor: str, expected: bool):
     """The output bands are not split by default for hyperspectral sensors"""
