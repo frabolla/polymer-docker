@@ -9,6 +9,9 @@ build/
 .git/
 .github/
 .claude/
+.agents/
+AGENTS.md
+CLAUDE.md
 *.so
 *.png
 *.nc
