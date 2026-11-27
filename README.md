@@ -67,6 +67,23 @@ pixi shell
 
 Note: after Polymer update, pixi automatically updates the environment.
 
+#### 1.1.3 From the source code, with conda
+
+A conda environment can be created with the main Polymer dependencies from conda-forge, then
+Polymer is installed from the source code, in editable mode, with the HYGEOS packages
+(hygeos-core, eoread, eotools, luts) from PyPI. The Cython modules are compiled during the
+installation, so that the compilation of section 1.3 is not necessary:
+```
+conda create -n polymer -c conda-forge python=3.13 pip cython meson-python ninja compilers \
+    numpy scipy pandas xarray dask h5py h5netcdf netcdf4 pyhdf numba
+conda activate polymer
+pip install --no-build-isolation -e .
+```
+
+Optional dependencies, to be added to the `conda create` command (before installing Polymer
+with pip): `cdsapi` (ERA5 ancillary data), and for Polymer v4: `gdal`, `glymur`, `pyproj`,
+`pyepr`.
+
 ### 1.2 Auxiliary data
 
 Polymer and its dependencies store their data files (look-up tables, spectral response
