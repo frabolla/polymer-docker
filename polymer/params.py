@@ -1277,13 +1277,19 @@ class Params(object):
     def defaults_enmap(self):
         self.split_bands = False  # hyperspectral
         from polymer.sensors.enmap import bands_enmap
+        # Only O3 and NO2 are corrected before the Polymer fit: the bands
+        # affected by O2, O2-O2 (O4) and H2O absorption are excluded from the
+        # fit (as for PACE OCI, with windows widened for the 6.5-10 nm FWHM of
+        # the EnMAP bands): O4 ~477 nm (472-482), H2O + O4 ~577 nm and H2O
+        # ~593 nm (563-596), O2-gamma 628 nm and H2O ~650 nm (617-662), O2-B
+        # and H2O ~720 nm (680-746), O2-A (752-775), H2O ~820 nm (783-857),
+        # H2O ~940 nm (>= 880)
         self.bands_corr = [
-                                               454, 458, 463, 468, 472, 477, 482,
+                                               454, 458, 463, 468,
             486, 491, 496, 500, 505, 510, 515, 520, 525, 530, 535, 540, 545, 550,
-            555, 560, 566, 571, 576, 582, 587, 593, 599, 604, 610, 616, 622, 628,
-            634, 640, 647, 653, 659, 666,
-                                                   785, 793, 800, 808, 816, 823,
-            831, 839, 847, 855, 863, 871, 879, 887,
+            555, 560,                     599, 604, 610, 616,
+                                    666,
+                                                   863, 871, 879,
         ]
         self.bands_oc = self.bands_corr
         self.bands_rw = bands_enmap
