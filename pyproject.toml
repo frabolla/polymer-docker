@@ -16,6 +16,7 @@ dependencies = [
     "dask",
     "h5netcdf",
     "cfgrib",
+    "packaging",
     "hygeos-core[numba]>=2.0.2",
     "eoread>=2.0.0,<3",
     "eotools>=1.0.0,<2",
