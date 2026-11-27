@@ -42,7 +42,7 @@ from eoread.readers.sgli import Level1B_SGLI
 from eoread.readers.venus import Level1C_VENUS
 from eoread.transforms.l1c import makeL1C
 
-from hygeos_core.files import mdir
+from hygeos_core.files.fileutils import mdir
 from polymer.v4.gsw import GSW
 from polymer.v4.level1_hico import Level1_HICO as Level1_HICO_v4
 from polymer.v4.level1_landsat8 import Level1_OLI as Level1_OLI_v4

@@ -81,14 +81,14 @@ def read_level1(path: Path, **kwargs) -> xr.Dataset:
     """
     Read a Level1 product with the eoread reader corresponding to its name
 
-    The eoread module is determined from the product name (hygeos_core.geo patterns),
+    The eoread module is determined from the product name (hygeos_core.geo.product_name patterns),
     then the Level1 readers of this module are tried in turn (e.g. MERIS N1
     and SAFE formats).
 
     kwargs are passed to the reader (e.g. chunks).
     """
     import importlib
-    from hygeos_core.geo import get_pattern
+    from hygeos_core.geo.product_name import get_pattern
     from eoread.reader import Reader
 
     path = Path(path)
