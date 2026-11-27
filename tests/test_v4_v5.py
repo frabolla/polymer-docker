@@ -34,8 +34,9 @@ DIR_REPORT = Path(__file__).parent.parent / "test_v4_v5_report"
 
 # Global attributes: the processing parameters (keys of Params) are compared.
 # Parameters whose value may differ: platform (not known in v4), dem
-# (dem='zero' in v5 here, for the comparison)
-PARAMS_DIFFERENT = {"platform", "dem"}
+# (dem='zero' in v5 here, for the comparison), split_bands (v5 is run here
+# with split_bands=False, to compare the 3D spectral variables)
+PARAMS_DIFFERENT = {"platform", "dem", "split_bands"}
 # Parameters whose value differs for some test cases
 PARAMS_DIFFERENT_TESTCASE = {
     # v5.0 sets the v4 central wavelengths and Rayleigh optical depths
