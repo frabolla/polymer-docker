@@ -65,7 +65,18 @@ In the Polymer directory, run the following command to install and activate the 
 pixi shell
 ```
 
+Polymer itself is installed in this environment in editable mode: the Cython modules are
+compiled during the installation, and recompiled when Polymer is imported after a
+modification (the compilation of section 1.3 is not necessary).
+
 Note: after Polymer update, pixi automatically updates the environment.
+
+Development versions of the HYGEOS packages (hygeos-core, eoread, eotools) can be used
+instead of the released versions, by adding them as editable dependencies in the
+`[tool.pixi.pypi-dependencies]` table of the `pyproject.toml` file, for example:
+```
+eoread = { path = "../eoread", editable = true }
+```
 
 #### 1.1.3 From the source code, with conda
 
@@ -128,9 +139,9 @@ These locations can be further customized with the following variables:
 
 ### 1.3 Compilation
 
-When Polymer is installed from the source code, the pyx files are cython files which need to
-be converted to C, then compiled.
-A makefile is provided, so just type:
+The pyx files are cython files which need to be converted to C, then compiled. This is done
+automatically when Polymer is installed (sections 1.1.2 and 1.1.3). Otherwise, a makefile is
+provided, so just type:
 ```
 $ make
 ```

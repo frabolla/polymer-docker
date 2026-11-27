@@ -50,11 +50,19 @@ build-backend = "mesonpy"
 channels = ["conda-forge"]
 platforms = ["linux-64"]
 
+[tool.pixi.pypi-dependencies]
+# polymer itself, in editable mode: the Cython modules are compiled by pixi
+# (meson-python), and recompiled when imported after a modification
+polymer = { path = ".", editable = true }
+
+[tool.pixi.pypi-options]
+no-build-isolation = ["polymer"]
+
 # The requirements of [project.dependencies] are installed by pixi from PyPI,
 # unless they are listed in [tool.pixi.dependencies] (conda-forge): the HYGEOS
 # packages (hygeos-core, eoread, eotools, luts) are installed from PyPI, so that
-# local development versions can be used instead, for example with:
-# [tool.pixi.pypi-dependencies]
+# local development versions can be used instead, for example by adding to
+# [tool.pixi.pypi-dependencies]:
 # eoread = { path = "../eoread", editable = true }
 
 [tool.setuptools.package-dir]
@@ -87,6 +95,8 @@ pint-xarray = "*"
 cf-xarray = "*"
 dask = "*"
 meson = "*"
+meson-python = "*"
+ninja = "*"
 xlrd = "<2"
 pip = "*"
 numba = "*"
