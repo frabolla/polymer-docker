@@ -245,10 +245,27 @@ function Test-DockerInstalled {
     return $false
 }
 
+function Get-WindowsArch {
+    try {
+        $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLower()
+        if ($arch -eq "arm64") { return "arm64" }
+        if ($arch -eq "x64") { return "amd64" }
+    } catch {}
+    $raw = "$($env:PROCESSOR_ARCHITEW6432) $($env:PROCESSOR_ARCHITECTURE)".ToLower()
+    if ($raw -match "arm64") { return "arm64" }
+    return "amd64"
+}
+
+function Get-DockerDesktopUrl {
+    $arch = Get-WindowsArch
+    return "https://desktop.docker.com/win/main/$arch/Docker%20Desktop%20Installer.exe"
+}
+
 function Install-DockerDesktopWindows {
+    $arch = Get-WindowsArch
     $winget = Get-Command winget -ErrorAction SilentlyContinue
     if ($winget) {
-        Write-Host "${C_TEAL}> $(Msg 'Installing Docker Desktop via winget...' 'Installazione di Docker Desktop tramite winget...')${C_RESET}"
+        Write-Host "${C_TEAL}> $(Msg "Installing Docker Desktop ($arch) via winget..." "Installazione di Docker Desktop ($arch) tramite winget...")${C_RESET}"
         & winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
         Refresh-SessionPath
         if (Test-DockerInstalled -or (Find-DockerDesktopExe)) {
@@ -257,9 +274,9 @@ function Install-DockerDesktopWindows {
         }
     }
 
-    $dlUrl = "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+    $dlUrl = Get-DockerDesktopUrl
     $tmpExe = Join-Path $env:TEMP "DockerDesktopInstaller.exe"
-    Write-Host "${C_TEAL}> $(Msg 'Downloading Docker Desktop installer...' 'Download installer di Docker Desktop...')${C_RESET}"
+    Write-Host "${C_TEAL}> $(Msg "Downloading Docker Desktop installer ($arch)..." "Download installer di Docker Desktop ($arch)...")${C_RESET}"
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -UseBasicParsing -Uri $dlUrl -OutFile $tmpExe -ErrorAction Stop
@@ -320,15 +337,15 @@ function Ensure-Docker {
                         return $false
                     }
                 } else {
-                    Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+                    Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') $(Get-DockerDesktopUrl)"
                     return $false
                 }
             } else {
-                Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+                Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') $(Get-DockerDesktopUrl)"
                 return $false
             }
         } else {
-            Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+            Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') $(Get-DockerDesktopUrl)"
             return $false
         }
     }

@@ -24,6 +24,23 @@ command line.
 
 ## First run (once)
 
+### Option A — One-line automatic setup (recommended)
+
+Automatically detects your OS and CPU architecture (`arm64` / `amd64`), downloads
+this repository, installs Docker Desktop if missing, builds the container, and
+opens the interface:
+
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/install.ps1 | iex
+  ```
+- **macOS / Linux (Terminal):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/frabolla/polymer-docker/master/install.sh | bash
+  ```
+
+### Option B — Manual download
+
 1. Install **Docker Desktop** and wait until it shows *Engine running*.
    - Windows: <https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe>
    - macOS (Apple Silicon): <https://desktop.docker.com/mac/main/arm64/Docker.dmg>

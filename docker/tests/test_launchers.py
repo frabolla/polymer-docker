@@ -8,10 +8,20 @@ UNIX_LAUNCHER = ROOT / "docker" / "launchers" / "Start-Polymer-macOS-Linux.comma
 WIN_TUI = ROOT / "docker" / "launchers" / "polymer-tui.ps1"
 WIN_LAUNCHER = ROOT / "docker" / "launchers" / "Start-Polymer-Windows.bat"
 WIN_ROOT_LAUNCHER = ROOT / "start-polymer.bat"
+UNIX_INSTALL = ROOT / "install.sh"
+WIN_INSTALL = ROOT / "install.ps1"
 
 
 def test_launchers_exist_and_reference_upstream():
-    for path in (UNIX_TUI, UNIX_LAUNCHER, WIN_TUI, WIN_LAUNCHER, WIN_ROOT_LAUNCHER):
+    for path in (
+        UNIX_TUI,
+        UNIX_LAUNCHER,
+        WIN_TUI,
+        WIN_LAUNCHER,
+        WIN_ROOT_LAUNCHER,
+        UNIX_INSTALL,
+        WIN_INSTALL,
+    ):
         assert path.is_file(), f"Missing launcher: {path}"
 
     for tui in (UNIX_TUI, WIN_TUI):
@@ -24,7 +34,7 @@ def test_launchers_exist_and_reference_upstream():
 
 
 def test_unix_shell_scripts_valid_syntax():
-    for script in (UNIX_TUI, UNIX_LAUNCHER, ROOT / "docker" / "entrypoint.sh"):
+    for script in (UNIX_TUI, UNIX_LAUNCHER, UNIX_INSTALL, ROOT / "docker" / "entrypoint.sh"):
         res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
         assert res.returncode == 0, f"bash -n failed for {script}: {res.stderr}"
 

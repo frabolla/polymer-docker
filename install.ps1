@@ -1,0 +1,69 @@
+<#
+One-shot installer & launcher for Polymer Docker on Windows 10/11 (x64 & ARM64).
+Automatically detects CPU architecture, downloads the repository, unblocks files,
+installs Docker Desktop if missing, builds/starts Polymer, and opens http://localhost:8501.
+
+Usage:
+  irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/install.ps1 | iex
+#>
+$ErrorActionPreference = "Stop"
+
+$RepoUrl = "https://github.com/frabolla/polymer-docker.git"
+$ZipUrl  = "https://github.com/frabolla/polymer-docker/archive/refs/heads/master.zip"
+$Dest    = if ($env:POLYMER_INSTALL_DIR) { $env:POLYMER_INSTALL_DIR } else { Join-Path $HOME "polymer-docker" }
+
+$Arch = "amd64"
+try {
+    if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLower() -eq "arm64") {
+        $Arch = "arm64"
+    }
+} catch {
+    if ("$($env:PROCESSOR_ARCHITEW6432) $($env:PROCESSOR_ARCHITECTURE)".ToLower() -match "arm64") {
+        $Arch = "arm64"
+    }
+}
+
+Write-Host "======================================================" -ForegroundColor Cyan
+Write-Host "  Polymer Docker - Installer" -ForegroundColor Cyan
+Write-Host "  Fork of original Polymer by HYGEOS (github.com/hygeos/polymer)"
+Write-Host "  Detected: Windows / $Arch"
+Write-Host "  Folder  : $Dest"
+Write-Host "======================================================" -ForegroundColor Cyan
+Write-Host ""
+
+$ComposeCheck = Join-Path $Dest "docker\docker-compose.yml"
+if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) {
+    Write-Host "==> Existing installation found in $Dest"
+    if ((Test-Path (Join-Path $Dest ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Host "==> Updating via git pull..."
+        $ErrorActionPreference = "Continue"
+        & git -C $Dest pull --ff-only
+        $ErrorActionPreference = "Stop"
+    }
+} else {
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        Write-Host "==> Cloning repository..."
+        & git clone $RepoUrl $Dest
+    } else {
+        Write-Host "==> Downloading repository archive..."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $TmpZip = Join-Path $env:TEMP "polymer-docker-master.zip"
+        $TmpDir = Join-Path $env:TEMP ("polymer-extract-" + [Guid]::NewGuid().ToString("N"))
+        Invoke-WebRequest -UseBasicParsing -Uri $ZipUrl -OutFile $TmpZip
+        New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
+        Expand-Archive -Path $TmpZip -DestinationPath $TmpDir -Force
+        $Extracted = Get-ChildItem -Path $TmpDir -Directory | Select-Object -First 1
+        if (-not $Extracted) { throw "Extracted folder not found." }
+        $Parent = Split-Path -Parent $Dest
+        if ($Parent -and -not (Test-Path $Parent)) { New-Item -ItemType Directory -Path $Parent -Force | Out-Null }
+        Move-Item -Path $Extracted.FullName -Destination $Dest -Force
+        Remove-Item -Path $TmpZip, $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+try {
+    Get-ChildItem -Path $Dest -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+} catch {}
+
+$TuiScript = Join-Path $Dest "docker\launchers\polymer-tui.ps1"
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $TuiScript start

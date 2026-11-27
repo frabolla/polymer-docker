@@ -268,12 +268,27 @@ docker_installed() { _ensure_docker_in_path; }
 docker_compose_ok() { docker compose version >/dev/null 2>&1; }
 docker_ready()     { docker info >/dev/null 2>&1; }
 
+detect_arch() {
+  local m
+  m="$(uname -m)"
+  if [ "$HOST_OS" = "macos" ] && [ "$m" = "x86_64" ] && command -v sysctl >/dev/null 2>&1; then
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
+      m="arm64"
+    fi
+  fi
+  case "$m" in
+    arm64|aarch64) echo "arm64" ;;
+    *) echo "amd64" ;;
+  esac
+}
+HOST_ARCH="$(detect_arch)"
+
 install_docker_desktop_macos() {
   if ! command -v curl >/dev/null 2>&1 || ! command -v hdiutil >/dev/null 2>&1; then
     return 1
   fi
   local arch dmg_url tmp_dmg mnt_dir
-  arch="$(uname -m)"
+  arch="$HOST_ARCH"
   if [ "$arch" = "arm64" ]; then
     dmg_url="https://desktop.docker.com/mac/main/arm64/Docker.dmg"
   else
@@ -347,6 +362,39 @@ wait_for_docker_daemon() {
   return 1
 }
 
+install_docker_desktop_linux() {
+  if [ "$HOST_ARCH" != "amd64" ]; then
+    echo "${C_YELLOW}! $(msg "Docker Desktop for Linux requires x86_64/amd64. On arm64, install Docker Engine:" "Docker Desktop per Linux richiede x86_64/amd64. Su arm64 installa Docker Engine:") https://docs.docker.com/engine/install/${C_RESET}"
+    return 1
+  fi
+  if command -v apt-get >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+    local distro_id="" distro_codename=""
+    if [ -f /etc/os-release ]; then
+      distro_id="$(. /etc/os-release && printf '%s' "${ID:-}")"
+      distro_codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
+    fi
+    if [ -n "$distro_id" ] && [ -n "$distro_codename" ]; then
+      local tmp_deb
+      tmp_deb="$(mktemp -t polymer-docker-desktop).deb"
+      echo "${C_TEAL}▸ $(msg "Configuring Docker repository and downloading Docker Desktop (amd64)..." "Configurazione repository Docker e download di Docker Desktop (amd64)...")${C_RESET}"
+      sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg || { rm -f "$tmp_deb"; return 1; }
+      sudo install -m 0755 -d /etc/apt/keyrings
+      curl -fsSL "https://download.docker.com/linux/${distro_id}/gpg" | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg || { rm -f "$tmp_deb"; return 1; }
+      sudo chmod a+r /etc/apt/keyrings/docker.gpg
+      echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/${distro_id} ${distro_codename} stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+      sudo apt-get update || { rm -f "$tmp_deb"; return 1; }
+      if curl -fL --progress-bar "https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb" -o "$tmp_deb"; then
+        sudo apt-get install -y "$tmp_deb"
+        local rc=$?
+        rm -f "$tmp_deb"
+        return "$rc"
+      fi
+      rm -f "$tmp_deb"
+    fi
+  fi
+  return 1
+}
+
 ensure_docker() {
   if ! docker_installed; then
     echo "${C_YELLOW}! $(msg "Docker Desktop is not installed." "Docker Desktop non e' installato.")${C_RESET}"
@@ -369,15 +417,32 @@ ensure_docker() {
           return 1
           ;;
       esac
+    elif [ "$HOST_OS" = "linux" ] && [ -t 0 ]; then
+      if [ "$HOST_ARCH" = "amd64" ] && command -v apt-get >/dev/null 2>&1; then
+        printf "%s" "${C_BOLD}$(msg "Download and install Docker Desktop automatically now (requires sudo)? [Y/n]: " "Scaricare e installare Docker Desktop automaticamente ora (richiede sudo)? [S/n]: ")${C_RESET}"
+        local ans=""
+        IFS= read -r ans || true
+        case "$ans" in
+          ""|y|Y|yes|YES|s|S|si|SI)
+            if install_docker_desktop_linux && docker_installed; then
+              :
+            else
+              echo "  $(msg "Install Docker Desktop for Linux:" "Installa Docker Desktop per Linux:") https://docs.docker.com/desktop/setup/install/linux/"
+              return 1
+            fi
+            ;;
+          *)
+            echo "  $(msg "Install Docker Desktop for Linux:" "Installa Docker Desktop per Linux:") https://docs.docker.com/desktop/setup/install/linux/"
+            return 1
+            ;;
+        esac
+      else
+        echo "  $(msg "Install Docker Desktop for Linux:" "Installa Docker Desktop per Linux:") https://docs.docker.com/desktop/setup/install/linux/"
+        return 1
+      fi
     else
       if [ "$HOST_OS" = "linux" ]; then
         echo "  $(msg "Install Docker Desktop for Linux:" "Installa Docker Desktop per Linux:") https://docs.docker.com/desktop/setup/install/linux/"
-        if [ -t 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
-          printf "%s" "$(msg "Open download page in browser? [Y/n]: " "Aprire la pagina di download nel browser? [S/n]: ")"
-          local ans=""
-          IFS= read -r ans || true
-          case "$ans" in ""|y|Y|s|S) xdg-open "https://docs.docker.com/desktop/setup/install/linux/" >/dev/null 2>&1 & ;; esac
-        fi
       else
         echo "  $(msg "Download Docker Desktop:" "Scarica Docker Desktop:") https://www.docker.com/products/docker-desktop/"
       fi
