@@ -34,14 +34,21 @@ Installa, avvia **Docker Desktop** e aspetta che l'icona della balena sia stabil
 - Pulsante verde **Code → Download ZIP** su GitHub, poi estrai la cartella;
 - oppure, se hai git: `git clone <url-del-repository>`.
 
-## 3. Avvia Polymer
+## 3. Avvia Polymer (TUI interattiva)
 
-Apri la cartella `docker/launchers/` e fai **doppio clic** su:
+Avvia il launcher per il tuo sistema (apre una **TUI interattiva** per avviare,
+fermare, riavviare, ricostruire, vedere log/RAM, scegliere le cartelle o
+consultare crediti e licenza del fork):
 
-- **Windows** → `Start-Polymer-Windows.bat`
-  (la prima volta: sul riquadro *"Windows ha protetto il PC"*, **Ulteriori
+- **Windows** → doppio clic su `start-polymer.bat` nella cartella principale
+  (oppure `docker/launchers/Start-Polymer-Windows.bat`).
+  (La prima volta: sul riquadro *"Windows ha protetto il PC"*, **Ulteriori
   informazioni → Esegui comunque**)
-- **macOS / Linux** → `Start-Polymer-macOS-Linux.command`
+- **macOS** → doppio clic su `start-polymer.command` nella cartella principale
+  (oppure `docker/launchers/Start-Polymer-macOS-Linux.command`).
+- **Linux** → da un terminale nella cartella del progetto esegui
+  `./start-polymer.command` (oppure `bash start-polymer.command`). Funziona sia
+  con Docker Desktop sia con Docker Engine + `docker-compose-plugin`.
 
 **macOS, sblocco una tantum.** Un launcher preso da uno ZIP scaricato viene messo
 in quarantena da Gatekeeper e perde il flag di eseguibile. Nel **Terminale**
@@ -49,16 +56,16 @@ esegui una volta (trascina i file per non digitare i percorsi):
 
 ```bash
 xattr -dr com.apple.quarantine  <la cartella del progetto decompressa>
-chmod +x  <la cartella del progetto decompressa>/docker/launchers/Start-Polymer-macOS-Linux.command
+chmod +x  <la cartella del progetto decompressa>/start-polymer.command  <la cartella del progetto decompressa>/docker/launchers/Start-Polymer-macOS-Linux.command
 ```
 
 Poi fai doppio clic. Se macOS lo blocca ancora, tasto destro → **Apri** →
 **Apri**, oppure **Impostazioni di Sistema → Privacy e sicurezza → Apri
 comunque**. (Con `git clone` invece dello ZIP non serve.)
 
-La **prima volta** la costruzione richiede **10–20 minuti** (scarica ~4 GB di
-librerie scientifiche e compila i moduli di calcolo). Le volte successive l'avvio è
-quasi immediato.
+Nella TUI scegli **1 Avvia Polymer e apri browser**. La **prima volta** la
+costruzione richiede **10–20 minuti** (scarica ~4 GB di librerie scientifiche e
+compila i moduli di calcolo). Le volte successive l'avvio è quasi immediato.
 
 Quando è pronto, il browser si apre da solo su **<http://localhost:8501>**.
 

@@ -90,9 +90,11 @@ leave the app open.
 
 ---
 
-## Part 4 — First start
+## Part 4 — First start (interactive TUI)
 
-1. Open the folder from Part 3, then open **`docker`**, then **`launchers`**.
+1. Open the folder from Part 3 (you can use **`start-polymer.bat`** /
+   **`start-polymer.command`** directly in the main folder, or open
+   **`docker`** → **`launchers`**).
 
 2. **macOS only — one-time unlock.** A launcher taken from a downloaded ZIP is
    blocked by macOS (Gatekeeper) and is not marked runnable. Do this once:
@@ -101,29 +103,33 @@ leave the app open.
       space at the end), then **drag the project folder** from Finder onto the
       Terminal window and press **Return**.
    3. Type `chmod +x ` (again, keep the trailing space), **drag**
-      `docker/launchers/Start-Polymer-macOS-Linux.command` from Finder onto the
-      Terminal window, and press **Return**.
+      `start-polymer.command` and `docker/launchers/Start-Polymer-macOS-Linux.command`
+      from Finder onto the Terminal window, and press **Return**.
 
    (If you got the project with `git clone` instead of a ZIP, you can skip this —
    git keeps the file runnable.)
 
-3. Double-click the file for your system:
-   - **Windows** → **`Start-Polymer-Windows.bat`**
-   - **macOS / Linux** → **`Start-Polymer-macOS-Linux.command`**
+3. Launch Polymer for your system:
+   - **Windows** → double-click **`start-polymer.bat`** (or
+     `docker/launchers/Start-Polymer-Windows.bat`)
+   - **macOS** → double-click **`start-polymer.command`** (or
+     `docker/launchers/Start-Polymer-macOS-Linux.command`)
+   - **Linux** → open a terminal in the project folder and run
+     `./start-polymer.command` (or `bash start-polymer.command`)
 
    **macOS — first time only:** if you still see *"cannot be opened because it is
    from an unidentified developer"* (or *"Apple could not verify…"*):
    right-click the file → **Open** → **Open**. If there is no **Open** button,
    go to  **System Settings → Privacy & Security**, scroll to the bottom, click
-   **Open Anyway** next to the message about `Start-Polymer-macOS-Linux.command`,
+   **Open Anyway** next to the message about `start-polymer.command`,
    then confirm with **Open**. After this the normal double-click works.
    **Windows — first time only:** if a blue *"Windows protected your PC"* box
    appears, click **More info → Run anyway**.
 
-4. A small window appears and shows text scrolling — this is just progress
-   information. **You do not type anything in it.** You can move it aside.
-   **The first start takes 10–20 minutes**: it is downloading and preparing the
-   program. This happens **only once**.
+4. The **Polymer Docker TUI** opens in a terminal window. Press **Enter** (or
+   **1**) on **Start Polymer and open browser**. Text scrolls while it builds
+   and starts — **the first start takes 10–20 minutes** because it downloads and
+   compiles the scientific modules. Later starts take a few seconds.
 
 5. When it is ready, your browser opens automatically at
    **<http://localhost:8501>**.

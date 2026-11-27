@@ -136,6 +136,16 @@ def test_workdirs_no_host_dir(tmp_path, monkeypatch):
     assert d["input"] == "" and d["custom"] is False
 
 
+def test_workdirs_windows_host_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(status, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(status, "WORKDIRS_FILE", tmp_path / "dirs.env")
+    monkeypatch.setenv("POLYMER_HOST_DIR", r"C:\Users\alice\polymer-docker\data")
+    d = status.load_workdirs()
+    assert d["input"] == r"C:\Users\alice\polymer-docker\data\input"
+    assert d["output"] == r"C:\Users\alice\polymer-docker\data\output"
+    assert d["config"] == r"C:\Users\alice\polymer-docker\data\config"
+
+
 @pytest.mark.parametrize("path,reason", [
     ("", None),
     ("/Users/alice/satellite", None),

@@ -30,17 +30,21 @@ command line.
    - macOS (Intel): <https://desktop.docker.com/mac/main/amd64/Docker.dmg>
    - Linux: <https://docs.docker.com/desktop/setup/install/linux/>
 2. Download this repository: green **Code → Download ZIP**, then unzip it.
-3. Open `docker/launchers/` and double-click the launcher for your system:
-   - **Windows** → `Start-Polymer-Windows.bat` (first time: *"Windows protected
-     your PC"* → **More info → Run anyway**)
-   - **macOS / Linux** → `Start-Polymer-macOS-Linux.command`. **macOS from a
-     ZIP** needs a one-time unlock in Terminal:
+3. Launch the interactive **TUI** (or CLI) launcher for your system:
+   - **Windows** → double-click `start-polymer.bat` (or `docker/launchers/Start-Polymer-Windows.bat`;
+     first time: *"Windows protected your PC"* → **More info → Run anyway**).
+   - **macOS** → double-click `start-polymer.command` (or `docker/launchers/Start-Polymer-macOS-Linux.command`).
+     **macOS from a ZIP** needs a one-time unlock in Terminal:
      `xattr -dr com.apple.quarantine <folder>` then
-     `chmod +x <folder>/docker/launchers/Start-Polymer-macOS-Linux.command`; if
-     still blocked, right-click → **Open**, or **System Settings → Privacy &
+     `chmod +x <folder>/start-polymer.command <folder>/docker/launchers/Start-Polymer-macOS-Linux.command`;
+     if still blocked, right-click → **Open**, or **System Settings → Privacy &
      Security → Open Anyway**. See [`docker/HOWTO.md`](docker/HOWTO.md) for the
      click-by-click version. (`git clone` avoids this.)
+   - **Linux** → run `./start-polymer.command` (or `bash start-polymer.command`) in a terminal.
+     Works with both Docker Desktop and Docker Engine + `docker-compose-plugin`.
 
+   From the TUI menu, choose **1 Start Polymer and open browser** (it automatically
+   starts Docker Desktop when supported, builds/starts the container, and opens the Web UI).
    The first build takes **10–20 minutes** (it downloads ~4 GB of scientific
    libraries and compiles the modules). This happens only once.
 4. The browser opens at **<http://localhost:8501>**. The first launch shows a

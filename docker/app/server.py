@@ -541,7 +541,12 @@ def browse_folders(
         pass
     wd = status.load_workdirs()
     host_base = wd.get(root) or ""
-    host_path = (f"{host_base.rstrip('/')}/{rel_clean}" if rel_clean else host_base) if host_base else ""
+    if host_base:
+        sep = "\\" if "\\" in host_base and "/" not in host_base else "/"
+        rel_host = rel_clean.replace("/", sep) if rel_clean else ""
+        host_path = f"{host_base.rstrip('/\\')}{sep}{rel_host}" if rel_host else host_base
+    else:
+        host_path = ""
     return {
         "root": root,
         "sub": rel_clean,

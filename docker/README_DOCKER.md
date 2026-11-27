@@ -34,13 +34,19 @@ Install it, start **Docker Desktop** and wait until the whale icon is steady
 - Green **Code → Download ZIP** button on GitHub, then extract the folder;
 - or, if you have git: `git clone <repository-url>`.
 
-## 3. Start Polymer
+## 3. Start Polymer (Interactive TUI)
 
-Open the `docker/launchers/` folder and **double-click**:
+Run the launcher for your system (opens an interactive **TUI** to start, stop,
+restart, rebuild, inspect logs/RAM, pick folders, or view fork credits):
 
-- **Windows** → `Start-Polymer-Windows.bat`
-  (first time: on the *"Windows protected your PC"* box, **More info → Run anyway**)
-- **macOS / Linux** → `Start-Polymer-macOS-Linux.command`
+- **Windows** → double-click `start-polymer.bat` in the project root (or
+  `docker/launchers/Start-Polymer-Windows.bat`).
+  (First time: on the *"Windows protected your PC"* box, **More info → Run anyway**)
+- **macOS** → double-click `start-polymer.command` in the project root (or
+  `docker/launchers/Start-Polymer-macOS-Linux.command`).
+- **Linux** → in a terminal in the project folder run `./start-polymer.command`
+  (or `bash start-polymer.command`). Works with both Docker Desktop and Docker
+  Engine + `docker-compose-plugin`.
 
 **macOS, one-time unlock.** A launcher from a downloaded ZIP is quarantined by
 Gatekeeper and loses its runnable flag. In **Terminal**, run once (drag the files
@@ -48,15 +54,16 @@ in so you don't type paths):
 
 ```bash
 xattr -dr com.apple.quarantine  <the unzipped project folder>
-chmod +x  <the unzipped project folder>/docker/launchers/Start-Polymer-macOS-Linux.command
+chmod +x  <the unzipped project folder>/start-polymer.command  <the unzipped project folder>/docker/launchers/Start-Polymer-macOS-Linux.command
 ```
 
 Then double-click it. If macOS still blocks it, right-click → **Open** → **Open**,
 or **System Settings → Privacy & Security → Open Anyway**. (With `git clone`
 instead of a ZIP this is not needed.)
 
-The **first run** takes **10–20 minutes** (it downloads ~4 GB of scientific
-libraries and compiles the compute modules). Later starts are almost instant.
+In the TUI, select **1 Start Polymer and open browser**. The **first run** takes
+**10–20 minutes** (it downloads ~4 GB of scientific libraries and compiles the
+compute modules). Later starts are almost instant.
 
 When it is ready, the browser opens by itself at **<http://localhost:8501>**.
 

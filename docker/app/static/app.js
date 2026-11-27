@@ -781,7 +781,7 @@
           </button>
         </div>
 
-        <p style="font-size:12px;color:var(--text-muted);text-align:center;">${escapeHtml(t("app.footer"))}</p>
+        <div class="markdown-block" style="font-size:12px;color:var(--text-muted);text-align:center;">${renderMarkdown(t("app.footer"))}</div>
       </div>
     `;
   }

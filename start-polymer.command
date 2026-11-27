@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# Interactive TUI & CLI launcher for Polymer Docker (macOS / Linux).
+# Interactive TUI & CLI launcher for Polymer Docker (macOS / Linux / Git Bash / WSL).
+#
+# Fork of the original Polymer algorithm by HYGEOS (https://github.com/hygeos/polymer).
+# Docker packaging, Web UI & TUI by Francesco Tarini (@frabolla).
 #
 # Language detection: English by default; Italian automatically when the
 # system locale is Italian. Language can be switched anytime inside the TUI.
 #
 # Usage:
 #   ./start-polymer.command              Open interactive TUI (double-click friendly)
-#   ./start-polymer.command start        Start Docker Desktop (if needed), container & browser
+#   ./start-polymer.command start        Start Docker (if needed), container & browser
 #   ./start-polymer.command stop         Stop container
 #   ./start-polymer.command restart      Restart container & open browser
 #   ./start-polymer.command rebuild      Rebuild Docker image & start
 #   ./start-polymer.command status       Show live container status & RAM/CPU
 #   ./start-polymer.command logs         Follow container logs
-#   ./start-polymer.command folders      Pick Input/Output folders (macOS Finder)
+#   ./start-polymer.command folders      Pick Input/Output folders
+#   ./start-polymer.command about        Show fork notice, credits & licence info
 #   ./start-polymer.command help         Show help
 set -euo pipefail
 
@@ -22,7 +26,44 @@ cd "$REPO_ROOT"
 URL="http://localhost:8501"
 CONTAINER="polymer-gui"
 BASE_IMAGE="mambaorg/micromamba:1.5-jammy"
+UPSTREAM_REPO="https://github.com/hygeos/polymer"
+FORK_REPO="https://github.com/frabolla/polymer-docker"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "dev")"
+
+# Detect a working UTF-8 locale for wc/awk character-length calculations.
+detect_utf8_locale() {
+  local loc
+  for loc in "${LC_ALL:-}" "${LC_CTYPE:-}" "${LANG:-}" C.UTF-8 UTF-8 en_US.UTF-8 it_IT.UTF-8; do
+    [ -n "$loc" ] || continue
+    case "$loc" in
+      *UTF-8*|*utf8*|*utf-8*)
+        if [ "$(LC_ALL="$loc" printf '%s' '●' | LC_ALL="$loc" wc -m 2>/dev/null | tr -d ' ')" = "1" ]; then
+          printf '%s' "$loc"
+          return 0
+        fi
+        ;;
+    esac
+  done
+  printf '%s' "C.UTF-8"
+}
+UTF8_LOCALE="$(detect_utf8_locale)"
+
+# ------------------------------------------------------------------ OS helpers
+detect_os() {
+  case "$(uname -s)" in
+    Darwin) echo "macos" ;;
+    Linux)
+      if grep -qiE '(microsoft|wsl)' /proc/version 2>/dev/null; then
+        echo "wsl"
+      else
+        echo "linux"
+      fi
+      ;;
+    MINGW*|MSYS*|CYGWIN*) echo "windows" ;;
+    *) echo "other" ;;
+  esac
+}
+HOST_OS="$(detect_os)"
 
 # ------------------------------------------------------------------ Language detection
 detect_system_lang() {
@@ -35,7 +76,7 @@ detect_system_lang() {
 
   # On macOS (especially when double-clicked from Finder), LANG may be unset/C;
   # inspect macOS user language preferences before defaulting to English.
-  if [ "$(uname -s)" = "Darwin" ] && command -v defaults >/dev/null 2>&1; then
+  if [ "$HOST_OS" = "macos" ] && command -v defaults >/dev/null 2>&1; then
     local primary=""
     primary="$(defaults read -g AppleLanguages 2>/dev/null | awk -F'"' '/"/{print $2; exit}' || true)"
     if [ -z "$primary" ]; then
@@ -92,39 +133,107 @@ print_help() {
   me="$(basename "$0")"
   if [ "$UI_LANG" = "it" ]; then
     cat <<EOF
-${C_BTEAL}◈ Polymer Docker Launcher${C_RESET} ${C_DIM}(v${VERSION})${C_RESET}
+${C_BTEAL}Polymer Docker Launcher${C_RESET} ${C_DIM}(v${VERSION})${C_RESET}
+${C_YELLOW}[FORK]${C_RESET} Fork non ufficiale dell'originale ${C_BOLD}Polymer${C_RESET} di ${C_BOLD}HYGEOS${C_RESET}
+  Repo originale : ${UPSTREAM_REPO}
+  Pacchetto/UI   : Francesco Tarini (@frabolla) — ${FORK_REPO}
 
 ${C_BOLD}Uso:${C_RESET}
   ./${me} [comando]
 
 ${C_BOLD}Comandi:${C_RESET}
-  ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker Desktop (se chiuso), avvia Polymer e apre il browser
+  ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker (se chiuso), avvia Polymer e apre il browser
   ${C_TEAL}stop${C_RESET}    | ferma    Ferma il container Polymer
   ${C_TEAL}restart${C_RESET} | riavvia  Riavvia il container Polymer
   ${C_TEAL}rebuild${C_RESET}            Ricostruisce l'immagine Docker e riavvia
   ${C_TEAL}status${C_RESET}  | stato    Mostra stato del container e uso RAM/CPU
   ${C_TEAL}logs${C_RESET}               Mostra i log del container in tempo reale
-  ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output con il Finder (macOS)
+  ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output
+  ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza
   ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito senza argomenti)
   ${C_TEAL}help${C_RESET}    | -h       Mostra questo aiuto
 EOF
   else
     cat <<EOF
-${C_BTEAL}◈ Polymer Docker Launcher${C_RESET} ${C_DIM}(v${VERSION})${C_RESET}
+${C_BTEAL}Polymer Docker Launcher${C_RESET} ${C_DIM}(v${VERSION})${C_RESET}
+${C_YELLOW}[FORK]${C_RESET} Unofficial fork of the original ${C_BOLD}Polymer${C_RESET} by ${C_BOLD}HYGEOS${C_RESET}
+  Original repo  : ${UPSTREAM_REPO}
+  Packaging/UI   : Francesco Tarini (@frabolla) — ${FORK_REPO}
 
 ${C_BOLD}Usage:${C_RESET}
   ./${me} [command]
 
 ${C_BOLD}Commands:${C_RESET}
-  ${C_TEAL}start${C_RESET}              Start Docker Desktop (if stopped), start Polymer & open browser
+  ${C_TEAL}start${C_RESET}              Start Docker (if stopped), start Polymer & open browser
   ${C_TEAL}stop${C_RESET}               Stop the Polymer container
   ${C_TEAL}restart${C_RESET}            Restart the Polymer container
   ${C_TEAL}rebuild${C_RESET}            Rebuild the Docker image and restart
   ${C_TEAL}status${C_RESET}             Show container status and live RAM/CPU usage
   ${C_TEAL}logs${C_RESET}               Follow container logs in real time
-  ${C_TEAL}folders${C_RESET}            Choose Input/Output folders via Finder (macOS)
+  ${C_TEAL}folders${C_RESET}            Choose Input/Output folders
+  ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info
   ${C_TEAL}tui${C_RESET}                Open interactive TUI (default with no arguments)
   ${C_TEAL}help${C_RESET}    | -h       Show this help
+EOF
+  fi
+}
+
+do_about() {
+  echo "${C_BTEAL}Polymer Docker${C_RESET} ${C_DIM}(v${VERSION})${C_RESET}"
+  echo
+  if [ "$UI_LANG" = "it" ]; then
+    cat <<EOF
+${C_YELLOW}[FORK] Questo progetto e' un fork dell'originale Polymer di HYGEOS.${C_RESET}
+L'algoritmo scientifico Polymer non viene modificato: questo fork aggiunge
+solo il container Docker, l'interfaccia web e questo launcher TUI per
+semplificare l'installazione su Windows, macOS e Linux.
+
+${C_BOLD}Repository:${C_RESET}
+  • Polymer originale (HYGEOS) : ${C_BTEAL}${UPSTREAM_REPO}${C_RESET}
+  • Questo fork (Docker & UI)  : ${C_TEAL}${FORK_REPO}${C_RESET}
+
+${C_BOLD}Crediti:${C_RESET}
+  • Algoritmo originale Polymer: ${C_BOLD}HYGEOS${C_RESET} (François Steinmetz,
+    Pierre-Yves Deschamps, Didier Ramon)
+  • Packaging Docker, Web UI e TUI: ${C_BOLD}Francesco Tarini${C_RESET} (@frabolla)
+
+${C_BOLD}Citazioni scientifiche:${C_RESET}
+  • Steinmetz, Deschamps & Ramon (2011), Opt. Express 19, 9783-9800
+    https://doi.org/10.1364/OE.19.009783
+  • Steinmetz & Ramon (2018), Proc. SPIE 10778
+    https://doi.org/10.1117/12.2500232
+
+${C_BOLD}Licenza:${C_RESET}
+  Polymer e' gratuito solo per uso scientifico/non commerciale e NON puo'
+  essere ridistribuito (vedi ${C_BOLD}LICENCE.TXT${C_RESET}). Per questo motivo ogni
+  utente costruisce l'immagine Docker in locale sul proprio computer.
+EOF
+  else
+    cat <<EOF
+${C_YELLOW}[FORK] This project is a fork of the original Polymer by HYGEOS.${C_RESET}
+The Polymer scientific algorithm itself is unchanged: this fork adds only
+the Docker packaging, web interface and this TUI launcher to simplify
+installation on Windows, macOS and Linux.
+
+${C_BOLD}Repositories:${C_RESET}
+  • Original Polymer (HYGEOS)  : ${C_BTEAL}${UPSTREAM_REPO}${C_RESET}
+  • This fork (Docker & UI)    : ${C_TEAL}${FORK_REPO}${C_RESET}
+
+${C_BOLD}Credits:${C_RESET}
+  • Original Polymer algorithm : ${C_BOLD}HYGEOS${C_RESET} (François Steinmetz,
+    Pierre-Yves Deschamps, Didier Ramon)
+  • Docker packaging, Web UI & TUI: ${C_BOLD}Francesco Tarini${C_RESET} (@frabolla)
+
+${C_BOLD}Scientific citations:${C_RESET}
+  • Steinmetz, Deschamps & Ramon (2011), Opt. Express 19, 9783-9800
+    https://doi.org/10.1364/OE.19.009783
+  • Steinmetz & Ramon (2018), Proc. SPIE 10778
+    https://doi.org/10.1117/12.2500232
+
+${C_BOLD}Licence:${C_RESET}
+  Polymer is free for scientific/non-commercial use only and must NOT be
+  redistributed (see ${C_BOLD}LICENCE.TXT${C_RESET}). For this reason each user builds
+  the Docker image locally on their own computer.
 EOF
   fi
 }
@@ -140,42 +249,110 @@ pause_prompt() {
 
 # ------------------------------------------------------------------ Docker helpers
 docker_installed() { command -v docker >/dev/null 2>&1; }
+docker_compose_ok() { docker compose version >/dev/null 2>&1; }
 docker_ready()     { docker info >/dev/null 2>&1; }
 container_running() {
   docker_ready && [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = "true" ]
+}
+
+docker_can_autostart() {
+  case "$HOST_OS" in
+    macos)
+      [ -d "/Applications/Docker.app" ] || [ -d "$HOME/Applications/Docker.app" ]
+      ;;
+    linux)
+      command -v systemctl >/dev/null 2>&1 && systemctl --user list-unit-files docker-desktop.service >/dev/null 2>&1
+      ;;
+    windows|wsl)
+      [ -x "/c/Program Files/Docker/Docker/Docker Desktop.exe" ] || \
+      [ -x "/mnt/c/Program Files/Docker/Docker/Docker Desktop.exe" ]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+wait_for_docker_daemon() {
+  local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+  local i=0
+  local wait_txt
+  wait_txt="$(msg "Waiting for Docker engine..." "Attesa avvio motore Docker...")"
+  for _ in $(seq 1 90); do
+    if docker_ready; then
+      printf "\r${C_GREEN}✓ %s              ${C_RESET}\n" "$(msg "Docker is ready." "Docker pronto.")"
+      return 0
+    fi
+    printf "\r${C_TEAL}%s${C_RESET} %s" "${spin[$((i % 10))]}" "$wait_txt"
+    i=$((i + 1))
+    sleep 1
+  done
+  echo
+  echo "${C_RED}× $(msg "Docker did not start in time." "Docker non si e' avviato in tempo.")${C_RESET}"
+  return 1
 }
 
 ensure_docker() {
   if ! docker_installed; then
     echo "${C_RED}× $(msg "Docker is not installed." "Docker non e' installato.")${C_RESET}"
     echo "  $(msg "Download Docker Desktop:" "Scarica Docker Desktop:") https://www.docker.com/products/docker-desktop/"
+    if [ "$HOST_OS" = "linux" ]; then
+      echo "  $(msg "Or install Docker Engine + Compose plugin:" "Oppure installa Docker Engine + plugin Compose:") https://docs.docker.com/engine/install/"
+    fi
+    return 1
+  fi
+
+  if ! docker_compose_ok; then
+    echo "${C_RED}× $(msg "'docker compose' plugin is missing." "Il plugin 'docker compose' non e' installato.")${C_RESET}"
+    echo "  $(msg "Install Docker Desktop or the 'docker-compose-plugin' package." "Installa Docker Desktop oppure il pacchetto 'docker-compose-plugin'.")"
     return 1
   fi
 
   if ! docker_ready; then
-    if [ "$(uname -s)" = "Darwin" ] && [ -d "/Applications/Docker.app" ]; then
-      echo "${C_TEAL}▸ $(msg "Starting Docker Desktop automatically..." "Avvio automatico di Docker Desktop...")${C_RESET}"
-      open -a "Docker"
-      local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
-      local i=0
-      local wait_txt
-      wait_txt="$(msg "Waiting for Docker engine..." "Attesa avvio motore Docker...")"
-      for _ in $(seq 1 90); do
-        if docker_ready; then
-          printf "\r${C_GREEN}✓ %s              ${C_RESET}\n" "$(msg "Docker Desktop is ready." "Docker Desktop pronto.")"
-          return 0
-        fi
-        printf "\r${C_TEAL}%s${C_RESET} %s" "${spin[$((i % 10))]}" "$wait_txt"
-        i=$((i + 1))
-        sleep 1
-      done
-      echo
-      echo "${C_RED}× $(msg "Docker Desktop did not start in time." "Docker Desktop non si e' avviato in tempo.")${C_RESET}"
-      return 1
-    else
-      echo "${C_RED}× $(msg "Docker daemon is not running. Start Docker Desktop and retry." "Il demone Docker non e' attivo. Avvia Docker Desktop e riprova.")${C_RESET}"
-      return 1
+    if [ "$HOST_OS" = "macos" ]; then
+      local app_path=""
+      if [ -d "/Applications/Docker.app" ]; then
+        app_path="/Applications/Docker.app"
+      elif [ -d "$HOME/Applications/Docker.app" ]; then
+        app_path="$HOME/Applications/Docker.app"
+      fi
+      if [ -n "$app_path" ]; then
+        echo "${C_TEAL}▸ $(msg "Starting Docker Desktop automatically..." "Avvio automatico di Docker Desktop...")${C_RESET}"
+        open -a "$app_path"
+        wait_for_docker_daemon && return 0 || return 1
+      fi
+    elif [ "$HOST_OS" = "linux" ]; then
+      if command -v systemctl >/dev/null 2>&1 && systemctl --user list-unit-files docker-desktop.service >/dev/null 2>&1; then
+        echo "${C_TEAL}▸ $(msg "Starting Docker Desktop for Linux..." "Avvio di Docker Desktop per Linux...")${C_RESET}"
+        systemctl --user start docker-desktop >/dev/null 2>&1 || true
+        wait_for_docker_daemon && return 0 || return 1
+      fi
+    elif [ "$HOST_OS" = "windows" ] || [ "$HOST_OS" = "wsl" ]; then
+      local win_exe=""
+      if [ -f "/c/Program Files/Docker/Docker/Docker Desktop.exe" ]; then
+        win_exe='C:\Program Files\Docker\Docker\Docker Desktop.exe'
+      elif [ -f "/mnt/c/Program Files/Docker/Docker/Docker Desktop.exe" ]; then
+        win_exe='C:\Program Files\Docker\Docker\Docker Desktop.exe'
+      fi
+      if [ -n "$win_exe" ] && command -v powershell.exe >/dev/null 2>&1; then
+        echo "${C_TEAL}▸ $(msg "Starting Docker Desktop automatically..." "Avvio automatico di Docker Desktop...")${C_RESET}"
+        powershell.exe -NoProfile -Command "Start-Process '$win_exe'" >/dev/null 2>&1 || true
+        wait_for_docker_daemon && return 0 || return 1
+      fi
     fi
+
+    echo "${C_RED}× $(msg "Docker daemon is not running or not accessible." "Il demone Docker non e' attivo o non accessibile.")${C_RESET}"
+    if [ "$HOST_OS" = "linux" ]; then
+      local info_err=""
+      info_err="$(docker info 2>&1 || true)"
+      if printf '%s' "$info_err" | grep -qi "permission denied"; then
+        echo "  $(msg "Permission denied on Docker socket. Run once then log out/in:" "Permesso negato sul socket Docker. Esegui una volta e poi rifai il login:")"
+        echo "    sudo usermod -aG docker \$USER"
+      else
+        echo "  $(msg "Start Docker Desktop or run:" "Avvia Docker Desktop oppure esegui:") sudo systemctl start docker"
+      fi
+    else
+      echo "  $(msg "Open Docker Desktop, wait until it shows 'Engine running', and retry." "Apri Docker Desktop, attendi 'Engine running' e riprova.")"
+    fi
+    return 1
   fi
   return 0
 }
@@ -185,7 +362,7 @@ setup_compose_env() {
            data/auxdata/masks data/ancillary/METEO data/ancillary/ERA5 data/config
 
   export POLYMER_HOST_DIR="$REPO_ROOT/data"
-  if [ "$(uname -s)" = "Linux" ]; then
+  if [ "$HOST_OS" = "linux" ]; then
     export POLYMER_UID="$(id -u)"
     export POLYMER_GID="$(id -g)"
   fi
@@ -214,11 +391,28 @@ prepull_base() {
 }
 
 open_browser() {
-  if command -v open >/dev/null 2>&1; then
-    open "$URL"
-  elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$URL" >/dev/null 2>&1 &
-  fi
+  case "$HOST_OS" in
+    macos)
+      command -v open >/dev/null 2>&1 && open "$URL"
+      ;;
+    linux)
+      if command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$URL" >/dev/null 2>&1 &
+      fi
+      ;;
+    wsl)
+      if command -v wslview >/dev/null 2>&1; then
+        wslview "$URL" >/dev/null 2>&1 &
+      elif command -v cmd.exe >/dev/null 2>&1; then
+        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
+      fi
+      ;;
+    windows)
+      if command -v cmd.exe >/dev/null 2>&1; then
+        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
+      fi
+      ;;
+  esac
 }
 
 wait_healthy() {
@@ -226,10 +420,23 @@ wait_healthy() {
   local i=0
   local wait_txt
   wait_txt="$(msg "Waiting for web interface..." "Attesa interfaccia web...")"
-  for _ in $(seq 1 60); do
-    if curl -sf "$URL/api/health" >/dev/null 2>&1; then
+  for _ in $(seq 1 90); do
+    local hs running
+    hs="$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null || echo "")"
+    if [ "$hs" = "healthy" ]; then
       printf "\r${C_GREEN}✓ %s %s          ${C_RESET}\n" "$(msg "Web interface ready at" "Interfaccia web pronta su")" "$URL"
       return 0
+    fi
+    if command -v curl >/dev/null 2>&1 && curl -sf "$URL/api/health" >/dev/null 2>&1; then
+      printf "\r${C_GREEN}✓ %s %s          ${C_RESET}\n" "$(msg "Web interface ready at" "Interfaccia web pronta su")" "$URL"
+      return 0
+    fi
+    running="$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo "")"
+    if [ "$running" = "false" ]; then
+      echo
+      echo "${C_RED}× $(msg "Container exited unexpectedly. Last logs:" "Il container si e' arrestato inaspettatamente. Ultimi log:")${C_RESET}"
+      docker logs --tail 25 "$CONTAINER" 2>&1 || true
+      return 1
     fi
     printf "\r${C_TEAL}%s${C_RESET} %s" "${spin[$((i % 10))]}" "$wait_txt"
     i=$((i + 1))
@@ -265,7 +472,7 @@ do_start() {
     return 1
   fi
 
-  wait_healthy
+  wait_healthy || return 1
   open_browser
   return 0
 }
@@ -287,7 +494,7 @@ do_restart() {
   else
     docker compose "${COMPOSE_ARGS[@]}" up -d
   fi
-  wait_healthy
+  wait_healthy || return 1
   open_browser
 }
 
@@ -309,38 +516,131 @@ do_logs() {
   docker compose "${COMPOSE_ARGS[@]}" logs -f --tail=100 || true
 }
 
-do_pick_folders() {
-  if [ "$(uname -s)" != "Darwin" ] || ! command -v osascript >/dev/null 2>&1; then
-    echo "${C_YELLOW}! $(msg "Native Finder picker is available on macOS only." "Il selettore Finder e' disponibile solo su macOS.")${C_RESET}"
-    echo "  $(msg "Use 'Select folder' in the web UI or edit data/config/dirs.env." "Usa 'Seleziona cartella' nella web UI o modifica data/config/dirs.env.")"
-    return 1
+_validate_folder_path() {
+  local val="$1"
+  if [ -z "$val" ]; then
+    return 0
   fi
+  case "$val" in
+    *\$*|*\"*|*\'*|*\#*|*\`*)
+      echo "${C_RED}× $(msg "Path contains disallowed characters (\$, quotes, #, backtick)." "Il percorso contiene caratteri non ammessi (\$, virgolette, #, apici).")${C_RESET}"
+      return 1 ;;
+    *..*)
+      echo "${C_RED}× $(msg "Path must not contain '..'." "Il percorso non deve contenere '..'.")${C_RESET}"
+      return 1 ;;
+  esac
+  case "$val" in
+    /|/bin|/bin/*|/boot|/boot/*|/dev|/dev/*|/etc|/etc/*|/lib|/lib/*|/lib64|/lib64/*|\
+    /proc|/proc/*|/root|/root/*|/run|/run/*|/sbin|/sbin/*|/sys|/sys/*|/usr|/usr/*|\
+    /var|/var/*|/System|/System/*|/Library|/Library/*|/Applications|/Applications/*|\
+    /home|/Users|/Volumes|/mnt|/media|/opt|/tmp)
+      echo "${C_RED}× $(msg "System or top-level folder is not allowed. Pick your own folder." "Cartella di sistema o di primo livello non consentita. Scegli una tua cartella.")${C_RESET}"
+      return 1 ;;
+  esac
+  case "$val" in
+    /*|[A-Za-z]:[\\/]*) return 0 ;;
+    *)
+      echo "${C_RED}× $(msg "Enter a full absolute path (starting with / or C:\\)." "Inserisci un percorso assoluto completo (es. /home/nome/dati).")${C_RESET}"
+      return 1 ;;
+  esac
+}
 
+_pick_one_folder_gui() {
+  local prompt="$1"
+  local picked=""
+  if [ "$HOST_OS" = "macos" ] && command -v osascript >/dev/null 2>&1; then
+    picked="$(osascript -e "POSIX path of (choose folder with prompt \"${prompt}\")" 2>/dev/null || true)"
+    picked="${picked%/}"
+    printf '%s' "$picked"
+    return 0
+  fi
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    if command -v zenity >/dev/null 2>&1; then
+      picked="$(zenity --file-selection --directory --title="$prompt" 2>/dev/null || true)"
+      picked="${picked%/}"
+      printf '%s' "$picked"
+      return 0
+    elif command -v kdialog >/dev/null 2>&1; then
+      picked="$(kdialog --getexistingdirectory "$REPO_ROOT" --title "$prompt" 2>/dev/null || true)"
+      picked="${picked%/}"
+      printf '%s' "$picked"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+do_pick_folders() {
   local in_prompt out_prompt
   in_prompt="$(msg "Choose Polymer INPUT folder (Level-1 products)" "Scegli la cartella di INPUT per Polymer (prodotti Level-1)")"
   out_prompt="$(msg "Choose Polymer OUTPUT folder (Level-2 results)" "Scegli la cartella di OUTPUT per Polymer (risultati Level-2)")"
 
-  echo "${C_TEAL}▸ ${in_prompt}...${C_RESET}"
-  local in_dir=""
-  in_dir="$(osascript -e "POSIX path of (choose folder with prompt \"${in_prompt}\")" 2>/dev/null || true)"
-  in_dir="${in_dir%/}"
-  if [ -z "$in_dir" ]; then
-    echo "${C_DIM}$(msg "Cancelled." "Selezione annullata.")${C_RESET}"
-    return 1
+  local in_dir="" out_dir=""
+  local gui_ok=0
+  if [ "$HOST_OS" = "macos" ] && command -v osascript >/dev/null 2>&1; then
+    gui_ok=1
+  elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && { command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1; }; then
+    gui_ok=1
   fi
 
-  echo "${C_TEAL}▸ ${out_prompt}...${C_RESET}"
-  local out_dir=""
-  out_dir="$(osascript -e "POSIX path of (choose folder with prompt \"${out_prompt}\")" 2>/dev/null || true)"
-  out_dir="${out_dir%/}"
-  if [ -z "$out_dir" ]; then
-    echo "${C_DIM}$(msg "Cancelled." "Selezione annullata.")${C_RESET}"
-    return 1
+  if [ -f data/config/dirs.env ]; then
+    echo "${C_DIM}$(msg "Current custom folders (data/config/dirs.env):" "Cartelle personalizzate attuali (data/config/dirs.env):")${C_RESET}"
+    grep -E '^POLYMER_(INPUT|OUTPUT)_DIR=' data/config/dirs.env || true
+    echo
+  fi
+
+  if [ "$gui_ok" -eq 1 ]; then
+    echo "${C_TEAL}▸ ${in_prompt}...${C_RESET}"
+    in_dir="$(_pick_one_folder_gui "$in_prompt" || true)"
+    if [ -z "$in_dir" ]; then
+      echo "${C_DIM}$(msg "Cancelled." "Selezione annullata.")${C_RESET}"
+      return 1
+    fi
+    _validate_folder_path "$in_dir" || return 1
+
+    echo "${C_TEAL}▸ ${out_prompt}...${C_RESET}"
+    out_dir="$(_pick_one_folder_gui "$out_prompt" || true)"
+    if [ -z "$out_dir" ]; then
+      echo "${C_DIM}$(msg "Cancelled." "Selezione annullata.")${C_RESET}"
+      return 1
+    fi
+    _validate_folder_path "$out_dir" || return 1
+  else
+    echo "${C_BOLD}$(msg "Configure Input / Output folders" "Configura cartelle Input / Output")${C_RESET}"
+    echo "${C_DIM}$(msg "Enter absolute paths, type 'reset' to restore ./data defaults, or leave empty to cancel." "Inserisci percorsi assoluti, scrivi 'reset' per ripristinare ./data, o lascia vuoto per annullare.")${C_RESET}"
+    echo
+    printf "%s: " "$(msg "Input folder (Level-1)" "Cartella Input (Level-1)")"
+    IFS= read -r in_dir || true
+    if [ -z "$in_dir" ]; then
+      echo "${C_DIM}$(msg "Cancelled." "Operazione annullata.")${C_RESET}"
+      return 1
+    fi
+    if [ "$in_dir" = "reset" ] || [ "$in_dir" = "default" ]; then
+      rm -f data/config/dirs.env
+      echo "${C_GREEN}✓ $(msg "Restored default folders (./data/input, ./data/output)." "Ripristinate le cartelle predefinite (./data/input, ./data/output).")${C_RESET}"
+      if container_running; then
+        setup_compose_env
+        docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate
+        wait_healthy || true
+      fi
+      return 0
+    fi
+    in_dir="${in_dir%/}"
+    _validate_folder_path "$in_dir" || return 1
+
+    printf "%s: " "$(msg "Output folder (Level-2)" "Cartella Output (Level-2)")"
+    IFS= read -r out_dir || true
+    if [ -z "$out_dir" ]; then
+      echo "${C_DIM}$(msg "Cancelled." "Operazione annullata.")${C_RESET}"
+      return 1
+    fi
+    out_dir="${out_dir%/}"
+    _validate_folder_path "$out_dir" || return 1
   fi
 
   mkdir -p data/config
   cat > data/config/dirs.env <<EOF
-# Written by start-polymer.command (Finder picker). Delete to restore defaults.
+# Written by start-polymer.command. Delete to restore defaults.
 POLYMER_INPUT_DIR=${in_dir}
 POLYMER_OUTPUT_DIR=${out_dir}
 EOF
@@ -352,7 +652,7 @@ EOF
     echo "${C_TEAL}▸ $(msg "Recreating container to apply new folders..." "Riavvio container per applicare le nuove cartelle...")${C_RESET}"
     setup_compose_env
     docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate
-    wait_healthy
+    wait_healthy || true
   fi
   return 0
 }
@@ -360,12 +660,21 @@ EOF
 # ------------------------------------------------------------------ Interactive TUI
 TUI_MSG=""
 TUI_MSG_KIND="info"
+TUI_DOCKER_OK=0
+TUI_DOCKER_INSTALLED=1
+TUI_RUNNING=0
+TUI_STATS=""
 
 tui_collect_status() {
   TUI_DOCKER_OK=0
+  TUI_DOCKER_INSTALLED=1
   TUI_RUNNING=0
   TUI_STATS=""
-  if docker_installed && docker_ready; then
+  if ! docker_installed || ! docker_compose_ok; then
+    TUI_DOCKER_INSTALLED=0
+    return
+  fi
+  if docker_ready; then
     TUI_DOCKER_OK=1
     if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = "true" ]; then
       TUI_RUNNING=1
@@ -377,9 +686,9 @@ tui_collect_status() {
 _pad_right() {
   local text="$1" width="$2"
   local len
-  len="$(printf '%s' "$text" | LC_ALL=en_US.UTF-8 wc -m | tr -d ' ')"
+  len="$(printf '%s' "$text" | LC_ALL="$UTF8_LOCALE" wc -m | tr -d ' ')"
   if [ "$len" -gt "$width" ]; then
-    text="${text:0:$width}"
+    text="$(printf '%s' "$text" | LC_ALL="$UTF8_LOCALE" awk -v w="$width" '{printf "%s", substr($0, 1, w)}')"
     len="$width"
   fi
   local pad=$(( width - len ))
@@ -391,48 +700,90 @@ _pad_right() {
 
 tui_draw() {
   local selected="$1"
-  local w=58
+  local w=68
   local bar
   bar="$(printf '─%.0s' $(seq 1 "$w"))"
 
-  clear 2>/dev/null || printf '\033[2J\033[H'
+  printf '\033[H'
 
-  local subtitle
+  local subtitle fork_line credits_line
   subtitle="$(msg "v${VERSION} · Atmospheric corrector" "v${VERSION} · Correttore atmosferico")"
-  local lbl_res
-  lbl_res="$(msg "Resources     " "Risorse       ")"
+  fork_line="$(msg "Fork of original Polymer by HYGEOS (unofficial)" "Fork di Polymer originale di HYGEOS (non ufficiale)")"
+  credits_line="HYGEOS (Polymer) · Francesco Tarini (@frabolla)"
 
-  printf "%s╭%s╮%s\n" "$C_TEAL" "$bar" "$C_RESET"
-  printf "%s│%s  %sPOLYMER%s  %s%s%s%s│%s\n" \
+  local lbl_docker lbl_cont lbl_ui lbl_res lbl_dirs
+  lbl_docker="$(msg "Docker        " "Docker        ")"
+  lbl_cont="$(msg   "Container     " "Container     ")"
+  lbl_ui="$(msg     "Web UI        " "Web UI        ")"
+  lbl_res="$(msg    "Resources     " "Risorse       ")"
+  lbl_dirs="$(msg   "Folders       " "Cartelle      ")"
+
+  printf "%s╭%s╮%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+  printf "%s│%s  %sPOLYMER DOCKER%s  %s%s%s%s│%s\033[K\n" \
     "$C_TEAL" "$C_RESET" "$C_BTEAL" "$C_RESET" "$C_DIM" \
-    "$(_pad_right "$subtitle" 47)" "$C_RESET" "$C_TEAL" "$C_RESET"
-  printf "%s├%s┤%s\n" "$C_TEAL" "$bar" "$C_RESET"
+    "$(_pad_right "$subtitle" 50)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+  printf "%s│%s  %s[FORK]%s %s%s%s%s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_YELLOW" "$C_RESET" "$C_BOLD" \
+    "$(_pad_right "$fork_line" 59)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  Original repo  : %s%s%s%s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$UPSTREAM_REPO" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  $(msg "Credits       " "Crediti       ") : %s%s%s%s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_DIM" "$(_pad_right "$credits_line" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
 
-  if [ "$TUI_DOCKER_OK" -eq 1 ]; then
-    printf "%s│%s  Docker Desktop : %s%s%s%s│%s\n" \
-      "$C_TEAL" "$C_RESET" "$C_GREEN" "$(_pad_right "$(msg "● Running" "● Attivo")" 39)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  if [ "$TUI_DOCKER_INSTALLED" -eq 0 ]; then
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_docker" "$C_RED" \
+      "$(_pad_right "$(msg "× Docker / Compose not installed" "× Docker / Compose non installato")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  elif [ "$TUI_DOCKER_OK" -eq 1 ]; then
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_docker" "$C_GREEN" \
+      "$(_pad_right "$(msg "● Running" "● Attivo")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
   else
-    printf "%s│%s  Docker Desktop : %s%s%s%s│%s\n" \
-      "$C_TEAL" "$C_RESET" "$C_YELLOW" "$(_pad_right "$(msg "○ Stopped (auto-starts on Start)" "○ Fermo (avvio auto su Start)")" 39)" "$C_RESET" "$C_TEAL" "$C_RESET"
+    local stopped_txt
+    if docker_can_autostart; then
+      stopped_txt="$(msg "○ Stopped (auto-starts on Start)" "○ Fermo (avvio auto su Avvia)")"
+    else
+      stopped_txt="$(msg "○ Stopped (start Docker first)" "○ Fermo (avvia prima Docker)")"
+    fi
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_docker" "$C_YELLOW" \
+      "$(_pad_right "$stopped_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
   fi
 
   if [ "$TUI_RUNNING" -eq 1 ]; then
-    printf "%s│%s  Container      : %s%s%s%s│%s\n" \
-      "$C_TEAL" "$C_RESET" "$C_GREEN" "$(_pad_right "$(msg "● RUNNING" "● IN ESECUZIONE")" 39)" "$C_RESET" "$C_TEAL" "$C_RESET"
-    printf "%s│%s  Web UI         : %s%s%s%s│%s\n" \
-      "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$URL" 39)" "$C_RESET" "$C_TEAL" "$C_RESET"
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_cont" "$C_GREEN" \
+      "$(_pad_right "$(msg "● RUNNING" "● IN ESECUZIONE")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_ui" "$C_BTEAL" \
+      "$(_pad_right "$URL" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
     if [ -n "$TUI_STATS" ]; then
-      printf "%s│%s  %s : %s%s%s%s│%s\n" \
-        "$C_TEAL" "$C_RESET" "$lbl_res" "$C_DIM" "$(_pad_right "${TUI_STATS:0:39}" 39)" "$C_RESET" "$C_TEAL" "$C_RESET"
+      printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+        "$C_TEAL" "$C_RESET" "$lbl_res" "$C_DIM" \
+        "$(_pad_right "$TUI_STATS" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
     fi
   else
-    printf "%s│%s  Container      : %s%s%s%s│%s\n" \
-      "$C_TEAL" "$C_RESET" "$C_DIM" "$(_pad_right "$(msg "○ STOPPED" "○ FERMO")" 39)" "$C_RESET" "$C_TEAL" "$C_RESET"
-    printf "%s│%s  Web UI         : %s%s%s%s│%s\n" \
-      "$C_TEAL" "$C_RESET" "$C_DIM" "$(_pad_right "$URL (offline)" 39)" "$C_RESET" "$C_TEAL" "$C_RESET"
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_cont" "$C_DIM" \
+      "$(_pad_right "$(msg "○ STOPPED" "○ FERMO")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_ui" "$C_DIM" \
+      "$(_pad_right "$URL (offline)" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
   fi
 
-  printf "%s├%s┤%s\n" "$C_TEAL" "$bar" "$C_RESET"
+  local dirs_txt
+  if [ -f data/config/dirs.env ]; then
+    dirs_txt="$(msg "custom (data/config/dirs.env)" "personalizzate (data/config/dirs.env)")"
+  else
+    dirs_txt="$(msg "default (./data)" "predefinite (./data)")"
+  fi
+  printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$lbl_dirs" "$C_DIM" \
+    "$(_pad_right "$dirs_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+
+  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
 
   local first_label
   if [ "$TUI_RUNNING" -eq 1 ]; then
@@ -451,45 +802,47 @@ tui_draw() {
     "1  $first_label"
     "2  $(msg "Restart container" "Riavvia container")"
     "3  $(msg "Stop container" "Ferma container")"
-    "4  $(msg "Rebuild image and start" "Rebuild immagine e avvia")"
+    "4  $(msg "Rebuild image and start" "Ricostruisci immagine e avvia")"
     "5  $(msg "Live container logs" "Log in tempo reale")"
     "6  $(msg "Refresh status / RAM" "Aggiorna stato / RAM")"
-    "7  $(msg "Select Input/Output folders (Finder)" "Scegli cartelle Input/Output (Finder)")"
-    "8  $lang_label"
+    "7  $(msg "Select Input/Output folders" "Scegli cartelle Input/Output")"
+    "8  $(msg "About, credits & original repo" "Informazioni, crediti e repo originale")"
+    "9  $lang_label"
     "q  $(msg "Quit" "Esci")"
   )
 
   local idx=0
   for item in "${items[@]}"; do
     if [ "$idx" -eq "$selected" ]; then
-      printf "%s│%s %s ▸ %s %s%s│%s\n" \
-        "$C_TEAL" "$C_RESET" "$C_SEL" "$(_pad_right "$item" 53)" "$C_RESET" "$C_TEAL" "$C_RESET"
+      printf "%s│%s %s▸ %s %s%s│%s\033[K\n" \
+        "$C_TEAL" "$C_RESET" "$C_SEL" "$(_pad_right "$item" 64)" "$C_RESET" "$C_TEAL" "$C_RESET"
     else
-      printf "%s│%s    %s%s│%s\n" \
-        "$C_TEAL" "$C_RESET" "$(_pad_right "$item" 54)" "$C_TEAL" "$C_RESET"
+      printf "%s│%s    %s%s│%s\033[K\n" \
+        "$C_TEAL" "$C_RESET" "$(_pad_right "$item" 64)" "$C_TEAL" "$C_RESET"
     fi
     idx=$((idx + 1))
   done
 
-  printf "%s╰%s╯%s\n" "$C_TEAL" "$bar" "$C_RESET"
+  printf "%s╰%s╯%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
 
   if [ -n "$TUI_MSG" ]; then
     local mc="$C_TEAL"
     [ "$TUI_MSG_KIND" = "ok" ] && mc="$C_GREEN"
     [ "$TUI_MSG_KIND" = "err" ] && mc="$C_RED"
-    printf "  %s%s%s\n" "$mc" "$TUI_MSG" "$C_RESET"
+    printf "  %s%s%s\033[K\n" "$mc" "$TUI_MSG" "$C_RESET"
   else
-    echo
+    printf "\033[K\n"
   fi
-  printf "  %s%s%s\n" "$C_DIM" \
-    "$(msg "↑/↓ Move  •  Enter Run  •  1-8 Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-8 Tasto rapido  •  q Esci")" \
+  printf "  %s%s%s\033[K\n" "$C_DIM" \
+    "$(msg "↑/↓ Move  •  Enter Run  •  1-9 Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9 Tasto rapido  •  q Esci")" \
     "$C_RESET"
+  printf '\033[J'
 }
 
 tui_run_action() {
   local idx="$1"
   # Fast toggle language without clearing/exiting raw UI flow
-  if [ "$idx" -eq 7 ]; then
+  if [ "$idx" -eq 8 ]; then
     if [ "$UI_LANG" = "en" ]; then
       UI_LANG="it"
       TUI_MSG="✓ Lingua impostata su Italiano"
@@ -502,7 +855,7 @@ tui_run_action() {
   fi
 
   tput cnorm 2>/dev/null || printf '\033[?25h'
-  echo
+  printf '\033[2J\033[H'
   case "$idx" in
     0)
       if [ "$TUI_RUNNING" -eq 1 ]; then
@@ -551,7 +904,9 @@ tui_run_action() {
       fi
       ;;
     4)
-      (trap 'exit 0' INT; do_logs) || true
+      trap '' INT
+      (trap - INT; do_logs) || true
+      trap cleanup_terminal EXIT INT TERM
       TUI_MSG="$(msg "Returned from logs" "Ritornato dai log")"
       TUI_MSG_KIND="info"
       ;;
@@ -566,13 +921,20 @@ tui_run_action() {
       else
         TUI_MSG="$(msg "Folder selection unchanged" "Selezione cartelle non modificata")"
         TUI_MSG_KIND="info"
+        pause_prompt
       fi
       ;;
-    8)
+    7)
+      do_about
+      pause_prompt
+      TUI_MSG=""
+      ;;
+    9)
       exit 0
       ;;
   esac
   tput civis 2>/dev/null || printf '\033[?25l'
+  printf '\033[2J\033[H'
 }
 
 do_tui() {
@@ -582,8 +944,9 @@ do_tui() {
   fi
 
   local selected=0
-  local count=9
+  local count=10
   tput civis 2>/dev/null || printf '\033[?25l'
+  printf '\033[2J\033[H'
   tui_collect_status
 
   while true; do
@@ -596,12 +959,12 @@ do_tui() {
       local seq=""
       IFS= read -r -s -n 2 -t 1 seq || true
       case "$seq" in
-        "[A") selected=$(( (selected - 1 + count) % count )) ;;
-        "[B") selected=$(( (selected + 1) % count )) ;;
+        "[A"|"OA") selected=$(( (selected - 1 + count) % count )) ;;
+        "[B"|"OB") selected=$(( (selected + 1) % count )) ;;
       esac
     elif [ "$key" = "" ] || [ "$key" = $'\n' ] || [ "$key" = $'\r' ]; then
       tui_run_action "$selected"
-      [ "$selected" -ne 7 ] && tui_collect_status
+      [ "$selected" -ne 8 ] && tui_collect_status
     else
       case "$key" in
         1) selected=0; tui_run_action 0; tui_collect_status ;;
@@ -611,7 +974,8 @@ do_tui() {
         5) selected=4; tui_run_action 4; tui_collect_status ;;
         6) selected=5; tui_run_action 5; tui_collect_status ;;
         7) selected=6; tui_run_action 6; tui_collect_status ;;
-        8) selected=7; tui_run_action 7 ;;
+        8) selected=7; tui_run_action 7; tui_collect_status ;;
+        9) selected=8; tui_run_action 8 ;;
         q|Q) exit 0 ;;
         k|K) selected=$(( (selected - 1 + count) % count )) ;;
         j|J) selected=$(( (selected + 1) % count )) ;;
@@ -631,6 +995,7 @@ case "$CMD" in
   status|--status|stato)        do_status ;;
   logs|--logs)                  do_logs ;;
   folders|--folders|cartelle)   do_pick_folders ;;
+  about|--about|crediti)        do_about ;;
   help|-h|--help)               print_help ;;
   *)
     echo "${C_RED}$(msg "Unknown command:" "Comando sconosciuto:")${C_RESET} $CMD"

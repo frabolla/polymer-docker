@@ -118,7 +118,7 @@ COPY docker/app/  /app/
 COPY LICENCE.TXT  /app/LICENCE.TXT
 COPY VERSION      /app/VERSION
 COPY docker/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 EXPOSE 8501
 ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]

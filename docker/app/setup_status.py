@@ -162,7 +162,11 @@ def _host_base() -> str:
 
 def default_workdirs() -> dict[str, str]:
     base = _host_base()
-    return {name: (f"{base}/{name}" if base else "") for name in ("input", "output", "config")}
+    if not base:
+        return {name: "" for name in ("input", "output", "config")}
+    sep = "\\" if re.match(r"^[A-Za-z]:[\\/]", base) else "/"
+    clean = base.rstrip("/\\")
+    return {name: f"{clean}{sep}{name}" for name in ("input", "output", "config")}
 
 
 def load_workdirs() -> dict:

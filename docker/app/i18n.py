@@ -94,10 +94,12 @@ _STRINGS: dict[str, dict[str, str]] = {
               "([@frabolla](https://github.com/frabolla)).",
     },
     "app.footer": {
-        "en": "Fork of Polymer by HYGEOS. Docker packaging by Francesco Tarini "
-              "(@frabolla). Polymer itself is © HYGEOS — see LICENCE.TXT.",
-        "it": "Fork di Polymer di HYGEOS. Pacchetto Docker di Francesco Tarini "
-              "(@frabolla). Polymer è © HYGEOS — vedi LICENCE.TXT.",
+        "en": "Fork of original **Polymer** by HYGEOS ([github.com/hygeos/polymer](https://github.com/hygeos/polymer)). "
+              "Docker packaging & UI by Francesco Tarini ([@frabolla](https://github.com/frabolla)). "
+              "Polymer is © HYGEOS — see `LICENCE.TXT`.",
+        "it": "Fork dell'originale **Polymer** di HYGEOS ([github.com/hygeos/polymer](https://github.com/hygeos/polymer)). "
+              "Pacchetto Docker e UI di Francesco Tarini ([@frabolla](https://github.com/frabolla)). "
+              "Polymer è © HYGEOS — vedi `LICENCE.TXT`.",
     },
     "check.auxdata": {
         "en": "Auxiliary data downloaded",
@@ -353,19 +355,25 @@ _STRINGS: dict[str, dict[str, str]] = {
     "guide.about_header": {"en": "About this tool", "it": "Informazioni su questo strumento"},
     "guide.about_body": {
         "en": "This is a **fork** of the open-source Polymer atmospheric-correction "
-              "algorithm by HYGEOS, packaged as a Docker container with this "
-              "graphical interface for easier installation.\n\n"
-              "- Original software: "
+              "algorithm by **HYGEOS**, packaged as a Docker container with this "
+              "graphical interface for easier cross-platform installation.\n\n"
+              "- Original Polymer repository: "
               "[github.com/hygeos/polymer](https://github.com/hygeos/polymer)\n"
+              "- Docker packaging, Web UI & TUI launcher: **Francesco Tarini** "
+              "([@frabolla](https://github.com/frabolla)) — "
+              "[github.com/frabolla/polymer-docker](https://github.com/frabolla/polymer-docker)\n"
               "- Polymer is free for **non-commercial use** and **must not be "
               "redistributed** (see the Terms of use on the first page).\n"
               "- Scientific reference: Steinmetz, Deschamps & Ramon, *Atmospheric "
               "correction in presence of sun glint*, Opt. Express 19 (2011).",
         "it": "Questo è un **fork** dell'algoritmo open-source di correzione "
-              "atmosferica Polymer di HYGEOS, impacchettato come container Docker "
+              "atmosferica Polymer di **HYGEOS**, impacchettato come container Docker "
               "con questa interfaccia grafica per semplificarne l'installazione.\n\n"
-              "- Software originale: "
+              "- Repository originale di Polymer: "
               "[github.com/hygeos/polymer](https://github.com/hygeos/polymer)\n"
+              "- Pacchetto Docker, Web UI e launcher TUI: **Francesco Tarini** "
+              "([@frabolla](https://github.com/frabolla)) — "
+              "[github.com/frabolla/polymer-docker](https://github.com/frabolla/polymer-docker)\n"
               "- Polymer è gratuito per **uso non commerciale** e **non può essere "
               "ridistribuito** (vedi i Termini d'uso nella prima pagina).\n"
               "- Riferimento scientifico: Steinmetz, Deschamps & Ramon, "
@@ -1457,8 +1465,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     "folders.create_folder": {"en": "Create folder", "it": "Crea cartella"},
     "folders.no_subfolders": {"en": "No subfolders here.", "it": "Nessuna sottocartella presente."},
     "folders.mac_finder_tip": {
-        "en": "Tip: on macOS you can also pick folders with the native Finder dialog from the launcher TUI (option 7).",
-        "it": "Suggerimento: su macOS puoi anche scegliere le cartelle col Finder nativo dal launcher TUI (opzione 7).",
+        "en": "Tip: you can also pick folders with the native OS folder dialog from the launcher TUI (option 7 on Windows, macOS, and Linux).",
+        "it": "Suggerimento: puoi anche scegliere le cartelle con il selettore nativo di sistema dal launcher TUI (opzione 7 su Windows, macOS e Linux).",
     },
 
     # -- mask manager
