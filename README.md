@@ -136,6 +136,9 @@ Where `<level1>` is a Level1 file or directory for any of the supported sensors,
 and `<level2.nc>` is the output file to be generated. With `-o`, the output file is
 written to the output directory and named after the Level1 product.
 
+Note: the NASA Level1C products (MODIS, SeaWiFS, VIIRS) can not be processed with the
+command line interface: please use the python interface (see 2.4).
+
 Additional options, for example:
 - `-j -1`: one thread per CPU core (`-j N`: N threads)
 - `--roi y=0:500,x=0:500`: region of interest, in pixels
@@ -240,6 +243,17 @@ For more information about the optional parameters, please look at the docstring
 
 The Level1 products are read with the eoread library: the reader is selected
 automatically from the product name (`polymer.main.read_level1`).
+
+The NASA Level1C products (MODIS, SeaWiFS, VIIRS, see 2.5) are read with the eoread reader
+`Level1_NASA`, and passed to `run_polymer` as a dataset. They do not include the
+altitude, which must be provided by a DEM:
+```python
+from eoread.readers.nasa import Level1_NASA
+from polymer.main import run_polymer
+
+run_polymer(Level1_NASA('A2008106124500.L1C'), dir_out=<output_directory>,
+            dem='copernicus')
+```
 
 Supported sensors:
 
