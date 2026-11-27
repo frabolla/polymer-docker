@@ -226,7 +226,7 @@ class Level1_MSI(Level1_base):
             col = self.platform + '_SR_AV_' + bn.replace('B0', 'B')
             srf = srf_data[col]
             # tauray = rod(wav/1000., 400., 45., 0., 1013.25)
-            wav_eq = np.trapz(wav*srf)/np.trapz(srf)
+            wav_eq = np.trapezoid(wav*srf)/np.trapezoid(srf)
             self.wav[b] = wav_eq
             # print(list(self.band_names.keys())[i], wav_eq)
 

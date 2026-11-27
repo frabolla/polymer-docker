@@ -234,7 +234,7 @@ class Level1_OLI(Level1_base):
                     break
 
             wav, srf = np.array(wav), np.array(srf)
-            wav_eq = np.trapz(wav*srf)/np.trapz(srf)
+            wav_eq = np.trapezoid(wav*srf)/np.trapezoid(srf)
             self.wav[b] = wav_eq
 
 

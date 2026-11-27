@@ -5,7 +5,7 @@ requires-python = ">= 3.11"
 version = "v4.18"
 description = "Polymer atmospheric correction algorithm (http://dx.doi.org/91364/OE.19.009783)"
 dependencies = [
-    "numpy",
+    "numpy>=2",
     "h5py",
     "pyhdf",
     "cython",
@@ -72,7 +72,7 @@ polymer = "polymer"
 tests = "pytest tests"
 
 [tool.pixi.dependencies]
-numpy = ">=2"
+numpy = "*"
 pytest = "*"
 pytest-html = "*"
 pytest-xdist = "*"

@@ -4008,7 +4008,7 @@ packages:
 - pypi: ./
   name: polymer
   requires_dist:
-  - numpy
+  - numpy>=2
   - h5py
   - pyhdf
   - cython
