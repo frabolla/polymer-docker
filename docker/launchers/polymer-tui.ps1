@@ -227,8 +227,56 @@ function Do-About {
 }
 
 # ------------------------------------------------------------------ Docker helpers
+function Refresh-SessionPath {
+    $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $user = [Environment]::GetEnvironmentVariable("Path", "User")
+    $extra = Join-Path $env:ProgramFiles "Docker\Docker\resources\bin"
+    $parts = @($machine, $user, $extra) | Where-Object { $_ }
+    $env:Path = ($parts -join ";")
+}
+
 function Test-DockerInstalled {
-    return [bool](Get-Command docker -ErrorAction SilentlyContinue)
+    if (Get-Command docker -ErrorAction SilentlyContinue) { return $true }
+    $bin = Join-Path $env:ProgramFiles "Docker\Docker\resources\bin\docker.exe"
+    if (Test-Path $bin) {
+        Refresh-SessionPath
+        return [bool](Get-Command docker -ErrorAction SilentlyContinue)
+    }
+    return $false
+}
+
+function Install-DockerDesktopWindows {
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    if ($winget) {
+        Write-Host "${C_TEAL}> $(Msg 'Installing Docker Desktop via winget...' 'Installazione di Docker Desktop tramite winget...')${C_RESET}"
+        & winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
+        Refresh-SessionPath
+        if (Test-DockerInstalled -or (Find-DockerDesktopExe)) {
+            Write-Host "${C_GREEN}v $(Msg 'Docker Desktop installed.' 'Docker Desktop installato.')${C_RESET}"
+            return $true
+        }
+    }
+
+    $dlUrl = "https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+    $tmpExe = Join-Path $env:TEMP "DockerDesktopInstaller.exe"
+    Write-Host "${C_TEAL}> $(Msg 'Downloading Docker Desktop installer...' 'Download installer di Docker Desktop...')${C_RESET}"
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -UseBasicParsing -Uri $dlUrl -OutFile $tmpExe -ErrorAction Stop
+    } catch {
+        Write-Host "${C_RED}x $(Msg 'Download failed:' 'Download fallito:') $_${C_RESET}"
+        return $false
+    }
+
+    Write-Host "${C_TEAL}> $(Msg 'Running Docker Desktop installer (approve the Windows UAC prompt)...' 'Avvio installer Docker Desktop (conferma il prompt UAC di Windows)...')${C_RESET}"
+    $p = Start-Process -FilePath $tmpExe -ArgumentList "install", "--accept-license" -Wait -PassThru
+    Remove-Item $tmpExe -Force -ErrorAction SilentlyContinue
+    Refresh-SessionPath
+    if ($p.ExitCode -eq 3010) {
+        Write-Host "${C_YELLOW}! $(Msg 'Windows restart is required to finish WSL 2 / Docker setup. Restart your PC and launch Polymer again.' 'Riavvio di Windows necessario per completare WSL 2 / Docker. Riavvia il PC e riapri Polymer.')${C_RESET}"
+        return $false
+    }
+    return ($p.ExitCode -eq 0 -and (Test-DockerInstalled -or (Find-DockerDesktopExe)))
 }
 
 function Test-DockerCompose {
@@ -261,9 +309,28 @@ function Find-DockerDesktopExe {
 
 function Ensure-Docker {
     if (-not (Test-DockerInstalled)) {
-        Write-Host "${C_RED}x $(Msg 'Docker is not installed.' 'Docker non e'' installato.')${C_RESET}"
-        Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
-        return $false
+        Write-Host "${C_YELLOW}! $(Msg 'Docker Desktop is not installed.' 'Docker Desktop non e'' installato.')${C_RESET}"
+        if (-not [Console]::IsInputRedirected) {
+            $promptTxt = Msg "Download and install Docker Desktop automatically now? [Y/n]" "Scaricare e installare Docker Desktop automaticamente ora? [S/n]"
+            $ans = Read-Host $promptTxt
+            if ($ans -eq "" -or $ans -match "^(y|yes|s|si)$") {
+                if (Install-DockerDesktopWindows) {
+                    if (-not (Test-DockerInstalled)) {
+                        Write-Host "${C_YELLOW}! $(Msg 'If Windows enabled WSL 2 for the first time, restart your PC and run Start-Polymer-Windows.bat again.' 'Se Windows ha appena abilitato WSL 2, riavvia il PC e riapri Start-Polymer-Windows.bat.')${C_RESET}"
+                        return $false
+                    }
+                } else {
+                    Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+                    return $false
+                }
+            } else {
+                Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+                return $false
+            }
+        } else {
+            Write-Host "  $(Msg 'Download Docker Desktop:' 'Scarica Docker Desktop:') https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe"
+            return $false
+        }
     }
     if (-not (Test-DockerCompose)) {
         Write-Host "${C_RED}x $(Msg "'docker compose' is not available. Update Docker Desktop." "'docker compose' non disponibile. Aggiorna Docker Desktop.")${C_RESET}"

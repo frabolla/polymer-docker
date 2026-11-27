@@ -248,9 +248,66 @@ pause_prompt() {
 }
 
 # ------------------------------------------------------------------ Docker helpers
-docker_installed() { command -v docker >/dev/null 2>&1; }
+_ensure_docker_in_path() {
+  if command -v docker >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ "$HOST_OS" = "macos" ]; then
+    local dbin
+    for dbin in "/Applications/Docker.app/Contents/Resources/bin" "$HOME/Applications/Docker.app/Contents/Resources/bin"; do
+      if [ -x "$dbin/docker" ]; then
+        export PATH="$dbin:$PATH"
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+docker_installed() { _ensure_docker_in_path; }
 docker_compose_ok() { docker compose version >/dev/null 2>&1; }
 docker_ready()     { docker info >/dev/null 2>&1; }
+
+install_docker_desktop_macos() {
+  if ! command -v curl >/dev/null 2>&1 || ! command -v hdiutil >/dev/null 2>&1; then
+    return 1
+  fi
+  local arch dmg_url tmp_dmg mnt_dir
+  arch="$(uname -m)"
+  if [ "$arch" = "arm64" ]; then
+    dmg_url="https://desktop.docker.com/mac/main/arm64/Docker.dmg"
+  else
+    dmg_url="https://desktop.docker.com/mac/main/amd64/Docker.dmg"
+  fi
+  tmp_dmg="$(mktemp -t polymer-docker-desktop).dmg"
+  mnt_dir="/Volumes/Docker"
+
+  echo "${C_TEAL}▸ $(msg "Downloading Docker Desktop ($arch)..." "Download di Docker Desktop ($arch)...")${C_RESET}"
+  if ! curl -fL --progress-bar "$dmg_url" -o "$tmp_dmg"; then
+    rm -f "$tmp_dmg"
+    return 1
+  fi
+
+  echo "${C_TEAL}▸ $(msg "Installing Docker.app into /Applications..." "Installazione di Docker.app in /Applications...")${C_RESET}"
+  if ! hdiutil attach "$tmp_dmg" -nobrowse -quiet; then
+    rm -f "$tmp_dmg"
+    return 1
+  fi
+  if [ -d "/Volumes/Docker/Docker.app" ]; then
+    rm -rf "/Applications/Docker.app" 2>/dev/null || true
+    ditto "/Volumes/Docker/Docker.app" "/Applications/Docker.app"
+  fi
+  hdiutil detach "$mnt_dir" -quiet 2>/dev/null || true
+  rm -f "$tmp_dmg"
+
+  if [ ! -d "/Applications/Docker.app" ]; then
+    return 1
+  fi
+  _ensure_docker_in_path || true
+  echo "${C_GREEN}✓ $(msg "Docker Desktop installed." "Docker Desktop installato.")${C_RESET}"
+  echo "${C_YELLOW}! $(msg "Accept the Docker terms and enter your Mac password in the Docker Desktop window if prompted." "Accetta i termini di Docker e inserisci la password del Mac nella finestra di Docker Desktop se richiesto.")${C_RESET}"
+  return 0
+}
 container_running() {
   docker_ready && [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = "true" ]
 }
@@ -292,12 +349,40 @@ wait_for_docker_daemon() {
 
 ensure_docker() {
   if ! docker_installed; then
-    echo "${C_RED}× $(msg "Docker is not installed." "Docker non e' installato.")${C_RESET}"
-    echo "  $(msg "Download Docker Desktop:" "Scarica Docker Desktop:") https://www.docker.com/products/docker-desktop/"
-    if [ "$HOST_OS" = "linux" ]; then
-      echo "  $(msg "Or install Docker Engine + Compose plugin:" "Oppure installa Docker Engine + plugin Compose:") https://docs.docker.com/engine/install/"
+    echo "${C_YELLOW}! $(msg "Docker Desktop is not installed." "Docker Desktop non e' installato.")${C_RESET}"
+    if [ "$HOST_OS" = "macos" ] && [ -t 0 ]; then
+      printf "%s" "${C_BOLD}$(msg "Download and install Docker Desktop automatically now? [Y/n]: " "Scaricare e installare Docker Desktop automaticamente ora? [S/n]: ")${C_RESET}"
+      local ans=""
+      IFS= read -r ans || true
+      case "$ans" in
+        ""|y|Y|yes|YES|s|S|si|SI)
+          if install_docker_desktop_macos && docker_installed; then
+            :
+          else
+            echo "${C_RED}× $(msg "Automatic installation failed." "Installazione automatica fallita.")${C_RESET}"
+            echo "  $(msg "Download Docker Desktop manually:" "Scarica Docker Desktop manualmente:") https://www.docker.com/products/docker-desktop/"
+            return 1
+          fi
+          ;;
+        *)
+          echo "  $(msg "Download Docker Desktop:" "Scarica Docker Desktop:") https://www.docker.com/products/docker-desktop/"
+          return 1
+          ;;
+      esac
+    else
+      if [ "$HOST_OS" = "linux" ]; then
+        echo "  $(msg "Install Docker Desktop for Linux:" "Installa Docker Desktop per Linux:") https://docs.docker.com/desktop/setup/install/linux/"
+        if [ -t 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+          printf "%s" "$(msg "Open download page in browser? [Y/n]: " "Aprire la pagina di download nel browser? [S/n]: ")"
+          local ans=""
+          IFS= read -r ans || true
+          case "$ans" in ""|y|Y|s|S) xdg-open "https://docs.docker.com/desktop/setup/install/linux/" >/dev/null 2>&1 & ;; esac
+        fi
+      else
+        echo "  $(msg "Download Docker Desktop:" "Scarica Docker Desktop:") https://www.docker.com/products/docker-desktop/"
+      fi
+      return 1
     fi
-    return 1
   fi
 
   if ! docker_compose_ok; then
