@@ -696,3 +696,179 @@ def test_build_regions_mask_handles_none_and_empty_bounds():
     assert m.shape == (4, 5)
     assert np.array_equal(m[:, :2], np.zeros((4, 2), dtype=np.uint8))
     assert np.array_equal(m[:, 2:], np.ones((4, 3), dtype=np.uint8))
+
+
+def test_fit_external_mask_to_level1_crops_full_scene_and_rejects_mismatch():
+    import pytest
+    import types
+
+    np = pytest.importorskip("numpy")
+    full = np.arange(20, dtype=np.uint8).reshape(4, 5)
+    l1_cropped = types.SimpleNamespace(
+        height=2, width=3, totalheight=4, totalwidth=5, sline=1, scol=2
+    )
+    out = pj.fit_external_mask_to_level1(full, l1_cropped, {"sline": 1, "scol": 2})
+    assert out.shape == (2, 3)
+    assert np.array_equal(out, full[1:3, 2:5])
+
+    exact = np.ones((2, 3), dtype=np.uint8)
+    assert pj.fit_external_mask_to_level1(exact, l1_cropped) is exact
+
+    bad = np.ones((3, 3), dtype=np.uint8)
+    try:
+        pj.fit_external_mask_to_level1(bad, l1_cropped)
+    except ValueError as exc:
+        assert "does not match" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("expected ValueError for mismatched mask shape")
+
+
+def test_inspect_job_preflight_reports_info_warnings_and_errors(tmp_path, monkeypatch):
+    import pytest
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(pj, "GSW_DIR", tmp_path / "gsw")
+    inp = tmp_path / "input"
+    inp.mkdir()
+    l1 = inp / "S3A_OL_1_EFR.SEN3"
+    l1.mkdir()
+    mask = inp / "roi.npy"
+    np.save(mask, np.zeros((8, 12), dtype=np.uint8))
+
+    res = pj.inspect_job_preflight({
+        "input": str(l1),
+        "sensor": "auto",
+        "landmask": "gsw",
+        "external_mask_path": "roi.npy",
+        "l1_kwargs": {"sline": 1, "eline": 5},
+    })
+    assert res["ok"] is True
+    assert res["sensor"] == "olci"
+    assert any("8×12" in line for line in res["info"])
+    assert any("GSW cache is empty" in w for w in res["warnings"])
+    assert any("Crop is active" in w for w in res["warnings"])
+
+
+def test_fit_external_mask_negative_eline_and_sline_none():
+    import pytest
+    import types
+
+    np = pytest.importorskip("numpy")
+    full = np.arange(30, dtype=np.uint8).reshape(5, 6)
+    # eline=-2 on height=5, sline=1 -> height = 5 - 1 + (-2 + 1) = 3; ecol=-1, scol=2 -> width = 4
+    l1_neg = types.SimpleNamespace(
+        height=3, width=4, totalheight=5, totalwidth=6, sline=None, scol=None
+    )
+    out = pj.fit_external_mask_to_level1(full, l1_neg, {"sline": 1, "eline": -2, "scol": 2, "ecol": -1})
+    assert out.shape == (3, 4)
+    assert np.array_equal(out, full[1:4, 2:6])
+
+    # Out-of-bounds crop relative to full scene raises clear ValueError
+    l1_oob = types.SimpleNamespace(
+        height=4, width=4, totalheight=5, totalwidth=6, sline=3, scol=0
+    )
+    with pytest.raises(ValueError, match="outside full scene"):
+        pj.fit_external_mask_to_level1(full, l1_oob)
+
+
+def test_run_lazy_level1_wrapper_single_open_and_autocrop(tmp_path, monkeypatch):
+    import json
+    import pytest
+    import sys
+    import types
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    inp = tmp_path / "input"
+    inp.mkdir()
+    l1_dir = inp / "custom_scene.dat"
+    l1_dir.mkdir()
+    full_mask = np.arange(20, dtype=np.uint8).reshape(4, 5)
+    np.save(inp / "full.npy", full_mask)
+
+    cfg_path = tmp_path / "job.json"
+    res_path = tmp_path / "res.json"
+    cfg_path.write_text(json.dumps({
+        "input": str(l1_dir),
+        "sensor": "auto",
+        "output_dir": str(tmp_path),
+        "fmt": "netcdf4",
+        "ancillary": "none",
+        "external_mask_path": "full.npy",
+        "l1_kwargs": {"sline": 1, "eline": 3, "scol": 1, "ecol": 4},
+        "custom_mask_regions": [{"sline": 0, "eline": 1, "scol": 0, "ecol": 1}],
+    }))
+
+    enter_count = {"n": 0}
+
+    class OpenedL1:
+        height = 2
+        width = 3
+        totalheight = 4
+        totalwidth = 5
+        sline = 1
+        scol = 1
+        blocksize = 10
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    class LazyWrapper:
+        def __enter__(self):
+            enter_count["n"] += 1
+            assert enter_count["n"] == 1
+            return OpenedL1()
+
+        def __exit__(self, *args):
+            pass
+
+    captured = {}
+    mod_main = types.ModuleType("polymer.main")
+
+    def fake_run_atm_corr(l1_arg, l2_arg, **pk):
+        captured["l1_arg"] = l1_arg
+        captured["pk"] = pk
+        return l2_arg
+
+    mod_main.run_atm_corr = fake_run_atm_corr
+    monkeypatch.setitem(sys.modules, "polymer.main", mod_main)
+    monkeypatch.setattr(pj, "build_level1", lambda cfg: LazyWrapper())
+    monkeypatch.setattr(pj, "build_level2", lambda cfg: types.SimpleNamespace(filename=str(tmp_path / "out.nc")))
+
+    args = types.SimpleNamespace(config=str(cfg_path), run_id="r_lazy", result=str(res_path))
+    assert pj.run(args) == 0
+    assert enter_count["n"] == 1
+    assert isinstance(captured["l1_arg"], OpenedL1)
+    assert captured["pk"]["external_mask"].shape == (2, 3)
+    assert captured["pk"]["external_mask"][0, 0] == 1  # custom region applied
+
+
+def test_preflight_crop_bounds_and_3d_mask(tmp_path, monkeypatch):
+    import pytest
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    inp = tmp_path / "input"
+    inp.mkdir()
+    l1 = inp / "S3A_OL_1_EFR.SEN3"
+    l1.mkdir()
+
+    assert "No input product" in pj._preflight({"input": ""})
+    assert "must be >= 0" in pj._preflight({"input": str(l1), "l1_kwargs": {"sline": -1}})
+    assert "must be greater than" in pj._preflight({"input": str(l1), "l1_kwargs": {"sline": 10, "eline": 5}})
+    assert "must be greater than" in pj._preflight({"input": str(l1), "l1_kwargs": {"scol": 5, "ecol": 5}})
+
+    cube = inp / "cube.npy"
+    np.save(cube, np.zeros((3, 4, 5), dtype=np.uint8))
+    res = pj.inspect_job_preflight({
+        "input": str(l1),
+        "external_mask_path": "cube.npy",
+        "custom_mask_regions": [{"sline": 5, "eline": 2, "scol": 0, "ecol": -1}],
+    })
+    assert res["ok"] is False
+    assert any("must be 2D" in e for e in res["errors"])
+    assert any("empty bounds" in w for w in res["warnings"])

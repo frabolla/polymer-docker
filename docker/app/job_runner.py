@@ -576,6 +576,45 @@ def get_log(run_id: str, tail: int = 400) -> str:
     return log_tail(str(RUN_DIR / f"{run_id}.log"), n=tail)
 
 
+def get_job_config(run_id: str) -> dict | None:
+    """Return the saved job config dict for `run_id`, or None if not found."""
+    if not _RUN_ID_RE.match(run_id or ""):
+        return None
+    cfg_path = RUN_DIR / f"{run_id}.cfg.json"
+    if cfg_path.is_file():
+        data = _read_json(cfg_path, None)
+        if isinstance(data, dict):
+            return data
+    if RUN_DIR.is_dir():
+        for bp in sorted(RUN_DIR.glob("batch_*.json"), reverse=True):
+            items = _read_json(bp, [])
+            if isinstance(items, list):
+                for it in items:
+                    if isinstance(it, dict) and it.get("run_id") == run_id and isinstance(it.get("cfg"), dict):
+                        return it["cfg"]
+    return None
+
+
+def protected_run_ids() -> set[str]:
+    """Run IDs currently active or queued (must not be deleted during cleanup)."""
+    with _Lock():
+        active = _read_active_unlocked()
+        q = _read_json(QUEUE, [])
+    ids = {str(it.get("run_id")) for it in active if it.get("run_id")}
+    ids.update(str(it.get("run_id")) for it in q if it.get("run_id"))
+    return ids
+
+
+def protected_batch_ids() -> set[str]:
+    """Batch IDs currently active or queued (protect their batch_*.json during cleanup)."""
+    with _Lock():
+        active = _read_active_unlocked()
+        q = _read_json(QUEUE, [])
+    bids = {str(it.get("batch_id")) for it in active if it.get("batch_id")}
+    bids.update(str(it.get("batch_id")) for it in q if it.get("batch_id"))
+    return bids
+
+
 def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
     done, total, phase = _progress(cur["log"])
     elapsed = max(0, round(time.time() - cur.get("started_ts", time.time())))

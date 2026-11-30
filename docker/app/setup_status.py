@@ -240,6 +240,122 @@ def validate_workdir(value: str) -> str | None:
     return "relative"
 
 
+def _folder_stats(root: Path, skip_names: set[str] | None = None) -> tuple[float, int]:
+    """Return `(size_mb, file_count)` under `root`, tolerating concurrent changes."""
+    if not root.is_dir():
+        return 0.0, 0
+    total = 0
+    count = 0
+    skip = skip_names or set()
+    for f in root.rglob("*"):
+        if f.name in skip or f.name.startswith("."):
+            continue
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+                count += 1
+        except OSError:
+            continue
+    return round(total / (1024 * 1024), 2), count
+
+
+_PROTECTED_RUN_FILES = {
+    "settings.json",
+    "active.json",
+    "queue.json",
+    "auxdata.json",
+    "auxdata.lock",
+    "auxdata.result.json",
+}
+
+
+def storage_summary() -> dict:
+    """Return size (MB) and file counts of cleanable cache/log folders."""
+    gsw_dir = AUXDATA_DIR.parent / "gsw"
+    run_dir = OUTPUT_DIR / "_run"
+    anc_mb, anc_n = _folder_stats(ANCILLARY_DIR)
+    gsw_mb, gsw_n = _folder_stats(gsw_dir)
+    run_mb, run_n = _folder_stats(run_dir, skip_names=_PROTECTED_RUN_FILES)
+    space_path = "/data" if Path("/data").exists() else OUTPUT_DIR
+    return {
+        "ancillary": {"size_mb": anc_mb, "files": anc_n},
+        "gsw_cache": {"size_mb": gsw_mb, "files": gsw_n},
+        "run_logs": {"size_mb": run_mb, "files": run_n},
+        "free_space_mb": round(free_space_mb(space_path), 1),
+    }
+
+
+def cleanup_storage(
+    targets: list[str],
+    protected_run_ids: set[str] | None = None,
+    protected_batch_ids: set[str] | None = None,
+) -> dict:
+    """
+    Delete cached files in selected safe targets (`ancillary`, `gsw_cache`, `run_logs`).
+    Preserves directory skeletons and active/queued job files.
+    """
+    allowed = {"ancillary", "gsw_cache", "run_logs"}
+    picked = [t for t in (targets or []) if t in allowed]
+    protected = {str(r) for r in (protected_run_ids or set()) if r}
+    protected_batches = {str(b) for b in (protected_batch_ids or set()) if b}
+    freed = 0
+    deleted = 0
+
+    run_dir = OUTPUT_DIR / "_run"
+    aux_active = (run_dir / "auxdata.json").exists() and not (run_dir / "auxdata.result.json").exists()
+
+    def _delete_files(base: Path, protect_run: bool = False) -> None:
+        nonlocal freed, deleted
+        if not base.is_dir():
+            return
+        for p in list(base.rglob("*")):
+            if p.name.startswith("."):
+                continue
+            if protect_run:
+                if p.name in _PROTECTED_RUN_FILES:
+                    continue
+                if aux_active and p.name == "auxdata.log":
+                    continue
+                if any(p.name.startswith(f"{rid}.") for rid in protected):
+                    continue
+                if any(p.name == f"batch_{bid}.json" for bid in protected_batches):
+                    continue
+            try:
+                if not p.is_file():
+                    continue
+                sz = p.stat().st_size
+                p.unlink()
+                freed += sz
+                deleted += 1
+            except OSError:
+                continue
+
+    if "ancillary" in picked:
+        for sub in ("METEO", "ERA5"):
+            _delete_files(ANCILLARY_DIR / sub)
+        # Also remove stray top-level cache files directly under ANCILLARY_DIR if any
+        if ANCILLARY_DIR.is_dir():
+            for p in list(ANCILLARY_DIR.iterdir()):
+                if p.is_file() and not p.name.startswith("."):
+                    try:
+                        sz = p.stat().st_size
+                        p.unlink()
+                        freed += sz
+                        deleted += 1
+                    except OSError:
+                        pass
+    if "gsw_cache" in picked:
+        _delete_files(AUXDATA_DIR.parent / "gsw")
+    if "run_logs" in picked:
+        _delete_files(run_dir, protect_run=True)
+
+    return {
+        "deleted_files": deleted,
+        "freed_mb": round(freed / (1024 * 1024), 2),
+        "summary": storage_summary(),
+    }
+
+
 def save_workdirs(input_dir: str, output_dir: str) -> None:
     """Persist an input/output override for the next container start.
 

@@ -300,3 +300,18 @@ def test_batch_progress_and_eta_parallel(runner):
     for av in st["active"]:
         assert av["eta_estimated"] is True
         assert 35 <= av["eta_s"] <= 45
+
+
+def test_get_job_config_and_protected_run_ids(runner):
+    cfg = _cfg("OLCI_1")
+    runner.enqueue([cfg, _cfg("OLCI_2")], mode="serial", max_workers=1)
+    st = runner.state()
+    active_rid = st["active"][0]["run_id"]
+    queued_rid = st["queue"][0]["run_id"]
+
+    assert runner.protected_run_ids() == {active_rid, queued_rid}
+    assert runner.protected_batch_ids() == {st["active"][0]["batch_id"]}
+    assert runner.get_job_config(active_rid)["input"] == "/data/input/OLCI_1"
+    assert runner.get_job_config(queued_rid)["input"] == "/data/input/OLCI_2"
+    assert runner.get_job_config("../bad") is None
+    assert runner.get_job_config("deadbeef") is None

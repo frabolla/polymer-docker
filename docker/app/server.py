@@ -10,10 +10,13 @@ Runs on port 8501 inside the container (localhost-only via docker-compose).
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
+import re
 import signal
 import stat as _stat
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -35,7 +38,12 @@ import params_schema
 import quicklook
 import setup_status as status
 import uploads
-from polymer_job import detect_sensor_label, resolve_api, safe_output_name
+from polymer_job import (
+    detect_sensor_label,
+    inspect_job_preflight,
+    resolve_api,
+    safe_output_name,
+)
 from sound import chime_wav_bytes
 
 APP_DIR = Path(__file__).parent
@@ -241,11 +249,16 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     """Normalize a single job request into the schema expected by polymer_job.py."""
     input_path = str(_resolve_input_path(str(item.get("input", ""))))
 
-    raw_l1 = dict(item.get("l1_kwargs") or {})
+    raw_l1_obj = item.get("l1_kwargs") or {}
+    if not isinstance(raw_l1_obj, dict):
+        raise ValueError("l1_kwargs must be an object")
+    raw_l1 = dict(raw_l1_obj)
     crop_defaults = {"sline": 0, "eline": -1, "scol": 0, "ecol": -1}
     l1_kwargs: dict[str, Any] = {}
     for k, dflt in crop_defaults.items():
         if k in raw_l1 and raw_l1[k] is not None and str(raw_l1[k]).strip() != "":
+            if isinstance(raw_l1[k], bool):
+                raise ValueError(f"Invalid integer for {k}: {raw_l1[k]!r}")
             try:
                 val = int(raw_l1[k])
             except (TypeError, ValueError) as exc:
@@ -253,9 +266,11 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
             if val != dflt:
                 l1_kwargs[k] = val
 
-    pk: dict[str, Any] = dict(item.get("polymer_kwargs") or {})
+    raw_pk = item.get("polymer_kwargs") or {}
+    if not isinstance(raw_pk, dict):
+        raise ValueError("polymer_kwargs must be an object")
     # Strip empty/None optional JSON parameters so Polymer defaults apply cleanly.
-    pk = {k: v for k, v in pk.items() if v is not None and v != ""}
+    pk = {k: v for k, v in raw_pk.items() if v is not None and v != ""}
     pk.setdefault("multiprocessing", -1)
 
     adv_text = item.get("advanced_text") or ""
@@ -266,8 +281,28 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     if isinstance(ov_kwargs, dict):
         pk.update({k: v for k, v in ov_kwargs.items() if v != ""})
 
-    v5_kwargs = dict(item.get("v5_kwargs") or {})
-    v5_kwargs = {k: v for k, v in v5_kwargs.items() if v is not None and v != ""}
+    raw_v5 = item.get("v5_kwargs") or {}
+    if not isinstance(raw_v5, dict):
+        raise ValueError("v5_kwargs must be an object")
+    v5_kwargs = {k: v for k, v in raw_v5.items() if v is not None and v != ""}
+
+    raw_regions = item.get("custom_mask_regions") or []
+    if not isinstance(raw_regions, list):
+        raise ValueError("custom_mask_regions must be a list")
+
+    raw_thr = item.get("gsw_threshold")
+    try:
+        gsw_thr = float(50.0 if raw_thr in (None, "") else raw_thr)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid gsw_threshold: {raw_thr!r}") from exc
+
+    raw_agg = item.get("gsw_agg")
+    if isinstance(raw_agg, bool):
+        raise ValueError(f"Invalid gsw_agg: {raw_agg!r}")
+    try:
+        gsw_agg = int(1 if raw_agg in (None, "") else raw_agg)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid gsw_agg: {raw_agg!r}") from exc
 
     sensor_val = str(item.get("sensor") or "auto")
     api_val = str(item.get("api") or "auto")
@@ -286,13 +321,13 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
         "landmask": str(item.get("landmask") or "mask"),
         "process_land": bool(item.get("process_land", False)),
         "cloudmask_enabled": bool(item.get("cloudmask_enabled", True)),
-        "gsw_threshold": float(item.get("gsw_threshold", 50.0)),
-        "gsw_agg": int(item.get("gsw_agg", 1)),
+        "gsw_threshold": gsw_thr,
+        "gsw_agg": gsw_agg,
         "external_mask_path": str(item.get("external_mask_path") or "").strip(),
         "external_mask_var": str(item.get("external_mask_var") or "").strip(),
         "invert_external_mask": bool(item.get("invert_external_mask", False)),
         "custom_mask_mode": str(item.get("custom_mask_mode") or "exclude"),
-        "custom_mask_regions": list(item.get("custom_mask_regions") or []),
+        "custom_mask_regions": list(raw_regions),
         "preset": str(item.get("preset") or "none"),
         "balance_cores": bool(item.get("balance_cores", True)),
         "l1_kwargs": l1_kwargs,
@@ -348,6 +383,66 @@ class ShutdownReq(BaseModel):
     quit_docker_desktop: bool = False
 
 
+class PreflightReq(BaseModel):
+    jobs: list[dict[str, Any]] = Field(min_length=1)
+
+
+class ProfileReq(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    data: dict[str, Any]
+
+
+class CleanupReq(BaseModel):
+    targets: list[str] = Field(min_length=1)
+
+
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\Z")
+
+
+def _profiles_dir() -> Path:
+    return CONFIG_DIR / "profiles"
+
+
+def _safe_profile_path(name: str) -> Path:
+    cleaned = (name or "").strip()
+    if not _PROFILE_NAME_RE.match(cleaned) or ".." in cleaned or "/" in cleaned or "\\" in cleaned:
+        raise HTTPException(status_code=400, detail="Invalid profile name")
+    root = _profiles_dir().resolve()
+    target = (root / f"{cleaned}.json").resolve()
+    if target == root or not target.is_relative_to(root):
+        raise HTTPException(status_code=400, detail="Invalid profile name")
+    return target
+
+
+def _list_profiles() -> list[dict]:
+    pdir = _profiles_dir()
+    if not pdir.is_dir():
+        return []
+    rows: list[tuple[float, dict]] = []
+    for p in pdir.glob("*.json"):
+        if p.name.startswith("."):
+            continue
+        try:
+            st_ = p.stat()
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            data = raw.get("data") if isinstance(raw, dict) else {}
+            rows.append(
+                (
+                    st_.st_mtime,
+                    {
+                        "name": p.stem,
+                        "updated_at": datetime.fromtimestamp(st_.st_mtime).isoformat(timespec="seconds"),
+                        "sensor": (data or {}).get("sensor", "auto"),
+                        "api": (data or {}).get("api", "auto"),
+                        "landmask": (data or {}).get("landmask", "mask"),
+                    },
+                )
+            )
+        except Exception:
+            continue
+    return [row for _, row in sorted(rows, key=lambda x: x[0], reverse=True)]
+
+
 SHUTDOWN_FLAG_NAME = ".polymer_shutdown_request"
 
 
@@ -392,6 +487,7 @@ def bootstrap():
         "schema": params_schema.to_dict(),
         "setup": _setup_snapshot(),
         "jobs": job_runner.state(),
+        "profiles": _list_profiles(),
     }
 
 
@@ -703,7 +799,7 @@ async def jobs_stream(request: Request, batch_id: str | None = Query(default=Non
 def enqueue_jobs(req: EnqueueReq):
     try:
         cfgs = [_build_job_cfg(item) for item in req.jobs]
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
     mw = 1 if req.mode == "serial" else max(2, req.max_workers)
@@ -741,6 +837,186 @@ def rerun_failed(batch_id: str):
 @app.get("/api/jobs/{run_id}/log")
 def get_job_log(run_id: str, tail: int = Query(default=400, ge=10, le=5000)):
     return {"run_id": run_id, "log": job_runner.get_log(run_id, tail=tail)}
+
+
+@app.get("/api/jobs/{run_id}/config")
+def get_job_config(run_id: str):
+    cfg = job_runner.get_job_config(run_id)
+    if cfg is None:
+        raise HTTPException(status_code=404, detail="Job configuration not found")
+    return {"run_id": run_id, "cfg": cfg}
+
+
+@app.post("/api/jobs/preflight")
+def preflight_jobs(req: PreflightReq):
+    ok_aux, aux_problems = status.verify_auxdata()
+    free_mb = round(status.free_space_mb(), 1)
+    results: list[dict[str, Any]] = []
+    for item in req.jobs:
+        try:
+            cfg = _build_job_cfg(item)
+        except (ValueError, TypeError) as exc:
+            results.append(
+                {
+                    "input": str(item.get("input") or ""),
+                    "input_name": Path(str(item.get("input") or "")).name,
+                    "sensor": str(item.get("sensor") or "auto"),
+                    "api": str(item.get("api") or "auto"),
+                    "ok": False,
+                    "errors": [str(exc)],
+                    "warnings": [],
+                    "info": [],
+                }
+            )
+            continue
+        results.append(inspect_job_preflight(cfg))
+    return {
+        "ok": bool(ok_aux and all(r["ok"] for r in results)),
+        "auxdata_ok": ok_aux,
+        "auxdata_problems": aux_problems,
+        "free_space_mb": free_mb,
+        "low_disk": free_mb < 500,
+        "results": results,
+    }
+
+
+@app.get("/api/profiles")
+def list_profiles():
+    return {"profiles": _list_profiles()}
+
+
+@app.post("/api/profiles")
+def save_profile(req: ProfileReq):
+    target = _safe_profile_path(req.name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "name": target.stem,
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "data": req.data,
+    }
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(target)
+    return {"ok": True, "name": target.stem, "profiles": _list_profiles()}
+
+
+@app.get("/api/profiles/{name}")
+def load_profile(name: str):
+    target = _safe_profile_path(name)
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Profile not found")
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Invalid profile file: {exc}")
+    data = raw.get("data") if isinstance(raw, dict) else {}
+    if not isinstance(data, dict):
+        data = {}
+    return {"name": target.stem, "data": data}
+
+
+@app.delete("/api/profiles/{name}")
+def delete_profile(name: str):
+    target = _safe_profile_path(name)
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Profile not found")
+    target.unlink()
+    return {"ok": True, "profiles": _list_profiles()}
+
+
+@app.get("/api/storage/summary")
+def get_storage_summary():
+    return status.storage_summary()
+
+
+@app.post("/api/storage/cleanup")
+def run_storage_cleanup(req: CleanupReq):
+    protected = job_runner.protected_run_ids()
+    protected_batches = job_runner.protected_batch_ids()
+    return status.cleanup_storage(
+        req.targets,
+        protected_run_ids=protected,
+        protected_batch_ids=protected_batches,
+    )
+
+
+_SECRET_PATTERNS = (
+    re.compile(
+        r'(?im)(machine\s+\S+[^\r\n]*?\blogin\s+)(?:"[^"\r\n]*"|\S+)(\s+password\s+)(?:"[^"\r\n]*"|\S+)'
+    ),
+    re.compile(
+        r'(?im)\b(password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*("[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s,;]+)'
+    ),
+    re.compile(r"(?im)^(key\s*:\s*)\S+", re.MULTILINE),
+    re.compile(r"(?im)((?:Authorization|PRIVATE-TOKEN)\s*:\s*)\S+(?:\s+\S+)?"),
+    re.compile(r"(https?://)[^/\s:@]+:[^/\s@]+@"),
+)
+
+
+def _redact_secrets(text: str) -> str:
+    """Scrub accidental credential lines/tokens before writing into diagnostics.zip."""
+    out = _SECRET_PATTERNS[0].sub(r"\1<redacted>\2<redacted>", text)
+    out = _SECRET_PATTERNS[1].sub(r"\1=<redacted>", out)
+    out = _SECRET_PATTERNS[2].sub(r"\1<redacted>", out)
+    out = _SECRET_PATTERNS[3].sub(r"\1<redacted>", out)
+    out = _SECRET_PATTERNS[4].sub(r"\1<redacted>:<redacted>@", out)
+    return out
+
+
+@app.get("/api/diagnostics/bundle")
+def download_diagnostics_bundle():
+    """Stream an anonymized ZIP diagnostic bundle (no credentials ever included)."""
+    buf = io.BytesIO()
+    setup_snap = _setup_snapshot()
+    creds = setup_snap.get("credentials")
+    if isinstance(creds, dict) and creds.get("earthdata_login"):
+        creds["earthdata_login"] = "<redacted>"
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        snap = {
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "setup": setup_snap,
+            "jobs": job_runner.state(),
+            "storage": status.storage_summary(),
+        }
+        zf.writestr("diagnostics.json", json.dumps(snap, ensure_ascii=False, indent=2))
+        if job_runner.JOBS_LOG.is_file():
+            try:
+                lines = job_runner.JOBS_LOG.read_text(errors="replace").splitlines()[-500:]
+                zf.writestr("jobs_log.jsonl", _redact_secrets("\n".join(lines) + "\n"))
+            except OSError:
+                pass
+        if aux_job.LOG.is_file():
+            try:
+                lines = aux_job.LOG.read_text(errors="replace").splitlines()[-500:]
+                zf.writestr("auxdata.log", _redact_secrets("\n".join(lines) + "\n"))
+            except OSError:
+                pass
+        if job_runner.RUN_DIR.is_dir():
+            cfg_entries: list[tuple[float, Path]] = []
+            for p in job_runner.RUN_DIR.glob("*.cfg.json"):
+                try:
+                    cfg_entries.append((p.stat().st_mtime, p))
+                except OSError:
+                    continue
+            cfgs = [p for _, p in sorted(cfg_entries, key=lambda x: x[0], reverse=True)[:20]]
+            for cfg_p in cfgs:
+                rid = cfg_p.name[: -len(".cfg.json")]
+                for suffix in (".cfg.json", ".result.json", ".log"):
+                    fp = job_runner.RUN_DIR / f"{rid}{suffix}"
+                    if fp.is_file():
+                        try:
+                            text = fp.read_text(errors="replace")
+                            if suffix == ".log":
+                                text = "\n".join(text.splitlines()[-500:])
+                            zf.writestr(f"runs/{fp.name}", _redact_secrets(text))
+                        except OSError:
+                            pass
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="polymer-diagnostics-{stamp}.zip"'},
+    )
 
 
 @app.get("/api/history")
@@ -787,6 +1063,48 @@ async def output_preview(filename: str, var: str | None = Query(default=None)):
         content=png_bytes,
         media_type="image/png",
         headers={"X-Preview-Caption": _url_quote(desc, safe=""), "Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/outputs/{filename}/flags-preview")
+async def output_flags_preview(filename: str, flag: str | None = Query(default=None)):
+    target = _safe_existing_output(filename)
+    job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    png = job_runner.RUN_DIR / f"_flags_{_uuid.uuid4().hex[:10]}.png"
+    try:
+        desc = await asyncio.to_thread(quicklook.make_flags_png, str(target), str(png), flag or None)
+        png_bytes = png.read_bytes()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        png.unlink(missing_ok=True)
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"X-Preview-Caption": _url_quote(desc, safe=""), "Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/outputs/{filename}/geotiff")
+async def output_geotiff(filename: str, var: str | None = Query(default=None)):
+    target = _safe_existing_output(filename)
+    job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    tif = job_runner.RUN_DIR / f"_export_{_uuid.uuid4().hex[:10]}.tif"
+    try:
+        await asyncio.to_thread(quicklook.export_geotiff, str(target), str(tif), var or None)
+        tif_bytes = tif.read_bytes()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        tif.unlink(missing_ok=True)
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", target.stem).strip("._") or "export"
+    safe_var = re.sub(r"[^A-Za-z0-9._-]+", "_", var or "").strip("._")
+    suffix = f"_{safe_var}" if safe_var else ""
+    out_name = f"{safe_stem}{suffix}.tif"
+    return Response(
+        content=tif_bytes,
+        media_type="image/tiff",
+        headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
     )
 
 

@@ -81,3 +81,83 @@ def test_make_png_specific_var(tmp_path):
     desc = quicklook.make_png(p, str(out), var="logchl")
     assert out.exists() and out.stat().st_size > 0
     assert "logchl" in desc
+
+
+def test_make_flags_png_summary_and_single(tmp_path):
+    flags_arr = np.zeros((12, 10), dtype=np.int32)
+    flags_arr[:3, :] = 1  # LAND
+    flags_arr[3:5, :] = 2  # CLOUD_BASE
+    flags_arr[5, :] = 512  # EXTERNAL_MASK
+    p = _write_l2(tmp_path / "out_flags.nc", extra={"bitmask": flags_arr})
+
+    out_sum = tmp_path / "flags_sum.png"
+    desc_sum = quicklook.make_flags_png(p, str(out_sum))
+    assert out_sum.exists() and out_sum.stat().st_size > 0
+    assert "bitmask" in desc_sum
+
+    out_land = tmp_path / "flags_land.png"
+    desc_land = quicklook.make_flags_png(p, str(out_land), flag_name="LAND")
+    assert out_land.exists() and out_land.stat().st_size > 0
+    assert "LAND" in desc_land
+
+
+def test_export_geotiff(tmp_path):
+    pytest.importorskip("rasterio")
+    pytest.importorskip("scipy")
+
+    h, w = 12, 10
+    lat = np.broadcast_to(np.linspace(45.0, 44.0, h)[:, None], (h, w)).astype("float32")
+    lon = np.broadcast_to(np.linspace(10.0, 11.0, w)[None, :], (h, w)).astype("float32")
+    p = _write_l2(tmp_path / "geo.nc", extra={"latitude": lat, "longitude": lon})
+
+    tif = tmp_path / "geo.tif"
+    desc = quicklook.export_geotiff(p, str(tif), var="logchl")
+    assert tif.exists() and tif.stat().st_size > 0
+    assert desc == "logchl"
+
+
+def test_v5_flags_nonsplit_rgb_and_geotiff_antimeridian(tmp_path):
+    h, w = 12, 10
+    rng = np.random.default_rng(1)
+    flags_f = np.zeros((h, w), dtype="float32")
+    flags_f[0, 0] = np.nan  # NaN fill value must not crash int64 cast
+    flags_f[1, :] = 1.0  # LAND
+
+    # Non-split v5 dataset with string band names and cwav wavelengths
+    lat = np.broadcast_to(np.linspace(20.0, 19.0, h)[:, None], (h, w)).astype("float32")
+    lon_antimeridian = np.broadcast_to(
+        np.array([178.0, 178.5, 179.0, 179.5, 179.9, -179.8, -179.3, -178.8, -178.3, -178.0], dtype="float32")[None, :],
+        (h, w),
+    )
+    ds = xr.Dataset(
+        data_vars={
+            "rho_w": (("y", "x", "bands"), rng.random((h, w, 3), dtype="float32")),
+            "cwav": (("bands",), np.array([443.1, 560.2, 665.3], dtype="float32")),
+            "flags": (("y", "x"), flags_f),
+            "latitude": (("y", "x"), lat),
+            "longitude": (("y", "x"), lon_antimeridian),
+        },
+        coords={"bands": ["Oa03", "Oa06", "Oa08"]},
+    )
+    p = str(tmp_path / "v5_nonsplit.nc")
+    ds.to_netcdf(p)
+
+    png_rgb = tmp_path / "v5_rgb.png"
+    assert quicklook.make_png(p, str(png_rgb)) == quicklook.i18n.t("quicklook.rgb")
+    assert png_rgb.exists() and png_rgb.stat().st_size > 0
+
+    png_flags = tmp_path / "v5_flags.png"
+    desc_flags = quicklook.make_flags_png(p, str(png_flags))
+    assert "flags" in desc_flags
+    assert png_flags.exists() and png_flags.stat().st_size > 0
+
+    rasterio = pytest.importorskip("rasterio")
+    pytest.importorskip("scipy")
+    tif = tmp_path / "v5_geo.tif"
+    desc_tif = quicklook.export_geotiff(p, str(tif))
+    assert tif.exists() and tif.stat().st_size > 0
+    assert "RGB" in desc_tif
+    with rasterio.open(str(tif)) as src:
+        assert src.count == 3
+        # Unwrapped antimeridian bounds span ~4 deg, not ~358 deg
+        assert (src.bounds.right - src.bounds.left) < 10.0

@@ -412,6 +412,55 @@ def build_regions_mask(
     return mask_bool.astype(np.uint8)
 
 
+def fit_external_mask_to_level1(mask, l1, l1_kwargs: dict | None = None):
+    """
+    Ensure `mask` matches `(l1.height, l1.width)`, auto-cropping from full-scene
+    dimensions when `sline`/`eline`/`scol`/`ecol` crop is active.
+    """
+    raw_h = getattr(l1, "height", None)
+    raw_w = getattr(l1, "width", None)
+    if raw_h is None or raw_w is None:
+        raise ValueError("Level-1 dimensions are unavailable to validate external_mask.")
+    h = int(raw_h)
+    w = int(raw_w)
+    if h <= 0 or w <= 0:
+        raise ValueError(f"Invalid Level-1 shape {(h, w)} for external_mask.")
+    if mask.shape == (h, w):
+        return mask
+
+    total_h = getattr(l1, "totalheight", None)
+    total_w = getattr(l1, "totalwidth", None)
+    if total_h is not None and total_w is not None and mask.shape == (int(total_h), int(total_w)):
+        kw = l1_kwargs or {}
+        raw_r0 = getattr(l1, "sline", None)
+        if raw_r0 is None:
+            raw_r0 = kw.get("sline", 0)
+        raw_c0 = getattr(l1, "scol", None)
+        if raw_c0 is None:
+            raw_c0 = kw.get("scol", 0)
+        r0 = int(raw_r0) if raw_r0 not in (None, "") else 0
+        c0 = int(raw_c0) if raw_c0 not in (None, "") else 0
+        r1 = r0 + h
+        c1 = c0 + w
+        if 0 <= r0 < r1 <= int(total_h) and 0 <= c0 < c1 <= int(total_w):
+            print(
+                f"[polymer_job] Cropped external_mask from {mask.shape} to {(h, w)} "
+                f"(rows {r0}:{r1}, cols {c0}:{c1})",
+                flush=True,
+            )
+            return mask[r0:r1, c0:c1]
+        raise ValueError(
+            f"Crop bounds rows {r0}:{r1}, cols {c0}:{c1} are outside full scene "
+            f"{(int(total_h), int(total_w))} for external_mask."
+        )
+
+    raise ValueError(
+        f"External mask shape {mask.shape} does not match Level-1 shape {(h, w)}"
+        + (f" (or full scene {(int(total_h), int(total_w))})" if total_h and total_w else "")
+        + "."
+    )
+
+
 def build_level1(cfg: dict):
     from polymer.level1 import Level1
 
@@ -624,7 +673,10 @@ def _has_meteo_credentials() -> bool:
 
 def _preflight(cfg: dict) -> str | None:
     """Cheap input checks before doing any real work. Returns an error string or None."""
-    src = Path(cfg["input"])
+    raw_input = str(cfg.get("input") or "").strip()
+    if not raw_input:
+        return "No input product specified."
+    src = Path(raw_input)
     if not src.exists():
         return f"Input file not found: {src.name} (in data/input/)."
 
@@ -699,12 +751,39 @@ def _preflight(cfg: dict) -> str | None:
                 "'Mask land out (default)' or 'Correct land pixels too' for "
                 "Land handling."
             )
-        agg = int(cfg.get("gsw_agg", 1))
+        try:
+            agg = int(cfg.get("gsw_agg") if cfg.get("gsw_agg") is not None else 1)
+        except (TypeError, ValueError):
+            return f"GSW aggregation factor must be a power of 2 (got {cfg.get('gsw_agg')!r})."
         if agg <= 0 or (agg & (agg - 1)) != 0:
             return f"GSW aggregation factor must be a power of 2 (got {agg})."
-        thr = float(cfg.get("gsw_threshold", 50.0))
-        if not (0.0 <= thr <= 100.0):
+        try:
+            thr = float(cfg.get("gsw_threshold") if cfg.get("gsw_threshold") is not None else 50.0)
+        except (TypeError, ValueError):
+            return f"GSW water threshold must be between 0 and 100 (got {cfg.get('gsw_threshold')!r})."
+        if not math.isfinite(thr) or not (0.0 <= thr <= 100.0):
             return f"GSW water threshold must be between 0 and 100 (got {thr})."
+
+    l1_kw = dict(cfg.get("l1_kwargs") or {})
+    for k in ("sline", "eline", "scol", "ecol"):
+        val = l1_kw.get(k)
+        if val not in (None, ""):
+            if isinstance(val, bool):
+                return f"Crop parameter '{k}' must be an integer (got {val!r})."
+            try:
+                int(val)
+            except (TypeError, ValueError):
+                return f"Crop parameter '{k}' must be an integer (got {val!r})."
+    sline = _opt_int(l1_kw.get("sline"), 0)
+    eline = _opt_int(l1_kw.get("eline"), -1)
+    scol = _opt_int(l1_kw.get("scol"), 0)
+    ecol = _opt_int(l1_kw.get("ecol"), -1)
+    if sline < 0 or scol < 0:
+        return f"Crop start indices sline/scol must be >= 0 (got sline={sline}, scol={scol})."
+    if eline >= 0 and eline <= sline:
+        return f"Crop end line 'eline' ({eline}) must be greater than 'sline' ({sline}), or negative."
+    if ecol >= 0 and ecol <= scol:
+        return f"Crop end column 'ecol' ({ecol}) must be greater than 'scol' ({scol}), or negative."
 
     ext_mask = (cfg.get("external_mask_path") or "").strip()
     regions = cfg.get("custom_mask_regions") or []
@@ -738,6 +817,119 @@ def _preflight(cfg: dict) -> str | None:
                 return "Polymer API v5 output mode 'named' requires a non-empty list of variable names in 'outputs_names'."
 
     return None
+
+
+def _probe_mask_shape(mp: Path) -> tuple[int, ...] | None:
+    """Best-effort fast shape inspection of an external mask file."""
+    ext = mp.suffix.lower()
+    try:
+        if ext == ".npy":
+            import numpy as np
+
+            arr = np.load(str(mp), mmap_mode="r")
+            return tuple(int(x) for x in arr.shape)
+        if ext in (".tif", ".tiff"):
+            import rasterio
+
+            with rasterio.open(str(mp)) as src:
+                return (int(src.height), int(src.width))
+    except Exception:
+        return None
+    return None
+
+
+def inspect_job_preflight(cfg: dict) -> dict:
+    """
+    Structured pre-run check for UI feedback without executing Polymer.
+
+    Returns `{input, input_name, sensor, api, ok, errors, warnings, info}`.
+    """
+    src = Path(cfg.get("input", ""))
+    api = resolve_api(cfg)
+    sensor = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
+    errors: list[str] = []
+    warnings: list[str] = []
+    info: list[str] = [f"Sensor: {sensor} · API: {api}"]
+
+    err = _preflight(cfg)
+    if err:
+        errors.append(err)
+
+    if api == "v4" and sensor == "auto":
+        warnings.append(
+            "Could not auto-detect sensor from filename; consider choosing the sensor explicitly."
+        )
+
+    if _land_mode(cfg) == "gsw":
+        has_tiles = GSW_DIR.is_dir() and any(
+            p for p in GSW_DIR.iterdir() if not p.name.startswith(".")
+        )
+        if has_tiles:
+            info.append("GSW tiles cached locally.")
+        else:
+            warnings.append("GSW cache is empty: required tiles will be downloaded during run.")
+        try:
+            thr_val = float(cfg.get("gsw_threshold") if cfg.get("gsw_threshold") is not None else 50.0)
+            if api == "v5" and thr_val != 50.0:
+                warnings.append("Polymer API v5 ignores custom GSW water threshold (uses default).")
+        except (TypeError, ValueError):
+            pass
+
+    if api == "v5" and cfg.get("cloudmask_enabled") is False:
+        warnings.append("Polymer API v5 ignores disabling cloud mask (uses fixed thresholds).")
+
+    ext_mask = (cfg.get("external_mask_path") or "").strip()
+    if ext_mask and not errors:
+        try:
+            mp = _resolve_external_mask_path(ext_mask)
+            shape = _probe_mask_shape(mp)
+            shape_txt = f" ({'×'.join(str(x) for x in shape)})" if shape else ""
+            info.append(f"External mask: {mp.name}{shape_txt}")
+            if shape is not None:
+                non_singleton = [d for d in shape if d != 1]
+                if len(shape) < 2 or (len(shape) > 2 and len(non_singleton) != 2):
+                    errors.append(f"External mask must be 2D, got shape {shape}.")
+        except Exception:
+            pass
+        l1_kw = cfg.get("l1_kwargs") or {}
+        crop_active = (
+            l1_kw.get("sline") not in (None, "", 0)
+            or l1_kw.get("scol") not in (None, "", 0)
+            or l1_kw.get("eline") not in (None, "", -1)
+            or l1_kw.get("ecol") not in (None, "", -1)
+        )
+        if crop_active:
+            warnings.append(
+                "Crop is active: if the external mask has full-scene dimensions, it will be cropped automatically."
+            )
+
+    for reg in cfg.get("custom_mask_regions") or []:
+        if not isinstance(reg, dict):
+            continue
+        try:
+            rs0 = _opt_int(reg.get("sline"), 0)
+            re1 = _opt_int(reg.get("eline"), -1)
+            cs0 = _opt_int(reg.get("scol"), 0)
+            ce1 = _opt_int(reg.get("ecol"), -1)
+            if (re1 >= 0 and re1 <= rs0) or (ce1 >= 0 and ce1 <= cs0):
+                warnings.append(
+                    "A custom mask region has empty bounds (eline <= sline or ecol <= scol) and will have no effect."
+                )
+                break
+        except (TypeError, ValueError):
+            warnings.append("A custom mask region has non-integer bounds.")
+            break
+
+    return {
+        "input": str(src),
+        "input_name": src.name,
+        "sensor": sensor,
+        "api": api,
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings,
+        "info": info,
+    }
 
 
 _ERROR_HINTS = [
@@ -915,49 +1107,61 @@ def run(args) -> int:
             print("[polymer_job] BLOCKS_TOTAL unknown", flush=True)
             out = str(_run_v5(cfg, pk))
         else:
+            from contextlib import ExitStack
             from polymer.main import run_atm_corr
 
             l1 = build_level1(cfg)
             regions = cfg.get("custom_mask_regions") or []
-            if getattr(l1, "height", None) is not None and getattr(l1, "width", None) is not None:
-                total = blocks_for_level1(l1)
-                shape = (int(l1.height), int(l1.width))
-            else:
-                try:
-                    with l1 as opened:
-                        total = blocks_for_level1(opened)
-                        shape = (
-                            (int(opened.height), int(opened.width))
-                            if regions
-                            else None
+            has_ext_mask = pk.get("external_mask") is not None
+            with ExitStack() as stack:
+                target_l1 = l1
+                if getattr(l1, "height", None) is not None and getattr(l1, "width", None) is not None:
+                    total = blocks_for_level1(l1)
+                    shape = (int(l1.height), int(l1.width))
+                    if has_ext_mask:
+                        pk["external_mask"] = fit_external_mask_to_level1(
+                            pk["external_mask"], l1, cfg.get("l1_kwargs") or {}
                         )
-                except Exception as exc:
-                    if regions:
-                        raise
-                    print(f"[polymer_job] block estimate skipped ({exc})", flush=True)
-                    total = None
-                    shape = None
-            print(f"[polymer_job] BLOCKS_TOTAL {total if total else 'unknown'}", flush=True)
-
-            if regions:
-                import numpy as np
-
-                if shape is None:
-                    raise RuntimeError("Could not determine Level-1 dimensions for custom mask regions.")
-                reg_mask = build_regions_mask(
-                    shape,
-                    regions,
-                    mode=str(cfg.get("custom_mask_mode") or "exclude"),
-                )
-                if "external_mask" in pk and pk["external_mask"] is not None:
-                    pk["external_mask"] = np.logical_or(
-                        pk["external_mask"] != 0, reg_mask != 0
-                    ).astype(np.uint8)
                 else:
-                    pk["external_mask"] = reg_mask
-            l2 = build_level2(cfg)
-            result = run_atm_corr(l1, l2, **pk)
-            out = str(getattr(result, "filename", None) or cfg.get("output_dir"))
+                    try:
+                        opened = stack.enter_context(l1)
+                    except Exception as exc:
+                        if regions or has_ext_mask:
+                            raise
+                        print(f"[polymer_job] block estimate skipped ({exc})", flush=True)
+                        total = None
+                        shape = None
+                    else:
+                        target_l1 = opened
+                        total = blocks_for_level1(opened)
+                        oh = getattr(opened, "height", None)
+                        ow = getattr(opened, "width", None)
+                        shape = (int(oh), int(ow)) if (regions and oh is not None and ow is not None) else None
+                        if has_ext_mask:
+                            pk["external_mask"] = fit_external_mask_to_level1(
+                                pk["external_mask"], opened, cfg.get("l1_kwargs") or {}
+                            )
+                print(f"[polymer_job] BLOCKS_TOTAL {total if total else 'unknown'}", flush=True)
+
+                if regions:
+                    import numpy as np
+
+                    if shape is None:
+                        raise RuntimeError("Could not determine Level-1 dimensions for custom mask regions.")
+                    reg_mask = build_regions_mask(
+                        shape,
+                        regions,
+                        mode=str(cfg.get("custom_mask_mode") or "exclude"),
+                    )
+                    if "external_mask" in pk and pk["external_mask"] is not None:
+                        pk["external_mask"] = np.logical_or(
+                            pk["external_mask"] != 0, reg_mask != 0
+                        ).astype(np.uint8)
+                    else:
+                        pk["external_mask"] = reg_mask
+                l2 = build_level2(cfg)
+                result = run_atm_corr(target_l1, l2, **pk)
+                out = str(getattr(result, "filename", None) or cfg.get("output_dir"))
     except Exception:
         tb = traceback.format_exc()
         traceback.print_exc()  # full detail stays in the job log

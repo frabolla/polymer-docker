@@ -335,3 +335,170 @@ def test_shutdown_writes_signal_and_schedules_exit(client, monkeypatch):
     assert flag.is_file()
     data = _json.loads(flag.read_text(encoding="utf-8"))
     assert data["quit_docker_desktop"] is True
+
+
+def test_profiles_crud_and_safe_names(client):
+    r_save = client.post(
+        "/api/profiles",
+        json={"name": "OLCI-coast", "data": {"sensor": "OLCI", "landmask": "gsw"}},
+    )
+    assert r_save.status_code == 200
+    assert any(p["name"] == "OLCI-coast" for p in r_save.json()["profiles"])
+
+    r_get = client.get("/api/profiles/OLCI-coast")
+    assert r_get.status_code == 200
+    assert r_get.json()["data"]["landmask"] == "gsw"
+
+    for bad_name in ("../evil", "foo/bar", "foo\\bar", "bad\nline", "   "):
+        assert client.post("/api/profiles", json={"name": bad_name, "data": {}}).status_code in (400, 422)
+    assert client.get("/api/profiles/..%2Fevil").status_code in (400, 404)
+    assert client.delete("/api/profiles/..%2Fevil").status_code in (400, 404)
+    assert client.get("/api/profiles/.hidden").status_code == 400
+    assert client.delete("/api/profiles/bad..name").status_code == 400
+    assert client.get("/api/profiles/missing").status_code == 404
+    assert client.delete("/api/profiles/missing").status_code == 404
+
+    r_del = client.delete("/api/profiles/OLCI-coast")
+    assert r_del.status_code == 200
+    assert all(p["name"] != "OLCI-coast" for p in r_del.json()["profiles"])
+
+
+def test_preflight_endpoint_handles_bad_types_and_crop_bounds(client):
+    (server.INPUT_DIR / "S3A_OL_1_EFR.SEN3").mkdir(exist_ok=True)
+    r_bad = client.post(
+        "/api/jobs/preflight",
+        json={"jobs": [{"input": "S3A_OL_1_EFR.SEN3", "gsw_threshold": "notnum"}]},
+    )
+    assert r_bad.status_code == 200
+    assert r_bad.json()["results"][0]["ok"] is False
+
+    r_crop = client.post(
+        "/api/jobs/preflight",
+        json={"jobs": [{"input": "S3A_OL_1_EFR.SEN3", "l1_kwargs": {"sline": 20, "eline": 10}}]},
+    )
+    assert r_crop.status_code == 200
+    assert r_crop.json()["results"][0]["ok"] is False
+    assert any("eline" in e for e in r_crop.json()["results"][0]["errors"])
+
+
+def test_preflight_endpoint_and_job_config_endpoint(client, tmp_path):
+    (server.INPUT_DIR / "S3A_OL_1_EFR.SEN3").mkdir(exist_ok=True)
+    r_pf = client.post(
+        "/api/jobs/preflight",
+        json={"jobs": [{"input": "S3A_OL_1_EFR.SEN3", "sensor": "auto", "landmask": "mask"}]},
+    )
+    assert r_pf.status_code == 200
+    body = r_pf.json()
+    assert body["results"][0]["ok"] is True
+    assert body["results"][0]["sensor"] == "olci"
+
+    r_enq = client.post(
+        "/api/jobs/enqueue",
+        json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "S3A_OL_1_EFR.SEN3", "landmask": "process"}]},
+    )
+    assert r_enq.status_code == 200
+    rid = r_enq.json()["state"]["active"][0]["run_id"]
+    r_cfg = client.get(f"/api/jobs/{rid}/config")
+    assert r_cfg.status_code == 200
+    assert r_cfg.json()["cfg"]["landmask"] == "process"
+    assert client.get("/api/jobs/doesnotexist/config").status_code == 404
+    client.post("/api/jobs/cancel", json={})
+
+
+def test_storage_cleanup_and_diagnostics_bundle_excludes_credentials(client, tmp_path, monkeypatch):
+    import io as _io
+    import json as _json
+    import zipfile as _zf
+
+    (server.CONFIG_DIR / ".netrc").write_text("machine urs.earthdata.nasa.gov login myuser password SUPERSECRET")
+    (server.CONFIG_DIR / ".cdsapirc").write_text("url: https://cds/api\nkey: SUPERSECRETKEY\n")
+    (job_runner.RUN_DIR).mkdir(parents=True, exist_ok=True)
+    (job_runner.RUN_DIR / "sample123.log").write_text(
+        "The NASA Earthdata login failed.\npassword=LEAKED_PW\n"
+    )
+    (job_runner.RUN_DIR / "sample123.cfg.json").write_text('{"input": "A.nc"}')
+
+    custom_aux_log = tmp_path / "monkey_auxdata.log"
+    custom_aux_log.write_text("aux download ok\n")
+    monkeypatch.setattr(aux_job, "LOG", custom_aux_log)
+
+    custom_jobs_log = tmp_path / "monkey_jobs.log"
+    custom_jobs_log.write_text('{"run_id": "sample123", "result": "ok"}\n')
+    monkeypatch.setattr(job_runner, "JOBS_LOG", custom_jobs_log)
+
+    # Enqueue a live job so its run_id and batch_*.json are protected during cleanup
+    (server.INPUT_DIR / "LIVE.nc").write_bytes(b"x")
+    r_enq = client.post(
+        "/api/jobs/enqueue",
+        json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "LIVE.nc"}]},
+    )
+    assert r_enq.status_code == 200
+    live_rid = r_enq.json()["state"]["active"][0]["run_id"]
+    live_bid = r_enq.json()["batch_id"]
+
+    r_sum = client.get("/api/storage/summary")
+    assert r_sum.status_code == 200
+    assert "run_logs" in r_sum.json()
+
+    r_diag = client.get("/api/diagnostics/bundle")
+    assert r_diag.status_code == 200
+    assert r_diag.headers["content-type"] == "application/zip"
+    with _zf.ZipFile(_io.BytesIO(r_diag.content)) as zf:
+        names = zf.namelist()
+        assert "diagnostics.json" in names
+        assert "auxdata.log" in names
+        assert "jobs_log.jsonl" in names
+        assert "runs/sample123.log" in names
+        assert not any(".netrc" in n or ".cdsapirc" in n for n in names)
+        raw_all = b"".join(zf.read(n) for n in names)
+        assert b"SUPERSECRET" not in raw_all
+        assert b"LEAKED_PW" not in raw_all
+        assert b"myuser" not in raw_all
+        assert b"Earthdata login failed" in zf.read("runs/sample123.log")
+        diag = _json.loads(zf.read("diagnostics.json"))
+        assert diag["setup"]["credentials"]["earthdata_login"] == "<redacted>"
+
+    r_clean = client.post("/api/storage/cleanup", json={"targets": ["run_logs"]})
+    assert r_clean.status_code == 200
+    assert r_clean.json()["deleted_files"] >= 2
+    assert not (job_runner.RUN_DIR / "sample123.log").exists()
+    assert (job_runner.RUN_DIR / f"{live_rid}.cfg.json").is_file()
+    assert (job_runner.RUN_DIR / f"batch_{live_bid}.json").is_file()
+    client.post("/api/jobs/cancel", json={})
+
+
+def test_quicklook_flags_and_geotiff_endpoints(client, monkeypatch):
+    out_nc = server.OUTPUT_DIR / "scene.polymer.nc"
+    out_nc.write_bytes(b"NC-MOCK")
+
+    def fake_flags(src, out_png, flag=None):
+        Path_out = server.Path(out_png)
+        Path_out.write_bytes(b"\x89PNG\r\n\x1a\nFAKE")
+        return f"Flags ({flag or 'summary'})"
+
+    def fake_geotiff(src, out_tif, var=None):
+        server.Path(out_tif).write_bytes(b"II*\x00FAKE-TIFF")
+        return var or "RGB"
+
+    monkeypatch.setattr(server.quicklook, "make_flags_png", fake_flags)
+    monkeypatch.setattr(server.quicklook, "export_geotiff", fake_geotiff)
+
+    r_flag = client.get("/api/outputs/scene.polymer.nc/flags-preview", params={"flag": "LAND"})
+    assert r_flag.status_code == 200
+    assert r_flag.headers["content-type"] == "image/png"
+    assert "LAND" in r_flag.headers["x-preview-caption"]
+
+    r_tif = client.get("/api/outputs/scene.polymer.nc/geotiff", params={"var": "logchl"})
+    assert r_tif.status_code == 200
+    assert r_tif.headers["content-type"] == "image/tiff"
+    assert "scene.polymer_logchl.tif" in r_tif.headers["content-disposition"]
+
+    r_inj = client.get(
+        "/api/outputs/scene.polymer.nc/geotiff",
+        params={"var": 'logchl";evil="1\r\nX-Evil: yes'},
+    )
+    assert r_inj.status_code == 200
+    cd = r_inj.headers["content-disposition"]
+    assert cd.startswith('attachment; filename="') and cd.endswith('.tif"')
+    assert cd.count('"') == 2
+    assert "\r" not in cd and "\n" not in cd and ";" in cd.split("filename=")[0]

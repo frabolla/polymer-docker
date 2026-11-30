@@ -902,6 +902,14 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Mappa di '{name}' (log clorofilla)",
     },
     "quicklook.map_var": {"en": "Map of '{name}'", "it": "Mappa di '{name}'"},
+    "quicklook.flag_single": {
+        "en": "Flag '{flag}' ({pct:.1f}% of pixels)",
+        "it": "Flag '{flag}' ({pct:.1f}% dei pixel)",
+    },
+    "quicklook.flag_summary": {
+        "en": "Quality flags summary ({var})",
+        "it": "Riepilogo flag di qualità ({var})",
+    },
     "results.generating": {
         "en": "Generating quicklook preview…",
         "it": "Generazione dell'anteprima in corso…",
@@ -1654,5 +1662,84 @@ _STRINGS: dict[str, dict[str, str]] = {
     "shutdown.error": {
         "en": "Could not reach the server to shut down: {err}",
         "it": "Impossibile contattare il server per l'arresto: {err}",
+    },
+
+    # -- results flags & export
+    "results.preview_mode": {"en": "Preview mode", "it": "Modalità anteprima"},
+    "results.mode_var": {"en": "RGB / variable map", "it": "RGB / mappa variabile"},
+    "results.mode_flags": {"en": "Quality flags / masks", "it": "Flag qualità / maschere"},
+    "results.flag_label": {"en": "Quality flag", "it": "Flag di qualità"},
+    "results.flag_summary": {"en": "Summary (water / land / cloud / external)", "it": "Riepilogo (acqua / terra / nuvole / esterna)"},
+    "results.download_png": {"en": "Save preview PNG", "it": "Salva anteprima PNG"},
+    "results.export_geotiff": {"en": "Export GeoTIFF", "it": "Esporta GeoTIFF"},
+
+    # -- processing profiles
+    "profiles.title": {"en": "Saved configuration profiles", "it": "Profili di configurazione salvati"},
+    "profiles.hint": {
+        "en": "Save and reuse your sensor, mask, and parameter presets.",
+        "it": "Salva e riutilizza le tue impostazioni di sensore, maschere e parametri.",
+    },
+    "profiles.pick": {"en": "Saved profile", "it": "Profilo salvato"},
+    "profiles.none": {"en": "Select a profile...", "it": "Seleziona un profilo..."},
+    "profiles.load": {"en": "Load", "it": "Carica"},
+    "profiles.delete": {"en": "Delete", "it": "Elimina"},
+    "profiles.name_ph": {"en": "New profile name (e.g. OLCI-coast)", "it": "Nome nuovo profilo (es. OLCI-costa)"},
+    "profiles.save": {"en": "Save profile", "it": "Salva profilo"},
+    "profiles.saved": {"en": "Saved profile '{name}'.", "it": "Profilo '{name}' salvato."},
+    "profiles.loaded": {"en": "Loaded profile '{name}'.", "it": "Profilo '{name}' caricato."},
+    "profiles.deleted": {"en": "Deleted profile '{name}'.", "it": "Profilo '{name}' eliminato."},
+
+    # -- interactive preflight
+    "preflight.btn": {"en": "Check configuration", "it": "Verifica configurazione"},
+    "preflight.checking": {"en": "Checking...", "it": "Verifica in corso..."},
+    "preflight.ok_all": {
+        "en": "All {n} selected job(s) passed pre-run checks.",
+        "it": "Tutti i {n} job selezionati hanno superato i controlli pre-run.",
+    },
+    "preflight.has_errors": {
+        "en": "Pre-run check found issues to fix before running.",
+        "it": "La verifica pre-run ha rilevato problemi da risolvere prima dell'avvio.",
+    },
+    "preflight.has_warnings": {
+        "en": "Pre-run check passed with warnings.",
+        "it": "Verifica pre-run superata con avvisi.",
+    },
+    "preflight.auxdata_bad": {
+        "en": "Auxiliary static data is missing or incomplete ({problems}).",
+        "it": "I dati ausiliari statici sono mancanti o incompleti ({problems}).",
+    },
+
+    # -- history actions & filter
+    "history.col.actions": {"en": "actions", "it": "azioni"},
+    "history.load_cfg": {"en": "Load into form", "it": "Carica nel form"},
+    "history.loaded_notice": {
+        "en": "Loaded settings from run {id}.",
+        "it": "Impostazioni caricate dal run {id}.",
+    },
+    "history.load_missing": {
+        "en": "Saved config for this older run is no longer available.",
+        "it": "La configurazione salvata per questo run meno recente non è più disponibile.",
+    },
+    "history.search_ph": {"en": "Filter by product, sensor, result...", "it": "Filtra per prodotto, sensore, esito..."},
+
+    # -- maintenance & diagnostics
+    "maint.title": {"en": "Maintenance & diagnostics", "it": "Manutenzione e diagnostica"},
+    "maint.hint": {
+        "en": "Clean temporary caches/logs safely (credentials and active runs are never touched) or export a diagnostic bundle for troubleshooting.",
+        "it": "Pulisci in sicurezza cache e log temporanei (credenziali e run attivi non vengono mai toccati) oppure scarica un pacchetto diagnostico.",
+    },
+    "maint.ancillary": {"en": "Meteo cache (data/ancillary)", "it": "Cache meteo (data/ancillary)"},
+    "maint.gsw_cache": {"en": "GSW water tiles (data/auxdata/gsw)", "it": "Tile GSW (data/auxdata/gsw)"},
+    "maint.run_logs": {"en": "Finished job logs & configs (_run)", "it": "Log e config job terminati (_run)"},
+    "maint.files_mb": {"en": "{mb:.2f} MB ({n} files)", "it": "{mb:.2f} MB ({n} file)"},
+    "maint.cleanup_btn": {"en": "Clean selected caches", "it": "Pulisci cache selezionate"},
+    "maint.cleaned": {
+        "en": "Removed {n} file(s), freed {mb:.2f} MB.",
+        "it": "Rimossi {n} file, liberati {mb:.2f} MB.",
+    },
+    "maint.diag_btn": {"en": "Download diagnostic bundle (.zip)", "it": "Scarica pacchetto diagnostico (.zip)"},
+    "maint.diag_hint": {
+        "en": "Includes setup status, recent job configs and logs. Credentials (.netrc / .cdsapirc) are never included.",
+        "it": "Include stato setup, config e log recenti. Le credenziali (.netrc / .cdsapirc) non sono mai incluse.",
     },
 }

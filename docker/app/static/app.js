@@ -100,15 +100,33 @@
     // Quicklook state
     selectedOutput: "",
     outputVars: [],
+    previewMode: "var", // "var" | "flags"
     selectedPreviewVar: "",
+    selectedPreviewFlag: "",
     previewUrl: "",
     previewCaption: "",
     previewLoading: false,
     previewError: "",
 
-    // History sort
+    // Profiles & interactive preflight
+    profiles: [],
+    selectedProfile: "",
+    profileNameDraft: "",
+    profileNotice: null,
+    preflightBusy: false,
+    preflightResult: null,
+
+    // History sort & filter
     historySortKey: "when",
     historySortAsc: false,
+    historyFilter: "",
+    historyNotice: null,
+
+    // Storage maintenance
+    storageSummary: null,
+    cleanupTargets: { ancillary: false, gsw_cache: false, run_logs: false },
+    cleanupBusy: false,
+    cleanupNotice: null,
 
     // SSE handle
     sse: null,
@@ -454,6 +472,7 @@
     state.schema = boot.schema;
     state.setup = boot.setup;
     state.jobs = boot.jobs;
+    state.profiles = boot.profiles || [];
     document.documentElement.lang = state.lang;
     initParamDefaults();
 
@@ -500,13 +519,24 @@
 
   async function refreshOutputs() {
     const res = await apiJson("/api/outputs");
+    const prevSelected = state.selectedOutput;
     state.outputs = res.files || [];
     if (state.outputs.length && !state.outputs.some((f) => f.name === state.selectedOutput)) {
       state.selectedOutput = state.outputs[0].name;
+      if (prevSelected && prevSelected !== state.selectedOutput) {
+        if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+        state.previewUrl = "";
+        state.previewCaption = "";
+        state.previewError = "";
+      }
       await loadOutputVars(state.selectedOutput);
     } else if (!state.outputs.length) {
       state.selectedOutput = "";
       state.outputVars = [];
+      if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+      state.previewUrl = "";
+      state.previewCaption = "";
+      state.previewError = "";
     }
     if (state.activeTab === "results") renderMainContent();
   }
@@ -1005,6 +1035,7 @@
         renderMainArea();
         if (state.activeTab === "results") refreshOutputs();
         if (state.activeTab === "history") refreshHistory();
+        if (state.activeTab === "config") refreshStorageSummary();
       });
     });
     bindSidebarExpandBar();
@@ -1052,6 +1083,7 @@
     document.getElementById("step-nav-1").addEventListener("click", () => {
       state.activeTab = "config";
       renderMainArea();
+      refreshStorageSummary();
     });
     document.getElementById("step-nav-2").addEventListener("click", () => {
       state.activeTab = "process";
@@ -1794,6 +1826,7 @@
         <div id="batch-banner-mount"></div>
       </div>
       <div id="phase2-section">
+        <div id="profiles-bar-mount"></div>
         <div class="card">
           <div id="products-mount"></div>
           <div id="uploader-mount" style="margin-top:12px;"></div>
@@ -1810,6 +1843,7 @@
 
     renderJobsPanel();
     renderBatchBanner();
+    renderProfilesBar();
     renderProductSelector();
     renderUploader();
     renderExecutionModeBar();
@@ -2331,6 +2365,7 @@
   }
 
   function onSelectionChanged() {
+    state.preflightResult = null;
     renderProductSelector();
     renderCoreOptions();
     renderMasksManager();
@@ -2700,6 +2735,9 @@
               <select id="opt-ext-mask">
                 <option value="">${escapeHtml(t("process.external_mask_none"))}</option>
                 ${masks.map((m) => `<option value="${escapeHtml(m.path)}"${state.externalMaskPath === m.path ? " selected" : ""}>${escapeHtml(m.name)}${m.source ? ` (${escapeHtml(m.source)})` : ""}</option>`).join("")}
+                ${state.externalMaskPath && !masks.some((m) => m.path === state.externalMaskPath)
+                  ? `<option value="${escapeHtml(state.externalMaskPath)}" selected>${escapeHtml(state.externalMaskPath.split("/").pop())} (!)</option>`
+                  : ""}
               </select>
               <span class="field-help">${escapeHtml(t("process.external_mask_help"))}</span>
             </div>
@@ -3261,6 +3299,223 @@
     });
   }
 
+  function exportFormProfile() {
+    return {
+      execMode: state.execMode,
+      maxWorkers: state.maxWorkers,
+      balanceCores: state.balanceCores,
+      sensor: state.sensor,
+      api: state.api,
+      fmt: state.fmt,
+      resolution: state.resolution,
+      preset: state.preset,
+      ancillary: state.ancillary,
+      landmask: state.landmask,
+      gswThreshold: state.gswThreshold,
+      gswAgg: state.gswAgg,
+      processLandExtra: state.processLandExtra,
+      cloudmaskEnabled: state.cloudmaskEnabled,
+      externalMaskPath: state.externalMaskPath,
+      externalMaskVar: state.externalMaskVar,
+      invertExternalMask: state.invertExternalMask,
+      customMaskMode: state.customMaskMode,
+      customMaskRegions: state.customMaskRegions,
+      paramValues: state.paramValues,
+      dirtyParams: [...state.dirtyParams],
+      advancedText: state.advancedText,
+    };
+  }
+
+  function applyFormConfig(d, isHistoryCfg = false) {
+    if (!d || typeof d !== "object") return;
+    if (isHistoryCfg) {
+      // Map backend cfg.json schema back into UI state
+      state.sensor = d.sensor || "auto";
+      state.api = d.api || "auto";
+      state.fmt = d.fmt || "hdf4";
+      state.resolution = String(d.resolution || "60");
+      state.preset = d.preset || "none";
+      const ancAllow = new Set((state.schema && state.schema.ANCILLARY_SOURCES) || ["NASA", "ERA5", "none"]);
+      state.ancillary = ancAllow.has(d.ancillary) ? d.ancillary : "";
+      state.landmask = d.landmask || "mask";
+      state.gswThreshold = Number(d.gsw_threshold ?? 50);
+      state.gswAgg = Number(d.gsw_agg ?? 1);
+      state.processLandExtra = Boolean(d.process_land);
+      state.cloudmaskEnabled = d.cloudmask_enabled !== false;
+      state.externalMaskPath = d.external_mask_path || "";
+      state.externalMaskVar = d.external_mask_var || "";
+      state.invertExternalMask = Boolean(d.invert_external_mask);
+      state.customMaskMode = d.custom_mask_mode || "exclude";
+      state.customMaskRegions = Array.isArray(d.custom_mask_regions) ? d.custom_mask_regions.map((r) => ({ ...r })) : [];
+      state.balanceCores = d.balance_cores !== false;
+      state.outputName = d.output_name || "";
+      state.advancedText = "";
+      state.dirtyParams = new Set();
+      state.paramValues = {};
+      initParamDefaults();
+      const allKw = { ...(d.l1_kwargs || {}), ...(d.polymer_kwargs || {}), ...(d.v5_kwargs || {}) };
+      if (d._balanced_from_mp !== undefined) {
+        allKw.multiprocessing = d._balanced_from_mp;
+      }
+      for (const [k, v] of Object.entries(allKw)) {
+        if (v === undefined) continue;
+        const def = findParamDef(k);
+        if (def.type === "json") {
+          state.paramValues[k] = v != null ? JSON.stringify(v) : "";
+          state.dirtyParams.add(k);
+        } else if (def.type === "multiselect") {
+          state.paramValues[k] = Array.isArray(v) ? [...v] : [];
+          state.dirtyParams.add(k);
+        } else if (def.name === k && state.schema && state.schema.PARAM_GROUPS.some((g) => g.params.some((p) => p.name === k))) {
+          state.paramValues[k] = v;
+          if (!(k === "multiprocessing" && v === def.default)) {
+            state.dirtyParams.add(k);
+          }
+        } else {
+          state.advancedText += (state.advancedText ? "\n" : "") + `${k} = ${JSON.stringify(v)}`;
+        }
+      }
+      const normIn = String(d.input || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const inBase = normIn ? normIn.split("/").pop() : "";
+      const products = state.inputs.products || [];
+      let match = null;
+      if (normIn) {
+        const suffixMatches = products
+          .filter((p) => normIn === p.name || normIn.endsWith(`/${p.name}`))
+          .sort((a, b) => b.name.length - a.name.length);
+        match = suffixMatches[0] || products.find((p) => p.name === inBase || p.name.endsWith(`/${inBase}`)) || null;
+      }
+      state.selectedProducts = match ? [match.name] : [];
+    } else {
+      state.execMode = d.execMode || "serial";
+      state.maxWorkers = Number(d.maxWorkers || 2);
+      state.balanceCores = d.balanceCores !== false;
+      state.sensor = d.sensor || "auto";
+      state.api = d.api || "auto";
+      state.fmt = d.fmt || "hdf4";
+      state.resolution = String(d.resolution || "60");
+      state.preset = d.preset || "none";
+      state.ancillary = d.ancillary ?? "";
+      state.landmask = d.landmask || "mask";
+      state.gswThreshold = Number(d.gswThreshold ?? 50);
+      state.gswAgg = Number(d.gswAgg ?? 1);
+      state.processLandExtra = Boolean(d.processLandExtra);
+      state.cloudmaskEnabled = d.cloudmaskEnabled !== false;
+      state.externalMaskPath = d.externalMaskPath || "";
+      state.externalMaskVar = d.externalMaskVar || "";
+      state.invertExternalMask = Boolean(d.invertExternalMask);
+      state.customMaskMode = d.customMaskMode || "exclude";
+      state.customMaskRegions = Array.isArray(d.customMaskRegions) ? d.customMaskRegions.map((r) => ({ ...r })) : [];
+      state.outputName = d.outputName || "";
+      state.dirtyParams = new Set(Array.isArray(d.dirtyParams) ? d.dirtyParams : []);
+      state.paramValues = { ...(d.paramValues || {}) };
+      initParamDefaults();
+      state.advancedText = d.advancedText || "";
+    }
+    const hasManualBitmask = state.dirtyParams.has("BITMASK_INVALID");
+    if (!hasManualBitmask && (state.landmask === "process" || state.processLandExtra)) {
+      state.paramValues.BITMASK_INVALID = Number(state.paramValues.BITMASK_INVALID ?? 551) & ~1;
+      state.landBitClearedByLandMode = true;
+    } else {
+      state.landBitClearedByLandMode = false;
+    }
+    state.overrides = {};
+    state.processErrors = [];
+    state.preflightResult = null;
+  }
+
+  function renderProfilesBar() {
+    const mount = document.getElementById("profiles-bar-mount");
+    if (!mount) return;
+    const profiles = state.profiles || [];
+    const noticeHtml = state.profileNotice
+      ? `<div class="banner banner-${state.profileNotice.kind}" style="margin-top:10px;margin-bottom:0;">${escapeHtml(state.profileNotice.text)}</div>`
+      : "";
+
+    mount.innerHTML = `
+      <details class="panel"${state.profileNotice ? " open" : ""}>
+        <summary>${escapeHtml(t("profiles.title"))}</summary>
+        <div class="panel-body">
+          <p class="section-sub" style="margin-top:0;">${escapeHtml(t("profiles.hint"))}</p>
+          <div class="form-grid" style="align-items:end;">
+            <div class="field">
+              <label for="profile-select">${escapeHtml(t("profiles.pick"))}</label>
+              <div class="input-with-btn">
+                <select id="profile-select">
+                  <option value="">${escapeHtml(t("profiles.none"))}</option>
+                  ${profiles.map((p) => `<option value="${escapeHtml(p.name)}"${state.selectedProfile === p.name ? " selected" : ""}>${escapeHtml(p.name)} (${escapeHtml(p.sensor || "auto")} · ${escapeHtml(p.landmask || "mask")})</option>`).join("")}
+                </select>
+                <button type="button" class="btn btn-sm" id="profile-load-btn" ${state.selectedProfile ? "" : "disabled"}>${escapeHtml(t("profiles.load"))}</button>
+                <button type="button" class="btn btn-danger btn-sm" id="profile-delete-btn" ${state.selectedProfile ? "" : "disabled"}>${escapeHtml(t("profiles.delete"))}</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="profile-name-input">${escapeHtml(t("profiles.save"))}</label>
+              <div class="input-with-btn">
+                <input type="text" id="profile-name-input" value="${escapeHtml(state.profileNameDraft)}" placeholder="${escapeHtml(t("profiles.name_ph"))}">
+                <button type="button" class="btn btn-primary btn-sm" id="profile-save-btn">${escapeHtml(t("profiles.save"))}</button>
+              </div>
+            </div>
+          </div>
+          ${noticeHtml}
+        </div>
+      </details>
+    `;
+
+    document.getElementById("profile-select").addEventListener("change", (e) => {
+      state.selectedProfile = e.target.value;
+      renderProfilesBar();
+    });
+    document.getElementById("profile-name-input").addEventListener("input", (e) => {
+      state.profileNameDraft = e.target.value;
+    });
+    document.getElementById("profile-load-btn").addEventListener("click", async () => {
+      if (!state.selectedProfile) return;
+      try {
+        const res = await apiJson(`/api/profiles/${encodeURIComponent(state.selectedProfile)}`);
+        applyFormConfig(res.data, false);
+        state.processNotice = "";
+        state.profileNotice = { kind: "ok", text: t("profiles.loaded", { name: res.name }) };
+        renderMainContent();
+      } catch (err) {
+        state.profileNotice = { kind: "err", text: err.detail || err.message };
+        renderProfilesBar();
+      }
+    });
+    document.getElementById("profile-save-btn").addEventListener("click", async () => {
+      const name = (state.profileNameDraft || state.selectedProfile || "").trim();
+      if (!name) return;
+      try {
+        const res = await apiJson("/api/profiles", {
+          method: "POST",
+          body: JSON.stringify({ name, data: exportFormProfile() }),
+        });
+        state.profiles = res.profiles || [];
+        state.selectedProfile = res.name || name;
+        state.profileNameDraft = "";
+        state.profileNotice = { kind: "ok", text: t("profiles.saved", { name: state.selectedProfile }) };
+        renderProfilesBar();
+      } catch (err) {
+        state.profileNotice = { kind: "err", text: err.detail || err.message };
+        renderProfilesBar();
+      }
+    });
+    document.getElementById("profile-delete-btn").addEventListener("click", async () => {
+      if (!state.selectedProfile) return;
+      const target = state.selectedProfile;
+      try {
+        const res = await apiJson(`/api/profiles/${encodeURIComponent(target)}`, { method: "DELETE" });
+        state.profiles = res.profiles || [];
+        state.selectedProfile = "";
+        state.profileNotice = { kind: "info", text: t("profiles.deleted", { name: target }) };
+        renderProfilesBar();
+      } catch (err) {
+        state.profileNotice = { kind: "err", text: err.detail || err.message };
+        renderProfilesBar();
+      }
+    });
+  }
+
   function renderRunPanel() {
     const mount = document.getElementById("run-panel-mount");
     if (!mount) return;
@@ -3271,17 +3526,61 @@
       ? `<div class="banner banner-info">${escapeHtml(state.processNotice)}</div>`
       : "";
 
+    let preflightHtml = "";
+    if (state.preflightResult) {
+      const pf = state.preflightResult;
+      const hasErr = !pf.ok || pf.results.some((r) => !r.ok);
+      const hasWarn = pf.low_disk || pf.results.some((r) => (r.warnings || []).length > 0);
+      const kind = hasErr ? "err" : (hasWarn ? "warn" : "ok");
+      const headline = hasErr
+        ? t("preflight.has_errors")
+        : (hasWarn ? t("preflight.has_warnings") : t("preflight.ok_all", { n: pf.results.length }));
+      const sysNotes = [];
+      if (pf.auxdata_ok === false) {
+        const probs = (pf.auxdata_problems || []).join(", ") || "unknown";
+        sysNotes.push(`<div style="color:var(--err);font-size:12.5px;margin-top:6px;">× ${escapeHtml(t("preflight.auxdata_bad", { problems: probs }))}</div>`);
+      }
+      if (pf.low_disk) {
+        sysNotes.push(`<div style="color:var(--warn);font-size:12.5px;margin-top:6px;">! ${escapeHtml(t("process.low_disk", { mb: pf.free_space_mb ?? 0 }))}</div>`);
+      }
+      const itemsHtml = pf.results.map((r) => {
+        const errs = (r.errors || []).map((e) => `<div style="color:var(--err);">× ${escapeHtml(e)}</div>`).join("");
+        const warns = (r.warnings || []).map((w) => `<div style="color:var(--warn);">! ${escapeHtml(w)}</div>`).join("");
+        const infos = (r.info || []).map((inf) => `<div style="color:var(--text-muted);">✓ ${escapeHtml(inf)}</div>`).join("");
+        return `
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(0,0,0,0.08);">
+            <strong class="mono">${escapeHtml(r.input_name || r.input)}</strong>
+            <div style="font-size:12.5px;margin-top:4px;">${infos}${warns}${errs}</div>
+          </div>
+        `;
+      }).join("");
+      preflightHtml = `
+        <div class="banner banner-${kind}" style="margin-bottom:12px;">
+          <strong>${escapeHtml(headline)}</strong>
+          ${sysNotes.join("")}
+          ${itemsHtml}
+        </div>
+      `;
+    }
+
     mount.innerHTML = `
       <div class="card">
         ${errsHtml}
         ${noticeHtml}
-        <button type="button" class="btn btn-primary btn-lg" id="run-polymer-btn" ${state.selectedProducts.length === 0 ? "disabled" : ""}>
-          ${escapeHtml(t("process.run"))}
-        </button>
+        ${preflightHtml}
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-lg" id="run-polymer-btn" ${state.selectedProducts.length === 0 ? "disabled" : ""}>
+            ${escapeHtml(t("process.run"))}
+          </button>
+          <button type="button" class="btn" id="preflight-check-btn" ${state.selectedProducts.length === 0 || state.preflightBusy ? "disabled" : ""}>
+            ${escapeHtml(state.preflightBusy ? t("preflight.checking") : t("preflight.btn"))}
+          </button>
+        </div>
       </div>
     `;
 
     document.getElementById("run-polymer-btn").addEventListener("click", submitEnqueue);
+    document.getElementById("preflight-check-btn").addEventListener("click", runPreflightCheck);
   }
 
   function parseJsonOrThrow(name, raw) {
@@ -3352,20 +3651,18 @@
     return out;
   }
 
-  async function submitEnqueue() {
-    state.processErrors = [];
-    state.processNotice = "";
+  function buildJobsRequestPayload({ requireAncillary = true } = {}) {
     const errs = [];
 
     if (!state.selectedProducts.length) {
       errs.push(t("process.no_products"));
     }
-    if (!state.ancillary) {
+    if (requireAncillary && !state.ancillary) {
       errs.push(t("process.ancillary_need_choice"));
     }
 
     const freeMb = (state.inputs && state.inputs.free_space_mb) ?? (state.setup && state.setup.free_space_mb) ?? 0;
-    if (freeMb < 500) {
+    if (requireAncillary && freeMb < 500) {
       errs.push(t("process.low_disk", { mb: freeMb }));
     }
 
@@ -3376,22 +3673,24 @@
       const p = prodMap.get(prodName);
       const ov = state.overrides[prodName] || {};
       const effAnc = ov.ancillary || state.ancillary;
-      if (effAnc === "NASA" && !creds.earthdata) {
-        errs.push(t("process.ancillary_missing_creds", { source: "NASA" }));
-      }
-      if (effAnc === "ERA5" && !creds.cds) {
-        errs.push(t("process.ancillary_missing_creds", { source: "ERA5" }));
-      }
-      if (p && p.missing_companion) {
-        errs.push(t("process.prisma_needs_pair", { product: p.name, companion: p.missing_companion }));
-      }
-      const effSensor = ov.sensor || state.sensor;
-      const isPrisma = effSensor === "PRISMA" || (effSensor === "auto" && p && p.detected_sensor === "PRISMA");
-      if (isPrisma && !creds.earthdata && !creds.cds) {
-        errs.push(t("process.prisma_needs_creds"));
-      }
-      if (isPrisma && effAnc === "none") {
-        errs.push(t("process.prisma_no_climatology"));
+      if (requireAncillary) {
+        if (effAnc === "NASA" && !creds.earthdata) {
+          errs.push(t("process.ancillary_missing_creds", { source: "NASA" }));
+        }
+        if (effAnc === "ERA5" && !creds.cds) {
+          errs.push(t("process.ancillary_missing_creds", { source: "ERA5" }));
+        }
+        if (p && p.missing_companion) {
+          errs.push(t("process.prisma_needs_pair", { product: p.name, companion: p.missing_companion }));
+        }
+        const effSensor = ov.sensor || state.sensor;
+        const isPrisma = effSensor === "PRISMA" || (effSensor === "auto" && p && p.detected_sensor === "PRISMA");
+        if (isPrisma && !creds.earthdata && !creds.cds) {
+          errs.push(t("process.prisma_needs_creds"));
+        }
+        if (isPrisma && effAnc === "none") {
+          errs.push(t("process.prisma_no_climatology"));
+        }
       }
     }
 
@@ -3509,7 +3808,7 @@
           api: ov.api || state.api,
           fmt: state.fmt,
           resolution: state.resolution,
-          ancillary: ov.ancillary || state.ancillary,
+          ancillary: ov.ancillary || state.ancillary || (requireAncillary ? "none" : "auto"),
           landmask: effLandmask,
           process_land: effProcessLand,
           cloudmask_enabled: state.cloudmaskEnabled,
@@ -3533,6 +3832,48 @@
     } catch (ovErr) {
       errs.push(ovErr.message);
     }
+    return { errs, jobsPayload };
+  }
+
+  async function runPreflightCheck() {
+    state.processErrors = [];
+    state.processNotice = "";
+    const { errs, jobsPayload } = buildJobsRequestPayload({ requireAncillary: false });
+    if (errs.length) {
+      state.processErrors = [...new Set(errs)];
+      renderRunPanel();
+      return;
+    }
+    state.preflightBusy = true;
+    renderRunPanel();
+    try {
+      const pf = await apiJson("/api/jobs/preflight", {
+        method: "POST",
+        body: JSON.stringify({ jobs: jobsPayload }),
+      });
+      if (pf && Array.isArray(pf.results)) {
+        pf.results.forEach((r, idx) => {
+          const sent = jobsPayload[idx];
+          const prodName = sent && sent.input;
+          const ov = (prodName && state.overrides[prodName]) || {};
+          if (!ov.ancillary && !state.ancillary) {
+            r.warnings = [...(r.warnings || []), t("process.ancillary_need_choice")];
+          }
+        });
+      }
+      state.preflightResult = pf;
+    } catch (err) {
+      state.processErrors = [err.detail || err.message];
+    } finally {
+      state.preflightBusy = false;
+      renderRunPanel();
+    }
+  }
+
+  async function submitEnqueue() {
+    state.processErrors = [];
+    state.processNotice = "";
+    const { errs, jobsPayload } = buildJobsRequestPayload({ requireAncillary: true });
 
     if (errs.length) {
       state.processErrors = [...new Set(errs)];
@@ -3580,6 +3921,10 @@
 
     const current = files.find((f) => f.name === state.selectedOutput) || files[0];
     state.selectedOutput = current.name;
+    const flagNames = Object.keys((state.schema && state.schema.L2_FLAGS) || {});
+    const geotiffHref = `/api/outputs/${encodeURIComponent(current.name)}/geotiff` +
+      (state.previewMode === "var" && state.selectedPreviewVar ? `?var=${encodeURIComponent(state.selectedPreviewVar)}` : "");
+    const pngName = `${current.name}${state.previewMode === "flags" ? "_flags" : (state.selectedPreviewVar ? `_${state.selectedPreviewVar}` : "_preview")}.png`;
 
     mount.innerHTML = `
       <h2 class="card-title" style="margin-bottom:12px;">${escapeHtml(t("phase.3_4"))}</h2>
@@ -3595,6 +3940,9 @@
             <a class="btn btn-primary" href="/api/outputs/${encodeURIComponent(current.name)}/download" download>
               ${escapeHtml(t("results.download"))}
             </a>
+            <a class="btn" href="${geotiffHref}" download>
+              ${escapeHtml(t("results.export_geotiff"))}
+            </a>
             <button type="button" class="btn" id="res-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
           </div>
         </div>
@@ -3609,16 +3957,34 @@
         <p class="section-sub">${escapeHtml(t("results.preview_hint"))}</p>
         <div class="form-grid" style="align-items:end;">
           <div class="field">
-            <label for="res-var-select">${escapeHtml(t("results.variable"))}</label>
-            <select id="res-var-select">
-              <option value=""${state.selectedPreviewVar === "" ? " selected" : ""}>${escapeHtml(t("results.auto"))}</option>
-              ${state.outputVars.map((v) => `<option value="${escapeHtml(v)}"${state.selectedPreviewVar === v ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}
+            <label for="res-mode-select">${escapeHtml(t("results.preview_mode"))}</label>
+            <select id="res-mode-select">
+              <option value="var"${state.previewMode === "var" ? " selected" : ""}>${escapeHtml(t("results.mode_var"))}</option>
+              <option value="flags"${state.previewMode === "flags" ? " selected" : ""}>${escapeHtml(t("results.mode_flags"))}</option>
             </select>
           </div>
-          <div>
+          ${state.previewMode === "var" ? `
+            <div class="field">
+              <label for="res-var-select">${escapeHtml(t("results.variable"))}</label>
+              <select id="res-var-select">
+                <option value=""${state.selectedPreviewVar === "" ? " selected" : ""}>${escapeHtml(t("results.auto"))}</option>
+                ${state.outputVars.map((v) => `<option value="${escapeHtml(v)}"${state.selectedPreviewVar === v ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}
+              </select>
+            </div>
+          ` : `
+            <div class="field">
+              <label for="res-flag-select">${escapeHtml(t("results.flag_label"))}</label>
+              <select id="res-flag-select">
+                <option value=""${state.selectedPreviewFlag === "" ? " selected" : ""}>${escapeHtml(t("results.flag_summary"))}</option>
+                ${flagNames.map((fn) => `<option value="${escapeHtml(fn)}"${state.selectedPreviewFlag === fn ? " selected" : ""}>${escapeHtml(fn)}</option>`).join("")}
+              </select>
+            </div>
+          `}
+          <div class="btn-row">
             <button type="button" class="btn btn-primary" id="res-preview-btn" ${state.previewLoading ? "disabled" : ""}>
               ${escapeHtml(state.previewLoading ? t("results.generating") : t("results.preview_make"))}
             </button>
+            ${state.previewUrl ? `<a class="btn" href="${state.previewUrl}" download="${escapeHtml(pngName)}">${escapeHtml(t("results.download_png"))}</a>` : ""}
           </div>
         </div>
         ${state.previewError ? `<div class="banner banner-warn" style="margin-top:12px;margin-bottom:0;">${escapeHtml(t("process.preview_unavailable", { exc: state.previewError }))}</div>` : ""}
@@ -3638,6 +4004,7 @@
     document.getElementById("res-file-select").addEventListener("change", (e) => {
       state.selectedOutput = e.target.value;
       state.selectedPreviewVar = "";
+      state.previewCaption = "";
       state.previewError = "";
       if (state.previewUrl) {
         URL.revokeObjectURL(state.previewUrl);
@@ -3646,9 +4013,29 @@
       loadOutputVars(state.selectedOutput);
     });
     document.getElementById("res-refresh-btn").addEventListener("click", refreshOutputs);
-    document.getElementById("res-var-select").addEventListener("change", (e) => {
-      state.selectedPreviewVar = e.target.value;
+    document.getElementById("res-mode-select").addEventListener("change", (e) => {
+      state.previewMode = e.target.value;
+      state.previewCaption = "";
+      state.previewError = "";
+      if (state.previewUrl) {
+        URL.revokeObjectURL(state.previewUrl);
+        state.previewUrl = "";
+      }
+      renderMainContent();
     });
+    const varSel = document.getElementById("res-var-select");
+    if (varSel) {
+      varSel.addEventListener("change", (e) => {
+        state.selectedPreviewVar = e.target.value;
+        renderMainContent();
+      });
+    }
+    const flagSel = document.getElementById("res-flag-select");
+    if (flagSel) {
+      flagSel.addEventListener("change", (e) => {
+        state.selectedPreviewFlag = e.target.value;
+      });
+    }
     document.getElementById("res-preview-btn").addEventListener("click", generateQuicklook);
   }
 
@@ -3659,8 +4046,14 @@
     renderMainContent();
 
     try {
-      const qs = state.selectedPreviewVar ? `?var=${encodeURIComponent(state.selectedPreviewVar)}` : "";
-      const res = await fetch(`/api/outputs/${encodeURIComponent(state.selectedOutput)}/preview${qs}`);
+      let endpoint = `/api/outputs/${encodeURIComponent(state.selectedOutput)}/preview`;
+      if (state.previewMode === "flags") {
+        const qs = state.selectedPreviewFlag ? `?flag=${encodeURIComponent(state.selectedPreviewFlag)}` : "";
+        endpoint = `/api/outputs/${encodeURIComponent(state.selectedOutput)}/flags-preview${qs}`;
+      } else if (state.selectedPreviewVar) {
+        endpoint += `?var=${encodeURIComponent(state.selectedPreviewVar)}`;
+      }
+      const res = await fetch(endpoint);
       if (!res.ok) {
         let msg = `HTTP ${res.status}`;
         try {
@@ -3684,22 +4077,135 @@
     }
   }
 
-  // ------------------------------------------------------------------ Setup Tab
+  // ------------------------------------------------------------------ Setup Tab & Maintenance
+  async function refreshStorageSummary() {
+    try {
+      state.storageSummary = await apiJson("/api/storage/summary");
+      renderMaintenancePanel();
+    } catch (_) {}
+  }
+
+  function renderMaintenancePanel() {
+    const mount = document.getElementById("maintenance-panel-mount");
+    if (!mount) return;
+    const sum = state.storageSummary;
+    const anc = (sum && sum.ancillary) || { size_mb: 0, files: 0 };
+    const gsw = (sum && sum.gsw_cache) || { size_mb: 0, files: 0 };
+    const logs = (sum && sum.run_logs) || { size_mb: 0, files: 0 };
+    const anyPicked = state.cleanupTargets.ancillary || state.cleanupTargets.gsw_cache || state.cleanupTargets.run_logs;
+    const noticeHtml = state.cleanupNotice
+      ? `<div class="banner banner-${state.cleanupNotice.kind}" style="margin-bottom:10px;">${escapeHtml(state.cleanupNotice.text)}</div>`
+      : "";
+
+    mount.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">${escapeHtml(t("maint.title"))}</h3>
+          <button type="button" class="btn btn-sm" id="maint-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
+        </div>
+        <p class="section-sub">${escapeHtml(t("maint.hint"))}</p>
+        ${noticeHtml}
+        <div class="form-grid" style="margin-bottom:12px;">
+          <label class="check-row">
+            <input type="checkbox" data-cleanup-target="ancillary" ${state.cleanupTargets.ancillary ? "checked" : ""}>
+            <span><strong>${escapeHtml(t("maint.ancillary"))}</strong><br><span class="field-help">${escapeHtml(t("maint.files_mb", { mb: anc.size_mb, n: anc.files }))}</span></span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" data-cleanup-target="gsw_cache" ${state.cleanupTargets.gsw_cache ? "checked" : ""}>
+            <span><strong>${escapeHtml(t("maint.gsw_cache"))}</strong><br><span class="field-help">${escapeHtml(t("maint.files_mb", { mb: gsw.size_mb, n: gsw.files }))}</span></span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" data-cleanup-target="run_logs" ${state.cleanupTargets.run_logs ? "checked" : ""}>
+            <span><strong>${escapeHtml(t("maint.run_logs"))}</strong><br><span class="field-help">${escapeHtml(t("maint.files_mb", { mb: logs.size_mb, n: logs.files }))}</span></span>
+          </label>
+        </div>
+        <div class="btn-row" style="justify-content:space-between;">
+          <button type="button" class="btn btn-danger btn-sm" id="maint-clean-btn" ${!anyPicked || state.cleanupBusy ? "disabled" : ""}>
+            ${escapeHtml(t("maint.cleanup_btn"))}
+          </button>
+          <a class="btn btn-sm" href="/api/diagnostics/bundle" download>
+            ${escapeHtml(t("maint.diag_btn"))}
+          </a>
+        </div>
+        <p class="field-help" style="margin:8px 0 0;">${escapeHtml(t("maint.diag_hint"))}</p>
+      </div>
+    `;
+
+    document.getElementById("maint-refresh-btn").addEventListener("click", refreshStorageSummary);
+    mount.querySelectorAll("[data-cleanup-target]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        state.cleanupTargets[cb.dataset.cleanupTarget] = cb.checked;
+        renderMaintenancePanel();
+      });
+    });
+    document.getElementById("maint-clean-btn").addEventListener("click", async () => {
+      const targets = Object.entries(state.cleanupTargets).filter(([, v]) => v).map(([k]) => k);
+      if (!targets.length) return;
+      state.cleanupBusy = true;
+      state.cleanupNotice = null;
+      renderMaintenancePanel();
+      try {
+        const res = await apiJson("/api/storage/cleanup", {
+          method: "POST",
+          body: JSON.stringify({ targets }),
+        });
+        state.storageSummary = res.summary || state.storageSummary;
+        state.cleanupTargets = { ancillary: false, gsw_cache: false, run_logs: false };
+        state.cleanupNotice = {
+          kind: "ok",
+          text: t("maint.cleaned", { n: res.deleted_files || 0, mb: res.freed_mb || 0 }),
+        };
+        if (state.setup && res.summary && res.summary.free_space_mb != null) {
+          state.setup.free_space_mb = res.summary.free_space_mb;
+          renderSidebarResources();
+        }
+      } catch (err) {
+        state.cleanupNotice = { kind: "err", text: err.detail || err.message };
+      } finally {
+        state.cleanupBusy = false;
+        renderMaintenancePanel();
+      }
+    });
+  }
+
   function renderSetupTab(mount) {
     mount.innerHTML = `
       <div class="banner banner-info markdown-block">${renderMarkdown(t("config.intro"))}</div>
       <div id="aux-panel-mount"></div>
       <div id="creds-panel-mount"></div>
       <div id="workdirs-panel-mount"></div>
+      <div id="maintenance-panel-mount"></div>
     `;
     renderAuxPanel();
     renderCredsPanel();
     renderWorkdirsPanel();
+    renderMaintenancePanel();
+    if (!state.storageSummary) refreshStorageSummary();
   }
 
   // ------------------------------------------------------------------ History Tab
+  async function loadHistoryRunConfig(runId) {
+    state.historyNotice = null;
+    try {
+      const res = await apiJson(`/api/jobs/${encodeURIComponent(runId)}/config`);
+      applyFormConfig(res.cfg, true);
+      state.profileNotice = null;
+      state.processNotice = t("history.loaded_notice", { id: runId });
+      state.activeTab = "process";
+      renderMainArea();
+    } catch (_) {
+      state.historyNotice = { kind: "warn", text: t("history.load_missing") };
+      renderMainContent();
+    }
+  }
+
   function renderHistoryTab(mount) {
-    const rows = [...(state.history || [])];
+    const qFilter = (state.historyFilter || "").trim().toLowerCase();
+    const rows = [...(state.history || [])].filter((r) => {
+      if (!qFilter) return true;
+      return [r.input, r.sensor, r.api, r.result, r.output, r.error]
+        .some((v) => String(v || "").toLowerCase().includes(qFilter));
+    });
     const key = state.historySortKey;
     const dir = state.historySortAsc ? 1 : -1;
 
@@ -3722,13 +4228,21 @@
     ];
 
     const outNames = new Set((state.outputs || []).map((f) => f.name));
+    const activeEl = document.activeElement;
+    const focusedFilter = activeEl && activeEl.id === "hist-filter-input";
+    const filterSelStart = focusedFilter ? activeEl.selectionStart : null;
+    const filterSelEnd = focusedFilter ? activeEl.selectionEnd : null;
 
     mount.innerHTML = `
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">${escapeHtml(t("tab.history"))}</h2>
-          <button type="button" class="btn btn-sm" id="hist-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
+          <div class="btn-row">
+            <input type="text" id="hist-filter-input" value="${escapeHtml(state.historyFilter)}" placeholder="${escapeHtml(t("history.search_ph"))}" style="width:220px;">
+            <button type="button" class="btn btn-sm" id="hist-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
+          </div>
         </div>
+        ${state.historyNotice ? `<div class="banner banner-${state.historyNotice.kind}" style="margin-bottom:10px;">${escapeHtml(state.historyNotice.text)}</div>` : ""}
         ${!rows.length
           ? `<p class="section-sub" style="margin:0;">${escapeHtml(t("history.empty"))}</p>`
           : `<div class="table-wrap">
@@ -3740,6 +4254,7 @@
                         ${escapeHtml(c.label)}${key === c.key ? (state.historySortAsc ? " ↑" : " ↓") : ""}
                       </th>
                     `).join("")}
+                    <th>${escapeHtml(t("history.col.actions"))}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3765,6 +4280,7 @@
                         <td><span class="badge ${isOk ? "badge-ok" : "badge-err"}">${escapeHtml(resText)}</span></td>
                         <td>${outCell}</td>
                         <td class="mono">${escapeHtml(r.version || "")}</td>
+                        <td>${r.run_id ? `<button type="button" class="btn btn-sm" data-load-cfg="${escapeHtml(r.run_id)}">${escapeHtml(t("history.load_cfg"))}</button>` : "–"}</td>
                       </tr>
                     `;
                   }).join("")}
@@ -3775,6 +4291,19 @@
       </div>
     `;
 
+    const filterInp = document.getElementById("hist-filter-input");
+    if (filterInp) {
+      if (focusedFilter) {
+        filterInp.focus();
+        const sPos = filterSelStart != null ? filterSelStart : filterInp.value.length;
+        const ePos = filterSelEnd != null ? filterSelEnd : sPos;
+        filterInp.setSelectionRange(sPos, ePos);
+      }
+      filterInp.addEventListener("input", () => {
+        state.historyFilter = filterInp.value;
+        renderHistoryTab(mount);
+      });
+    }
     document.getElementById("hist-refresh-btn").addEventListener("click", refreshHistory);
     mount.querySelectorAll("[data-sort]").forEach((th) => {
       th.addEventListener("click", () => {
@@ -3786,6 +4315,9 @@
         }
         renderMainContent();
       });
+    });
+    mount.querySelectorAll("[data-load-cfg]").forEach((btn) => {
+      btn.addEventListener("click", () => loadHistoryRunConfig(btn.dataset.loadCfg));
     });
   }
 

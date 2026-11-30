@@ -175,3 +175,68 @@ def test_save_workdirs_refuses_unsafe(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="root"):
         status.save_workdirs("/", "")
     assert not (tmp_path / "dirs.env").exists()
+
+
+def test_storage_summary_and_cleanup_preserves_protected_runs(tmp_path, monkeypatch):
+    aux = tmp_path / "auxdata" / "static"
+    gsw = tmp_path / "auxdata" / "gsw"
+    anc = tmp_path / "ancillary"
+    out = tmp_path / "output"
+    run_dir = out / "_run"
+    for d in (aux, gsw, anc / "METEO", anc / "ERA5", run_dir):
+        d.mkdir(parents=True)
+
+    (anc / "METEO" / "a.hdf").write_bytes(b"12345")
+    (gsw / "tile.tif").write_bytes(b"123456")
+    (run_dir / "old123.log").write_text("old log")
+    (run_dir / "active99.log").write_text("running log")
+    (run_dir / "settings.json").write_text('{"max_workers": 2}')
+
+    monkeypatch.setattr(status, "AUXDATA_DIR", aux)
+    monkeypatch.setattr(status, "ANCILLARY_DIR", anc)
+    monkeypatch.setattr(status, "OUTPUT_DIR", out)
+
+    s = status.storage_summary()
+    assert s["ancillary"]["files"] == 1
+    assert s["gsw_cache"]["files"] == 1
+    assert s["run_logs"]["files"] == 2  # settings.json skipped
+
+    res = status.cleanup_storage(["ancillary", "run_logs"], protected_run_ids={"active99"})
+    assert res["deleted_files"] == 2
+    assert not (anc / "METEO" / "a.hdf").exists()
+    assert (anc / "METEO").is_dir()
+    assert not (run_dir / "old123.log").exists()
+    assert (run_dir / "active99.log").is_file()
+    assert (run_dir / "settings.json").is_file()
+    assert (gsw / "tile.tif").is_file()
+
+
+def test_cleanup_preserves_active_auxdata_and_protected_batches(tmp_path, monkeypatch):
+    aux = tmp_path / "auxdata" / "static"
+    anc = tmp_path / "ancillary"
+    out = tmp_path / "output"
+    run_dir = out / "_run"
+    for d in (aux, anc, run_dir):
+        d.mkdir(parents=True)
+
+    (run_dir / "auxdata.json").write_text('{"pid": 123}')
+    (run_dir / "auxdata.log").write_text("downloading...")
+    (run_dir / "auxdata.lock").write_text("")
+    (run_dir / "batch_live1.json").write_text("[]")
+    (run_dir / "batch_done2.json").write_text("[]")
+
+    monkeypatch.setattr(status, "AUXDATA_DIR", aux)
+    monkeypatch.setattr(status, "ANCILLARY_DIR", anc)
+    monkeypatch.setattr(status, "OUTPUT_DIR", out)
+
+    res = status.cleanup_storage(
+        ["run_logs"],
+        protected_run_ids=set(),
+        protected_batch_ids={"live1"},
+    )
+    assert res["deleted_files"] == 1
+    assert (run_dir / "auxdata.json").is_file()
+    assert (run_dir / "auxdata.log").is_file()
+    assert (run_dir / "auxdata.lock").is_file()
+    assert (run_dir / "batch_live1.json").is_file()
+    assert not (run_dir / "batch_done2.json").exists()
