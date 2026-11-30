@@ -66,11 +66,14 @@ In the TUI, select **1 Start Polymer and open browser**. The **first run** takes
 compute modules). Later starts are almost instant.
 
 When it is ready, the browser opens by itself at **<http://localhost:8501>**.
+(Classic UI is the default; in the TUI press **`u`** or run `./start-polymer.command start --beta` / visit `/?ui=beta` for the new Beta light workbench.)
 
 > Alternatively, from a terminal in the repository folder:
 > ```bash
 > docker compose -f docker/docker-compose.yml up --build
 > ```
+>
+> **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` on Windows) to run `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
 
 ## 4. First-time setup (in the interface)
 

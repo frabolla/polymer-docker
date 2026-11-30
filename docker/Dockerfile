@@ -123,7 +123,9 @@ COPY docker/app/  /app/
 COPY LICENCE.TXT  /app/LICENCE.TXT
 COPY VERSION      /app/VERSION
 COPY docker/entrypoint.sh /entrypoint.sh
-RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh \
+    && printf '#!/bin/sh\nexec micromamba run -n polymer python -c "from polymer.cli import main; import sys; main(sys.argv[1:])" "$@"\n' > /usr/local/bin/polymer \
+    && chmod +x /usr/local/bin/polymer
 
 EXPOSE 8501
 ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]

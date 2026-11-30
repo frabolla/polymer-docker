@@ -38,6 +38,11 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   `docker/app/static/{index.html,app.js,style.css}`), cutting idle RAM and adding
   streaming uploads/downloads, SSE live updates, serial/parallel batch runner with
   CPU core balancing and batch ETA, and a **Quit Polymer** shutdown modal.
+- **Optional Beta Web UI** (`docker/app/static/beta/{index.html,style.css,app.js}`):
+  light editorial workbench with a collapsible SVG left navigation rail, top telemetry
+  bar with toggleable queue drawer, tabbed parameter inspector, and sticky bottom
+  execution bar. Classic UI remains the default (`POLYMER_UI_MODE=classic`); selectable
+  via TUI (`u`), CLI (`--beta` / `--ui beta`), `/?ui=beta`, or `/beta`.
 - **Polymer API v4 + v5 support** (`polymer.main.run_atm_corr` and
   `polymer.main_v5.run_polymer`), supporting `PACE_OCI`, `HYPSO`, and `OLCI` on v5.
 - **Masks Manager**: land handling (`mask` / `process` / `gsw` with configurable
@@ -53,7 +58,11 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   (`/api/diagnostics/bundle`).
 - **Cross-platform TUI launchers & bootstrap installers**:
   `start-polymer.command`, `start-polymer.bat`, `docker/launchers/polymer-tui.ps1`,
-  and `Install/{install-macOS-Linux.sh,install-Windows.ps1}`.
+  and `Install/{install-macOS-Linux.sh,install-Windows.ps1}`. Both launchers
+  also expose the official upstream Polymer CLI (`cli polymer|get_auxdata|
+  ancillary_era5|postprocess_modis|shell|exec` and guided TUI submenu `c`),
+  with safe host ↔ `/data/{input,output}` path mapping; Stage 2 of
+  `docker/Dockerfile` also installs a `/usr/local/bin/polymer` wrapper.
 - **Reproducible builds**: multi-arch OCI digest pinned on
   `mambaorg/micromamba:1.5-jammy`, explicit `@EXPLICIT` conda lockfile for
   `linux-aarch64` (`docker/conda-linux-aarch64.lock`), and pinned `pyepr==1.2.0` +

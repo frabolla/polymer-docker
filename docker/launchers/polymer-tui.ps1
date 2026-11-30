@@ -6,18 +6,22 @@ Docker packaging, Web UI & TUI by Francesco Tarini (@frabolla).
 
 Usage:
   Start-Polymer-Windows.bat            Open interactive TUI
-  Start-Polymer-Windows.bat start      Start Docker Desktop, container & browser
+  Start-Polymer-Windows.bat            Open interactive TUI
+  Start-Polymer-Windows.bat start      Start Docker Desktop, container & browser (classic UI)
+  Start-Polymer-Windows.bat start --beta  Start with new Beta web UI
   Start-Polymer-Windows.bat stop       Stop container
   Start-Polymer-Windows.bat restart    Restart container & open browser
   Start-Polymer-Windows.bat rebuild    Rebuild Docker image & start
   Start-Polymer-Windows.bat status     Show live container status & RAM/CPU
   Start-Polymer-Windows.bat logs       Follow container logs
   Start-Polymer-Windows.bat folders    Pick Input/Output folders
+  Start-Polymer-Windows.bat cli <cmd>  Run official Polymer CLI in container
   Start-Polymer-Windows.bat about      Show fork notice, credits & licence info
   Start-Polymer-Windows.bat help       Show help
 #>
 param(
-    [string]$Command = ""
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$CliArgs = @()
 )
 
 $ErrorActionPreference = "Continue"
@@ -35,6 +39,43 @@ $ForkRepo = "https://github.com/frabolla/polymer-docker"
 $VersionFile = Join-Path $RepoRoot "VERSION"
 $Version = if (Test-Path $VersionFile) { (Get-Content -Path $VersionFile -Raw).Trim() } else { "dev" }
 if (-not $Version) { $Version = "dev" }
+
+$Script:UiMode = if ($env:POLYMER_UI_MODE -and $env:POLYMER_UI_MODE.ToLower() -eq "beta") { "beta" } else { "classic" }
+$Command = ""
+$Script:SubCliArgs = @()
+$Script:LastCliExitCode = 0
+for ($i = 0; $i -lt $CliArgs.Count; $i++) {
+    $tok = [string]$CliArgs[$i]
+    $low = $tok.ToLower()
+    if ($low -eq "--beta" -or $low -eq "-beta" -or $low -eq "-b" -or $low -eq "--ui=beta") {
+        $Script:UiMode = "beta"
+    } elseif ($low -eq "--classic" -or $low -eq "-classic" -or $low -eq "--ui=classic") {
+        $Script:UiMode = "classic"
+    } elseif ($low -eq "--ui" -or $low -eq "-ui") {
+        if ($i + 1 -ge $CliArgs.Count) {
+            Write-Host "Missing value for $tok (use classic or beta)."
+            exit 1
+        }
+        $i++
+        $val = ([string]$CliArgs[$i]).ToLower()
+        if ($val -eq "beta" -or $val -eq "classic") {
+            $Script:UiMode = $val
+        } else {
+            Write-Host "Invalid UI value: $val"
+            exit 1
+        }
+    } elseif (-not $Command) {
+        $Command = $tok
+        if ($low -eq "cli" -or $low -eq "--cli") {
+            if ($i + 1 -lt $CliArgs.Count) {
+                for ($j = $i + 1; $j -lt $CliArgs.Count; $j++) {
+                    $Script:SubCliArgs += [string]$CliArgs[$j]
+                }
+            }
+            break
+        }
+    }
+}
 
 # ------------------------------------------------------------------ UTF-8 & VT100 setup
 try {
@@ -136,7 +177,7 @@ function Show-Help {
         Write-Host "  Repo originale : $UpstreamRepo"
         Write-Host "  Pacchetto/UI   : Francesco Tarini (@frabolla) - $ForkRepo"
         Write-Host ""
-        Write-Host "${C_BOLD}Uso:${C_RESET} Start-Polymer-Windows.bat [comando]"
+        Write-Host "${C_BOLD}Uso:${C_RESET} Start-Polymer-Windows.bat [comando] [--beta | --classic]"
         Write-Host ""
         Write-Host "${C_BOLD}Comandi:${C_RESET}"
         Write-Host "  ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker Desktop (se chiuso), Polymer e browser"
@@ -146,16 +187,21 @@ function Show-Help {
         Write-Host "  ${C_TEAL}status${C_RESET}  | stato    Mostra stato del container e uso RAM/CPU"
         Write-Host "  ${C_TEAL}logs${C_RESET}               Mostra i log del container in tempo reale"
         Write-Host "  ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output"
+        Write-Host "  ${C_TEAL}cli${C_RESET} <comando>      Esegue i comandi CLI ufficiali di Polymer (cli help)"
         Write-Host "  ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza"
         Write-Host "  ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito)"
         Write-Host "  ${C_TEAL}help${C_RESET}    | -h       Mostra questo aiuto"
+        Write-Host ""
+        Write-Host "${C_BOLD}Opzioni interfaccia web:${C_RESET}"
+        Write-Host "  ${C_TEAL}--classic${C_RESET}          Interfaccia classica (predefinita)"
+        Write-Host "  ${C_TEAL}--beta${C_RESET}             Nuova interfaccia web light workbench (beta)"
     } else {
         Write-Host "${C_BTEAL}Polymer Docker Launcher${C_RESET} ${C_DIM}(v$Version)${C_RESET}"
         Write-Host "${C_YELLOW}[FORK]${C_RESET} Unofficial fork of the original ${C_BOLD}Polymer${C_RESET} by ${C_BOLD}HYGEOS${C_RESET}"
         Write-Host "  Original repo  : $UpstreamRepo"
         Write-Host "  Packaging/UI   : Francesco Tarini (@frabolla) - $ForkRepo"
         Write-Host ""
-        Write-Host "${C_BOLD}Usage:${C_RESET} Start-Polymer-Windows.bat [command]"
+        Write-Host "${C_BOLD}Usage:${C_RESET} Start-Polymer-Windows.bat [command] [--beta | --classic]"
         Write-Host ""
         Write-Host "${C_BOLD}Commands:${C_RESET}"
         Write-Host "  ${C_TEAL}start${C_RESET}              Start Docker Desktop (if stopped), Polymer & browser"
@@ -165,9 +211,14 @@ function Show-Help {
         Write-Host "  ${C_TEAL}status${C_RESET}             Show container status and live RAM/CPU usage"
         Write-Host "  ${C_TEAL}logs${C_RESET}               Follow container logs in real time"
         Write-Host "  ${C_TEAL}folders${C_RESET}            Choose Input/Output folders"
+        Write-Host "  ${C_TEAL}cli${C_RESET} <cmd>          Run official Polymer CLI in container (cli help for details)"
         Write-Host "  ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info"
         Write-Host "  ${C_TEAL}tui${C_RESET}                Open interactive TUI (default)"
         Write-Host "  ${C_TEAL}help${C_RESET}    | -h       Show this help"
+        Write-Host ""
+        Write-Host "${C_BOLD}Web UI options:${C_RESET}"
+        Write-Host "  ${C_TEAL}--classic${C_RESET}          Classic web interface (default)"
+        Write-Host "  ${C_TEAL}--beta${C_RESET}             New light workbench web interface (beta)"
     }
 }
 
@@ -396,6 +447,7 @@ function Get-ComposeArgs {
         }
     }
     $env:POLYMER_HOST_DIR = Join-Path $RepoRoot "data"
+    $env:POLYMER_UI_MODE = $Script:UiMode
 
     $argsList = @()
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
@@ -421,8 +473,27 @@ function Prepull-Base {
     return $false
 }
 
+function Get-ContainerUiMode {
+    $envLines = (& docker inspect -f "{{range .Config.Env}}{{println .}}{{end}}" $Container 2>$null)
+    if ($LASTEXITCODE -eq 0 -and ($envLines -contains "POLYMER_UI_MODE=beta")) {
+        return "beta"
+    }
+    return "classic"
+}
+
+function Get-BrowserUrl {
+    if ($Script:UiMode -eq "beta") {
+        return "$Url/?ui=beta"
+    }
+    if ((Test-ContainerRunning) -and (Get-ContainerUiMode) -eq "beta") {
+        return "$Url/?ui=classic"
+    }
+    return $Url
+}
+
 function Open-Browser {
-    try { Start-Process $Url | Out-Null } catch {}
+    $targetUrl = Get-BrowserUrl
+    try { Start-Process $targetUrl | Out-Null } catch {}
 }
 
 function Wait-Healthy {
@@ -503,7 +574,7 @@ function Do-Restart {
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
     Write-Host "${C_TEAL}> $(Msg 'Restarting Polymer container...' 'Riavvio container Polymer...')${C_RESET}"
-    if (Test-ContainerRunning) {
+    if ((Test-ContainerRunning) -and ((Get-ContainerUiMode) -eq $Script:UiMode)) {
         & docker compose @cArgs restart
     } else {
         & docker compose @cArgs up -d
@@ -701,6 +772,342 @@ function Do-PickFolders {
     return $true
 }
 
+# ------------------------------------------------------------------ Official Polymer CLI helpers
+function Resolve-HostDirs {
+    $inDir = (Join-Path $RepoRoot "data\input").Replace("\", "/").TrimEnd("/")
+    $outDir = (Join-Path $RepoRoot "data\output").Replace("\", "/").TrimEnd("/")
+    $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
+    if (Test-Path $dirsEnv) {
+        foreach ($rawLine in (Get-Content -Path $dirsEnv -ErrorAction SilentlyContinue)) {
+            $line = ([string]$rawLine).Trim()
+            if (-not $line -or $line.StartsWith("#")) { continue }
+            if ($line.StartsWith("POLYMER_INPUT_DIR=")) {
+                $v = $line.Substring(18).Trim().Trim('"').Trim("'").Replace("\", "/").TrimEnd("/")
+                if ($v) { $inDir = $v }
+            } elseif ($line.StartsWith("POLYMER_OUTPUT_DIR=")) {
+                $v = $line.Substring(19).Trim().Trim('"').Trim("'").Replace("\", "/").TrimEnd("/")
+                if ($v) { $outDir = $v }
+            }
+        }
+    }
+    return @{ Input = $inDir; Output = $outDir }
+}
+
+function Strip-PathPrefix {
+    param([string]$PathValue, [string]$Prefix)
+    if (-not $Prefix) { return $null }
+    if ([string]::Equals($PathValue, $Prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return ""
+    }
+    $withSlash = "$Prefix/"
+    if ($PathValue.StartsWith($withSlash, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $PathValue.Substring($withSlash.Length)
+    }
+    return $null
+}
+
+function Resolve-ContainerPath {
+    param([string]$Role, [string]$RawPath)
+    if (-not $RawPath) {
+        [Console]::Error.WriteLine((Msg "Empty path is not allowed." "Il percorso non puo' essere vuoto."))
+        return $null
+    }
+
+    $norm = $RawPath.Replace("\", "/")
+    if ($norm -match '(^|/)\.\.(/|$)') {
+        [Console]::Error.WriteLine((Msg "Path traversal ('..') is not allowed: $RawPath" "Attraversamento percorso ('..') non consentito: $RawPath"))
+        return $null
+    }
+
+    while ($norm.Length -gt 1 -and $norm.EndsWith("/")) {
+        $norm = $norm.Substring(0, $norm.Length - 1)
+    }
+    while ($norm.StartsWith("./")) {
+        $norm = $norm.Substring(2)
+    }
+
+    if (-not $norm -or $norm -eq ".") {
+        return "/data/$Role"
+    }
+
+    if ($norm -eq "/data" -or $norm.StartsWith("/data/")) {
+        return $norm
+    }
+
+    $hostDirs = Resolve-HostDirs
+    $repoNorm = $RepoRoot.Replace("\", "/").TrimEnd("/")
+
+    $rel = Strip-PathPrefix $norm $hostDirs.Input
+    if ($null -ne $rel) {
+        if ($rel) { return "/data/input/$rel" }
+        return "/data/input"
+    }
+    $rel = Strip-PathPrefix $norm $hostDirs.Output
+    if ($null -ne $rel) {
+        if ($rel) { return "/data/output/$rel" }
+        return "/data/output"
+    }
+
+    foreach ($p in @("$repoNorm/data/input", "data/input")) {
+        $rel = Strip-PathPrefix $norm $p
+        if ($null -ne $rel) {
+            if ($rel) { return "/data/input/$rel" }
+            return "/data/input"
+        }
+    }
+    foreach ($p in @("$repoNorm/data/output", "data/output")) {
+        $rel = Strip-PathPrefix $norm $p
+        if ($null -ne $rel) {
+            if ($rel) { return "/data/output/$rel" }
+            return "/data/output"
+        }
+    }
+    foreach ($sub in @("auxdata", "ancillary", "config")) {
+        foreach ($p in @("$repoNorm/data/$sub", "data/$sub")) {
+            $rel = Strip-PathPrefix $norm $p
+            if ($null -ne $rel) {
+                if ($rel) { return "/data/$sub/$rel" }
+                return "/data/$sub"
+            }
+        }
+    }
+
+    if ($norm.StartsWith("/") -or $norm -match '^[A-Za-z]:($|/)') {
+        [Console]::Error.WriteLine((Msg "Path is outside mounted Polymer data folders (use a relative name, data/input/..., data/output/..., or /data/...): $RawPath" "Il percorso e' fuori dalle cartelle Polymer montate (usa un nome relativo, data/input/..., data/output/..., oppure /data/...): $RawPath"))
+        return $null
+    }
+
+    return "/data/$Role/$norm"
+}
+
+function Invoke-InContainer {
+    param([string[]]$CmdArgs)
+    $Script:LastCliExitCode = 1
+    if (-not (Ensure-Docker)) { return }
+    $cArgs = Get-ComposeArgs
+    $isInteractive = (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected)
+
+    if (Test-ContainerRunning) {
+        $execFlags = @()
+        if ($isInteractive) { $execFlags += "-it" }
+        & docker exec @execFlags -e "HOME=/data/config" $Container @CmdArgs
+        $Script:LastCliExitCode = $LASTEXITCODE
+        return
+    }
+
+    $null = & docker image inspect "polymer-gui:local" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "${C_YELLOW}! $(Msg "Docker image 'polymer-gui:local' is not built yet." "L'immagine Docker 'polymer-gui:local' non e' ancora stata costruita.")${C_RESET}"
+        if ($isInteractive) {
+            $ans = Read-Host (Msg "Build the Docker image now (first run 10-20 min)? [Y/n]" "Costruire l'immagine Docker ora (primo avvio 10-20 min)? [S/n]")
+            if ($ans -eq "" -or $ans -match "^(y|yes|s|si)$") {
+                if (-not (Prepull-Base)) { return }
+                & docker compose @cArgs build
+                if ($LASTEXITCODE -ne 0) { $Script:LastCliExitCode = $LASTEXITCODE; return }
+            } else {
+                Write-Host "${C_RED}x $(Msg "Image 'polymer-gui:local' is required. Run 'Start-Polymer-Windows.bat start' first." "Immagine 'polymer-gui:local' necessaria. Esegui prima 'Start-Polymer-Windows.bat start'.")${C_RESET}"
+                return
+            }
+        } else {
+            Write-Host "${C_RED}x $(Msg "Image 'polymer-gui:local' not found. Run 'Start-Polymer-Windows.bat start' or 'rebuild' first." "Immagine 'polymer-gui:local' non trovata. Esegui prima 'Start-Polymer-Windows.bat start' o 'rebuild'.")${C_RESET}"
+            return
+        }
+    }
+
+    $runFlags = @("--rm", "--no-deps", "--entrypoint=", "-e", "HOME=/data/config")
+    if (-not $isInteractive) {
+        $runFlags += "-T"
+    }
+    & docker compose @cArgs run @runFlags polymer @CmdArgs
+    $Script:LastCliExitCode = $LASTEXITCODE
+}
+
+function Show-CliHelp {
+    if ($Script:UiLang -eq "it") {
+        Write-Host "${C_BTEAL}Polymer CLI ufficiale (nel container Docker)${C_RESET}"
+        Write-Host ""
+        Write-Host "${C_BOLD}Uso:${C_RESET} Start-Polymer-Windows.bat cli <sottocomando> [opzioni...]"
+        Write-Host ""
+        Write-Host "${C_BOLD}Sottocomandi:${C_RESET}"
+        Write-Host "  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]"
+        Write-Host "      Esegue la CLI ufficiale v4 (polymer.cli:main -> run_atm_corr)"
+        Write-Host "  ${C_TEAL}get_auxdata${C_RESET} | auxdata"
+        Write-Host "      Scarica le tabelle ausiliarie statiche in /data/auxdata/static"
+        Write-Host "  ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]"
+        Write-Host "      Scarica i dati meteo Copernicus ERA5 in /data/ancillary/ERA5"
+        Write-Host "  ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [opzioni]"
+        Write-Host "      Applica la maschera nuvole MODIS (CLOUD_EDGE) a un L2 Polymer"
+        Write-Host "  ${C_TEAL}shell${C_RESET}"
+        Write-Host "      Apre una shell bash interattiva nell'ambiente conda 'polymer'"
+        Write-Host "  ${C_TEAL}exec${C_RESET} <comando...>"
+        Write-Host "      Esegue un comando libero nell'ambiente conda 'polymer'"
+        Write-Host "  ${C_TEAL}help${C_RESET}"
+        Write-Host "      Mostra questo aiuto"
+        Write-Host ""
+        Write-Host "${C_BOLD}Mappatura percorsi:${C_RESET}"
+        Write-Host "  * I nomi relativi per input/output puntano a /data/input/ e /data/output/"
+        Write-Host "  * I percorsi sotto data\input\... o data\output\... (o dirs.env) sono tradotti"
+        Write-Host "  * I percorsi che iniziano gia' con /data/... restano invariati"
+    } else {
+        Write-Host "${C_BTEAL}Official Polymer CLI (inside Docker container)${C_RESET}"
+        Write-Host ""
+        Write-Host "${C_BOLD}Usage:${C_RESET} Start-Polymer-Windows.bat cli <subcommand> [options...]"
+        Write-Host ""
+        Write-Host "${C_BOLD}Subcommands:${C_RESET}"
+        Write-Host "  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]"
+        Write-Host "      Run official v4 CLI (polymer.cli:main -> run_atm_corr)"
+        Write-Host "  ${C_TEAL}get_auxdata${C_RESET} | auxdata"
+        Write-Host "      Download static auxiliary data into /data/auxdata/static"
+        Write-Host "  ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]"
+        Write-Host "      Download Copernicus ERA5 ancillary data into /data/ancillary/ERA5"
+        Write-Host "  ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [options]"
+        Write-Host "      Add MODIS CLOUD_EDGE cloud mask to a Polymer L2 NetCDF product"
+        Write-Host "  ${C_TEAL}shell${C_RESET}"
+        Write-Host "      Open an interactive bash shell inside the 'polymer' conda environment"
+        Write-Host "  ${C_TEAL}exec${C_RESET} <command...>"
+        Write-Host "      Run an arbitrary command inside the 'polymer' conda environment"
+        Write-Host "  ${C_TEAL}help${C_RESET}"
+        Write-Host "      Show this help"
+        Write-Host ""
+        Write-Host "${C_BOLD}Path mapping:${C_RESET}"
+        Write-Host "  * Relative names for input/output map to /data/input/ and /data/output/"
+        Write-Host "  * Paths under data\input\... or data\output\... (or dirs.env) are translated"
+        Write-Host "  * Paths already starting with /data/... are kept unchanged"
+    }
+}
+
+function Invoke-CliPolymer {
+    param([string[]]$SubArgs = @())
+    $mappedArgs = @()
+    $posIdx = 0
+    $expectFmt = $false
+    foreach ($arg in $SubArgs) {
+        if ($expectFmt) {
+            $mappedArgs += $arg
+            $expectFmt = $false
+            continue
+        }
+        if ($arg -eq "-fmt") {
+            $mappedArgs += $arg
+            $expectFmt = $true
+        } elseif ($arg.StartsWith("-")) {
+            $mappedArgs += $arg
+        } else {
+            if ($posIdx -eq 0) {
+                $m = Resolve-ContainerPath "input" $arg
+                if (-not $m) { $Script:LastCliExitCode = 1; return }
+                $mappedArgs += $m
+            } elseif ($posIdx -eq 1) {
+                $m = Resolve-ContainerPath "output" $arg
+                if (-not $m) { $Script:LastCliExitCode = 1; return }
+                $mappedArgs += $m
+            } else {
+                $mappedArgs += $arg
+            }
+            $posIdx++
+        }
+    }
+    $pyCmd = "from polymer.cli import main; import sys; main(sys.argv[1:])"
+    $cmd = @("micromamba", "run", "-n", "polymer", "python", "-c", $pyCmd) + $mappedArgs
+    Invoke-InContainer $cmd
+}
+
+function Invoke-CliPostprocessModis {
+    param([string[]]$SubArgs = @())
+    $mappedArgs = @()
+    $posIdx = 0
+    $expectVal = $false
+    $outDir = ""
+    $valFlags = @("--thres_Rcloud", "--thres_Rcloud_std", "--kernel", "--dilate_l1_invalid", "--datasets")
+    foreach ($arg in $SubArgs) {
+        if ($expectVal) {
+            $mappedArgs += $arg
+            $expectVal = $false
+            continue
+        }
+        if ($valFlags -contains $arg) {
+            $mappedArgs += $arg
+            $expectVal = $true
+        } elseif ($arg.StartsWith("-")) {
+            $mappedArgs += $arg
+        } else {
+            if ($posIdx -eq 0) {
+                $m = Resolve-ContainerPath "output" $arg
+                if (-not $m) { $Script:LastCliExitCode = 1; return }
+                $mappedArgs += $m
+            } elseif ($posIdx -eq 1) {
+                $m = Resolve-ContainerPath "output" $arg
+                if (-not $m) { $Script:LastCliExitCode = 1; return }
+                $outDir = $m
+                $mappedArgs += $m
+            } else {
+                $mappedArgs += $arg
+            }
+            $posIdx++
+        }
+    }
+
+    if ($outDir) {
+        $hostDirs = Resolve-HostDirs
+        $hostOut = $hostDirs.Output.Replace("/", "\")
+        if ($outDir -eq "/data/output") {
+            if (-not (Test-Path $hostOut)) { New-Item -ItemType Directory -Path $hostOut -Force | Out-Null }
+        } elseif ($outDir.StartsWith("/data/output/")) {
+            $relSub = $outDir.Substring("/data/output/".Length).Replace("/", "\")
+            $targetHost = Join-Path $hostOut $relSub
+            if (-not (Test-Path $targetHost)) { New-Item -ItemType Directory -Path $targetHost -Force | Out-Null }
+        }
+    }
+
+    $cmd = @("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.postprocess_modis") + $mappedArgs
+    Invoke-InContainer $cmd
+}
+
+function Do-Cli {
+    param([string[]]$SubArgs = @())
+    $Script:LastCliExitCode = 0
+    if ($SubArgs.Count -eq 0) {
+        Show-CliHelp
+        return
+    }
+    $sub = [string]$SubArgs[0]
+    $rest = @()
+    if ($SubArgs.Count -gt 1) {
+        for ($k = 1; $k -lt $SubArgs.Count; $k++) {
+            $rest += [string]$SubArgs[$k]
+        }
+    }
+    switch ($sub.ToLower()) {
+        ""          { Show-CliHelp }
+        "help"      { Show-CliHelp }
+        "-h"        { Show-CliHelp }
+        "--help"    { Show-CliHelp }
+        "polymer"   { Invoke-CliPolymer $rest }
+        "get_auxdata" { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.get_auxdata") + $rest) }
+        "auxdata"     { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.get_auxdata") + $rest) }
+        "ancillary_era5" { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.ancillary_era5") + $rest) }
+        "era5"           { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.ancillary_era5") + $rest) }
+        "postprocess_modis" { Invoke-CliPostprocessModis $rest }
+        "modis"             { Invoke-CliPostprocessModis $rest }
+        "shell"     { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "bash") + $rest) }
+        "exec" {
+            if ($rest.Count -eq 0) {
+                Write-Host "${C_RED}x $(Msg "Missing command for 'cli exec'." "Comando mancante per 'cli exec'.")${C_RESET}"
+                Show-CliHelp
+                $Script:LastCliExitCode = 1
+                return
+            }
+            Invoke-InContainer (@("micromamba", "run", "-n", "polymer") + $rest)
+        }
+        default {
+            Write-Host "${C_RED}x $(Msg 'Unknown Polymer CLI subcommand:' 'Sottocomando Polymer CLI sconosciuto:') $sub${C_RESET}"
+            Write-Host ""
+            Show-CliHelp
+            $Script:LastCliExitCode = 1
+        }
+    }
+}
+
 # ------------------------------------------------------------------ Interactive TUI
 $Script:TuiMsg = ""
 $Script:TuiMsgKind = "info"
@@ -758,6 +1165,7 @@ function Draw-Tui {
     $lblDocker = Msg "Docker        " "Docker        "
     $lblCont   = Msg "Container     " "Container     "
     $lblUi     = Msg "Web UI        " "Web UI        "
+    $lblUiMode = Msg "Web UI mode   " "Interfaccia   "
     $lblRes    = Msg "Resources     " "Risorse       "
     $lblDirs   = Msg "Folders       " "Cartelle      "
 
@@ -805,6 +1213,14 @@ function Draw-Tui {
         Msg "default (.\data)" "predefinite (.\data)"
     }
     $lines.Add("$C_TEAL$vt$C_RESET  $lblDirs : $C_DIM$(Pad-RightExact $dirsTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    if ($Script:UiMode -eq "beta") {
+        $uiModeTxt = Msg "Beta (new light workbench)" "Beta (nuova interfaccia)"
+        $uiModeCol = $C_YELLOW
+    } else {
+        $uiModeTxt = Msg "Classic (default)" "Classica (predefinita)"
+        $uiModeCol = $C_GREEN
+    }
+    $lines.Add("$C_TEAL$vt$C_RESET  $lblUiMode : $uiModeCol$(Pad-RightExact $uiModeTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
     $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
 
     $firstLabel = if ($Script:TuiRunning) {
@@ -817,6 +1233,11 @@ function Draw-Tui {
     } else {
         "Change language (English -> Italiano)"
     }
+    $uiToggleLabel = if ($Script:UiMode -eq "beta") {
+        Msg "Switch Web UI (Beta -> Classic)" "Cambia Web UI (Beta -> Classica)"
+    } else {
+        Msg "Switch Web UI (Classic -> Beta)" "Cambia Web UI (Classica -> Beta)"
+    }
 
     $items = @(
         "1  $firstLabel",
@@ -828,6 +1249,8 @@ function Draw-Tui {
         "7  $(Msg 'Select Input/Output folders' 'Scegli cartelle Input/Output')",
         "8  $(Msg 'About, credits & original repo' 'Informazioni, crediti e repo originale')",
         "9  $langLabel",
+        "u  $uiToggleLabel",
+        "c  $(Msg 'Official Polymer CLI (terminal)' 'Polymer CLI ufficiale (terminale)')",
         "q  $(Msg 'Quit' 'Esci')"
     )
 
@@ -850,11 +1273,403 @@ function Draw-Tui {
     } else {
         $lines.Add($clr)
     }
-    $hint = Msg "Up/Down Move  |  Enter Run  |  1-9 Shortcut  |  q Quit" "Su/Giu Muovi  |  Invio Esegui  |  1-9 Tasto rapido  |  q Esci"
+    $hint = Msg "Up/Down Move  |  Enter Run  |  1-9,u,c Shortcut  |  q Quit" "Su/Giu Muovi  |  Invio Esegui  |  1-9,u,c Tasto rapido  |  q Esci"
     $lines.Add("  $C_DIM$hint$C_RESET$clr")
 
     $tail = if ($Script:UseAnsi) { "$ESC[J" } else { "" }
     [Console]::Write(($lines -join "`n") + "`n" + $tail)
+}
+
+$Script:TuiCliMsg = ""
+$Script:TuiCliMsgKind = "info"
+
+function Draw-CliTui {
+    param([int]$Selected)
+    $w = 68
+    $bar = ([string][char]0x2500) * $w
+    $tl = [char]0x250C; $tr = [char]0x2510
+    $bl = [char]0x2514; $br = [char]0x2518
+    $vt = [char]0x2502
+    $ml = [char]0x251C; $mr = [char]0x2524
+    $clr = if ($Script:UseAnsi) { "$ESC[K" } else { "" }
+
+    if ($Script:UseAnsi) {
+        [Console]::Write("$ESC[H")
+    } else {
+        try { [Console]::Clear() } catch {}
+    }
+
+    $subtitle = Msg "Official Polymer CLI (inside container)" "Polymer CLI ufficiale (nel container)"
+    $lblCont = Msg "Container     " "Container     "
+    $lblDirs = Msg "Input / Output" "Input / Output"
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("$C_TEAL$tl$bar$tr$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}POLYMER CLI${C_RESET}     ${C_DIM}$(Pad-RightExact $subtitle 50)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
+
+    if ($Script:TuiRunning) {
+        $cTxt = Msg "* RUNNING (uses docker exec)" "* IN ESECUZIONE (usa docker exec)"
+        $lines.Add("$C_TEAL$vt$C_RESET  $lblCont : $C_GREEN$(Pad-RightExact $cTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    } else {
+        $cTxt = Msg "o STOPPED (uses ephemeral run)" "o FERMO (usa container temporaneo)"
+        $lines.Add("$C_TEAL$vt$C_RESET  $lblCont : $C_DIM$(Pad-RightExact $cTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    }
+
+    $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
+    $dirsTxt = if (Test-Path $dirsEnv) {
+        Msg "custom (data\config\dirs.env)" "personalizzate (data\config\dirs.env)"
+    } else {
+        Msg "default (.\data\input, .\data\output)" "predefinite (.\data\input, .\data\output)"
+    }
+    $lines.Add("$C_TEAL$vt$C_RESET  $lblDirs : $C_DIM$(Pad-RightExact $dirsTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
+
+    $mapNote = Msg "Relative names map to /data/input and /data/output" "Nomi relativi mappati su /data/input e /data/output"
+    $lines.Add("$C_TEAL$vt$C_RESET  $C_DIM$(Pad-RightExact $mapNote 64)$C_RESET  $C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
+
+    $items = @(
+        "1  $(Msg 'polymer (run L1 -> L2, v4 CLI)' 'polymer (elabora L1 -> L2, CLI v4)')",
+        "2  $(Msg 'polymer.get_auxdata (download auxdata)' 'polymer.get_auxdata (scarica dati aux)')",
+        "3  $(Msg 'polymer.ancillary_era5 (download ERA5)' 'polymer.ancillary_era5 (scarica ERA5)')",
+        "4  $(Msg 'polymer.postprocess_modis (MODIS cloud)' 'polymer.postprocess_modis (nubi MODIS)')",
+        "5  $(Msg 'Interactive shell (polymer env)' 'Shell interattiva (ambiente polymer)')",
+        "b  $(Msg 'Back to main menu' 'Torna al menu principale')"
+    )
+
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $padded = Pad-RightExact $items[$i] 64
+        if ($i -eq $Selected) {
+            $lines.Add("$C_TEAL$vt$C_RESET $C_SEL> $padded $C_RESET$C_TEAL$vt$C_RESET$clr")
+        } else {
+            $lines.Add("$C_TEAL$vt$C_RESET    $padded$C_TEAL$vt$C_RESET$clr")
+        }
+    }
+
+    $lines.Add("$C_TEAL$bl$bar$br$C_RESET$clr")
+
+    if ($Script:TuiCliMsg) {
+        $mc = $C_TEAL
+        if ($Script:TuiCliMsgKind -eq "ok") { $mc = $C_GREEN }
+        elseif ($Script:TuiCliMsgKind -eq "err") { $mc = $C_RED }
+        $lines.Add("  $mc$($Script:TuiCliMsg)$C_RESET$clr")
+    } else {
+        $lines.Add($clr)
+    }
+    $hint = Msg "Up/Down Move  |  Enter Run  |  1-5 Shortcut  |  b/Esc Back" "Su/Giu Muovi  |  Invio Esegui  |  1-5 Tasto rapido  |  b/Esc Indietro"
+    $lines.Add("  $C_DIM$hint$C_RESET$clr")
+
+    $tail = if ($Script:UseAnsi) { "$ESC[J" } else { "" }
+    [Console]::Write(($lines -join "`n") + "`n" + $tail)
+}
+
+function Invoke-CliWizardPolymer {
+    $hostDirs = Resolve-HostDirs
+    $hostIn = $hostDirs.Input.Replace("/", "\")
+    Write-Host "${C_BTEAL}$(Msg 'Official Polymer CLI (v4: run_atm_corr)' 'Polymer CLI ufficiale (v4: run_atm_corr)')${C_RESET}"
+    Write-Host "${C_DIM}$(Msg 'Input folder:' 'Cartella Input:') $hostIn${C_RESET}"
+    Write-Host ""
+
+    $products = @()
+    if (Test-Path $hostIn) {
+        Get-ChildItem -Path $hostIn -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            if (-not $_.Name.StartsWith(".") -and $_.Name -ne "README.md") {
+                $products += $_.Name
+            }
+        }
+    }
+
+    if ($products.Count -gt 0) {
+        Write-Host "${C_BOLD}$(Msg 'Available products in Input:' 'Prodotti disponibili in Input:')${C_RESET}"
+        for ($i = 0; $i -lt $products.Count; $i++) {
+            Write-Host ("  [{0}] {1}" -f ($i + 1), $products[$i])
+        }
+        Write-Host ""
+    } else {
+        Write-Host "${C_YELLOW}! $(Msg "No products found in $hostIn (you can still enter a /data/... path)." "Nessun prodotto trovato in $hostIn (puoi comunque inserire un percorso /data/...).")${C_RESET}"
+        Write-Host ""
+    }
+
+    $rawIn = Read-Host (Msg "Input product (number, name, or path; empty to cancel)" "Prodotto Input (numero, nome o percorso; vuoto per annullare)")
+    if (-not $rawIn) {
+        $Script:TuiCliMsg = Msg "Cancelled" "Operazione annullata"
+        $Script:TuiCliMsgKind = "info"
+        return
+    }
+    if ($products.Count -gt 0 -and $rawIn -match '^\d+$') {
+        $num = [int]$rawIn
+        if ($num -ge 1 -and $num -le $products.Count) {
+            $rawIn = $products[$num - 1]
+        }
+    }
+
+    $mappedIn = Resolve-ContainerPath "input" $rawIn
+    if (-not $mappedIn) {
+        Pause-Prompt
+        $Script:TuiCliMsg = "x $(Msg 'Invalid input path' 'Percorso input non valido')"
+        $Script:TuiCliMsgKind = "err"
+        return
+    }
+
+    $baseName = ($mappedIn.TrimEnd("/") -split "/")[-1]
+    $stem = $baseName -replace '\.(SEN3|SAFE|he5|hdf|h5|N1|nc|L1C|zip)$', ''
+    $defOut = "${stem}_polymer.nc"
+
+    $rawOut = Read-Host (Msg "Output file in /data/output/ [$defOut]" "File output in /data/output/ [$defOut]")
+    if (-not $rawOut) { $rawOut = $defOut }
+    $mappedOut = Resolve-ContainerPath "output" $rawOut
+    if (-not $mappedOut) {
+        Pause-Prompt
+        $Script:TuiCliMsg = "x $(Msg 'Invalid output path' 'Percorso output non valido')"
+        $Script:TuiCliMsgKind = "err"
+        return
+    }
+
+    $fmt = Read-Host (Msg "Format [autodetect/hdf4/netcdf4] (autodetect)" "Formato [autodetect/hdf4/netcdf4] (autodetect)")
+    if (-not $fmt) { $fmt = "autodetect" }
+    if (@("autodetect", "hdf4", "netcdf4") -notcontains $fmt) {
+        Write-Host "${C_RED}x $(Msg 'Invalid format:' 'Formato non valido:') $fmt${C_RESET}"
+        Pause-Prompt
+        $Script:TuiCliMsg = "x $(Msg 'Invalid format' 'Formato non valido')"
+        $Script:TuiCliMsgKind = "err"
+        return
+    }
+
+    Write-Host ""
+    Write-Host "${C_TEAL}> polymer `"$mappedIn`" `"$mappedOut`" -fmt $fmt${C_RESET}"
+    Write-Host ""
+    Invoke-CliPolymer @($mappedIn, $mappedOut, "-fmt", $fmt)
+    if ($Script:LastCliExitCode -eq 0) {
+        $Script:TuiCliMsg = "v $(Msg 'polymer completed:' 'polymer completato:') $mappedOut"
+        $Script:TuiCliMsgKind = "ok"
+    } else {
+        $Script:TuiCliMsg = "x $(Msg 'polymer failed' 'polymer fallito')"
+        $Script:TuiCliMsgKind = "err"
+    }
+    Pause-Prompt
+}
+
+function Invoke-CliWizardAuxdata {
+    Write-Host "${C_BTEAL}polymer.get_auxdata${C_RESET}"
+    Write-Host "${C_DIM}$(Msg 'Downloads Polymer static auxiliary data (~1 GB) into /data/auxdata/static.' 'Scarica i dati ausiliari statici di Polymer (~1 GB) in /data/auxdata/static.')${C_RESET}"
+    Write-Host ""
+    $ans = Read-Host (Msg "Start download now? [Y/n]" "Avviare il download ora? [S/n]")
+    if ($ans -eq "" -or $ans -match "^(y|yes|s|si)$") {
+        Write-Host ""
+        Invoke-InContainer @("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.get_auxdata")
+        if ($Script:LastCliExitCode -eq 0) {
+            $Script:TuiCliMsg = "v $(Msg 'get_auxdata completed' 'get_auxdata completato')"
+            $Script:TuiCliMsgKind = "ok"
+        } else {
+            $Script:TuiCliMsg = "x $(Msg 'get_auxdata failed' 'get_auxdata fallito')"
+            $Script:TuiCliMsgKind = "err"
+        }
+        Pause-Prompt
+    } else {
+        $Script:TuiCliMsg = Msg "Cancelled" "Operazione annullata"
+        $Script:TuiCliMsgKind = "info"
+    }
+}
+
+function Invoke-CliWizardEra5 {
+    Write-Host "${C_BTEAL}polymer.ancillary_era5${C_RESET}"
+    Write-Host "${C_DIM}$(Msg 'Downloads Copernicus ERA5 files into /data/ancillary/ERA5.' 'Scarica i file Copernicus ERA5 in /data/ancillary/ERA5.')${C_RESET}"
+    $cdsapirc = Join-Path $RepoRoot "data\config\.cdsapirc"
+    if (-not (Test-Path $cdsapirc)) {
+        Write-Host "${C_YELLOW}! $(Msg 'Warning: data\config\.cdsapirc not found (configure Copernicus CDS in the Web UI Setup tab).' 'Attenzione: data\config\.cdsapirc non trovato (configura Copernicus CDS nella scheda Setup della Web UI).')${C_RESET}"
+    }
+    Write-Host ""
+
+    $d0 = Read-Host (Msg "Start date (YYYY-MM-DD, empty to cancel)" "Data inizio (YYYY-MM-DD, vuoto per annullare)")
+    if (-not $d0) {
+        $Script:TuiCliMsg = Msg "Cancelled" "Operazione annullata"
+        $Script:TuiCliMsgKind = "info"
+        return
+    }
+    if ($d0 -notmatch '^\d{4}-\d{2}-\d{2}$') {
+        Write-Host "${C_RED}x $(Msg 'Invalid date format (expected YYYY-MM-DD).' 'Formato data non valido (atteso YYYY-MM-DD).')${C_RESET}"
+        Pause-Prompt
+        $Script:TuiCliMsg = "x $(Msg 'Invalid start date' 'Data inizio non valida')"
+        $Script:TuiCliMsgKind = "err"
+        return
+    }
+
+    $d1 = Read-Host (Msg "End date (YYYY-MM-DD) [$d0]" "Data fine (YYYY-MM-DD) [$d0]")
+    if (-not $d1) { $d1 = $d0 }
+    if ($d1 -notmatch '^\d{4}-\d{2}-\d{2}$') {
+        Write-Host "${C_RED}x $(Msg 'Invalid date format (expected YYYY-MM-DD).' 'Formato data non valido (atteso YYYY-MM-DD).')${C_RESET}"
+        Pause-Prompt
+        $Script:TuiCliMsg = "x $(Msg 'Invalid end date' 'Data fine non valida')"
+        $Script:TuiCliMsgKind = "err"
+        return
+    }
+
+    $res = Read-Host (Msg "Time resolution in hours [1]" "Risoluzione temporale in ore [1]")
+    if (-not $res) { $res = "1" }
+    if ($res -notmatch '^[1-9]\d*$') {
+        Write-Host "${C_RED}x $(Msg 'Time resolution must be a positive integer.' 'La risoluzione temporale deve essere un intero positivo.')${C_RESET}"
+        Pause-Prompt
+        $Script:TuiCliMsg = "x $(Msg 'Invalid time resolution' 'Risoluzione non valida')"
+        $Script:TuiCliMsgKind = "err"
+        return
+    }
+
+    Write-Host ""
+    Write-Host "${C_TEAL}> python -m polymer.ancillary_era5 $d0 $d1 --time_resolution $res${C_RESET}"
+    Write-Host ""
+    Invoke-InContainer @("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.ancillary_era5", $d0, $d1, "--time_resolution", $res)
+    if ($Script:LastCliExitCode -eq 0) {
+        $Script:TuiCliMsg = "v $(Msg 'ancillary_era5 completed' 'ancillary_era5 completato')"
+        $Script:TuiCliMsgKind = "ok"
+    } else {
+        $Script:TuiCliMsg = "x $(Msg 'ancillary_era5 failed' 'ancillary_era5 fallito')"
+        $Script:TuiCliMsgKind = "err"
+    }
+    Pause-Prompt
+}
+
+function Invoke-CliWizardModis {
+    $hostDirs = Resolve-HostDirs
+    $hostOut = $hostDirs.Output.Replace("/", "\")
+    Write-Host "${C_BTEAL}polymer.postprocess_modis${C_RESET}"
+    Write-Host "${C_DIM}$(Msg 'Output folder:' 'Cartella Output:') $hostOut${C_RESET}"
+    Write-Host ""
+
+    $ncFiles = @()
+    if (Test-Path $hostOut) {
+        Get-ChildItem -Path $hostOut -Filter "*.nc" -File -ErrorAction SilentlyContinue | ForEach-Object {
+            if (-not $_.Name.StartsWith(".")) { $ncFiles += $_.Name }
+        }
+    }
+
+    if ($ncFiles.Count -gt 0) {
+        Write-Host "${C_BOLD}$(Msg 'NetCDF files in Output:' 'File NetCDF in Output:')${C_RESET}"
+        for ($i = 0; $i -lt $ncFiles.Count; $i++) {
+            Write-Host ("  [{0}] {1}" -f ($i + 1), $ncFiles[$i])
+        }
+        Write-Host ""
+    } else {
+        Write-Host "${C_YELLOW}! $(Msg "No .nc files found in $hostOut (you can enter a /data/... path)." "Nessun file .nc trovato in $hostOut (puoi inserire un percorso /data/...).")${C_RESET}"
+        Write-Host ""
+    }
+
+    $rawFile = Read-Host (Msg "Polymer L2 .nc file (number, name, or path; empty to cancel)" "File L2 .nc Polymer (numero, nome o percorso; vuoto per annullare)")
+    if (-not $rawFile) {
+        $Script:TuiCliMsg = Msg "Cancelled" "Operazione annullata"
+        $Script:TuiCliMsgKind = "info"
+        return
+    }
+    if ($ncFiles.Count -gt 0 -and $rawFile -match '^\d+$') {
+        $num = [int]$rawFile
+        if ($num -ge 1 -and $num -le $ncFiles.Count) {
+            $rawFile = $ncFiles[$num - 1]
+        }
+    }
+
+    $rawDir = Read-Host (Msg "Output directory in /data/output/ [modis_post]" "Cartella output in /data/output/ [modis_post]")
+    if (-not $rawDir) { $rawDir = "modis_post" }
+
+    $extra = @()
+    $v = Read-Host (Msg "Optional --thres_Rcloud [0.027]" "Opzionale --thres_Rcloud [0.027]")
+    if ($v) { $extra += @("--thres_Rcloud", $v) }
+    $v = Read-Host (Msg "Optional --thres_Rcloud_std [0.004 or none]" "Opzionale --thres_Rcloud_std [0.004 o none]")
+    if ($v) { $extra += @("--thres_Rcloud_std", $v) }
+    $v = Read-Host (Msg "Optional --kernel [HxW or none, default none]" "Opzionale --kernel [HxW o none, default none]")
+    if ($v) { $extra += @("--kernel", $v) }
+    $v = Read-Host (Msg "Optional --dilate_l1_invalid [HxW or none, default 3x3]" "Opzionale --dilate_l1_invalid [HxW o none, default 3x3]")
+    if ($v) { $extra += @("--dilate_l1_invalid", $v) }
+    $v = Read-Host (Msg "Optional --datasets [comma-separated, Enter for all]" "Opzionale --datasets [separati da virgola, Invio per tutti]")
+    if ($v) { $extra += @("--datasets", $v) }
+    $v = Read-Host (Msg "Disable compression (--no-compress)? [y/N]" "Disabilitare compressione (--no-compress)? [s/N]")
+    if ($v -match "^(y|yes|s|si)$") { $extra += "--no-compress" }
+
+    Write-Host ""
+    Invoke-CliPostprocessModis (@($rawFile, $rawDir) + $extra)
+    if ($Script:LastCliExitCode -eq 0) {
+        $Script:TuiCliMsg = "v $(Msg 'postprocess_modis completed' 'postprocess_modis completato')"
+        $Script:TuiCliMsgKind = "ok"
+    } else {
+        $Script:TuiCliMsg = "x $(Msg 'postprocess_modis failed' 'postprocess_modis fallito')"
+        $Script:TuiCliMsgKind = "err"
+    }
+    Pause-Prompt
+}
+
+function Invoke-CliWizardShell {
+    Write-Host "${C_BTEAL}$(Msg 'Interactive Polymer conda shell' 'Shell interattiva ambiente conda Polymer')${C_RESET}"
+    Write-Host "${C_DIM}$(Msg 'Data mounts: /data/input, /data/output, /data/auxdata, /data/ancillary, /data/config' 'Cartelle montate: /data/input, /data/output, /data/auxdata, /data/ancillary, /data/config')${C_RESET}"
+    Write-Host "${C_DIM}$(Msg "Type 'exit' to return to the TUI." "Scrivi 'exit' per tornare alla TUI.")${C_RESET}"
+    Write-Host ""
+    Invoke-InContainer @("micromamba", "run", "-n", "polymer", "bash")
+    if ($Script:LastCliExitCode -eq 0) {
+        $Script:TuiCliMsg = Msg "Returned from container shell" "Ritornato dalla shell del container"
+        $Script:TuiCliMsgKind = "info"
+    } else {
+        $Script:TuiCliMsg = "x $(Msg 'Container shell exited with error' 'La shell del container e'' terminata con errore')"
+        $Script:TuiCliMsgKind = "err"
+        Pause-Prompt
+    }
+}
+
+function Invoke-CliTuiAction {
+    param([int]$Idx)
+    Restore-Cursor
+    if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
+    switch ($Idx) {
+        0 { Invoke-CliWizardPolymer }
+        1 { Invoke-CliWizardAuxdata }
+        2 { Invoke-CliWizardEra5 }
+        3 { Invoke-CliWizardModis }
+        4 { Invoke-CliWizardShell }
+        5 { return $false }
+    }
+    Hide-Cursor
+    if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
+    return $true
+}
+
+function Do-CliTui {
+    $selected = 0
+    $count = 6
+    $needDraw = $true
+    $Script:TuiCliMsg = ""
+    $Script:TuiCliMsgKind = "info"
+    Hide-Cursor
+    if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
+    Update-TuiStatus
+
+    while ($true) {
+        if ($needDraw) {
+            Draw-CliTui $selected
+            $needDraw = $false
+        }
+        if (-not [Console]::KeyAvailable) {
+            Start-Sleep -Milliseconds 200
+            continue
+        }
+        $needDraw = $true
+        $keyInfo = [Console]::ReadKey($true)
+        $k = $keyInfo.Key
+        $ch = $keyInfo.KeyChar
+
+        if ($k -eq [ConsoleKey]::UpArrow -or $ch -eq 'k' -or $ch -eq 'K') {
+            $selected = ($selected - 1 + $count) % $count
+        } elseif ($k -eq [ConsoleKey]::DownArrow -or $ch -eq 'j' -or $ch -eq 'J') {
+            $selected = ($selected + 1) % $count
+        } elseif ($k -eq [ConsoleKey]::Enter) {
+            $cont = Invoke-CliTuiAction $selected
+            if (-not $cont) { break }
+            Update-TuiStatus
+        } elseif ($ch -ge '1' -and $ch -le '5') {
+            $idx = [int][string]$ch - 1
+            $selected = $idx
+            $null = Invoke-CliTuiAction $idx
+            Update-TuiStatus
+        } elseif ($ch -eq 'b' -or $ch -eq 'B' -or $ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
+            break
+        }
+    }
 }
 
 function Invoke-TuiAction {
@@ -870,19 +1685,31 @@ function Invoke-TuiAction {
         $Script:TuiMsgKind = "ok"
         return $true
     }
+    if ($Idx -eq 9) {
+        if ($Script:UiMode -eq "classic") {
+            $Script:UiMode = "beta"
+            $Script:TuiMsg = "v $(Msg 'Web UI switched to Beta (use Start/Open)' 'Web UI impostata su Beta (usa Avvia/Apri)')"
+        } else {
+            $Script:UiMode = "classic"
+            $Script:TuiMsg = "v $(Msg 'Web UI switched to Classic (default)' 'Web UI impostata su Classica (predefinita)')"
+        }
+        $Script:TuiMsgKind = "ok"
+        return $true
+    }
 
     Restore-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
 
     switch ($Idx) {
         0 {
+            $openTarget = Get-BrowserUrl
             if ($Script:TuiRunning) {
                 Open-Browser
-                $Script:TuiMsg = "v $(Msg 'Browser opened at' 'Browser aperto su') $Url"
+                $Script:TuiMsg = "v $(Msg 'Browser opened at' 'Browser aperto su') $openTarget"
                 $Script:TuiMsgKind = "ok"
             } else {
                 if (Do-Start "auto") {
-                    $Script:TuiMsg = "v $(Msg 'Polymer started at' 'Polymer avviato su') $Url"
+                    $Script:TuiMsg = "v $(Msg 'Polymer started at' 'Polymer avviato su') $openTarget"
                     $Script:TuiMsgKind = "ok"
                 } else {
                     $Script:TuiMsg = "x $(Msg 'Startup failed' 'Errore durante l''avvio')"
@@ -945,7 +1772,11 @@ function Invoke-TuiAction {
             Pause-Prompt
             $Script:TuiMsg = ""
         }
-        9 {
+        10 {
+            Do-CliTui
+            $Script:TuiMsg = ""
+        }
+        11 {
             return $false
         }
     }
@@ -990,7 +1821,7 @@ function Do-Tui {
     }
 
     $selected = 0
-    $count = 10
+    $count = 12
     $needDraw = $true
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
@@ -1022,13 +1853,20 @@ function Do-Tui {
             } elseif ($k -eq [ConsoleKey]::Enter) {
                 $cont = Invoke-TuiAction $selected
                 if (-not $cont) { break }
-                if ($selected -ne 8) { Update-TuiStatus }
+                if ($selected -ne 8 -and $selected -ne 9) { Update-TuiStatus }
             } elseif ($ch -ge '1' -and $ch -le '9') {
                 $idx = [int][string]$ch - 1
                 $selected = $idx
                 $cont = Invoke-TuiAction $idx
                 if (-not $cont) { break }
                 if ($idx -ne 8) { Update-TuiStatus }
+            } elseif ($ch -eq 'u' -or $ch -eq 'U') {
+                $selected = 9
+                $null = Invoke-TuiAction 9
+            } elseif ($ch -eq 'c' -or $ch -eq 'C') {
+                $selected = 10
+                $null = Invoke-TuiAction 10
+                Update-TuiStatus
             } elseif ($ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
                 break
             }
@@ -1063,6 +1901,8 @@ switch ($Command.ToLower()) {
     "folders" { $null = Do-PickFolders }
     "--folders" { $null = Do-PickFolders }
     "cartelle" { $null = Do-PickFolders }
+    "cli"     { Do-Cli $Script:SubCliArgs; exit $Script:LastCliExitCode }
+    "--cli"   { Do-Cli $Script:SubCliArgs; exit $Script:LastCliExitCode }
     "about"   { Do-About }
     "--about" { Do-About }
     "crediti" { Do-About }

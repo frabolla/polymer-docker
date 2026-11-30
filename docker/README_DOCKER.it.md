@@ -68,11 +68,14 @@ costruzione richiede **10–20 minuti** (scarica ~4 GB di librerie scientifiche 
 compila i moduli di calcolo). Le volte successive l'avvio è quasi immediato.
 
 Quando è pronto, il browser si apre da solo su **<http://localhost:8501>**.
+(Di default si apre l'interfaccia classica; nella TUI premi **`u`** oppure avvia con `--beta` / `/?ui=beta` per usare la nuova interfaccia Beta.)
 
 > In alternativa, da un terminale nella cartella del repository:
 > ```bash
 > docker compose -f docker/docker-compose.yml up --build
 > ```
+>
+> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` su Windows) per lanciare `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
 
 ## 4. Prima configurazione (nell'interfaccia)
 

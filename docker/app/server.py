@@ -467,12 +467,30 @@ def health():
     return {"status": "ok"}
 
 
+def _resolve_ui_mode(ui: str | None = None) -> str:
+    raw = (ui if ui is not None else os.environ.get("POLYMER_UI_MODE", "classic")).strip().lower()
+    return "beta" if raw == "beta" else "classic"
+
+
 @app.get("/")
-def index():
-    html_path = STATIC_DIR / "index.html"
+def index(ui: str | None = Query(default=None)):
+    mode = _resolve_ui_mode(ui)
+    html_path = (STATIC_DIR / "beta" / "index.html") if mode == "beta" else (STATIC_DIR / "index.html")
+    if mode == "beta" and not html_path.is_file():
+        html_path = STATIC_DIR / "index.html"
     if not html_path.is_file():
         return Response("Polymer web frontend missing.", status_code=500)
     return FileResponse(str(html_path), media_type="text/html")
+
+
+@app.get("/beta")
+def index_beta():
+    return index(ui="beta")
+
+
+@app.get("/classic")
+def index_classic():
+    return index(ui="classic")
 
 
 @app.get("/api/bootstrap")
@@ -488,6 +506,7 @@ def bootstrap():
         "setup": _setup_snapshot(),
         "jobs": job_runner.state(),
         "profiles": _list_profiles(),
+        "ui_mode": _resolve_ui_mode(),
     }
 
 

@@ -9,13 +9,15 @@
 #
 # Usage:
 #   ./start-polymer.command              Open interactive TUI (double-click friendly)
-#   ./start-polymer.command start        Start Docker (if needed), container & browser
+#   ./start-polymer.command start        Start Docker (if needed), container & browser (classic UI)
+#   ./start-polymer.command start --beta Start with new Beta web UI
 #   ./start-polymer.command stop         Stop container
 #   ./start-polymer.command restart      Restart container & open browser
 #   ./start-polymer.command rebuild      Rebuild Docker image & start
 #   ./start-polymer.command status       Show live container status & RAM/CPU
 #   ./start-polymer.command logs         Follow container logs
 #   ./start-polymer.command folders      Pick Input/Output folders
+#   ./start-polymer.command cli <cmd>    Run official Polymer CLI in container
 #   ./start-polymer.command about        Show fork notice, credits & licence info
 #   ./start-polymer.command help         Show help
 set -euo pipefail
@@ -30,6 +32,11 @@ BASE_IMAGE="mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c
 UPSTREAM_REPO="https://github.com/hygeos/polymer"
 FORK_REPO="https://github.com/frabolla/polymer-docker"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "dev")"
+UI_MODE="${POLYMER_UI_MODE:-classic}"
+case "$(printf '%s' "$UI_MODE" | tr '[:upper:]' '[:lower:]')" in
+  beta) UI_MODE="beta" ;;
+  *)    UI_MODE="classic" ;;
+esac
 
 # Detect a working UTF-8 locale for wc/awk character-length calculations.
 detect_utf8_locale() {
@@ -140,7 +147,7 @@ ${C_YELLOW}[FORK]${C_RESET} Fork non ufficiale dell'originale ${C_BOLD}Polymer${
   Pacchetto/UI   : Francesco Tarini (@frabolla) — ${FORK_REPO}
 
 ${C_BOLD}Uso:${C_RESET}
-  ./${me} [comando]
+  ./${me} [comando] [--beta | --classic]
 
 ${C_BOLD}Comandi:${C_RESET}
   ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker (se chiuso), avvia Polymer e apre il browser
@@ -150,9 +157,14 @@ ${C_BOLD}Comandi:${C_RESET}
   ${C_TEAL}status${C_RESET}  | stato    Mostra stato del container e uso RAM/CPU
   ${C_TEAL}logs${C_RESET}               Mostra i log del container in tempo reale
   ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output
+  ${C_TEAL}cli${C_RESET} <comando>      Esegue i comandi CLI ufficiali di Polymer (cli help)
   ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza
   ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito senza argomenti)
   ${C_TEAL}help${C_RESET}    | -h       Mostra questo aiuto
+
+${C_BOLD}Opzioni interfaccia web:${C_RESET}
+  ${C_TEAL}--classic${C_RESET}          Interfaccia classica (predefinita)
+  ${C_TEAL}--beta${C_RESET}             Nuova interfaccia web light workbench (beta)
 EOF
   else
     cat <<EOF
@@ -162,7 +174,7 @@ ${C_YELLOW}[FORK]${C_RESET} Unofficial fork of the original ${C_BOLD}Polymer${C_
   Packaging/UI   : Francesco Tarini (@frabolla) — ${FORK_REPO}
 
 ${C_BOLD}Usage:${C_RESET}
-  ./${me} [command]
+  ./${me} [command] [--beta | --classic]
 
 ${C_BOLD}Commands:${C_RESET}
   ${C_TEAL}start${C_RESET}              Start Docker (if stopped), start Polymer & open browser
@@ -172,9 +184,14 @@ ${C_BOLD}Commands:${C_RESET}
   ${C_TEAL}status${C_RESET}             Show container status and live RAM/CPU usage
   ${C_TEAL}logs${C_RESET}               Follow container logs in real time
   ${C_TEAL}folders${C_RESET}            Choose Input/Output folders
+  ${C_TEAL}cli${C_RESET} <cmd>          Run official Polymer CLI in container (cli help for details)
   ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info
   ${C_TEAL}tui${C_RESET}                Open interactive TUI (default with no arguments)
   ${C_TEAL}help${C_RESET}    | -h       Show this help
+
+${C_BOLD}Web UI options:${C_RESET}
+  ${C_TEAL}--classic${C_RESET}          Classic web interface (default)
+  ${C_TEAL}--beta${C_RESET}             New light workbench web interface (beta)
 EOF
   fi
 }
@@ -513,6 +530,7 @@ setup_compose_env() {
            data/auxdata/masks data/ancillary/METEO data/ancillary/ERA5 data/config
 
   export POLYMER_HOST_DIR="$REPO_ROOT/data"
+  export POLYMER_UI_MODE="$UI_MODE"
   if [ "$HOST_OS" = "linux" ]; then
     export POLYMER_UID="$(id -u)"
     export POLYMER_GID="$(id -g)"
@@ -521,6 +539,24 @@ setup_compose_env() {
   COMPOSE_ARGS=(-f docker/docker-compose.yml)
   if [ -f data/config/dirs.env ]; then
     COMPOSE_ARGS=(--env-file data/config/dirs.env "${COMPOSE_ARGS[@]}")
+  fi
+}
+
+container_ui_mode() {
+  if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" 2>/dev/null | grep -qx 'POLYMER_UI_MODE=beta'; then
+    echo "beta"
+  else
+    echo "classic"
+  fi
+}
+
+browser_url() {
+  if [ "$UI_MODE" = "beta" ]; then
+    printf '%s/?ui=beta' "$URL"
+  elif container_running && [ "$(container_ui_mode)" = "beta" ]; then
+    printf '%s/?ui=classic' "$URL"
+  else
+    printf '%s' "$URL"
   fi
 }
 
@@ -542,25 +578,27 @@ prepull_base() {
 }
 
 open_browser() {
+  local target_url
+  target_url="$(browser_url)"
   case "$HOST_OS" in
     macos)
-      command -v open >/dev/null 2>&1 && open "$URL"
+      command -v open >/dev/null 2>&1 && open "$target_url"
       ;;
     linux)
       if command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "$URL" >/dev/null 2>&1 &
+        xdg-open "$target_url" >/dev/null 2>&1 &
       fi
       ;;
     wsl)
       if command -v wslview >/dev/null 2>&1; then
-        wslview "$URL" >/dev/null 2>&1 &
+        wslview "$target_url" >/dev/null 2>&1 &
       elif command -v cmd.exe >/dev/null 2>&1; then
-        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
+        cmd.exe /c start "" "$target_url" >/dev/null 2>&1 || true
       fi
       ;;
     windows)
       if command -v cmd.exe >/dev/null 2>&1; then
-        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
+        cmd.exe /c start "" "$target_url" >/dev/null 2>&1 || true
       fi
       ;;
   esac
@@ -699,7 +737,7 @@ do_restart() {
   ensure_docker || return 1
   setup_compose_env
   echo "${C_TEAL}▸ $(msg "Restarting Polymer container..." "Riavvio container Polymer...")${C_RESET}"
-  if container_running; then
+  if container_running && [ "$(container_ui_mode)" = "$UI_MODE" ]; then
     docker compose "${COMPOSE_ARGS[@]}" restart
   else
     docker compose "${COMPOSE_ARGS[@]}" up -d
@@ -867,6 +905,382 @@ EOF
   return 0
 }
 
+# ------------------------------------------------------------------ Official Polymer CLI helpers
+_resolve_host_dirs() {
+  HOST_INPUT_DIR="$REPO_ROOT/data/input"
+  HOST_OUTPUT_DIR="$REPO_ROOT/data/output"
+  if [ -f "$REPO_ROOT/data/config/dirs.env" ]; then
+    local line val
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      case "$line" in
+        ""|\#*) continue ;;
+        POLYMER_INPUT_DIR=*)
+          val="${line#POLYMER_INPUT_DIR=}"
+          val="${val%\"}"; val="${val#\"}"
+          val="${val%\'}"; val="${val#\'}"
+          val="$(printf '%s' "$val" | tr '\\' '/')"
+          while [ "${#val}" -gt 1 ] && [ "${val%/}" != "$val" ]; do val="${val%/}"; done
+          [ -n "$val" ] && HOST_INPUT_DIR="$val"
+          ;;
+        POLYMER_OUTPUT_DIR=*)
+          val="${line#POLYMER_OUTPUT_DIR=}"
+          val="${val%\"}"; val="${val#\"}"
+          val="${val%\'}"; val="${val#\'}"
+          val="$(printf '%s' "$val" | tr '\\' '/')"
+          while [ "${#val}" -gt 1 ] && [ "${val%/}" != "$val" ]; do val="${val%/}"; done
+          [ -n "$val" ] && HOST_OUTPUT_DIR="$val"
+          ;;
+      esac
+    done < "$REPO_ROOT/data/config/dirs.env"
+  fi
+}
+
+_strip_path_prefix() {
+  local path="$1" prefix="$2"
+  [ -n "$prefix" ] || return 1
+  local cmp_path="$path" cmp_prefix="$prefix"
+  if [ "$HOST_OS" = "windows" ]; then
+    cmp_path="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
+    cmp_prefix="$(printf '%s' "$prefix" | tr '[:upper:]' '[:lower:]')"
+  fi
+  if [ "$cmp_path" = "$cmp_prefix" ]; then
+    printf '%s' ""
+    return 0
+  fi
+  case "$cmp_path" in
+    "$cmp_prefix"/*)
+      printf '%s' "${path:${#prefix}+1}"
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+_map_container_path() {
+  local role="$1" raw="${2:-}"
+  if [ -z "$raw" ]; then
+    echo "${C_RED}× $(msg "Empty path is not allowed." "Il percorso non puo' essere vuoto.")${C_RESET}" >&2
+    return 1
+  fi
+
+  local norm
+  norm="$(printf '%s' "$raw" | tr '\\' '/')"
+  case "$norm" in
+    ..|../*|*/..|*/../*)
+      echo "${C_RED}× $(msg "Path traversal ('..') is not allowed:" "Attraversamento percorso ('..') non consentito:") $raw${C_RESET}" >&2
+      return 1
+      ;;
+  esac
+
+  while [ "${#norm}" -gt 1 ] && [ "${norm%/}" != "$norm" ]; do
+    norm="${norm%/}"
+  done
+  while :; do
+    case "$norm" in
+      ./*) norm="${norm#./}" ;;
+      *) break ;;
+    esac
+  done
+
+  if [ -z "$norm" ] || [ "$norm" = "." ]; then
+    printf '/data/%s' "$role"
+    return 0
+  fi
+
+  case "$norm" in
+    /data|/data/*)
+      printf '%s' "$norm"
+      return 0
+      ;;
+  esac
+
+  _resolve_host_dirs
+  local repo_norm rel=""
+  repo_norm="$(printf '%s' "$REPO_ROOT" | tr '\\' '/')"
+  while [ "${#repo_norm}" -gt 1 ] && [ "${repo_norm%/}" != "$repo_norm" ]; do
+    repo_norm="${repo_norm%/}"
+  done
+
+  if rel="$(_strip_path_prefix "$norm" "$HOST_INPUT_DIR")"; then
+    [ -n "$rel" ] && printf '/data/input/%s' "$rel" || printf '/data/input'
+    return 0
+  fi
+  if rel="$(_strip_path_prefix "$norm" "$HOST_OUTPUT_DIR")"; then
+    [ -n "$rel" ] && printf '/data/output/%s' "$rel" || printf '/data/output'
+    return 0
+  fi
+  if rel="$(_strip_path_prefix "$norm" "$repo_norm/data/input")" || rel="$(_strip_path_prefix "$norm" "data/input")"; then
+    [ -n "$rel" ] && printf '/data/input/%s' "$rel" || printf '/data/input'
+    return 0
+  fi
+  if rel="$(_strip_path_prefix "$norm" "$repo_norm/data/output")" || rel="$(_strip_path_prefix "$norm" "data/output")"; then
+    [ -n "$rel" ] && printf '/data/output/%s' "$rel" || printf '/data/output'
+    return 0
+  fi
+
+  local sub
+  for sub in auxdata ancillary config; do
+    if rel="$(_strip_path_prefix "$norm" "$repo_norm/data/$sub")" || rel="$(_strip_path_prefix "$norm" "data/$sub")"; then
+      [ -n "$rel" ] && printf '/data/%s/%s' "$sub" "$rel" || printf '/data/%s' "$sub"
+      return 0
+    fi
+  done
+
+  case "$norm" in
+    /*|[A-Za-z]:|[A-Za-z]:/*)
+      echo "${C_RED}× $(msg "Path is outside mounted Polymer data folders (use a relative name, data/input/..., data/output/..., or /data/...):" "Il percorso e' fuori dalle cartelle Polymer montate (usa un nome relativo, data/input/..., data/output/..., oppure /data/...):") $raw${C_RESET}" >&2
+      return 1
+      ;;
+  esac
+
+  printf '/data/%s/%s' "$role" "$norm"
+}
+
+_run_in_container() {
+  ensure_docker || return 1
+  setup_compose_env
+
+  if container_running; then
+    local tty_flags=() user_flags=()
+    if [ -t 0 ] && [ -t 1 ]; then
+      tty_flags=(-it)
+    fi
+    if [ "$HOST_OS" = "linux" ]; then
+      user_flags=(-u "$(id -u):$(id -g)")
+    fi
+    MSYS_NO_PATHCONV=1 docker exec \
+      ${tty_flags[@]+"${tty_flags[@]}"} \
+      ${user_flags[@]+"${user_flags[@]}"} \
+      -e HOME=/data/config \
+      "$CONTAINER" \
+      "$@"
+    return $?
+  fi
+
+  if ! docker image inspect polymer-gui:local >/dev/null 2>&1; then
+    echo "${C_YELLOW}! $(msg "Docker image 'polymer-gui:local' is not built yet." "L'immagine Docker 'polymer-gui:local' non e' ancora stata costruita.")${C_RESET}"
+    if [ -t 0 ] && [ -t 1 ]; then
+      printf "%s" "${C_BOLD}$(msg "Build the Docker image now (first run 10-20 min)? [Y/n]: " "Costruire l'immagine Docker ora (primo avvio 10-20 min)? [S/n]: ")${C_RESET}"
+      local ans=""
+      IFS= read -r ans || true
+      case "$ans" in
+        ""|y|Y|yes|YES|s|S|si|SI)
+          prepull_base || return 1
+          docker compose "${COMPOSE_ARGS[@]}" build || return 1
+          ;;
+        *)
+          echo "${C_RED}× $(msg "Image 'polymer-gui:local' is required. Run './start-polymer.command start' first." "Immagine 'polymer-gui:local' necessaria. Esegui prima './start-polymer.command start'.")${C_RESET}"
+          return 1
+          ;;
+      esac
+    else
+      echo "${C_RED}× $(msg "Image 'polymer-gui:local' not found. Run './start-polymer.command start' or 'rebuild' first." "Immagine 'polymer-gui:local' non trovata. Esegui prima './start-polymer.command start' o 'rebuild'.")${C_RESET}"
+      return 1
+    fi
+  fi
+
+  local run_flags=(--rm --no-deps --entrypoint "" -e HOME=/data/config)
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    run_flags+=(-T)
+  fi
+  if [ "$HOST_OS" = "linux" ]; then
+    run_flags+=(-u "$(id -u):$(id -g)")
+  fi
+  MSYS_NO_PATHCONV=1 docker compose "${COMPOSE_ARGS[@]}" run \
+    "${run_flags[@]}" \
+    polymer \
+    "$@"
+}
+
+print_cli_help() {
+  local me
+  me="$(basename "$0")"
+  if [ "$UI_LANG" = "it" ]; then
+    cat <<EOF
+${C_BTEAL}Polymer CLI ufficiale (nel container Docker)${C_RESET}
+
+${C_BOLD}Uso:${C_RESET}
+  ./${me} cli <sottocomando> [opzioni...]
+
+${C_BOLD}Sottocomandi:${C_RESET}
+  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]
+      Esegue la CLI ufficiale v4 (polymer.cli:main -> run_atm_corr)
+  ${C_TEAL}get_auxdata${C_RESET} | auxdata
+      Scarica le tabelle ausiliarie statiche in /data/auxdata/static
+  ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
+      Scarica i dati meteo Copernicus ERA5 in /data/ancillary/ERA5
+  ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [opzioni]
+      Applica la maschera nuvole MODIS (CLOUD_EDGE) a un L2 Polymer
+  ${C_TEAL}shell${C_RESET}
+      Apre una shell bash interattiva nell'ambiente conda 'polymer'
+  ${C_TEAL}exec${C_RESET} <comando...>
+      Esegue un comando libero nell'ambiente conda 'polymer'
+  ${C_TEAL}help${C_RESET}
+      Mostra questo aiuto
+
+${C_BOLD}Mappatura percorsi:${C_RESET}
+  • I nomi relativi per input/output puntano a /data/input/ e /data/output/
+  • I percorsi sotto data/input/... o data/output/... (o dirs.env) sono tradotti
+  • I percorsi che iniziano gia' con /data/... restano invariati
+EOF
+  else
+    cat <<EOF
+${C_BTEAL}Official Polymer CLI (inside Docker container)${C_RESET}
+
+${C_BOLD}Usage:${C_RESET}
+  ./${me} cli <subcommand> [options...]
+
+${C_BOLD}Subcommands:${C_RESET}
+  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]
+      Run official v4 CLI (polymer.cli:main -> run_atm_corr)
+  ${C_TEAL}get_auxdata${C_RESET} | auxdata
+      Download static auxiliary data into /data/auxdata/static
+  ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
+      Download Copernicus ERA5 ancillary data into /data/ancillary/ERA5
+  ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [options]
+      Add MODIS CLOUD_EDGE cloud mask to a Polymer L2 NetCDF product
+  ${C_TEAL}shell${C_RESET}
+      Open an interactive bash shell inside the 'polymer' conda environment
+  ${C_TEAL}exec${C_RESET} <command...>
+      Run an arbitrary command inside the 'polymer' conda environment
+  ${C_TEAL}help${C_RESET}
+      Show this help
+
+${C_BOLD}Path mapping:${C_RESET}
+  • Relative names for input/output map to /data/input/ and /data/output/
+  • Paths under data/input/... or data/output/... (or dirs.env) are translated
+  • Paths already starting with /data/... are kept unchanged
+EOF
+  fi
+}
+
+_cli_run_polymer() {
+  local mapped_args=()
+  local pos_idx=0 expect_fmt=0 arg mapped
+  for arg in "$@"; do
+    if [ "$expect_fmt" -eq 1 ]; then
+      mapped_args+=("$arg")
+      expect_fmt=0
+      continue
+    fi
+    case "$arg" in
+      -fmt)
+        mapped_args+=("$arg")
+        expect_fmt=1
+        ;;
+      -fmt=*|-h|--help)
+        mapped_args+=("$arg")
+        ;;
+      -*)
+        mapped_args+=("$arg")
+        ;;
+      *)
+        if [ "$pos_idx" -eq 0 ]; then
+          mapped="$(_map_container_path input "$arg")" || return 1
+          mapped_args+=("$mapped")
+        elif [ "$pos_idx" -eq 1 ]; then
+          mapped="$(_map_container_path output "$arg")" || return 1
+          mapped_args+=("$mapped")
+        else
+          mapped_args+=("$arg")
+        fi
+        pos_idx=$((pos_idx + 1))
+        ;;
+    esac
+  done
+
+  _run_in_container micromamba run -n polymer python -c "from polymer.cli import main; import sys; main(sys.argv[1:])" ${mapped_args[@]+"${mapped_args[@]}"}
+}
+
+_cli_run_postprocess_modis() {
+  local mapped_args=()
+  local pos_idx=0 expect_val=0 arg mapped out_dir=""
+  for arg in "$@"; do
+    if [ "$expect_val" -eq 1 ]; then
+      mapped_args+=("$arg")
+      expect_val=0
+      continue
+    fi
+    case "$arg" in
+      --thres_Rcloud|--thres_Rcloud_std|--kernel|--dilate_l1_invalid|--datasets)
+        mapped_args+=("$arg")
+        expect_val=1
+        ;;
+      -*)
+        mapped_args+=("$arg")
+        ;;
+      *)
+        if [ "$pos_idx" -eq 0 ]; then
+          mapped="$(_map_container_path output "$arg")" || return 1
+          mapped_args+=("$mapped")
+        elif [ "$pos_idx" -eq 1 ]; then
+          mapped="$(_map_container_path output "$arg")" || return 1
+          out_dir="$mapped"
+          mapped_args+=("$mapped")
+        else
+          mapped_args+=("$arg")
+        fi
+        pos_idx=$((pos_idx + 1))
+        ;;
+    esac
+  done
+
+  if [ -n "$out_dir" ]; then
+    _resolve_host_dirs
+    case "$out_dir" in
+      /data/output) mkdir -p "$HOST_OUTPUT_DIR" 2>/dev/null || true ;;
+      /data/output/*) mkdir -p "$HOST_OUTPUT_DIR/${out_dir#/data/output/}" 2>/dev/null || true ;;
+    esac
+  fi
+
+  _run_in_container micromamba run -n polymer python -m polymer.postprocess_modis ${mapped_args[@]+"${mapped_args[@]}"}
+}
+
+do_cli() {
+  local sub="${1:-help}"
+  if [ "$#" -gt 0 ]; then
+    shift
+  fi
+  local sub_low
+  sub_low="$(printf '%s' "$sub" | tr '[:upper:]' '[:lower:]')"
+  case "$sub_low" in
+    ""|help|-h|--help)
+      print_cli_help
+      return 0
+      ;;
+    polymer)
+      _cli_run_polymer "$@"
+      ;;
+    get_auxdata|auxdata)
+      _run_in_container micromamba run -n polymer python -m polymer.get_auxdata "$@"
+      ;;
+    ancillary_era5|era5)
+      _run_in_container micromamba run -n polymer python -m polymer.ancillary_era5 "$@"
+      ;;
+    postprocess_modis|modis)
+      _cli_run_postprocess_modis "$@"
+      ;;
+    shell)
+      _run_in_container micromamba run -n polymer bash "$@"
+      ;;
+    exec)
+      if [ "$#" -eq 0 ]; then
+        echo "${C_RED}× $(msg "Missing command for 'cli exec'." "Comando mancante per 'cli exec'.")${C_RESET}" >&2
+        print_cli_help
+        return 1
+      fi
+      _run_in_container micromamba run -n polymer "$@"
+      ;;
+    *)
+      echo "${C_RED}× $(msg "Unknown Polymer CLI subcommand:" "Sottocomando Polymer CLI sconosciuto:") $sub${C_RESET}" >&2
+      echo
+      print_cli_help
+      return 1
+      ;;
+  esac
+}
+
 # ------------------------------------------------------------------ Interactive TUI
 TUI_MSG=""
 TUI_MSG_KIND="info"
@@ -921,10 +1335,11 @@ tui_draw() {
   fork_line="$(msg "Fork of original Polymer by HYGEOS (unofficial)" "Fork di Polymer originale di HYGEOS (non ufficiale)")"
   credits_line="HYGEOS (Polymer) · Francesco Tarini (@frabolla)"
 
-  local lbl_docker lbl_cont lbl_ui lbl_res lbl_dirs
+  local lbl_docker lbl_cont lbl_ui lbl_uimode lbl_res lbl_dirs
   lbl_docker="$(msg "Docker        " "Docker        ")"
   lbl_cont="$(msg   "Container     " "Container     ")"
   lbl_ui="$(msg     "Web UI        " "Web UI        ")"
+  lbl_uimode="$(msg "Web UI mode   " "Interfaccia   ")"
   lbl_res="$(msg    "Resources     " "Risorse       ")"
   lbl_dirs="$(msg   "Folders       " "Cartelle      ")"
 
@@ -993,6 +1408,18 @@ tui_draw() {
     "$C_TEAL" "$C_RESET" "$lbl_dirs" "$C_DIM" \
     "$(_pad_right "$dirs_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
 
+  local ui_mode_txt ui_mode_col
+  if [ "$UI_MODE" = "beta" ]; then
+    ui_mode_txt="$(msg "Beta (new light workbench)" "Beta (nuova interfaccia)")"
+    ui_mode_col="$C_YELLOW"
+  else
+    ui_mode_txt="$(msg "Classic (default)" "Classica (predefinita)")"
+    ui_mode_col="$C_GREEN"
+  fi
+  printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$lbl_uimode" "$ui_mode_col" \
+    "$(_pad_right "$ui_mode_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+
   printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
 
   local first_label
@@ -1008,6 +1435,13 @@ tui_draw() {
     lang_label="Change language (Italiano -> English)"
   fi
 
+  local ui_toggle_label
+  if [ "$UI_MODE" = "beta" ]; then
+    ui_toggle_label="$(msg "Switch Web UI (Beta -> Classic)" "Cambia Web UI (Beta -> Classica)")"
+  else
+    ui_toggle_label="$(msg "Switch Web UI (Classic -> Beta)" "Cambia Web UI (Classica -> Beta)")"
+  fi
+
   local items=(
     "1  $first_label"
     "2  $(msg "Restart container" "Riavvia container")"
@@ -1018,6 +1452,8 @@ tui_draw() {
     "7  $(msg "Select Input/Output folders" "Scegli cartelle Input/Output")"
     "8  $(msg "About, credits & original repo" "Informazioni, crediti e repo originale")"
     "9  $lang_label"
+    "u  $ui_toggle_label"
+    "c  $(msg "Official Polymer CLI (terminal)" "Polymer CLI ufficiale (terminale)")"
     "q  $(msg "Quit" "Esci")"
   )
 
@@ -1044,9 +1480,477 @@ tui_draw() {
     printf "\033[K\n"
   fi
   printf "  %s%s%s\033[K\n" "$C_DIM" \
-    "$(msg "↑/↓ Move  •  Enter Run  •  1-9 Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9 Tasto rapido  •  q Esci")" \
+    "$(msg "↑/↓ Move  •  Enter Run  •  1-9,u,c Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9,u,c Tasto rapido  •  q Esci")" \
     "$C_RESET"
   printf '\033[J'
+}
+
+TUI_CLI_MSG=""
+TUI_CLI_MSG_KIND="info"
+
+tui_cli_draw() {
+  local selected="$1"
+  local w=68
+  local bar
+  bar="$(printf '─%.0s' $(seq 1 "$w"))"
+
+  printf '\033[H'
+
+  local subtitle lbl_cont lbl_dirs
+  subtitle="$(msg "Official Polymer CLI (inside container)" "Polymer CLI ufficiale (nel container)")"
+  lbl_cont="$(msg "Container     " "Container     ")"
+  lbl_dirs="$(msg "Input / Output" "Input / Output")"
+
+  printf "%s╭%s╮%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+  printf "%s│%s  %sPOLYMER CLI%s     %s%s%s%s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$C_RESET" "$C_DIM" \
+    "$(_pad_right "$subtitle" 50)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+
+  if [ "$TUI_RUNNING" -eq 1 ]; then
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_cont" "$C_GREEN" \
+      "$(_pad_right "$(msg "● RUNNING (uses docker exec)" "● IN ESECUZIONE (usa docker exec)")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  else
+    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+      "$C_TEAL" "$C_RESET" "$lbl_cont" "$C_DIM" \
+      "$(_pad_right "$(msg "○ STOPPED (uses ephemeral run)" "○ FERMO (usa container temporaneo)")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  fi
+
+  local dirs_txt
+  if [ -f data/config/dirs.env ]; then
+    dirs_txt="$(msg "custom (data/config/dirs.env)" "personalizzate (data/config/dirs.env)")"
+  else
+    dirs_txt="$(msg "default (./data/input, ./data/output)" "predefinite (./data/input, ./data/output)")"
+  fi
+  printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$lbl_dirs" "$C_DIM" \
+    "$(_pad_right "$dirs_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+
+  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+  printf "%s│%s  %s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_DIM" \
+    "$(_pad_right "$(msg "Relative names map to /data/input and /data/output" "Nomi relativi mappati su /data/input e /data/output")" 64)" \
+    "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+
+  local items=(
+    "1  $(msg "polymer (run L1 -> L2, v4 CLI)" "polymer (elabora L1 -> L2, CLI v4)")"
+    "2  $(msg "polymer.get_auxdata (download auxdata)" "polymer.get_auxdata (scarica dati aux)")"
+    "3  $(msg "polymer.ancillary_era5 (download ERA5)" "polymer.ancillary_era5 (scarica ERA5)")"
+    "4  $(msg "polymer.postprocess_modis (MODIS cloud)" "polymer.postprocess_modis (nubi MODIS)")"
+    "5  $(msg "Interactive shell (polymer env)" "Shell interattiva (ambiente polymer)")"
+    "b  $(msg "Back to main menu" "Torna al menu principale")"
+  )
+
+  local idx=0
+  for item in "${items[@]}"; do
+    if [ "$idx" -eq "$selected" ]; then
+      printf "%s│%s %s▸ %s %s%s│%s\033[K\n" \
+        "$C_TEAL" "$C_RESET" "$C_SEL" "$(_pad_right "$item" 64)" "$C_RESET" "$C_TEAL" "$C_RESET"
+    else
+      printf "%s│%s    %s%s│%s\033[K\n" \
+        "$C_TEAL" "$C_RESET" "$(_pad_right "$item" 64)" "$C_TEAL" "$C_RESET"
+    fi
+    idx=$((idx + 1))
+  done
+
+  printf "%s╰%s╯%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+
+  if [ -n "$TUI_CLI_MSG" ]; then
+    local mc="$C_TEAL"
+    [ "$TUI_CLI_MSG_KIND" = "ok" ] && mc="$C_GREEN"
+    [ "$TUI_CLI_MSG_KIND" = "err" ] && mc="$C_RED"
+    printf "  %s%s%s\033[K\n" "$mc" "$TUI_CLI_MSG" "$C_RESET"
+  else
+    printf "\033[K\n"
+  fi
+  printf "  %s%s%s\033[K\n" "$C_DIM" \
+    "$(msg "↑/↓ Move  •  Enter Run  •  1-5 Shortcut  •  b/Esc Back" "↑/↓ Muovi  •  Invio Esegui  •  1-5 Tasto rapido  •  b/Esc Indietro")" \
+    "$C_RESET"
+  printf '\033[J'
+}
+
+_cli_tui_wizard_polymer() {
+  _resolve_host_dirs
+  echo "${C_BTEAL}$(msg "Official Polymer CLI (v4: run_atm_corr)" "Polymer CLI ufficiale (v4: run_atm_corr)")${C_RESET}"
+  echo "${C_DIM}$(msg "Input folder:" "Cartella Input:") $HOST_INPUT_DIR${C_RESET}"
+  echo
+
+  local products=()
+  if [ -d "$HOST_INPUT_DIR" ]; then
+    local entry base
+    for entry in "$HOST_INPUT_DIR"/*; do
+      [ -e "$entry" ] || continue
+      base="$(basename "$entry")"
+      case "$base" in
+        .*|README.md) continue ;;
+      esac
+      products+=("$base")
+    done
+  fi
+
+  if [ "${#products[@]}" -gt 0 ]; then
+    echo "${C_BOLD}$(msg "Available products in Input:" "Prodotti disponibili in Input:")${C_RESET}"
+    local i=1
+    for p in "${products[@]}"; do
+      printf "  [%d] %s\n" "$i" "$p"
+      i=$((i + 1))
+    done
+    echo
+  else
+    echo "${C_YELLOW}! $(msg "No products found in $HOST_INPUT_DIR (you can still enter a /data/... path)." "Nessun prodotto trovato in $HOST_INPUT_DIR (puoi comunque inserire un percorso /data/...).")${C_RESET}"
+    echo
+  fi
+
+  local raw_in=""
+  printf "%s" "$(msg "Input product (number, name, or path; empty to cancel): " "Prodotto Input (numero, nome o percorso; vuoto per annullare): ")"
+  IFS= read -r raw_in || true
+  if [ -z "$raw_in" ]; then
+    TUI_CLI_MSG="$(msg "Cancelled" "Operazione annullata")"
+    TUI_CLI_MSG_KIND="info"
+    return 0
+  fi
+
+  if [ "${#products[@]}" -gt 0 ]; then
+    case "$raw_in" in
+      *[!0-9]*|"") ;;
+      *)
+        if [ "$raw_in" -ge 1 ] && [ "$raw_in" -le "${#products[@]}" ]; then
+          raw_in="${products[$((raw_in - 1))]}"
+        fi
+        ;;
+    esac
+  fi
+
+  local mapped_in=""
+  mapped_in="$(_map_container_path input "$raw_in")" || {
+    pause_prompt
+    TUI_CLI_MSG="× $(msg "Invalid input path" "Percorso input non valido")"
+    TUI_CLI_MSG_KIND="err"
+    return 0
+  }
+
+  local base_in stem def_out
+  base_in="$(basename "${mapped_in%/}")"
+  stem="$base_in"
+  case "$stem" in
+    *.SEN3) stem="${stem%.SEN3}" ;;
+    *.SAFE) stem="${stem%.SAFE}" ;;
+    *.he5)  stem="${stem%.he5}" ;;
+    *.hdf)  stem="${stem%.hdf}" ;;
+    *.h5)   stem="${stem%.h5}" ;;
+    *.N1)   stem="${stem%.N1}" ;;
+    *.nc)   stem="${stem%.nc}" ;;
+    *.L1C)  stem="${stem%.L1C}" ;;
+    *.zip)  stem="${stem%.zip}" ;;
+  esac
+  def_out="${stem}_polymer.nc"
+
+  local raw_out=""
+  printf "%s" "$(msg "Output file in /data/output/ [$def_out]: " "File output in /data/output/ [$def_out]: ")"
+  IFS= read -r raw_out || true
+  [ -z "$raw_out" ] && raw_out="$def_out"
+
+  local mapped_out=""
+  mapped_out="$(_map_container_path output "$raw_out")" || {
+    pause_prompt
+    TUI_CLI_MSG="× $(msg "Invalid output path" "Percorso output non valido")"
+    TUI_CLI_MSG_KIND="err"
+    return 0
+  }
+
+  local fmt=""
+  printf "%s" "$(msg "Format [autodetect/hdf4/netcdf4] (autodetect): " "Formato [autodetect/hdf4/netcdf4] (autodetect): ")"
+  IFS= read -r fmt || true
+  [ -z "$fmt" ] && fmt="autodetect"
+  case "$fmt" in
+    autodetect|hdf4|netcdf4) ;;
+    *)
+      echo "${C_RED}× $(msg "Invalid format:" "Formato non valido:") $fmt${C_RESET}"
+      pause_prompt
+      TUI_CLI_MSG="× $(msg "Invalid format" "Formato non valido")"
+      TUI_CLI_MSG_KIND="err"
+      return 0
+      ;;
+  esac
+
+  echo
+  echo "${C_TEAL}▸ polymer \"$mapped_in\" \"$mapped_out\" -fmt $fmt${C_RESET}"
+  echo
+  if _cli_run_polymer "$mapped_in" "$mapped_out" -fmt "$fmt"; then
+    TUI_CLI_MSG="✓ $(msg "polymer completed:" "polymer completato:") $mapped_out"
+    TUI_CLI_MSG_KIND="ok"
+  else
+    TUI_CLI_MSG="× $(msg "polymer failed" "polymer fallito")"
+    TUI_CLI_MSG_KIND="err"
+  fi
+  pause_prompt
+}
+
+_cli_tui_wizard_auxdata() {
+  echo "${C_BTEAL}polymer.get_auxdata${C_RESET}"
+  echo "${C_DIM}$(msg "Downloads Polymer static auxiliary data (~1 GB) into /data/auxdata/static." "Scarica i dati ausiliari statici di Polymer (~1 GB) in /data/auxdata/static.")${C_RESET}"
+  echo
+  local ans=""
+  printf "%s" "${C_BOLD}$(msg "Start download now? [Y/n]: " "Avviare il download ora? [S/n]: ")${C_RESET}"
+  IFS= read -r ans || true
+  case "$ans" in
+    ""|y|Y|yes|YES|s|S|si|SI)
+      echo
+      if _run_in_container micromamba run -n polymer python -m polymer.get_auxdata; then
+        TUI_CLI_MSG="✓ $(msg "get_auxdata completed" "get_auxdata completato")"
+        TUI_CLI_MSG_KIND="ok"
+      else
+        TUI_CLI_MSG="× $(msg "get_auxdata failed" "get_auxdata fallito")"
+        TUI_CLI_MSG_KIND="err"
+      fi
+      pause_prompt
+      ;;
+    *)
+      TUI_CLI_MSG="$(msg "Cancelled" "Operazione annullata")"
+      TUI_CLI_MSG_KIND="info"
+      ;;
+  esac
+}
+
+_cli_tui_wizard_era5() {
+  echo "${C_BTEAL}polymer.ancillary_era5${C_RESET}"
+  echo "${C_DIM}$(msg "Downloads Copernicus ERA5 files into /data/ancillary/ERA5." "Scarica i file Copernicus ERA5 in /data/ancillary/ERA5.")${C_RESET}"
+  if [ ! -f "$REPO_ROOT/data/config/.cdsapirc" ]; then
+    echo "${C_YELLOW}! $(msg "Warning: data/config/.cdsapirc not found (configure Copernicus CDS in the Web UI Setup tab)." "Attenzione: data/config/.cdsapirc non trovato (configura Copernicus CDS nella scheda Setup della Web UI).")${C_RESET}"
+  fi
+  echo
+
+  local d0="" d1="" res=""
+  printf "%s" "$(msg "Start date (YYYY-MM-DD, empty to cancel): " "Data inizio (YYYY-MM-DD, vuoto per annullare): ")"
+  IFS= read -r d0 || true
+  if [ -z "$d0" ]; then
+    TUI_CLI_MSG="$(msg "Cancelled" "Operazione annullata")"
+    TUI_CLI_MSG_KIND="info"
+    return 0
+  fi
+  if ! printf '%s' "$d0" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+    echo "${C_RED}× $(msg "Invalid date format (expected YYYY-MM-DD)." "Formato data non valido (atteso YYYY-MM-DD).")${C_RESET}"
+    pause_prompt
+    TUI_CLI_MSG="× $(msg "Invalid start date" "Data inizio non valida")"
+    TUI_CLI_MSG_KIND="err"
+    return 0
+  fi
+
+  printf "%s" "$(msg "End date (YYYY-MM-DD) [$d0]: " "Data fine (YYYY-MM-DD) [$d0]: ")"
+  IFS= read -r d1 || true
+  [ -z "$d1" ] && d1="$d0"
+  if ! printf '%s' "$d1" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+    echo "${C_RED}× $(msg "Invalid date format (expected YYYY-MM-DD)." "Formato data non valido (atteso YYYY-MM-DD).")${C_RESET}"
+    pause_prompt
+    TUI_CLI_MSG="× $(msg "Invalid end date" "Data fine non valida")"
+    TUI_CLI_MSG_KIND="err"
+    return 0
+  fi
+
+  printf "%s" "$(msg "Time resolution in hours [1]: " "Risoluzione temporale in ore [1]: ")"
+  IFS= read -r res || true
+  [ -z "$res" ] && res="1"
+  if ! printf '%s' "$res" | grep -qE '^[1-9][0-9]*$'; then
+    echo "${C_RED}× $(msg "Time resolution must be a positive integer." "La risoluzione temporale deve essere un intero positivo.")${C_RESET}"
+    pause_prompt
+    TUI_CLI_MSG="× $(msg "Invalid time resolution" "Risoluzione non valida")"
+    TUI_CLI_MSG_KIND="err"
+    return 0
+  fi
+
+  echo
+  echo "${C_TEAL}▸ python -m polymer.ancillary_era5 $d0 $d1 --time_resolution $res${C_RESET}"
+  echo
+  if _run_in_container micromamba run -n polymer python -m polymer.ancillary_era5 "$d0" "$d1" --time_resolution "$res"; then
+    TUI_CLI_MSG="✓ $(msg "ancillary_era5 completed" "ancillary_era5 completato")"
+    TUI_CLI_MSG_KIND="ok"
+  else
+    TUI_CLI_MSG="× $(msg "ancillary_era5 failed" "ancillary_era5 fallito")"
+    TUI_CLI_MSG_KIND="err"
+  fi
+  pause_prompt
+}
+
+_cli_tui_wizard_modis() {
+  _resolve_host_dirs
+  echo "${C_BTEAL}polymer.postprocess_modis${C_RESET}"
+  echo "${C_DIM}$(msg "Output folder:" "Cartella Output:") $HOST_OUTPUT_DIR${C_RESET}"
+  echo
+
+  local nc_files=()
+  if [ -d "$HOST_OUTPUT_DIR" ]; then
+    local entry base
+    for entry in "$HOST_OUTPUT_DIR"/*.nc; do
+      [ -f "$entry" ] || continue
+      base="$(basename "$entry")"
+      case "$base" in
+        .*) continue ;;
+      esac
+      nc_files+=("$base")
+    done
+  fi
+
+  if [ "${#nc_files[@]}" -gt 0 ]; then
+    echo "${C_BOLD}$(msg "NetCDF files in Output:" "File NetCDF in Output:")${C_RESET}"
+    local i=1
+    for f in "${nc_files[@]}"; do
+      printf "  [%d] %s\n" "$i" "$f"
+      i=$((i + 1))
+    done
+    echo
+  else
+    echo "${C_YELLOW}! $(msg "No .nc files found in $HOST_OUTPUT_DIR (you can enter a /data/... path)." "Nessun file .nc trovato in $HOST_OUTPUT_DIR (puoi inserire un percorso /data/...).")${C_RESET}"
+    echo
+  fi
+
+  local raw_file=""
+  printf "%s" "$(msg "Polymer L2 .nc file (number, name, or path; empty to cancel): " "File L2 .nc Polymer (numero, nome o percorso; vuoto per annullare): ")"
+  IFS= read -r raw_file || true
+  if [ -z "$raw_file" ]; then
+    TUI_CLI_MSG="$(msg "Cancelled" "Operazione annullata")"
+    TUI_CLI_MSG_KIND="info"
+    return 0
+  fi
+  if [ "${#nc_files[@]}" -gt 0 ]; then
+    case "$raw_file" in
+      *[!0-9]*|"") ;;
+      *)
+        if [ "$raw_file" -ge 1 ] && [ "$raw_file" -le "${#nc_files[@]}" ]; then
+          raw_file="${nc_files[$((raw_file - 1))]}"
+        fi
+        ;;
+    esac
+  fi
+
+  local raw_dir=""
+  printf "%s" "$(msg "Output directory in /data/output/ [modis_post]: " "Cartella output in /data/output/ [modis_post]: ")"
+  IFS= read -r raw_dir || true
+  [ -z "$raw_dir" ] && raw_dir="modis_post"
+
+  local extra_args=() val=""
+  printf "%s" "$(msg "Optional --thres_Rcloud [0.027]: " "Opzionale --thres_Rcloud [0.027]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--thres_Rcloud "$val")
+
+  printf "%s" "$(msg "Optional --thres_Rcloud_std [0.004 or none]: " "Opzionale --thres_Rcloud_std [0.004 o none]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--thres_Rcloud_std "$val")
+
+  printf "%s" "$(msg "Optional --kernel [HxW or none, default none]: " "Opzionale --kernel [HxW o none, default none]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--kernel "$val")
+
+  printf "%s" "$(msg "Optional --dilate_l1_invalid [HxW or none, default 3x3]: " "Opzionale --dilate_l1_invalid [HxW o none, default 3x3]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--dilate_l1_invalid "$val")
+
+  printf "%s" "$(msg "Optional --datasets [comma-separated, Enter for all]: " "Opzionale --datasets [separati da virgola, Invio per tutti]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--datasets "$val")
+
+  printf "%s" "$(msg "Disable compression (--no-compress)? [y/N]: " "Disabilitare compressione (--no-compress)? [s/N]: ")"
+  IFS= read -r val || true
+  case "$val" in
+    y|Y|yes|YES|s|S|si|SI) extra_args+=(--no-compress) ;;
+  esac
+
+  echo
+  if _cli_run_postprocess_modis "$raw_file" "$raw_dir" ${extra_args[@]+"${extra_args[@]}"}; then
+    TUI_CLI_MSG="✓ $(msg "postprocess_modis completed" "postprocess_modis completato")"
+    TUI_CLI_MSG_KIND="ok"
+  else
+    TUI_CLI_MSG="× $(msg "postprocess_modis failed" "postprocess_modis fallito")"
+    TUI_CLI_MSG_KIND="err"
+  fi
+  pause_prompt
+}
+
+_cli_tui_wizard_shell() {
+  echo "${C_BTEAL}$(msg "Interactive Polymer conda shell" "Shell interattiva ambiente conda Polymer")${C_RESET}"
+  echo "${C_DIM}$(msg "Data mounts: /data/input, /data/output, /data/auxdata, /data/ancillary, /data/config" "Cartelle montate: /data/input, /data/output, /data/auxdata, /data/ancillary, /data/config")${C_RESET}"
+  echo "${C_DIM}$(msg "Type 'exit' to return to the TUI." "Scrivi 'exit' per tornare alla TUI.")${C_RESET}"
+  echo
+  if _run_in_container micromamba run -n polymer bash; then
+    TUI_CLI_MSG="$(msg "Returned from container shell" "Ritornato dalla shell del container")"
+    TUI_CLI_MSG_KIND="info"
+  else
+    TUI_CLI_MSG="× $(msg "Container shell exited with error" "La shell del container e' terminata con errore")"
+    TUI_CLI_MSG_KIND="err"
+    pause_prompt
+  fi
+}
+
+tui_cli_run_action() {
+  local idx="$1"
+  tput cnorm 2>/dev/null || printf '\033[?25h'
+  printf '\033[2J\033[H'
+  case "$idx" in
+    0) _cli_tui_wizard_polymer ;;
+    1) _cli_tui_wizard_auxdata ;;
+    2) _cli_tui_wizard_era5 ;;
+    3) _cli_tui_wizard_modis ;;
+    4) _cli_tui_wizard_shell ;;
+    5) return 1 ;;
+  esac
+  tput civis 2>/dev/null || printf '\033[?25l'
+  printf '\033[2J\033[H'
+  return 0
+}
+
+do_cli_tui() {
+  local selected=0
+  local count=6
+  local need_draw=1
+  TUI_CLI_MSG=""
+  TUI_CLI_MSG_KIND="info"
+  tput civis 2>/dev/null || printf '\033[?25l'
+  printf '\033[2J\033[H'
+  tui_collect_status
+
+  while true; do
+    if [ "$need_draw" -eq 1 ]; then
+      tui_cli_draw "$selected"
+      need_draw=0
+    fi
+
+    local key="" rc=0
+    IFS= read -r -s -n 1 -t 1 key || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      if [ ! -t 0 ]; then
+        break
+      fi
+      continue
+    fi
+    need_draw=1
+
+    if [ "$key" = $'\x1b' ]; then
+      local seq=""
+      IFS= read -r -s -n 2 -t 1 seq || true
+      case "$seq" in
+        "[A"|"OA") selected=$(( (selected - 1 + count) % count )) ;;
+        "[B"|"OB") selected=$(( (selected + 1) % count )) ;;
+        "") break ;;
+      esac
+    elif [ "$key" = "" ] || [ "$key" = $'\n' ] || [ "$key" = $'\r' ]; then
+      if ! tui_cli_run_action "$selected"; then
+        break
+      fi
+      tui_collect_status
+    else
+      case "$key" in
+        1) selected=0; tui_cli_run_action 0 || true; tui_collect_status ;;
+        2) selected=1; tui_cli_run_action 1 || true; tui_collect_status ;;
+        3) selected=2; tui_cli_run_action 2 || true; tui_collect_status ;;
+        4) selected=3; tui_cli_run_action 3 || true; tui_collect_status ;;
+        5) selected=4; tui_cli_run_action 4 || true; tui_collect_status ;;
+        b|B|q|Q) break ;;
+        k|K) selected=$(( (selected - 1 + count) % count )) ;;
+        j|J) selected=$(( (selected + 1) % count )) ;;
+      esac
+    fi
+  done
 }
 
 tui_run_action() {
@@ -1064,17 +1968,32 @@ tui_run_action() {
     return
   fi
 
+  # Fast toggle Web UI (Classic <-> Beta) without clearing/exiting raw UI flow
+  if [ "$idx" -eq 9 ]; then
+    if [ "$UI_MODE" = "classic" ]; then
+      UI_MODE="beta"
+      TUI_MSG="✓ $(msg "Web UI switched to Beta (open/start to launch it)" "Web UI impostata su Beta (usa Avvia/Apri per usarla)")"
+    else
+      UI_MODE="classic"
+      TUI_MSG="✓ $(msg "Web UI switched to Classic (default)" "Web UI impostata su Classica (predefinita)")"
+    fi
+    TUI_MSG_KIND="ok"
+    return
+  fi
+
   tput cnorm 2>/dev/null || printf '\033[?25h'
   printf '\033[2J\033[H'
   case "$idx" in
     0)
+      local open_target
+      open_target="$(browser_url)"
       if [ "$TUI_RUNNING" -eq 1 ]; then
         open_browser
-        TUI_MSG="✓ $(msg "Browser opened at" "Browser aperto su") $URL"
+        TUI_MSG="✓ $(msg "Browser opened at" "Browser aperto su") $open_target"
         TUI_MSG_KIND="ok"
       else
         if do_start auto; then
-          TUI_MSG="✓ $(msg "Polymer started at" "Polymer avviato su") $URL"
+          TUI_MSG="✓ $(msg "Polymer started at" "Polymer avviato su") $open_target"
           TUI_MSG_KIND="ok"
         else
           TUI_MSG="× $(msg "Startup failed" "Errore durante l'avvio")"
@@ -1139,7 +2058,11 @@ tui_run_action() {
       pause_prompt
       TUI_MSG=""
       ;;
-    9)
+    10)
+      do_cli_tui
+      TUI_MSG=""
+      ;;
+    11)
       exit 0
       ;;
   esac
@@ -1154,7 +2077,7 @@ do_tui() {
   fi
 
   local selected=0
-  local count=10
+  local count=12
   local need_draw=1
   tput civis 2>/dev/null || printf '\033[?25l'
   printf '\033[2J\033[H'
@@ -1191,7 +2114,7 @@ do_tui() {
       esac
     elif [ "$key" = "" ] || [ "$key" = $'\n' ] || [ "$key" = $'\r' ]; then
       tui_run_action "$selected"
-      [ "$selected" -ne 8 ] && tui_collect_status
+      [ "$selected" -ne 8 ] && [ "$selected" -ne 9 ] && tui_collect_status
     else
       case "$key" in
         1) selected=0; tui_run_action 0; tui_collect_status ;;
@@ -1203,6 +2126,8 @@ do_tui() {
         7) selected=6; tui_run_action 6; tui_collect_status ;;
         8) selected=7; tui_run_action 7; tui_collect_status ;;
         9) selected=8; tui_run_action 8 ;;
+        u|U) selected=9; tui_run_action 9 ;;
+        c|C) selected=10; tui_run_action 10; tui_collect_status ;;
         q|Q) exit 0 ;;
         k|K) selected=$(( (selected - 1 + count) % count )) ;;
         j|J) selected=$(( (selected + 1) % count )) ;;
@@ -1212,7 +2137,56 @@ do_tui() {
 }
 
 # ------------------------------------------------------------------ Dispatch
-CMD="${1:-}"
+CMD=""
+CLI_SUB_ARGS=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --beta|-b)
+      UI_MODE="beta"
+      ;;
+    --classic)
+      UI_MODE="classic"
+      ;;
+    --ui=beta)
+      UI_MODE="beta"
+      ;;
+    --ui=classic)
+      UI_MODE="classic"
+      ;;
+    --ui)
+      shift
+      if [ "$#" -eq 0 ]; then
+        echo "${C_RED}$(msg "Missing value for --ui (use classic or beta)." "Valore mancante per --ui (usa classic o beta).")${C_RESET}"
+        exit 1
+      fi
+      case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+        beta) UI_MODE="beta" ;;
+        classic) UI_MODE="classic" ;;
+        *)
+          echo "${C_RED}$(msg "Invalid --ui value:" "Valore --ui non valido:") $1${C_RESET}"
+          exit 1
+          ;;
+      esac
+      ;;
+    cli|--cli)
+      CMD="cli"
+      shift
+      CLI_SUB_ARGS=("$@")
+      break
+      ;;
+    *)
+      if [ -z "$CMD" ]; then
+        CMD="$1"
+      else
+        echo "${C_RED}$(msg "Unexpected argument:" "Argomento inatteso:") $1${C_RESET}"
+        print_help
+        exit 1
+      fi
+      ;;
+  esac
+  shift
+done
+
 case "$CMD" in
   ""|tui|--tui)                 do_tui ;;
   start|--start|avvia)          do_start auto || { pause_prompt; exit 1; } ;;
@@ -1222,6 +2196,7 @@ case "$CMD" in
   status|--status|stato)        do_status ;;
   logs|--logs)                  do_logs ;;
   folders|--folders|cartelle)   do_pick_folders ;;
+  cli|--cli)                    do_cli ${CLI_SUB_ARGS[@]+"${CLI_SUB_ARGS[@]}"} || exit 1 ;;
   about|--about|crediti)        do_about ;;
   help|-h|--help)               print_help ;;
   *)

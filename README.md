@@ -63,6 +63,8 @@ opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
 
    From the TUI menu, choose **1 Start Polymer and open browser** (it automatically
    starts Docker Desktop when supported, builds/starts the container, and opens the Web UI).
+   The classic interface opens by default; press **`u`** in the TUI (or pass
+   `--beta` / open `http://localhost:8501/?ui=beta`) to try the new Beta workbench UI.
    The first build takes **10–20 minutes** (it downloads ~4 GB of scientific
    libraries and compiles the modules). This happens only once.
 4. The browser opens at **<http://localhost:8501>**. The first launch shows a
@@ -140,7 +142,22 @@ the app; restart with the launcher to apply.
 
 ## Command line (optional)
 
-Instead of the launcher, from the repository root:
+Instead of the web interface, you can run the official Polymer CLI tools inside
+the container from the launcher (TUI option **`c`** → *Official Polymer CLI*,
+or directly via `cli`):
+
+```bash
+./start-polymer.command cli polymer <input> <output> [-fmt hdf4|netcdf4|autodetect]
+./start-polymer.command cli get_auxdata
+./start-polymer.command cli ancillary_era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
+./start-polymer.command cli postprocess_modis <file.nc> <dir_out> [options]
+./start-polymer.command cli shell          # interactive bash in the 'polymer' conda env
+./start-polymer.command cli help           # full CLI help & path mapping
+```
+
+(On Windows, use `start-polymer.bat cli ...`.)
+
+Or control Docker Compose directly from the repository root:
 
 ```bash
 docker compose -f docker/docker-compose.yml up --build   # first time / after update
