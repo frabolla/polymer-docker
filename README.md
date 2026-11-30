@@ -153,8 +153,8 @@ NOTE: the command `make all` will download the auxiliary files and proceed to th
 
 ### 2.1 Command line interface
 
-The `polymer` command (or the script `polymer_cli.py` in the Polymer repository)
-processes a Level1 product:
+The `polymer` command (or equivalently `python -m polymer`) processes a Level1
+product:
 ```
 polymer <level1> <level2.nc>
 polymer <level1> -o <output_directory>

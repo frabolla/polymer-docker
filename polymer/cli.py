@@ -135,9 +135,15 @@ def run_polymer_args(args=None) -> dict:
     return kwargs
 
 
-def main(args=None) -> Path:
+def main(args=None) -> None:
+    """
+    Entry point of the `polymer` command (and `python -m polymer`)
+
+    Returns None, as the return value of a console script entry point is used as
+    exit status (sys.exit).
+    """
     from polymer.main import run_polymer
-    return run_polymer(**run_polymer_args(args))
+    run_polymer(**run_polymer_args(args))
 
 
 if __name__ == "__main__":
