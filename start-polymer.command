@@ -130,6 +130,74 @@ cleanup_terminal() {
 }
 trap cleanup_terminal EXIT INT TERM
 
+_tui_echo_off() {
+  [ -t 0 ] && stty -echo 2>/dev/null || true
+}
+
+_tui_echo_on() {
+  [ -t 0 ] && stty echo 2>/dev/null || true
+}
+
+TUI_KEY_TOKEN=""
+_tui_read_key() {
+  TUI_KEY_TOKEN=""
+  local k="" rc=0
+  IFS= read -r -s -n 1 -t 1 k || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    return "$rc"
+  fi
+  if [ "$k" = "" ] || [ "$k" = $'\n' ] || [ "$k" = $'\r' ]; then
+    TUI_KEY_TOKEN="ENTER"
+    return 0
+  fi
+  if [ "$k" = $'\x1b' ]; then
+    local c1="" c2="" seq="" ch=""
+    IFS= read -r -s -n 1 -t 1 c1 || true
+    if [ -z "$c1" ]; then
+      TUI_KEY_TOKEN="ESC"
+      return 0
+    fi
+    if [ "$c1" = "[" ] || [ "$c1" = "O" ]; then
+      IFS= read -r -s -n 1 -t 1 c2 || true
+      seq="${c1}${c2}"
+      if [ "$c1" = "[" ]; then
+        case "$c2" in
+          M)
+            local _m=""
+            IFS= read -r -s -n 3 -t 1 _m || true
+            TUI_KEY_TOKEN="IGNORE"
+            return 0
+            ;;
+          [0-9]|';'|'<'|'?'|'=')
+            local _n=0
+            while [ "$_n" -lt 24 ]; do
+              IFS= read -r -s -n 1 -t 1 ch || break
+              [ -z "$ch" ] && break
+              seq="${seq}${ch}"
+              case "$ch" in
+                [A-Za-z~]) break ;;
+              esac
+              _n=$((_n + 1))
+            done
+            ;;
+        esac
+      fi
+      case "$seq" in
+        "[A"|"OA"|"[1;"*A|"[5~"|"["*"A") TUI_KEY_TOKEN="UP" ;;
+        "[B"|"OB"|"[1;"*B|"[6~"|"["*"B") TUI_KEY_TOKEN="DOWN" ;;
+        "[<64;"*) TUI_KEY_TOKEN="UP" ;;
+        "[<65;"*) TUI_KEY_TOKEN="DOWN" ;;
+        *) TUI_KEY_TOKEN="IGNORE" ;;
+      esac
+      return 0
+    fi
+    TUI_KEY_TOKEN="IGNORE"
+    return 0
+  fi
+  TUI_KEY_TOKEN="$k"
+  return 0
+}
+
 print_help() {
   local me
   me="$(basename "$0")"
@@ -1296,9 +1364,15 @@ tui_draw() {
   printf '\033[H'
 
   local subtitle fork_line credits_line
-  subtitle="$(msg "v${VERSION} · Atmospheric corrector" "v${VERSION} · Correttore atmosferico")"
+  subtitle="$(msg "Atmospheric corrector" "Correttore atmosferico")"
   fork_line="$(msg "Fork of original Polymer by HYGEOS (unofficial)" "Fork di Polymer originale di HYGEOS (non ufficiale)")"
   credits_line="HYGEOS (Polymer) · Francesco Tarini (@frabolla)"
+
+  local art1 art2 art3 art4
+  art1=' ___   ___  _    __   ____  __ ___ ___ '
+  art2='| _ \ / _ \| |   \ \ / /  \/  | __| _ \'
+  art3='|  _/| (_) | |__  \ V /| |\/| | _||   /'
+  art4='|_|   \___/|____|  |_| |_|  |_|___|_|_\'
 
   local lbl_docker lbl_cont lbl_ui lbl_res lbl_dirs
   lbl_docker="$(msg "Docker        " "Docker        ")"
@@ -1308,9 +1382,14 @@ tui_draw() {
   lbl_dirs="$(msg   "Folders       " "Cartelle      ")"
 
   printf "%s╭%s╮%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
-  printf "%s│%s  %sPOLYMER DOCKER%s  %s%s%s%s│%s\033[K\n" \
-    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$C_RESET" "$C_DIM" \
-    "$(_pad_right "$subtitle" 50)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art1" 42)" "$C_RESET" "$C_BOLD" "$(_pad_right "DOCKER" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art2" 42)" "$C_RESET" "$C_TEAL" "$(_pad_right "v${VERSION}" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art3" 42)" "$C_RESET" "$C_DIM" "$(_pad_right "$subtitle" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  %s%s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art4" 42)" "$C_RESET" "$(_pad_right "" 22)" "$C_TEAL" "$C_RESET"
   printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
   printf "%s│%s  %s[FORK]%s %s%s%s%s│%s\033[K\n" \
     "$C_TEAL" "$C_RESET" "$C_YELLOW" "$C_RESET" "$C_BOLD" \
@@ -1441,14 +1520,25 @@ tui_cli_draw() {
   printf '\033[H'
 
   local subtitle lbl_cont lbl_dirs
-  subtitle="$(msg "Official Polymer CLI (inside container)" "Polymer CLI ufficiale (nel container)")"
+  subtitle="$(msg "Official Polymer CLI" "CLI ufficiale Polymer")"
   lbl_cont="$(msg "Container     " "Container     ")"
   lbl_dirs="$(msg "Input / Output" "Input / Output")"
 
+  local art1 art2 art3 art4
+  art1=' ___   ___  _    __   ____  __ ___ ___ '
+  art2='| _ \ / _ \| |   \ \ / /  \/  | __| _ \'
+  art3='|  _/| (_) | |__  \ V /| |\/| | _||   /'
+  art4='|_|   \___/|____|  |_| |_|  |_|___|_|_\'
+
   printf "%s╭%s╮%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
-  printf "%s│%s  %sPOLYMER CLI%s     %s%s%s%s│%s\033[K\n" \
-    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$C_RESET" "$C_DIM" \
-    "$(_pad_right "$subtitle" 50)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art1" 42)" "$C_RESET" "$C_BOLD" "$(_pad_right "TERMINAL CLI" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art2" 42)" "$C_RESET" "$C_TEAL" "$(_pad_right "v${VERSION}" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art3" 42)" "$C_RESET" "$C_DIM" "$(_pad_right "$subtitle" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
+  printf "%s│%s  %s%s%s%s  %s│%s\033[K\n" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art4" 42)" "$C_RESET" "$(_pad_right "" 22)" "$C_TEAL" "$C_RESET"
   printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
 
   if [ "$TUI_RUNNING" -eq 1 ]; then
@@ -1828,6 +1918,7 @@ _cli_tui_wizard_shell() {
 
 tui_cli_run_action() {
   local idx="$1"
+  _tui_echo_on
   tput cnorm 2>/dev/null || printf '\033[?25h'
   printf '\033[2J\033[H'
   case "$idx" in
@@ -1838,6 +1929,7 @@ tui_cli_run_action() {
     4) _cli_tui_wizard_shell ;;
     5) return 1 ;;
   esac
+  _tui_echo_off
   tput civis 2>/dev/null || printf '\033[?25l'
   printf '\033[2J\033[H'
   return 0
@@ -1849,6 +1941,7 @@ do_cli_tui() {
   local need_draw=1
   TUI_CLI_MSG=""
   TUI_CLI_MSG_KIND="info"
+  _tui_echo_off
   tput civis 2>/dev/null || printf '\033[?25l'
   printf '\033[2J\033[H'
   tui_collect_status
@@ -1859,42 +1952,38 @@ do_cli_tui() {
       need_draw=0
     fi
 
-    local key="" rc=0
-    IFS= read -r -s -n 1 -t 1 key || rc=$?
+    local rc=0
+    _tui_read_key || rc=$?
     if [ "$rc" -ne 0 ]; then
       if [ ! -t 0 ]; then
         break
       fi
       continue
     fi
+    if [ "$TUI_KEY_TOKEN" = "IGNORE" ]; then
+      continue
+    fi
     need_draw=1
 
-    if [ "$key" = $'\x1b' ]; then
-      local seq=""
-      IFS= read -r -s -n 2 -t 1 seq || true
-      case "$seq" in
-        "[A"|"OA") selected=$(( (selected - 1 + count) % count )) ;;
-        "[B"|"OB") selected=$(( (selected + 1) % count )) ;;
-        "") break ;;
-      esac
-    elif [ "$key" = "" ] || [ "$key" = $'\n' ] || [ "$key" = $'\r' ]; then
-      if ! tui_cli_run_action "$selected"; then
-        break
-      fi
-      tui_collect_status
-    else
-      case "$key" in
-        1) selected=0; tui_cli_run_action 0 || true; tui_collect_status ;;
-        2) selected=1; tui_cli_run_action 1 || true; tui_collect_status ;;
-        3) selected=2; tui_cli_run_action 2 || true; tui_collect_status ;;
-        4) selected=3; tui_cli_run_action 3 || true; tui_collect_status ;;
-        5) selected=4; tui_cli_run_action 4 || true; tui_collect_status ;;
-        b|B|q|Q) break ;;
-        k|K) selected=$(( (selected - 1 + count) % count )) ;;
-        j|J) selected=$(( (selected + 1) % count )) ;;
-      esac
-    fi
+    case "$TUI_KEY_TOKEN" in
+      UP|k|K) selected=$(( (selected - 1 + count) % count )) ;;
+      DOWN|j|J) selected=$(( (selected + 1) % count )) ;;
+      ENTER)
+        if ! tui_cli_run_action "$selected"; then
+          break
+        fi
+        tui_collect_status
+        ;;
+      1) selected=0; tui_cli_run_action 0 || true; tui_collect_status ;;
+      2) selected=1; tui_cli_run_action 1 || true; tui_collect_status ;;
+      3) selected=2; tui_cli_run_action 2 || true; tui_collect_status ;;
+      4) selected=3; tui_cli_run_action 3 || true; tui_collect_status ;;
+      5) selected=4; tui_cli_run_action 4 || true; tui_collect_status ;;
+      ESC|b|B|q|Q) break ;;
+      *) need_draw=0 ;;
+    esac
   done
+  _tui_echo_on
 }
 
 tui_run_action() {
@@ -1912,6 +2001,7 @@ tui_run_action() {
     return
   fi
 
+  _tui_echo_on
   tput cnorm 2>/dev/null || printf '\033[?25h'
   printf '\033[2J\033[H'
   case "$idx" in
@@ -1995,6 +2085,7 @@ tui_run_action() {
       exit 0
       ;;
   esac
+  _tui_echo_off
   tput civis 2>/dev/null || printf '\033[?25l'
   printf '\033[2J\033[H'
 }
@@ -2008,6 +2099,7 @@ do_tui() {
   local selected=0
   local count=11
   local need_draw=1
+  _tui_echo_off
   tput civis 2>/dev/null || printf '\033[?25l'
   printf '\033[2J\033[H'
   tui_collect_status
@@ -2022,9 +2114,8 @@ do_tui() {
       handle_web_shutdown
     fi
 
-    local key=""
     local rc=0
-    IFS= read -r -s -n 1 -t 1 key || rc=$?
+    _tui_read_key || rc=$?
     if [ "$rc" -ne 0 ]; then
       # In Bash 3.2 (macOS), read -t timeout returns 1 (same as EOF); only break if stdin is closed.
       if [ ! -t 0 ]; then
@@ -2032,35 +2123,31 @@ do_tui() {
       fi
       continue
     fi
+    if [ "$TUI_KEY_TOKEN" = "IGNORE" ] || [ "$TUI_KEY_TOKEN" = "ESC" ]; then
+      continue
+    fi
     need_draw=1
 
-    if [ "$key" = $'\x1b' ]; then
-      local seq=""
-      IFS= read -r -s -n 2 -t 1 seq || true
-      case "$seq" in
-        "[A"|"OA") selected=$(( (selected - 1 + count) % count )) ;;
-        "[B"|"OB") selected=$(( (selected + 1) % count )) ;;
-      esac
-    elif [ "$key" = "" ] || [ "$key" = $'\n' ] || [ "$key" = $'\r' ]; then
-      tui_run_action "$selected"
-      [ "$selected" -ne 8 ] && tui_collect_status
-    else
-      case "$key" in
-        1) selected=0; tui_run_action 0; tui_collect_status ;;
-        2) selected=1; tui_run_action 1; tui_collect_status ;;
-        3) selected=2; tui_run_action 2; tui_collect_status ;;
-        4) selected=3; tui_run_action 3; tui_collect_status ;;
-        5) selected=4; tui_run_action 4; tui_collect_status ;;
-        6) selected=5; tui_run_action 5; tui_collect_status ;;
-        7) selected=6; tui_run_action 6; tui_collect_status ;;
-        8) selected=7; tui_run_action 7; tui_collect_status ;;
-        9) selected=8; tui_run_action 8 ;;
-        c|C) selected=9; tui_run_action 9; tui_collect_status ;;
-        q|Q) exit 0 ;;
-        k|K) selected=$(( (selected - 1 + count) % count )) ;;
-        j|J) selected=$(( (selected + 1) % count )) ;;
-      esac
-    fi
+    case "$TUI_KEY_TOKEN" in
+      UP|k|K) selected=$(( (selected - 1 + count) % count )) ;;
+      DOWN|j|J) selected=$(( (selected + 1) % count )) ;;
+      ENTER)
+        tui_run_action "$selected"
+        [ "$selected" -ne 8 ] && tui_collect_status
+        ;;
+      1) selected=0; tui_run_action 0; tui_collect_status ;;
+      2) selected=1; tui_run_action 1; tui_collect_status ;;
+      3) selected=2; tui_run_action 2; tui_collect_status ;;
+      4) selected=3; tui_run_action 3; tui_collect_status ;;
+      5) selected=4; tui_run_action 4; tui_collect_status ;;
+      6) selected=5; tui_run_action 5; tui_collect_status ;;
+      7) selected=6; tui_run_action 6; tui_collect_status ;;
+      8) selected=7; tui_run_action 7; tui_collect_status ;;
+      9) selected=8; tui_run_action 8 ;;
+      c|C) selected=9; tui_run_action 9; tui_collect_status ;;
+      q|Q) exit 0 ;;
+      *) need_draw=0 ;;
+    esac
   done
 }
 

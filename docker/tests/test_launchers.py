@@ -288,3 +288,67 @@ def test_dockerfile_has_polymer_cli_wrapper():
     dockerfile = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
     assert "/usr/local/bin/polymer" in dockerfile
     assert "from polymer.cli import main" in dockerfile
+
+
+def test_unix_tui_key_reader_handles_csi_and_mouse_sequences():
+    """Verify _tui_read_key consumes multi-byte escape, function, and mouse sequences cleanly."""
+    script = (
+        f'eval "$(sed -n "1,/^# ---* Dispatch/p" "{UNIX_TUI}")"; '
+        f'while _tui_read_key; do printf "TOK=%s\\n" "$TUI_KEY_TOKEN"; done'
+    )
+    # Sequence stream: Up, Down, SS3 Up, PageUp, PageDown, F5 ([15~), Shift+Up ([1;2A),
+    # SGR mouse up, SGR mouse down, X10 mouse ([Mabc), Alt+x, Enter, 'c'
+    payload = (
+        b"\x1b[A"
+        b"\x1b[B"
+        b"\x1bOA"
+        b"\x1b[5~"
+        b"\x1b[6~"
+        b"\x1b[15~"
+        b"\x1b[1;2A"
+        b"\x1b[<64;30;10M"
+        b"\x1b[<65;30;10M"
+        b"\x1b[Mabc"
+        b"\x1bx"
+        b"\n"
+        b"c"
+    )
+    res = subprocess.run(
+        ["bash", "-c", script],
+        input=payload,
+        capture_output=True,
+        timeout=10,
+    )
+    assert res.returncode == 0, res.stderr.decode("utf-8", errors="replace")
+    tokens = [
+        ln.split("=", 1)[1]
+        for ln in res.stdout.decode("utf-8").splitlines()
+        if ln.startswith("TOK=")
+    ]
+    assert tokens == [
+        "UP",      # \x1b[A
+        "DOWN",    # \x1b[B
+        "UP",      # \x1bOA
+        "UP",      # \x1b[5~ (PageUp)
+        "DOWN",    # \x1b[6~ (PageDown)
+        "IGNORE",  # \x1b[15~ (F5, trailing 5~ must not trigger '5')
+        "UP",      # \x1b[1;2A (Shift+Up)
+        "UP",      # SGR scroll up
+        "DOWN",    # SGR scroll down
+        "IGNORE",  # X10 mouse
+        "IGNORE",  # Alt+x
+        "ENTER",   # \n
+        "c",       # 'c'
+    ]
+
+
+def test_tui_ascii_banner_and_scroll_parity():
+    for tui in (UNIX_TUI, WIN_TUI):
+        text = tui.read_text(encoding="utf-8")
+        assert r"|  _/| (_) | |__  \ V /| |\/| | _||   /" in text
+    win_text = WIN_TUI.read_text(encoding="utf-8")
+    assert "PageUp" in win_text
+    assert "PageDown" in win_text
+    unix_text = UNIX_TUI.read_text(encoding="utf-8")
+    assert "stty -echo" in unix_text
+    assert "_tui_read_key" in unix_text

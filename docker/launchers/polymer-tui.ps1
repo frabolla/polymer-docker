@@ -1110,9 +1110,14 @@ function Draw-Tui {
         try { [Console]::Clear() } catch {}
     }
 
-    $subtitle = Msg "v$Version - Atmospheric corrector" "v$Version - Correttore atmosferico"
+    $subtitle = Msg "Atmospheric corrector" "Correttore atmosferico"
     $forkLine = Msg "Fork of original Polymer by HYGEOS (unofficial)" "Fork di Polymer originale di HYGEOS (non ufficiale)"
     $creditsLine = "HYGEOS (Polymer) - Francesco Tarini (@frabolla)"
+
+    $art1 = ' ___   ___  _    __   ____  __ ___ ___ '
+    $art2 = '| _ \ / _ \| |   \ \ / /  \/  | __| _ \'
+    $art3 = '|  _/| (_) | |__  \ V /| |\/| | _||   /'
+    $art4 = '|_|   \___/|____|  |_| |_|  |_|___|_|_\'
 
     $lblDocker = Msg "Docker        " "Docker        "
     $lblCont   = Msg "Container     " "Container     "
@@ -1122,7 +1127,10 @@ function Draw-Tui {
 
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add("$C_TEAL$tl$bar$tr$C_RESET$clr")
-    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}POLYMER DOCKER${C_RESET}  ${C_DIM}$(Pad-RightExact $subtitle 50)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}$(Pad-RightExact $art1 42)${C_RESET}${C_BOLD}$(Pad-RightExact 'DOCKER' 22)${C_RESET}  $C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}$(Pad-RightExact $art2 42)${C_RESET}${C_TEAL}$(Pad-RightExact "v$Version" 22)${C_RESET}  $C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}$(Pad-RightExact $art3 42)${C_RESET}${C_DIM}$(Pad-RightExact $subtitle 22)${C_RESET}  $C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}$(Pad-RightExact $art4 42)${C_RESET}$(Pad-RightExact '' 22)  $C_TEAL$vt$C_RESET$clr")
     $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
     $lines.Add("$C_TEAL$vt$C_RESET  ${C_YELLOW}[FORK]${C_RESET} ${C_BOLD}$(Pad-RightExact $forkLine 59)$C_RESET$C_TEAL$vt$C_RESET$clr")
     $lines.Add("$C_TEAL$vt$C_RESET  Original repo  : ${C_BTEAL}$(Pad-RightExact $UpstreamRepo 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
@@ -1236,13 +1244,21 @@ function Draw-CliTui {
         try { [Console]::Clear() } catch {}
     }
 
-    $subtitle = Msg "Official Polymer CLI (inside container)" "Polymer CLI ufficiale (nel container)"
+    $subtitle = Msg "Official Polymer CLI" "CLI ufficiale Polymer"
     $lblCont = Msg "Container     " "Container     "
     $lblDirs = Msg "Input / Output" "Input / Output"
 
+    $art1 = ' ___   ___  _    __   ____  __ ___ ___ '
+    $art2 = '| _ \ / _ \| |   \ \ / /  \/  | __| _ \'
+    $art3 = '|  _/| (_) | |__  \ V /| |\/| | _||   /'
+    $art4 = '|_|   \___/|____|  |_| |_|  |_|___|_|_\'
+
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add("$C_TEAL$tl$bar$tr$C_RESET$clr")
-    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}POLYMER CLI${C_RESET}     ${C_DIM}$(Pad-RightExact $subtitle 50)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}$(Pad-RightExact $art1 42)${C_RESET}${C_BOLD}$(Pad-RightExact 'TERMINAL CLI' 22)${C_RESET}  $C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}$(Pad-RightExact $art2 42)${C_RESET}${C_TEAL}$(Pad-RightExact "v$Version" 22)${C_RESET}  $C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}$(Pad-RightExact $art3 42)${C_RESET}${C_DIM}$(Pad-RightExact $subtitle 22)${C_RESET}  $C_TEAL$vt$C_RESET$clr")
+    $lines.Add("$C_TEAL$vt$C_RESET  ${C_BTEAL}$(Pad-RightExact $art4 42)${C_RESET}$(Pad-RightExact '' 22)  $C_TEAL$vt$C_RESET$clr")
     $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
 
     if ($Script:TuiRunning) {
@@ -1585,14 +1601,17 @@ function Do-CliTui {
             Start-Sleep -Milliseconds 200
             continue
         }
-        $needDraw = $true
         $keyInfo = [Console]::ReadKey($true)
         $k = $keyInfo.Key
         $ch = $keyInfo.KeyChar
+        if (($keyInfo.Modifiers -band [ConsoleModifiers]::Alt) -ne 0 -and ($keyInfo.Modifiers -band [ConsoleModifiers]::Control) -eq 0) {
+            continue
+        }
+        $needDraw = $true
 
-        if ($k -eq [ConsoleKey]::UpArrow -or $ch -eq 'k' -or $ch -eq 'K') {
+        if ($k -eq [ConsoleKey]::UpArrow -or $k -eq [ConsoleKey]::PageUp -or $ch -eq 'k' -or $ch -eq 'K') {
             $selected = ($selected - 1 + $count) % $count
-        } elseif ($k -eq [ConsoleKey]::DownArrow -or $ch -eq 'j' -or $ch -eq 'J') {
+        } elseif ($k -eq [ConsoleKey]::DownArrow -or $k -eq [ConsoleKey]::PageDown -or $ch -eq 'j' -or $ch -eq 'J') {
             $selected = ($selected + 1) % $count
         } elseif ($k -eq [ConsoleKey]::Enter) {
             $cont = Invoke-CliTuiAction $selected
@@ -1605,6 +1624,8 @@ function Do-CliTui {
             Update-TuiStatus
         } elseif ($ch -eq 'b' -or $ch -eq 'B' -or $ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
             break
+        } else {
+            $needDraw = $false
         }
     }
 }
@@ -1766,14 +1787,17 @@ function Do-Tui {
                 Start-Sleep -Milliseconds 300
                 continue
             }
-            $needDraw = $true
             $keyInfo = [Console]::ReadKey($true)
             $k = $keyInfo.Key
             $ch = $keyInfo.KeyChar
+            if (($keyInfo.Modifiers -band [ConsoleModifiers]::Alt) -ne 0 -and ($keyInfo.Modifiers -band [ConsoleModifiers]::Control) -eq 0) {
+                continue
+            }
+            $needDraw = $true
 
-            if ($k -eq [ConsoleKey]::UpArrow -or $ch -eq 'k' -or $ch -eq 'K') {
+            if ($k -eq [ConsoleKey]::UpArrow -or $k -eq [ConsoleKey]::PageUp -or $ch -eq 'k' -or $ch -eq 'K') {
                 $selected = ($selected - 1 + $count) % $count
-            } elseif ($k -eq [ConsoleKey]::DownArrow -or $ch -eq 'j' -or $ch -eq 'J') {
+            } elseif ($k -eq [ConsoleKey]::DownArrow -or $k -eq [ConsoleKey]::PageDown -or $ch -eq 'j' -or $ch -eq 'J') {
                 $selected = ($selected + 1) % $count
             } elseif ($k -eq [ConsoleKey]::Enter) {
                 $cont = Invoke-TuiAction $selected
@@ -1791,6 +1815,8 @@ function Do-Tui {
                 Update-TuiStatus
             } elseif ($ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
                 break
+            } else {
+                $needDraw = $false
             }
         }
     } finally {
