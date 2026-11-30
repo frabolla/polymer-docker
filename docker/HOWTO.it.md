@@ -195,7 +195,7 @@ interni — ma **PRISMA non parte** senza un account NASA Earthdata o Copernicus
 
    Accettati: cartelle `.SEN3` (Sentinel-3 OLCI), cartelle `.SAFE`
    (Sentinel-2 MSI), file `.he5` (PRISMA), file `.N1` (MERIS), file `.L1C`
-   (MODIS / VIIRS / SeaWiFS).
+   (MODIS / VIIRS / SeaWiFS), file `.nc` (PACE OCI / HYPSO).
 
    **PRISMA richiede due file:** il Level-1 (`PRS_L1_STD_OFFL_….he5`) **e** il
    suo file Level-2C (`PRS_L2C_STD_….he5`, stesso nome). Metti **entrambi** in
@@ -220,26 +220,36 @@ interni — ma **PRISMA non parte** senza un account NASA Earthdata o Copernicus
      **NASA Earthdata**, **Copernicus ERA5** o **Nessuna** (climatologie
      interne; non per PRISMA). Nulla è preselezionato — scegli a ogni
      elaborazione.
-   - **Gestione della terra** — **Escludi la terra** (predefinito: i pixel di
-     terra non vengono corretti), **Correggi anche i pixel di terra** (si elabora
-     ogni pixel; nuvole e dati non validi restano esclusi) o **Usa la maschera
-     GSW** (serve il dataset Global Surface Water in `data/auxdata/gsw`).
-   - **Parametri comuni** — cambiali solo se serve (numero di core CPU, un
-     eventuale ritaglio della scena).
-4. Clicca **Avvia Polymer**. Durante l'elaborazione si aggiornano una barra di
-   avanzamento e il log; un pulsante **Annulla** la interrompe. Continua anche
-   se cambi scheda.
+   - **Gestione della terra e maschere** — **Escludi la terra** (predefinito: i
+     pixel di terra non vengono corretti), **Correggi anche i pixel di terra**
+     (si elabora ogni pixel; nuvole e dati non validi restano esclusi) o **Usa
+     la maschera GSW** (con soglia acqua e aggregazione configurabili; scarica i
+     tile in `data/auxdata/gsw`). Puoi anche attivare/disattivare la maschera
+     nuvole, caricare una maschera esterna (ritagliata in automatico se usi il
+     ritaglio scena), definire regioni rettangolari oppure salvare/richiamare i
+     **profili di configurazione** in cima alla scheda.
+   - **Parametri comuni** — cambiali solo se serve (numero di core CPU,
+     esecuzione seriale o parallela, eventuale ritaglio della scena).
+4. Se vuoi, clicca **Verifica configurazione** per un controllo rapido pre-avvio,
+   poi clicca **Avvia Polymer**. Barre di avanzamento, stima dei tempi e log si
+   aggiornano durante l'elaborazione; **Annulla** interrompe il singolo job o
+   l'intero lotto. Continua anche se cambi scheda.
 5. Al termine il file risultato è nella cartella **`data/output`**. Se hai
    elaborato più prodotti, una tabella riepilogo mostra quali sono riuscite e un
    pulsante ripete solo i falliti.
 6. Apri la scheda **Risultati**: scegli il file di output e clicca **Scarica
-   questo file**, oppure usa il pannello *Cartelle di lavoro* per aprire la
-   cartella `data/output` sul tuo computer. C'è un "controllo visivo rapido"
-   facoltativo che mostra una piccola anteprima RGB — solo per confermare che la
-   correzione è stata eseguita; ciò che conta è il file. A fine elaborazione
-   senti anche un breve suono e vedi una conferma verde.
+   questo file**, clicca **Esporta GeoTIFF** per ottenere un raster
+   georeferenziato per GIS, oppure usa il pannello *Cartelle di lavoro* per
+   aprire `data/output` sul tuo computer. L'anteprima rapida mostra una mappa
+   RGB/variabile (salvabile come PNG) oppure la vista **Flag qualità / maschere**.
+   A fine elaborazione senti anche un breve suono e vedi una conferma verde.
 
-La scheda **Cronologia** mostra una tabella delle elaborazioni precedenti.
+La scheda **Cronologia** mostra le elaborazioni precedenti (con ricerca e il
+pulsante **Carica nel form** per riutilizzarne le impostazioni). Nella scheda
+**Configurazione**, **Manutenzione e diagnostica** permette di pulire in
+sicurezza le cache vecchie o scaricare un pacchetto diagnostico senza
+credenziali. Quando hai finito puoi cliccare **Chiudi Polymer** in fondo alla
+barra laterale sinistra per arrestare Docker in modo pulito.
 
 ---
 

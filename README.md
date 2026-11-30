@@ -77,19 +77,26 @@ opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
    **Processing** as the main tab.
 5. Put your **Level-1** products in the `data/input/` folder next to the project
    (`.SEN3` folders for Sentinel-3 OLCI, `.SAFE` for Sentinel-2 MSI, `.he5` for
-   PRISMA, `.N1` for MERIS, `.L1C` for MODIS/VIIRS/SeaWiFS) — or use the in-app
-   **Upload a product** panel. Reload the page.
-6. **Processing** tab → pick one or more products and a sensor (`auto` shows the
-   detected one). Choose the **meteorological-data source** (nothing is
+   PRISMA, `.N1` for MERIS, `.L1C` for MODIS/VIIRS/SeaWiFS, `.nc` for PACE OCI
+   / HYPSO) — or use the in-app **Upload a product** panel. Reload the page.
+6. **Processing** tab → optionally load/save a **configuration profile**, pick
+   one or more products (serial or parallel execution with automatic CPU core
+   balancing), and pick a sensor (`auto` shows the detected one) and API (`auto`,
+   `v4`, or `v5`). Choose the **meteorological-data source** (nothing is
    pre-selected — NASA / Copernicus ERA5 / none — climatologies are not allowed
-   for PRISMA) and, if needed, **Land handling** (by default land pixels are not
-   corrected; pick *"Correct land pixels too"* to process them, or *GSW* to use
-   the Global Surface Water dataset). Then **Run Polymer** — a progress bar and a
-   Cancel button track the run; batches get a summary with a "re-run failed"
-   button.
-7. **Results** tab → download the corrected output file (HDF by default), or open
-   its folder from the *Working folders* panel. A short chime and a green banner
-   confirm each run; an optional quick preview shows the corrected image.
+   for PRISMA) and configure the **Masks Manager** (land handling `mask` /
+   `process` / `GSW` with threshold & aggregation, cloud mask, external mask
+   files with auto-crop, rectangular regions, and pixel bitmask flags). Use
+   **Check configuration** for an instant pre-run validation, then **Run
+   Polymer** — progress bars, per-task & batch ETA, logs, and Cancel buttons
+   track the run; batches get a summary with a "re-run failed" button.
+7. **Results** tab → download the corrected output file (HDF by default in v4,
+   NetCDF in v5), export a georeferenced **GeoTIFF**, or open its folder from
+   the *Working folders* panel. A short chime and a green banner confirm each
+   run; the quick preview shows either an RGB/variable map (saveable as PNG) or
+   a **Quality flags / masks** overlay. **History** lets you filter past runs
+   and reload any saved configuration back into the form; **Setup** includes
+   safe cache cleanup and a credential-free **diagnostic bundle** download.
 
 ## After an update (no full rebuild)
 
@@ -147,8 +154,11 @@ docker compose -f docker/docker-compose.yml down          # stop
   the exact conda lock `environment.yml`; arm64 (Apple Silicon) uses the
   explicit lockfile `docker/conda-linux-aarch64.lock` (generated from
   `docker/environment.arm64.yml`).
-- Supported sensors (via Polymer's v4 API): Sentinel-3 OLCI, Sentinel-2 MSI,
-  ENVISAT MERIS, MODIS Aqua, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, ISS HICO.
+- Supported sensors:
+  - **Polymer v4 API**: Sentinel-3 OLCI, Sentinel-2 MSI, ENVISAT MERIS, MODIS
+    Aqua, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, ISS HICO.
+  - **Polymer v5 API**: Sentinel-3 OLCI, **PACE OCI**, **HYPSO** (NetCDF output
+    only; `auto` selects v5 automatically for PACE OCI and HYPSO).
 - **PRISMA** needs the Level-1 (`PRS_L1_STD_OFFL_*.he5`) **and** its Level-2C
   companion (`PRS_L2C_STD_*.he5`) together in `data/input/`; the interface checks
   this before starting.

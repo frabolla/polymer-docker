@@ -190,7 +190,7 @@ account. Without one it still works for most sensors using built-in data — but
 
    Accepted: `.SEN3` folders (Sentinel-3 OLCI), `.SAFE` folders (Sentinel-2 MSI),
    `.he5` files (PRISMA), `.N1` files (MERIS), `.L1C` files
-   (MODIS / VIIRS / SeaWiFS).
+   (MODIS / VIIRS / SeaWiFS), `.nc` files (PACE OCI / HYPSO).
 
    **PRISMA takes two files:** the Level-1 (`PRS_L1_STD_OFFL_….he5`) **and** its
    Level-2C companion (`PRS_L2C_STD_….he5`, same name). Put **both** in
@@ -214,24 +214,35 @@ account. Without one it still works for most sensors using built-in data — but
      **NASA Earthdata**, **Copernicus ERA5**, or **None** (built-in
      climatologies; not allowed for PRISMA). Nothing is pre-selected — choose
      it every run.
-   - **Land handling** — **Mask land out** (default: land pixels are not
-     corrected), **Correct land pixels too** (every pixel is processed; clouds
-     and invalid data are still skipped), or **Use the GSW land mask** (needs the
-     Global Surface Water dataset in `data/auxdata/gsw`).
-   - **Common parameters** — change only if you need to (number of CPU cores, an
-     optional crop of the scene).
-4. Click **Run Polymer**. A progress bar and the log update while it runs; a
-   **Cancel** button stops it. It keeps going if you switch tabs.
+   - **Land handling & Masks Manager** — **Mask land out** (default: land pixels
+     are not corrected), **Correct land pixels too** (every pixel is processed;
+     clouds and invalid data are still skipped), or **Use the GSW land mask**
+     (configurable water threshold and aggregation; downloads GSW tiles into
+     `data/auxdata/gsw`). You can also toggle the cloud mask, upload/select an
+     external mask file (auto-cropped when scene cropping is active), draw
+     rectangular include/exclude regions, or save/load **configuration
+     profiles** at the top of the tab.
+   - **Common parameters** — change only if you need to (number of CPU cores,
+     serial vs parallel execution, an optional crop of the scene).
+4. Optionally click **Check configuration** to run a quick preflight check,
+   then click **Run Polymer**. Progress bars, ETA, and the log update while it
+   runs; **Cancel** stops a job or the whole batch. It keeps going if you switch
+   tabs.
 5. When it finishes, the result file is in the **`data/output`** folder. If you
    ran several products, a summary table shows which succeeded and a button
    re-runs just the failed ones.
 6. Open the **Results** tab: pick the output file and click **Download this
-   file**, or use the *Working folders* panel to open the `data/output` folder on
-   your computer. There is an optional "quick visual check" that renders a small
-   RGB preview — only to confirm the correction ran; the deliverable is the file.
-   You also hear a short chime and see a green confirmation when a run finishes.
+   file**, click **Export GeoTIFF** for a georeferenced GIS raster, or use the
+   *Working folders* panel to open `data/output` on your computer. The quick
+   preview renders an RGB/variable map (saveable as PNG) or a **Quality flags /
+   masks** view. You also hear a short chime and see a green confirmation when a
+   run finishes.
 
-The **History** tab shows a table of your previous runs.
+The **History** tab shows your past runs (with search and a **Load into form**
+button to reuse any saved run's settings). On the **Setup** tab, **Maintenance &
+diagnostics** lets you clean old caches safely or download a credential-free
+diagnostic bundle. When you are done, you can click **Quit Polymer** at the
+bottom of the left sidebar to stop Docker cleanly.
 
 ---
 

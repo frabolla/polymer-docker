@@ -93,27 +93,38 @@ and reused automatically on every later start.
 1. Get your **Level-1** products into `data/input/`, either by copying them into
    the folder that appeared next to the repository (`.SEN3` folders for
    Sentinel-3 OLCI, `.SAFE` for Sentinel-2 MSI, `.he5` for PRISMA, `.N1` for
-   MERIS, `.L1C` for MODIS/VIIRS/SeaWiFS…) **or** with the **Upload a product**
-   panel on the Processing tab (drop a `.zip` for folder products, or a
-   single-file product).
+   MERIS, `.L1C` for MODIS/VIIRS/SeaWiFS, `.nc` for PACE OCI / HYPSO…) **or**
+   with the **Upload a product** panel on the Processing tab (drop a `.zip` for
+   folder products, or a single-file product).
    *To keep the data elsewhere (e.g. an external drive), use **Working folders →
    Change the input / output folders** and restart with the launcher.*
-2. On the **Processing** tab: pick the product; with sensor `auto` the
-   interface shows the detected sensor (for **PRISMA** and **HICO** choose it
-   manually); set the output format and the parameters.
-3. Press **Run Polymer**. A progress bar and the log update while it runs; you
-   can **Cancel** at any time. It keeps running if you switch tabs.
+2. On the **Processing** tab: optionally save/load a **configuration profile**,
+   pick the product(s) and **Execution mode** (serial or parallel with
+   automatic CPU core balancing); with sensor `auto` the interface shows the
+   detected sensor (for **PRISMA** and **HICO** choose it manually) and selects
+   Polymer API `v4` or `v5` automatically. Set the meteorological source,
+   **Masks Manager** (land handling / GSW threshold & aggregation, cloud mask,
+   external masks with auto-crop, rectangular regions, bitmask flags), and any
+   advanced parameters.
+3. Optionally click **Check configuration** to validate inputs, credentials,
+   caches, and masks before queueing, then press **Run Polymer**. Progress bars,
+   ETA, and logs update while it runs; you can **Cancel** individual jobs or the
+   whole batch at any time. It keeps running if you switch tabs or close the tab.
 4. Select **several products at once** for batch processing — a summary table
    shows which succeeded, and a button re-runs just the failed ones.
-5. On the **Results** tab: pick an output file and **Download** it, or copy the
-   `data/output` path from the *Working folders* panel to open it on your
-   computer. An optional "quick visual check" renders a small RGB preview just to
-   confirm the correction ran — the real output is the file itself (HDF by
-   default).
+5. On the **Results** tab: pick an output file and **Download** it, export a
+   georeferenced **GeoTIFF**, or copy the `data/output` path from the *Working
+   folders* panel to open it on your computer. The quick preview renders either
+   an RGB/variable map (saveable as PNG) or a **Quality flags / masks**
+   overlay. **History** lets you filter past runs and reload any saved
+   configuration into the form; **Setup** includes cache cleanup and a
+   credential-free **diagnostic bundle** download.
 
 ## 6. Stop / update
 
-- Stop: `docker compose -f docker/docker-compose.yml down`
+- Stop: click **Quit Polymer** at the bottom of the left sidebar (can also quit
+  Docker Desktop and close the launcher), or run
+  `docker compose -f docker/docker-compose.yml down`.
 - Update after a `git pull`: restart with the launcher (it rebuilds if needed) or
   `docker compose -f docker/docker-compose.yml up --build`.
 
@@ -163,5 +174,7 @@ mounted read-write into the container.
   otherwise, with a message telling you what is missing.
 - MODIS/VIIRS/SeaWiFS need **Level-1C** files prepared beforehand with `l2gen`
   (NASA OBPG), which is not included here.
-- The interface uses Polymer's v4 API (`run_atm_corr`), which covers every sensor
-  listed above.
+- The interface supports both Polymer's **v4 API** (`run_atm_corr` — OLCI, MSI,
+  MERIS, MODIS, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, HICO) and **v5 API**
+  (`run_polymer` — OLCI, PACE OCI, HYPSO, NetCDF output only; external mask
+  files, rectangular mask regions, and custom cloud/GSW thresholds are v4-only).

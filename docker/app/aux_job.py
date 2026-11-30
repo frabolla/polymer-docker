@@ -1,9 +1,9 @@
 """
 Background download of Polymer's static auxiliary data (~1 GB).
 
-`python -m polymer.get_auxdata` is run as a detached subprocess so the Streamlit
-session is not blocked and a stalled download can be cancelled. State lives in
-one file under /data/output/_run/ so it survives Streamlit reruns and tab
+`python -m polymer.get_auxdata` is run as a detached subprocess so the Web UI
+server is not blocked and a stalled download can be cancelled. State lives in
+one file under /data/output/_run/ so it survives page reloads and tab
 switches. Only one download runs at a time.
 
 Public API:

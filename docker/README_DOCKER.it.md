@@ -95,28 +95,40 @@ viene salvato in `data/config/` e riutilizzato a ogni avvio successivo.
 1. Porta i tuoi prodotti **Level-1** in `data/input/`, copiandoli nella cartella
    comparsa accanto al repository (cartelle `.SEN3` per Sentinel-3 OLCI, `.SAFE`
    per Sentinel-2 MSI, `.he5` per PRISMA, `.N1` per MERIS, `.L1C` per
-   MODIS/VIIRS/SeaWiFS…) **oppure** con il pannello **Carica un prodotto** nella
-   scheda Elaborazione (trascina uno `.zip` per i prodotti a cartella, o un
-   prodotto a file singolo).
+   MODIS/VIIRS/SeaWiFS, `.nc` per PACE OCI / HYPSO…) **oppure** con il pannello
+   **Carica un prodotto** nella scheda Elaborazione (trascina uno `.zip` per i
+   prodotti a cartella, o un prodotto a file singolo).
    *Per tenere i dati altrove (es. un disco esterno) usa **Cartelle di lavoro →
    Cambia le cartelle input / output** e riavvia dal launcher.*
-2. Nella scheda **Elaborazione**: seleziona il prodotto; con sensore `auto`
-   l'interfaccia mostra il sensore rilevato (per **PRISMA** e **HICO** sceglilo a
-   mano); imposta formato di output e parametri.
-3. Premi **Avvia Polymer**. Durante l'elaborazione si aggiornano una barra di
-   avanzamento e il log; puoi **Annullare** in qualsiasi momento. Continua anche
-   se cambi scheda.
+2. Nella scheda **Elaborazione**: puoi salvare/caricare un **profilo di
+   configurazione**, scegliere uno o più prodotti e la **Modalità di
+   esecuzione** (seriale o parallela con bilanciamento automatico dei core CPU);
+   con sensore `auto` l'interfaccia mostra il sensore rilevato (per **PRISMA** e
+   **HICO** sceglilo a mano) e seleziona automaticamente l'API `v4` o `v5`.
+   Imposta dati meteo, **Gestione maschere** (terra / soglia e aggregazione GSW,
+   maschera nuvole, maschere esterne con ritaglio automatico, regioni
+   rettangolari, bitmask) e gli eventuali parametri avanzati.
+3. Puoi premere **Verifica configurazione** per controllare input, credenziali,
+   cache e maschere prima dell'avvio, poi **Avvia Polymer**. Barre di
+   avanzamento, stima tempi (ETA) e log si aggiornano in diretta; puoi
+   **Annullare** singoli job o l'intero lotto in qualsiasi momento. L'elaborazione
+   prosegue anche se cambi o chiudi la scheda.
 4. Seleziona **più prodotti insieme** per l'elaborazione in lotto — una tabella
    riepilogo mostra quali sono riuscite e un pulsante ripete solo i falliti.
-5. Nella scheda **Risultati**: scegli un file di output e **Scaricalo**, oppure
-   copia il percorso di `data/output` dal pannello *Cartelle di lavoro* per
-   aprirlo sul tuo computer. Un "controllo visivo rapido" facoltativo mostra una
-   piccola anteprima RGB solo per confermare che la correzione è stata eseguita —
-   l'output vero è il file stesso (HDF per impostazione predefinita).
+5. Nella scheda **Risultati**: scegli un file di output e **Scaricalo**, esporta
+   un **GeoTIFF** georeferenziato oppure copia il percorso di `data/output` dal
+   pannello *Cartelle di lavoro* per aprirlo sul tuo computer. L'anteprima rapida
+   mostra una mappa RGB/variabile (salvabile in PNG) oppure l'ispezione dei
+   **Flag qualità / maschere**. In **Cronologia** puoi filtrare i run e
+   ricaricare nel form la configurazione di qualsiasi elaborazione salvata; in
+   **Configurazione** trovi la pulizia sicura delle cache e il download del
+   **pacchetto diagnostico** (senza credenziali).
 
 ## 6. Fermare / aggiornare
 
-- Fermare: `docker compose -f docker/docker-compose.yml down`
+- Fermare: clicca **Chiudi Polymer** in fondo alla barra laterale sinistra (può
+  chiudere anche Docker Desktop e il launcher), oppure esegui
+  `docker compose -f docker/docker-compose.yml down`.
 - Aggiornare dopo un `git pull`: riavvia con il launcher (ricostruisce se serve) o
   `docker compose -f docker/docker-compose.yml up --build`.
 
@@ -166,5 +178,7 @@ cartella viene montata in lettura e scrittura nel container.
   altrimenti, indicando cosa manca.
 - MODIS/VIIRS/SeaWiFS richiedono file **Level-1C** già preparati con `l2gen` (NASA
   OBPG), non incluso qui.
-- L'interfaccia usa l'API v4 di Polymer (`run_atm_corr`), che copre tutti i sensori
-  elencati sopra.
+- L'interfaccia supporta sia l'**API v4** di Polymer (`run_atm_corr` — OLCI,
+  MSI, MERIS, MODIS, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, HICO) sia l'**API
+  v5** (`run_polymer` — OLCI, PACE OCI, HYPSO, solo output NetCDF; maschere
+  esterne, regioni rettangolari e soglie personalizzate nuvole/GSW sono solo v4).
