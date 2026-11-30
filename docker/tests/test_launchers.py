@@ -81,37 +81,6 @@ def test_unix_tui_help_and_about_commands():
             assert "Francesco Tarini" in res.stdout
 
 
-def test_launchers_ui_mode_defaults_classic_and_supports_beta():
-    for tui in (UNIX_TUI, WIN_TUI):
-        text = tui.read_text(encoding="utf-8")
-        assert "--beta" in text
-        assert "--classic" in text
-        assert "/?ui=beta" in text
-
-    res_help = subprocess.run(
-        ["bash", str(UNIX_TUI), "help", "--beta"],
-        env={"PATH": "/usr/bin:/bin:/usr/local/bin", "POLYMER_TUI_LANG": "en"},
-        capture_output=True,
-        text=True,
-    )
-    assert res_help.returncode == 0, res_help.stderr
-    assert "--beta" in res_help.stdout
-
-    # Verify default UI_MODE is classic and browser_url resolves properly
-    cmd = (
-        f'eval "$(sed -n "1,/^# ---* Dispatch/p" "{UNIX_TUI}")"; '
-        f'echo "DEFAULT=$UI_MODE"; '
-        f'echo "DEF_URL=$(browser_url)"; '
-        f'UI_MODE=beta; '
-        f'echo "BETA_URL=$(browser_url)"'
-    )
-    res_mode = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
-    assert res_mode.returncode == 0, res_mode.stderr
-    assert "DEFAULT=classic" in res_mode.stdout
-    assert "DEF_URL=http://localhost:8501\n" in res_mode.stdout
-    assert "BETA_URL=http://localhost:8501/?ui=beta" in res_mode.stdout
-
-
 def test_unix_tui_cli_submenu_box_lines_have_uniform_width():
     """Every box line rendered by tui_cli_draw must have the exact same visual width."""
     for lang in ("en", "it"):
@@ -272,7 +241,7 @@ exit 0
         ["cli", "era5", "2024-01-01", "2024-01-02", "--time_resolution", "3"],
         ["cli", "modis", "out.nc", "modis_out", "--kernel", "3x3", "--no-compress"],
         ["cli", "exec", "python", "--version"],
-        ["--beta", "cli", "polymer", "-fmt", "hdf4", "scene.SEN3", "out.hdf"],
+        ["cli", "polymer", "-fmt", "hdf4", "scene.SEN3", "out.hdf"],
     ):
         res_run = subprocess.run(
             ["bash", str(fake_tui), *cmd_args],

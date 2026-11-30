@@ -68,7 +68,6 @@ costruzione richiede **10–20 minuti** (scarica ~4 GB di librerie scientifiche 
 compila i moduli di calcolo). Le volte successive l'avvio è quasi immediato.
 
 Quando è pronto, il browser si apre da solo su **<http://localhost:8501>**.
-(Di default si apre l'interfaccia classica; nella TUI premi **`u`** oppure avvia con `--beta` / `/?ui=beta` per usare la nuova interfaccia Beta.)
 
 > In alternativa, da un terminale nella cartella del repository:
 > ```bash

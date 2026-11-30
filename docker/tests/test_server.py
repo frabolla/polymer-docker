@@ -504,28 +504,16 @@ def test_quicklook_flags_and_geotiff_endpoints(client, monkeypatch):
     assert "\r" not in cd and "\n" not in cd and ";" in cd.split("filename=")[0]
 
 
-def test_ui_mode_routing_defaults_classic_and_supports_beta(client, monkeypatch):
-    monkeypatch.delenv("POLYMER_UI_MODE", raising=False)
+def test_root_serves_web_ui_and_static_assets(client):
+    r_root = client.get("/")
+    assert r_root.status_code == 200
+    assert "/static/style.css" in r_root.text
+    assert "/static/app.js" in r_root.text
 
-    r_default = client.get("/")
-    assert r_default.status_code == 200
-    assert "/static/style.css" in r_default.text
-    assert "/static/beta/style.css" not in r_default.text
+    r_css = client.get("/static/style.css")
+    assert r_css.status_code == 200
+    assert ".rail-nav" in r_css.text
 
-    r_beta_q = client.get("/?ui=beta")
-    assert r_beta_q.status_code == 200
-    assert "/static/beta/style.css" in r_beta_q.text
-    assert "/static/beta/app.js" in r_beta_q.text
-
-    r_beta_route = client.get("/beta")
-    assert r_beta_route.status_code == 200
-    assert "/static/beta/app.js" in r_beta_route.text
-
-    monkeypatch.setenv("POLYMER_UI_MODE", "beta")
-    assert client.get("/api/bootstrap").json()["ui_mode"] == "beta"
-    assert "/static/beta/style.css" in client.get("/").text
-    assert "/static/style.css" in client.get("/?ui=classic").text
-    assert "/static/style.css" in client.get("/classic").text
-
-    assert client.get("/static/beta/style.css").status_code == 200
-    assert client.get("/static/beta/app.js").status_code == 200
+    r_js = client.get("/static/app.js")
+    assert r_js.status_code == 200
+    assert "renderTopbarJobsPill" in r_js.text

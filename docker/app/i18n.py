@@ -839,6 +839,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "NASA Earthdata (ozono, vento, pressione)",
     },
     "ancillary.ERA5": {"en": "Copernicus ERA5 / CDS", "it": "Copernicus ERA5 / CDS"},
+    "ancillary.ECMWFT": {
+        "en": "Embedded ECMWF (Sentinel-2 MSI metadata, via cfgrib)",
+        "it": "ECMWF integrato (metadati Sentinel-2 MSI, tramite cfgrib)",
+    },
     "ancillary.none": {
         "en": "None (use built-in climatologies)",
         "it": "Nessuno (usa le climatologie interne)",
@@ -1088,6 +1092,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "group.optimization": {
         "en": "Optimization & quality bitmasks",
         "it": "Ottimizzazione e bitmask di qualità",
+    },
+    "group.v4": {
+        "en": "Polymer v4 output & datasets",
+        "it": "Output e dataset Polymer v4",
     },
     "group.v5": {
         "en": "Polymer v5 options",
@@ -1382,6 +1390,22 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "T0, -1, -4 (classic Polymer v3.5)",
         "it": "T0, -1, -4 (classico Polymer v3.5)",
     },
+    "atm_model.T0,-1": {
+        "en": "T0, -1 (2-term polynomial)",
+        "it": "T0, -1 (polinomio a 2 termini)",
+    },
+    "atm_model.T0,-2": {
+        "en": "T0, -2 (alternative 2-term)",
+        "it": "T0, -2 (2 termini alternativo)",
+    },
+    "atm_model.T0,-1,veg": {
+        "en": "T0, -1, veg (vegetation red-edge component)",
+        "it": "T0, -1, veg (componente red-edge vegetazione)",
+    },
+    "atm_model.T0,-1,-4,veg": {
+        "en": "T0, -1, -4, veg (v3.5 + vegetation)",
+        "it": "T0, -1, -4, veg (v3.5 + vegetazione)",
+    },
     "atm_model.none": {
         "en": "None (skip atmospheric model)",
         "it": "Nessuno (salta modello atmosferico)",
@@ -1404,6 +1428,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "bbopt.0": {"en": "0 — Standard PR05 bbp", "it": "0 — Standard PR05 bbp"},
     "bbopt.1": {"en": "1 — Alternative bbp model", "it": "1 — Modello bbp alternativo"},
+    "bbopt.2": {"en": "2 — Matsuoka power-law bbp", "it": "2 — Modello bbp a legge di potenza Matsuoka"},
+    "bbopt.3": {"en": "3 — Huot08 bbp model", "it": "3 — Modello bbp Huot08"},
     "partial.0": {
         "en": "0 — Full processing (default)",
         "it": "0 — Elaborazione completa (predefinito)",
@@ -1742,4 +1768,110 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Includes setup status, recent job configs and logs. Credentials (.netrc / .cdsapirc) are never included.",
         "it": "Include stato setup, config e log recenti. Le credenziali (.netrc / .cdsapirc) non sono mai incluse.",
     },
+
+    # -- metrics & absorption options
+    "metrics.W_dR2_norm": {
+        "en": "W_dR2_norm — Normalized weighted squared residual (default)",
+        "it": "W_dR2_norm — Residuo quadratico pesato normalizzato (predefinito)",
+    },
+    "metrics.W_absdR": {
+        "en": "W_absdR — Weighted absolute residual",
+        "it": "W_absdR — Residuo assoluto pesato",
+    },
+    "metrics.W_absdR_norm": {
+        "en": "W_absdR_norm — Normalized weighted absolute residual",
+        "it": "W_absdR_norm — Residuo assoluto pesato normalizzato",
+    },
+    "metrics.W_absdR_Rprime": {
+        "en": "W_absdR_Rprime — Weighted abs residual on R'",
+        "it": "W_absdR_Rprime — Residuo assoluto pesato su R'",
+    },
+    "metrics.W_absdR2_Rprime2": {
+        "en": "W_absdR2_Rprime2 — Weighted squared abs residual on R'",
+        "it": "W_absdR2_Rprime2 — Residuo quadratico pesato su R'",
+    },
+    "metrics.W_dR2_Rprime_noglint2": {
+        "en": "W_dR2_Rprime_noglint2 — Squared residual on R'_noglint",
+        "it": "W_dR2_Rprime_noglint2 — Residuo quadratico su R'_noglint",
+    },
+    "metrics.W_dR2_Rprime_noglint2_norm": {
+        "en": "W_dR2_Rprime_noglint2_norm — Normalized squared residual on R'_noglint",
+        "it": "W_dR2_Rprime_noglint2_norm — Residuo quadratico normalizzato su R'_noglint",
+    },
+    "metrics.polymer_3_5": {
+        "en": "polymer_3_5 — Classic Polymer v3.5 metric",
+        "it": "polymer_3_5 — Metrica classica Polymer v3.5",
+    },
+    "absorption.bricaud98_aphy": {
+        "en": "bricaud98_aphy — Bricaud 1998 phytoplankton absorption (default)",
+        "it": "bricaud98_aphy — Assorbimento fitoplancton Bricaud 1998 (predefinito)",
+    },
+    "absorption.bricaud95_aphy": {
+        "en": "bricaud95_aphy — Bricaud 1995 phytoplankton absorption",
+        "it": "bricaud95_aphy — Assorbimento fitoplancton Bricaud 1995",
+    },
+    "absorption.matsuoka": {
+        "en": "matsuoka — Matsuoka absorption model",
+        "it": "matsuoka — Modello di assorbimento Matsuoka",
+    },
+
+    # -- Polymer v4 output & datasets parameters
+    "param.v4_dataset_preset.label": {
+        "en": "v4 output datasets preset",
+        "it": "Preset dataset di output v4",
+    },
+    "param.v4_dataset_preset.help": {
+        "en": "Select which Level-2 variable sets are written by Polymer v4. Ignored if explicit 'datasets' JSON is provided.",
+        "it": "Sceglie quali insiemi di variabili Level-2 scrivere in Polymer v4. Ignorato se si fornisce il JSON esplicito 'datasets'.",
+    },
+    "v4_datasets.default": {
+        "en": "default — Standard Level-2 variables (Rw, logchl, bitmask, Rnir...)",
+        "it": "default — Variabili Level-2 standard (Rw, logchl, bitmask, Rnir...)",
+    },
+    "v4_datasets.default+analysis": {
+        "en": "default+analysis — Default + analysis diagnostics (SPM, fa, eps, niters, chi2...)",
+        "it": "default+analysis — Default + diagnostica di analisi (SPM, fa, eps, niters, chi2...)",
+    },
+    "v4_datasets.default+ancillary": {
+        "en": "default+ancillary — Default + meteo ancillary datasets (ozone, pressure, wind...)",
+        "it": "default+ancillary — Default + dataset meteo ausiliari (ozono, pressione, vento...)",
+    },
+    "v4_datasets.default+analysis+ancillary": {
+        "en": "default+analysis+ancillary — Default + analysis + ancillary",
+        "it": "default+analysis+ancillary — Default + analisi + ausiliari",
+    },
+    "v4_datasets.all": {
+        "en": "all — All datasets (default + analysis + ancillary + uncertainties)",
+        "it": "all — Tutti i dataset (default + analisi + ausiliari + incertezze)",
+    },
+    "param.datasets.label": {
+        "en": "Custom datasets list (JSON)",
+        "it": "Lista dataset personalizzata (JSON)",
+    },
+    "param.datasets.help": {
+        "en": "Optional JSON list of exact Level-2 dataset names for Polymer v4 (overrides preset), e.g. [\"Rw443\", \"Rw560\", \"logchl\", \"bitmask\"].",
+        "it": "Lista JSON opzionale dei nomi esatti dei dataset Level-2 per Polymer v4 (sovrascrive il preset), es. [\"Rw443\", \"Rw560\", \"logchl\", \"bitmask\"].",
+    },
+    "param.compress.label": {
+        "en": "Compress Level-2 output",
+        "it": "Comprimi file di output Level-2",
+    },
+    "param.compress.help": {
+        "en": "Enable zlib/deflate compression in Level2 NetCDF4/HDF4 output (default: enabled).",
+        "it": "Abilita la compressione zlib/deflate nell'output Level2 NetCDF4/HDF4 (predefinito: attivo).",
+    },
+
+    # -- UI chrome & preflight controls
+    "sidebar.disk": {"en": "Disk", "it": "Disco"},
+    "topbar.jobs_active": {
+        "en": "{n} active ({pct}%)",
+        "it": "{n} attivi ({pct}%)",
+    },
+    "topbar.jobs_active_queued": {
+        "en": "{n} active · {q} queued ({pct}%)",
+        "it": "{n} attivi · {q} in coda ({pct}%)",
+    },
+    "preflight.badge_ok": {"en": "Preflight OK", "it": "Verifica OK"},
+    "preflight.badge_err": {"en": "Preflight", "it": "Verifica"},
+    "preflight.dismiss": {"en": "Dismiss", "it": "Chiudi"},
 }

@@ -7,6 +7,9 @@
     normalize: "normalize.",
     min_abs: "min_abs.",
     bbopt: "bbopt.",
+    metrics: "metrics.",
+    absorption: "absorption.",
+    v4_dataset_preset: "v4_datasets.",
     partial: "partial.",
     dem: "dem.",
     outputs: "v5_mode.",
@@ -140,11 +143,22 @@
     shutdownError: "",
     shutdownDone: false,
 
-    // Sidebar collapse state
+    // Sidebar collapse & view state
     sidebarCollapsed: (() => {
       try { return localStorage.getItem("polymer_sidebar_collapsed") === "1"; } catch (_) { return false; }
     })(),
+    activeParamGroup: null,
+    jobsDrawerOpen: true,
+    uploaderOpen: false,
+    overridesOpen: false,
+    profilesOpen: false,
   };
+
+  function clearStalePreflight() {
+    if (!state.preflightResult) return;
+    state.preflightResult = null;
+    renderRunPanel();
+  }
 
   function toggleSidebar(collapsed) {
     state.sidebarCollapsed = Boolean(collapsed);
@@ -153,7 +167,6 @@
     } catch (_) {}
     const layout = document.querySelector(".layout");
     if (layout) layout.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
-    renderMainArea();
     renderSidebar();
   }
 
@@ -365,12 +378,17 @@
 
   function hasAnySelectedSensor(target) {
     if (state.sensor === target) return true;
-    if (state.sensor === "auto") {
-      return state.inputs.products.some(
-        (p) => state.selectedProducts.includes(p.name) && p.detected_sensor === target
-      );
-    }
-    return false;
+    const prodMap = new Map((state.inputs.products || []).map((p) => [p.name, p]));
+    return state.selectedProducts.some((name) => {
+      const ov = state.overrides[name] || {};
+      const eff = ov.sensor || state.sensor;
+      if (eff === target) return true;
+      if (eff === "auto") {
+        const p = prodMap.get(name);
+        return Boolean(p && p.detected_sensor === target);
+      }
+      return false;
+    });
   }
 
   function effectiveApiForBatch() {
@@ -525,6 +543,8 @@
       state.selectedOutput = state.outputs[0].name;
       if (prevSelected && prevSelected !== state.selectedOutput) {
         if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+        state.selectedPreviewVar = "";
+        state.selectedPreviewFlag = "";
         state.previewUrl = "";
         state.previewCaption = "";
         state.previewError = "";
@@ -533,12 +553,16 @@
     } else if (!state.outputs.length) {
       state.selectedOutput = "";
       state.outputVars = [];
+      state.selectedPreviewVar = "";
+      state.selectedPreviewFlag = "";
       if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
       state.previewUrl = "";
       state.previewCaption = "";
       state.previewError = "";
     }
     if (state.activeTab === "results") renderMainContent();
+    const outBadge = document.getElementById("rail-outputs-count");
+    if (outBadge) outBadge.textContent = String(state.outputs.length);
   }
 
   async function refreshHistory() {
@@ -569,6 +593,8 @@
       state.outputVars = [];
     }
     if (state.activeTab === "results") renderMainContent();
+    const outBadge = document.getElementById("rail-outputs-count");
+    if (outBadge) outBadge.textContent = String(state.outputs.length);
   }
 
   function connectSSE() {
@@ -639,6 +665,7 @@
 
       updateBatchChime();
       renderSidebarResources();
+      renderTopbarJobsPill();
       renderWorkflowStepper();
       renderJobsPanel();
       renderBatchBanner();
@@ -769,43 +796,95 @@
     renderModal();
   }
 
+  function navIconSvg(id) {
+    const attrs = 'width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+    if (id === "process") {
+      return `<svg ${attrs}><polygon points="5 3 19 12 5 21 5 3"/></svg>`;
+    }
+    if (id === "results") {
+      return `<svg ${attrs}><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+    }
+    if (id === "history") {
+      return `<svg ${attrs}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
+    }
+    if (id === "config") {
+      return `<svg ${attrs}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+    }
+    return `<svg ${attrs}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`;
+  }
+
   function renderSidebar() {
     const mount = document.getElementById("sidebar-mount");
     if (!mount) return;
     const langOpts = Object.entries(state.languages)
       .map(([code, label]) => `<option value="${escapeHtml(code)}"${code === state.lang ? " selected" : ""}>${escapeHtml(label)}</option>`)
       .join("");
+    const configured = Boolean(state.setup && state.setup.configured);
+    const navTabs = configured
+      ? [
+          { id: "process", key: "tab.process" },
+          { id: "results", key: "tab.results", count: (state.outputs || []).length },
+          { id: "history", key: "tab.history" },
+          { id: "config", key: "tab.config" },
+          { id: "guide", key: "tab.guide" },
+        ]
+      : [];
 
     mount.innerHTML = `
-      <div class="brand">
-        <div>
-          <div class="brand-wordmark">POLYMER</div>
-          <p class="brand-caption">${escapeHtml(t("app.caption"))}</p>
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="rail-label">
+            <div class="brand-wordmark">POLYMER</div>
+            <p class="brand-caption">${escapeHtml(t("sidebar.version", { v: state.setup.version || "dev" }))}</p>
+          </div>
+          <button type="button" class="sidebar-toggle-btn" id="sidebar-collapse-btn"
+            title="${escapeHtml(state.sidebarCollapsed ? t("sidebar.expand") : t("sidebar.collapse"))}"
+            aria-label="${escapeHtml(state.sidebarCollapsed ? t("sidebar.expand") : t("sidebar.collapse"))}"
+            aria-expanded="${!state.sidebarCollapsed}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+          </button>
         </div>
-        <button type="button" class="sidebar-toggle-btn" id="sidebar-collapse-btn"
-          title="${escapeHtml(t("sidebar.collapse"))}" aria-label="${escapeHtml(t("sidebar.collapse"))}"
-          aria-expanded="${!state.sidebarCollapsed}">«</button>
+
+        ${navTabs.length ? `
+          <nav class="rail-nav" role="tablist" aria-label="Polymer sections">
+            ${navTabs.map((tb) => `
+              <button type="button" role="tab" aria-selected="${state.activeTab === tb.id}"
+                class="rail-item${state.activeTab === tb.id ? " active" : ""}"
+                data-tab="${tb.id}" title="${escapeHtml(t(tb.key))}">
+                <span class="rail-item-main">
+                  ${navIconSvg(tb.id)}
+                  <span class="rail-label">${escapeHtml(t(tb.key))}</span>
+                </span>
+                ${tb.id === "results" ? `<span class="rail-meta rail-count" id="rail-outputs-count">${tb.count}</span>` : ""}
+              </button>
+            `).join("")}
+          </nav>
+        ` : ""}
+
+        <div class="sidebar-section" id="sidebar-status-mount"></div>
       </div>
 
-      <div class="field">
-        <label for="lang-select">${escapeHtml(t("sidebar.language"))}</label>
-        <select id="lang-select">${langOpts}</select>
-      </div>
+      <div class="sidebar-bottom">
+        <div class="rail-meta rail-lang-row">
+          <label for="lang-select">${escapeHtml(t("sidebar.language"))}</label>
+          <select id="lang-select">${langOpts}</select>
+        </div>
 
-      <div class="sidebar-section" id="sidebar-status-mount"></div>
-      <div class="sidebar-section" id="sidebar-resources-mount"></div>
-
-      <div class="sidebar-actions">
-        <button type="button" class="btn btn-danger btn-quit" id="quit-polymer-btn">
-          <span aria-hidden="true">⏻</span>
-          <span>${escapeHtml(t("shutdown.btn"))}</span>
+        <button type="button" class="rail-item btn-quit-rail" id="quit-polymer-btn" title="${escapeHtml(t("shutdown.btn"))}">
+          <span class="rail-item-main">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>
+            </svg>
+            <span class="rail-label">${escapeHtml(t("shutdown.btn"))}</span>
+          </span>
         </button>
-      </div>
 
-      <div class="sidebar-footer">
-        <p>${escapeHtml(t("sidebar.version", { v: state.setup.version || "dev" }))}</p>
-        <div class="markdown-block">${renderMarkdown(t("app.fork_note"))}</div>
-        <div class="markdown-block">${renderMarkdown(t("app.author"))}</div>
+        <div class="sidebar-footer">
+          <div class="markdown-block">${renderMarkdown(t("app.fork_note"))}</div>
+          <div class="markdown-block">${renderMarkdown(t("app.author"))}</div>
+        </div>
       </div>
     `;
 
@@ -814,8 +893,18 @@
     });
     const collapseBtn = document.getElementById("sidebar-collapse-btn");
     if (collapseBtn) {
-      collapseBtn.addEventListener("click", () => toggleSidebar(true));
+      collapseBtn.addEventListener("click", () => toggleSidebar(!state.sidebarCollapsed));
     }
+    mount.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeTab = btn.dataset.tab;
+        renderSidebar();
+        renderMainArea();
+        if (state.activeTab === "results") refreshOutputs();
+        if (state.activeTab === "history") refreshHistory();
+        if (state.activeTab === "config") refreshStorageSummary();
+      });
+    });
     document.getElementById("quit-polymer-btn").addEventListener("click", () => {
       state.shutdownModalOpen = true;
       state.shutdownBusy = false;
@@ -870,15 +959,48 @@
     const availGb = res.mem_available_mb != null ? (res.mem_available_mb / 1024).toFixed(1) : "–";
     const totalGb = res.mem_total_mb != null ? (res.mem_total_mb / 1024).toFixed(1) : "–";
     const freeMb = state.setup.free_space_mb || 0;
+    const freeGb = (freeMb / 1024).toFixed(1);
 
+    mount.innerHTML = `<span class="topbar-telemetry">${escapeHtml(String(cpus))} CPU · RAM ${escapeHtml(String(availGb))}/${escapeHtml(String(totalGb))} GB · ${escapeHtml(t("sidebar.disk"))} ${escapeHtml(freeGb)} GB</span>`;
+  }
+
+  function renderTopbarJobsPill() {
+    const mount = document.getElementById("topbar-jobs-pill-mount");
+    if (!mount || !state.jobs) return;
+    const active = state.jobs.active || [];
+    const queue = state.jobs.queue || [];
+    const total = active.length + queue.length;
+    if (!total) {
+      mount.innerHTML = "";
+      return;
+    }
+    const bp = state.jobs.batch_progress || {};
+    const pct = Math.round(Math.min(100, Math.max(0, Number(bp.overall_pct) || 0)));
+    const label = queue.length
+      ? t("topbar.jobs_active_queued", { n: active.length, q: queue.length, pct })
+      : t("topbar.jobs_active", { n: active.length, pct });
+    const expanded = state.activeTab === "process" && state.jobsDrawerOpen;
     mount.innerHTML = `
-      <h3>${escapeHtml(t("sidebar.resources"))}</h3>
-      <div class="res-grid">
-        <div>${escapeHtml(t("sidebar.cpus", { n: cpus }))}</div>
-        <div>${escapeHtml(t("sidebar.ram", { avail: availGb, total: totalGb }))}</div>
-        <div>${escapeHtml(t("sidebar.freespace", { mb: freeMb }))}</div>
-      </div>
+      <button type="button" class="topbar-jobs-pill active" id="topbar-jobs-toggle-btn" aria-expanded="${expanded}">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span>${escapeHtml(label)}</span>
+      </button>
     `;
+    document.getElementById("topbar-jobs-toggle-btn").addEventListener("click", () => {
+      if (state.activeTab !== "process") {
+        state.activeTab = "process";
+        state.jobsDrawerOpen = true;
+        renderSidebar();
+        renderMainArea();
+      } else {
+        state.jobsDrawerOpen = !state.jobsDrawerOpen;
+        renderJobsPanel();
+      }
+      if (state.jobsDrawerOpen) {
+        const jp = document.getElementById("jobs-panel-mount");
+        if (jp) jp.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
   }
 
   // ------------------------------------------------------------------ Licence Gate
@@ -948,21 +1070,10 @@
 
   // ------------------------------------------------------------------ Main Area (First-Run vs 5-Tab)
   function renderSidebarExpandBar() {
-    if (!state.sidebarCollapsed) return "";
-    return `
-      <div class="sidebar-expand-bar">
-        <button type="button" class="btn btn-sm btn-subtle" id="sidebar-expand-btn">
-          <span aria-hidden="true">☰</span>
-          <span>${escapeHtml(t("sidebar.expand"))}</span>
-        </button>
-      </div>
-    `;
+    return "";
   }
 
-  function bindSidebarExpandBar() {
-    const btn = document.getElementById("sidebar-expand-btn");
-    if (btn) btn.addEventListener("click", () => toggleSidebar(false));
-  }
+  function bindSidebarExpandBar() {}
 
   function renderMainArea() {
     const main = document.getElementById("main-mount");
@@ -972,73 +1083,79 @@
       const s = state.setup;
       const hasCreds = Boolean(s.credentials && (s.credentials.earthdata || s.credentials.cds));
       main.innerHTML = `
-        ${renderSidebarExpandBar()}
-        <div class="card card-accent">
-          <h2 class="card-title" style="font-size:18px;margin-bottom:8px;">${escapeHtml(t("firstrun.title"))}</h2>
-          <div class="markdown-block" style="margin-bottom:14px;">${renderMarkdown(t("firstrun.intro"))}</div>
-          <ul class="check-list">
-            <li class="check-item">
-              <span class="sym ${s.modules_ok ? "sym-ok" : "sym-err"}">${s.modules_ok ? "✓" : "×"}</span>
-              <span>${escapeHtml(t("status.modules"))}</span>
-            </li>
-            <li class="check-item">
-              <span class="sym ${s.auxdata_ok ? "sym-ok" : "sym-warn"}">${s.auxdata_ok ? "✓" : "–"}</span>
-              <span>${escapeHtml(t("check.auxdata"))}</span>
-            </li>
-            <li class="check-item">
-              <span class="sym ${hasCreds ? "sym-ok" : "sym-muted"}">${hasCreds ? "✓" : "–"}</span>
-              <span>${escapeHtml(t("check.creds"))}</span>
-            </li>
-          </ul>
-        </div>
-        <div id="aux-panel-mount"></div>
-        <div id="creds-panel-mount"></div>
-        <div id="workdirs-panel-mount"></div>
-        ${s.modules_ok && s.auxdata_ok ? `
-          <div class="card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-            <span style="font-size:13px;color:var(--text-muted);max-width:650px;">${escapeHtml(t("firstrun.skip_creds_note"))}</span>
-            <button type="button" class="btn btn-subtle" id="skip-creds-btn">${escapeHtml(t("firstrun.skip_creds"))}</button>
+        <header class="topbar">
+          <div class="topbar-left">
+            <h1 class="topbar-title">${escapeHtml(t("firstrun.title"))}</h1>
           </div>
-        ` : ""}
+          <div class="topbar-right">
+            <div id="sidebar-resources-mount"></div>
+          </div>
+        </header>
+        <div class="workspace-content first-run">
+          <div class="card card-accent">
+            <h2 class="card-title" style="font-size:16px;margin-bottom:8px;">${escapeHtml(t("firstrun.title"))}</h2>
+            <div class="markdown-block" style="margin-bottom:14px;">${renderMarkdown(t("firstrun.intro"))}</div>
+            <ul class="check-list">
+              <li class="check-item">
+                <span class="sym ${s.modules_ok ? "sym-ok" : "sym-err"}">${s.modules_ok ? "✓" : "×"}</span>
+                <span>${escapeHtml(t("status.modules"))}</span>
+              </li>
+              <li class="check-item">
+                <span class="sym ${s.auxdata_ok ? "sym-ok" : "sym-warn"}">${s.auxdata_ok ? "✓" : "–"}</span>
+                <span>${escapeHtml(t("check.auxdata"))}</span>
+              </li>
+              <li class="check-item">
+                <span class="sym ${hasCreds ? "sym-ok" : "sym-muted"}">${hasCreds ? "✓" : "–"}</span>
+                <span>${escapeHtml(t("check.creds"))}</span>
+              </li>
+            </ul>
+          </div>
+          <div id="aux-panel-mount"></div>
+          <div id="creds-panel-mount"></div>
+          <div id="workdirs-panel-mount"></div>
+          ${s.modules_ok && s.auxdata_ok ? `
+            <div class="card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+              <span style="font-size:12.5px;color:var(--text-muted);max-width:650px;">${escapeHtml(t("firstrun.skip_creds_note"))}</span>
+              <button type="button" class="btn btn-subtle" id="skip-creds-btn">${escapeHtml(t("firstrun.skip_creds"))}</button>
+            </div>
+          ` : ""}
+        </div>
       `;
+      renderSidebarResources();
       renderAuxPanel();
       renderCredsPanel();
       renderWorkdirsPanel();
       const skipBtn = document.getElementById("skip-creds-btn");
       if (skipBtn) skipBtn.addEventListener("click", skipCredentials);
-      bindSidebarExpandBar();
       return;
     }
 
-    const tabs = [
-      { id: "config", key: "tab.config" },
-      { id: "process", key: "tab.process", primary: true },
-      { id: "results", key: "tab.results" },
-      { id: "history", key: "tab.history" },
-      { id: "guide", key: "tab.guide" },
-    ];
+    const titleMap = {
+      config: "tab.config",
+      process: "tab.process",
+      results: "tab.results",
+      history: "tab.history",
+      guide: "tab.guide",
+    };
+    const showBottomBar = state.activeTab === "process" && state.setup.modules_ok && state.setup.auxdata_ok;
+
     main.innerHTML = `
-      ${renderSidebarExpandBar()}
-      <div id="workflow-stepper-mount"></div>
-      <nav class="tabs" role="tablist">
-        ${tabs.map((tb) => `
-          <button type="button" role="tab" aria-selected="${state.activeTab === tb.id}"
-            class="tab-btn${tb.primary ? " tab-primary" : ""}${state.activeTab === tb.id ? " active" : ""}"
-            data-tab="${tb.id}">${escapeHtml(t(tb.key))}</button>
-        `).join("")}
-      </nav>
-      <div id="tab-content-mount"></div>
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 class="topbar-title">${escapeHtml(t(titleMap[state.activeTab] || "tab.process"))}</h1>
+          <span class="topbar-sep" aria-hidden="true">|</span>
+          <div id="workflow-stepper-mount"></div>
+        </div>
+        <div class="topbar-right">
+          <div id="sidebar-resources-mount"></div>
+          <div id="topbar-jobs-pill-mount"></div>
+        </div>
+      </header>
+      <div class="workspace-content" id="tab-content-mount"></div>
+      ${showBottomBar ? `<div class="run-bar-sticky" id="run-panel-mount"></div>` : ""}
     `;
-    main.querySelectorAll("[data-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.activeTab = btn.dataset.tab;
-        renderMainArea();
-        if (state.activeTab === "results") refreshOutputs();
-        if (state.activeTab === "history") refreshHistory();
-        if (state.activeTab === "config") refreshStorageSummary();
-      });
-    });
-    bindSidebarExpandBar();
+    renderSidebarResources();
+    renderTopbarJobsPill();
     renderWorkflowStepper();
     renderMainContent();
   }
@@ -1064,15 +1181,17 @@
             <span class="stepper-label">${escapeHtml(t("workflow.phase1"))}</span>
           </span>
         </button>
+        <span class="stepper-divider" aria-hidden="true">/</span>
         <button type="button" class="stepper-step${step3Active ? " done" : ""}${step2Active ? " active" : ""}" id="step-nav-2">
           <span class="stepper-step-main">
-            <span class="stepper-num">${step3Active ? "✓" : "2"}</span>
+            <span class="stepper-num">${step3Active ? "✓" : "2."}</span>
             <span class="stepper-label">${escapeHtml(t("workflow.phase2"))}</span>
           </span>
         </button>
+        <span class="stepper-divider" aria-hidden="true">/</span>
         <button type="button" class="stepper-step${step3Active ? " active" : ""}" id="step-nav-3">
           <span class="stepper-step-main">
-            <span class="stepper-num">3</span>
+            <span class="stepper-num">3.</span>
             <span class="stepper-label">${escapeHtml(t("workflow.phase3"))}</span>
           </span>
           ${activeCount > 0 ? `<span class="badge badge-ok">${activeCount}</span>` : ""}
@@ -1082,11 +1201,13 @@
 
     document.getElementById("step-nav-1").addEventListener("click", () => {
       state.activeTab = "config";
+      renderSidebar();
       renderMainArea();
       refreshStorageSummary();
     });
     document.getElementById("step-nav-2").addEventListener("click", () => {
       state.activeTab = "process";
+      renderSidebar();
       renderMainArea();
       const target = document.getElementById("phase2-section");
       if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1096,11 +1217,14 @@
       const q = (state.jobs && state.jobs.queue ? state.jobs.queue.length : 0);
       if (a + q > 0) {
         state.activeTab = "process";
+        state.jobsDrawerOpen = true;
+        renderSidebar();
         renderMainArea();
         const target = document.getElementById("phase3-section");
         if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
         state.activeTab = "results";
+        renderSidebar();
         renderMainArea();
         refreshOutputs();
       }
@@ -1829,15 +1953,20 @@
         <div id="profiles-bar-mount"></div>
         <div class="card">
           <div id="products-mount"></div>
-          <div id="uploader-mount" style="margin-top:12px;"></div>
+          <div id="uploader-mount" style="margin-top:10px;"></div>
         </div>
-        <div id="exec-mode-mount"></div>
-        <div id="core-opts-mount"></div>
-        <div id="masks-manager-mount"></div>
-        <div id="crop-group-mount"></div>
-        <div id="param-groups-mount"></div>
-        <div id="overrides-mount"></div>
-        <div id="run-panel-mount"></div>
+        <div class="proc-split-grid">
+          <div>
+            <div id="exec-mode-mount"></div>
+            <div id="core-opts-mount"></div>
+            <div id="masks-manager-mount"></div>
+          </div>
+          <div>
+            <div id="crop-group-mount"></div>
+            <div id="param-groups-mount"></div>
+            <div id="overrides-mount"></div>
+          </div>
+        </div>
       </div>
     `;
 
@@ -1857,12 +1986,13 @@
 
   function renderJobsPanel() {
     renderWorkflowStepper();
+    renderTopbarJobsPill();
     const mount = document.getElementById("jobs-panel-mount");
     if (!mount || !state.jobs) return;
     const active = state.jobs.active || [];
     const queue = state.jobs.queue || [];
 
-    if (!active.length && !queue.length) {
+    if ((!active.length && !queue.length) || !state.jobsDrawerOpen) {
       mount.innerHTML = "";
       return;
     }
@@ -2130,6 +2260,7 @@
     if (resBtn) {
       resBtn.addEventListener("click", () => {
         state.activeTab = "results";
+        renderSidebar();
         renderMainArea();
         refreshOutputs();
       });
@@ -2177,7 +2308,7 @@
       : "";
 
     mount.innerHTML = `
-      <details class="panel" ${state.uploadMessages.length || state.uploadProgress !== null ? "open" : ""}>
+      <details class="panel" id="uploader-details" ${state.uploaderOpen || state.uploadFiles.length || state.uploadMessages.length || state.uploadProgress !== null ? "open" : ""}>
         <summary>${escapeHtml(t("upload.header"))}</summary>
         <div class="panel-body">
           <div class="dropzone" id="upload-dropzone">
@@ -2201,6 +2332,10 @@
     const inp = document.getElementById("upload-file-input");
     const pickBtn = document.getElementById("upload-pick-btn");
     const saveBtn = document.getElementById("upload-save-btn");
+    const det = document.getElementById("uploader-details");
+    if (det) {
+      det.addEventListener("toggle", () => { state.uploaderOpen = det.open; });
+    }
 
     pickBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2443,6 +2578,7 @@
       r.addEventListener("change", () => {
         state.execMode = r.value;
         renderExecutionModeBar();
+        renderRunPanel();
       });
     });
 
@@ -2453,6 +2589,7 @@
       const updateW = (v) => {
         state.maxWorkers = Math.max(2, Math.min(maxW, parseInt(v, 10) || 2));
         renderExecutionModeBar();
+        renderRunPanel();
       };
       rng.addEventListener("input", () => { num.value = rng.value; });
       rng.addEventListener("change", () => updateW(rng.value));
@@ -2552,36 +2689,54 @@
 
     document.getElementById("opt-sensor").addEventListener("change", (e) => {
       state.sensor = e.target.value;
+      state.preflightResult = null;
       renderProductSelector();
       renderCoreOptions();
       renderMasksManager();
       renderCropGroup();
       renderParamGroups();
+      renderRunPanel();
     });
     document.getElementById("opt-api").addEventListener("change", (e) => {
       state.api = e.target.value;
+      state.preflightResult = null;
       renderCoreOptions();
       renderMasksManager();
       renderCropGroup();
       renderParamGroups();
+      renderRunPanel();
     });
     document.getElementById("opt-fmt").addEventListener("change", (e) => {
       state.fmt = e.target.value;
+      clearStalePreflight();
     });
     const resEl = document.getElementById("opt-res");
-    if (resEl) resEl.addEventListener("change", (e) => { state.resolution = e.target.value; });
+    if (resEl) {
+      resEl.addEventListener("change", (e) => {
+        state.resolution = e.target.value;
+        clearStalePreflight();
+      });
+    }
     document.getElementById("opt-preset").addEventListener("change", (e) => {
       state.preset = e.target.value;
+      state.preflightResult = null;
       applyPresetToForm(state.preset);
       renderMasksManager();
       renderParamGroups();
+      renderRunPanel();
     });
     document.getElementById("opt-ancillary").addEventListener("change", (e) => {
       state.ancillary = e.target.value;
+      state.preflightResult = null;
       renderRunPanel();
     });
     const outEl = document.getElementById("opt-output-name");
-    if (outEl) outEl.addEventListener("input", (e) => { state.outputName = e.target.value; });
+    if (outEl) {
+      outEl.addEventListener("input", (e) => {
+        state.outputName = e.target.value;
+        clearStalePreflight();
+      });
+    }
   }
 
   function renderMasksManager() {
@@ -2805,12 +2960,26 @@
         }
         state.landBitClearedByLandMode = false;
       }
+      state.preflightResult = null;
       renderMasksManager();
+      renderRunPanel();
     });
     const thrEl = document.getElementById("opt-gsw-thr");
-    if (thrEl) thrEl.addEventListener("change", (e) => { state.gswThreshold = Number(e.target.value); });
+    if (thrEl) {
+      const onThr = (e) => {
+        state.gswThreshold = Number(e.target.value);
+        clearStalePreflight();
+      };
+      thrEl.addEventListener("input", onThr);
+      thrEl.addEventListener("change", onThr);
+    }
     const aggEl = document.getElementById("opt-gsw-agg");
-    if (aggEl) aggEl.addEventListener("change", (e) => { state.gswAgg = Number(e.target.value); });
+    if (aggEl) {
+      aggEl.addEventListener("change", (e) => {
+        state.gswAgg = Number(e.target.value);
+        clearStalePreflight();
+      });
+    }
     const pleEl = document.getElementById("opt-process-land-extra");
     if (pleEl) {
       pleEl.addEventListener("change", (e) => {
@@ -2827,14 +2996,18 @@
           }
           state.landBitClearedByLandMode = false;
         }
+        state.preflightResult = null;
         renderMasksManager();
+        renderRunPanel();
       });
     }
 
     // Bind B. Cloud mask
     document.getElementById("opt-cloudmask-enabled").addEventListener("change", (e) => {
       state.cloudmaskEnabled = e.target.checked;
+      state.preflightResult = null;
       renderMasksManager();
+      renderRunPanel();
     });
 
     // Bind C. External mask
@@ -2893,21 +3066,27 @@
 
     document.getElementById("opt-ext-mask").addEventListener("change", (e) => {
       state.externalMaskPath = e.target.value;
+      clearStalePreflight();
     });
     document.getElementById("opt-ext-mask-var").addEventListener("input", (e) => {
       state.externalMaskVar = e.target.value;
+      clearStalePreflight();
     });
     document.getElementById("opt-invert-ext-mask").addEventListener("change", (e) => {
       state.invertExternalMask = e.target.checked;
+      clearStalePreflight();
     });
 
     // Bind D. Rectangular Mask Regions
     document.getElementById("opt-custom-mask-mode").addEventListener("change", (e) => {
       state.customMaskMode = e.target.value;
+      clearStalePreflight();
     });
     document.getElementById("mask-region-add-btn").addEventListener("click", () => {
       state.customMaskRegions.push({ sline: 0, eline: -1, scol: 0, ecol: -1 });
+      state.preflightResult = null;
       renderMasksManager();
+      renderRunPanel();
     });
     mount.querySelectorAll("[data-reg-idx]").forEach((inp) => {
       inp.addEventListener("input", () => {
@@ -2917,6 +3096,7 @@
           const fallback = (key === "eline" || key === "ecol") ? -1 : 0;
           const parsed = parseInt(inp.value, 10);
           state.customMaskRegions[idx][key] = (inp.value === "" || Number.isNaN(parsed)) ? fallback : parsed;
+          clearStalePreflight();
         }
       });
     });
@@ -2924,7 +3104,9 @@
       btn.addEventListener("click", () => {
         const idx = Number(btn.dataset.regRemove);
         state.customMaskRegions.splice(idx, 1);
+        state.preflightResult = null;
         renderMasksManager();
+        renderRunPanel();
       });
     });
 
@@ -2941,7 +3123,9 @@
         }
         state.paramValues.BITMASK_INVALID = val;
         state.dirtyParams.add("BITMASK_INVALID");
+        state.preflightResult = null;
         renderMasksManager();
+        renderRunPanel();
       });
     });
 
@@ -3071,6 +3255,8 @@
         } else {
           state.paramValues[name] = el.value;
         }
+        clearStalePreflight();
+        updateActiveParamTabDot();
       });
     });
 
@@ -3081,6 +3267,8 @@
         state.dirtyParams.add(name);
         const checked = [...mount.querySelectorAll(`[data-param-multi="${CSS.escape(name)}"]:checked`)].map((x) => x.value);
         state.paramValues[name] = checked;
+        clearStalePreflight();
+        updateActiveParamTabDot();
       });
     });
 
@@ -3098,6 +3286,8 @@
           const bit = Number(cb.dataset.bit);
           cb.checked = (val & bit) !== 0;
         });
+        clearStalePreflight();
+        updateActiveParamTabDot();
       });
     });
 
@@ -3115,6 +3305,8 @@
         if (numInp) numInp.value = String(cur);
         const hexEl = mount.querySelector(`[data-bitmask-hex="${CSS.escape(name)}"]`);
         if (hexEl) hexEl.textContent = `0x${cur.toString(16).toUpperCase()}`;
+        clearStalePreflight();
+        updateActiveParamTabDot();
       });
     });
   }
@@ -3140,53 +3332,109 @@
     bindParamControls(mount);
   }
 
+  function getVisibleGroupParams(grp) {
+    return grp.params.filter((p) => {
+      if (grp.id === "atmosphere" && MASK_MANAGED_ATMOS.has(p.name)) return false;
+      if (grp.id === "optimization" && MASK_MANAGED_OPT.has(p.name)) return false;
+      return true;
+    });
+  }
+
+  function isParamModified(p) {
+    if (state.dirtyParams.has(p.name)) return true;
+    const val = state.paramValues[p.name];
+    if (p.type === "json") {
+      const defStr = p.default != null ? JSON.stringify(p.default) : "";
+      return String(val ?? "").trim() !== defStr;
+    }
+    if (p.type === "multiselect") {
+      const cur = Array.isArray(val) ? val : [];
+      const defArr = Array.isArray(p.default) ? p.default : [];
+      return cur.length !== defArr.length || cur.some((x, i) => x !== defArr[i]);
+    }
+    return val !== p.default;
+  }
+
+  function isGroupActiveOrDirty(grp, effApi) {
+    const visible = getVisibleGroupParams(grp);
+    const hasDirty = visible.some(isParamModified)
+      || (grp.id === "bands" && Boolean((state.advancedText || "").trim()));
+    const isV5Active = grp.id === "v5" && effApi === "v5";
+    return hasDirty || isV5Active;
+  }
+
+  function updateActiveParamTabDot() {
+    if (!state.schema || !state.activeParamGroup) return;
+    const grp = state.schema.PARAM_GROUPS.find((g) => g.id === state.activeParamGroup);
+    const btn = document.querySelector(`[data-param-tab="${CSS.escape(state.activeParamGroup)}"]`);
+    if (!grp || !btn) return;
+    const wantDot = isGroupActiveOrDirty(grp, effectiveApiForBatch());
+    const curDot = btn.querySelector(".param-tab-dot");
+    if (wantDot && !curDot) {
+      const dot = document.createElement("span");
+      dot.className = "param-tab-dot";
+      dot.setAttribute("aria-hidden", "true");
+      btn.appendChild(dot);
+    } else if (!wantDot && curDot) {
+      curDot.remove();
+    }
+  }
+
   function renderParamGroups() {
     const mount = document.getElementById("param-groups-mount");
     if (!mount || !state.schema) return;
     const effApi = effectiveApiForBatch();
+    const groups = state.schema.PARAM_GROUPS.filter((grp) => grp.id !== "crop");
+    if (!groups.length) {
+      mount.innerHTML = "";
+      return;
+    }
 
-    const groupsHtml = state.schema.PARAM_GROUPS
-      .filter((grp) => grp.id !== "crop")
-      .map((grp) => {
-        const isV5 = grp.id === "v5";
-        const openAttr = isV5 && effApi === "v5" ? "open" : "";
-        const cls = isV5 && effApi === "v5" ? "panel v5-highlight" : "panel";
-        const visibleParams = grp.params.filter((p) => {
-          if (grp.id === "atmosphere" && MASK_MANAGED_ATMOS.has(p.name)) return false;
-          if (grp.id === "optimization" && MASK_MANAGED_OPT.has(p.name)) return false;
-          return true;
-        });
-        const advExtra = grp.id === "bands"
-          ? `
-            <div class="field field-full" style="margin-top:14px;">
-              <label for="opt-advanced-text">${escapeHtml(t("process.advanced"))}</label>
-              <textarea id="opt-advanced-text">${escapeHtml(state.advancedText)}</textarea>
-              <div class="field-help markdown-block">${renderMarkdown(t("process.advanced_help"))}</div>
-            </div>
-          `
-          : "";
+    if (!state.activeParamGroup || !groups.some((g) => g.id === state.activeParamGroup)) {
+      state.activeParamGroup = (effApi === "v5" && groups.some((g) => g.id === "v5")) ? "v5" : groups[0].id;
+    }
+    const activeGrp = groups.find((g) => g.id === state.activeParamGroup) || groups[0];
+    const visibleParams = getVisibleGroupParams(activeGrp);
+    const advExtra = activeGrp.id === "bands"
+      ? `
+        <div class="field field-full" style="margin-top:12px;">
+          <label for="opt-advanced-text">${escapeHtml(t("process.advanced"))}</label>
+          <textarea id="opt-advanced-text">${escapeHtml(state.advancedText)}</textarea>
+          <div class="field-help markdown-block">${renderMarkdown(t("process.advanced_help"))}</div>
+        </div>
+      `
+      : "";
 
-        return `
-          <details class="${cls}" ${openAttr}>
-            <summary>${escapeHtml(t(`group.${grp.id}`))}</summary>
-            <div class="panel-body">
-              <div class="form-grid">
-                ${visibleParams.map(renderParamField).join("")}
-              </div>
-              ${advExtra}
-            </div>
-          </details>
-        `;
-      }).join("");
+    const tabsHtml = groups.map((grp) => {
+      const showDot = isGroupActiveOrDirty(grp, effApi);
+      return `
+        <button type="button" class="param-tab-btn${grp.id === activeGrp.id ? " active" : ""}" data-param-tab="${escapeHtml(grp.id)}">
+          ${escapeHtml(t(`group.${grp.id}`))}${showDot ? '<span class="param-tab-dot" aria-hidden="true"></span>' : ""}
+        </button>
+      `;
+    }).join("");
 
     mount.innerHTML = `
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">${escapeHtml(t("phase.2_6"))}</h3>
         </div>
-        ${groupsHtml}
+        <div class="param-tabs-bar" role="tablist">
+          ${tabsHtml}
+        </div>
+        <div class="form-grid">
+          ${visibleParams.map(renderParamField).join("")}
+        </div>
+        ${advExtra}
       </div>
     `;
+
+    mount.querySelectorAll("[data-param-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeParamGroup = btn.dataset.paramTab;
+        renderParamGroups();
+      });
+    });
 
     bindParamControls(mount);
 
@@ -3194,6 +3442,8 @@
     if (advEl) {
       advEl.addEventListener("input", () => {
         state.advancedText = advEl.value;
+        clearStalePreflight();
+        updateActiveParamTabDot();
       });
     }
   }
@@ -3256,7 +3506,7 @@
     }).join("");
 
     mount.innerHTML = `
-      <details class="panel">
+      <details class="panel" id="overrides-details" ${state.overridesOpen ? "open" : ""}>
         <summary>${escapeHtml(t("phase.2_7"))}</summary>
         <div class="panel-body">
           <div class="card-header">
@@ -3283,6 +3533,10 @@
       </details>
     `;
 
+    const ovDet = document.getElementById("overrides-details");
+    if (ovDet) {
+      ovDet.addEventListener("toggle", () => { state.overridesOpen = ovDet.open; });
+    }
     mount.querySelectorAll("[data-ov-prod]").forEach((el) => {
       const evt = el.tagName === "SELECT" ? "change" : "input";
       el.addEventListener(evt, () => {
@@ -3290,12 +3544,23 @@
         const field = el.dataset.ovField;
         if (!state.overrides[prod]) state.overrides[prod] = {};
         state.overrides[prod][field] = el.value;
+        clearStalePreflight();
+        if (field === "sensor" || field === "api") {
+          renderCoreOptions();
+          renderMasksManager();
+          renderParamGroups();
+        }
       });
     });
 
     document.getElementById("ov-reset-btn").addEventListener("click", () => {
       state.overrides = {};
+      state.preflightResult = null;
+      renderCoreOptions();
+      renderMasksManager();
+      renderParamGroups();
       renderOverridesPanel();
+      renderRunPanel();
     });
   }
 
@@ -3360,7 +3625,10 @@
       for (const [k, v] of Object.entries(allKw)) {
         if (v === undefined) continue;
         const def = findParamDef(k);
-        if (def.type === "json") {
+        if (k === "calib" && v === null) {
+          state.paramValues[k] = "";
+          state.advancedText += (state.advancedText ? "\n" : "") + "calib = null";
+        } else if (def.type === "json") {
           state.paramValues[k] = v != null ? JSON.stringify(v) : "";
           state.dirtyParams.add(k);
         } else if (def.type === "multiselect") {
@@ -3433,7 +3701,7 @@
       : "";
 
     mount.innerHTML = `
-      <details class="panel"${state.profileNotice ? " open" : ""}>
+      <details class="panel" id="profiles-details"${(state.profilesOpen || state.profileNotice) ? " open" : ""}>
         <summary>${escapeHtml(t("profiles.title"))}</summary>
         <div class="panel-body">
           <p class="section-sub" style="margin-top:0;">${escapeHtml(t("profiles.hint"))}</p>
@@ -3462,6 +3730,10 @@
       </details>
     `;
 
+    const profDet = document.getElementById("profiles-details");
+    if (profDet) {
+      profDet.addEventListener("toggle", () => { state.profilesOpen = profDet.open; });
+    }
     document.getElementById("profile-select").addEventListener("change", (e) => {
       state.selectedProfile = e.target.value;
       renderProfilesBar();
@@ -3520,10 +3792,22 @@
     const mount = document.getElementById("run-panel-mount");
     if (!mount) return;
     const errsHtml = state.processErrors.length
-      ? state.processErrors.map((e) => `<div class="banner banner-err markdown-block">${renderMarkdown(e)}</div>`).join("")
+      ? `<div class="banner banner-err" style="margin-bottom:8px;">
+          <div class="run-banner-head">
+            <div style="min-width:0;flex:1;">
+              ${state.processErrors.map((e) => `<div class="markdown-block" style="margin-bottom:4px;">${renderMarkdown(e)}</div>`).join("")}
+            </div>
+            <button type="button" class="banner-close-btn" id="run-dismiss-errors" aria-label="${escapeHtml(t("preflight.dismiss"))}" title="${escapeHtml(t("preflight.dismiss"))}">×</button>
+          </div>
+        </div>`
       : "";
     const noticeHtml = state.processNotice
-      ? `<div class="banner banner-info">${escapeHtml(state.processNotice)}</div>`
+      ? `<div class="banner banner-info" style="margin-bottom:8px;">
+          <div class="run-banner-head">
+            <span>${escapeHtml(state.processNotice)}</span>
+            <button type="button" class="banner-close-btn" id="run-dismiss-notice" aria-label="${escapeHtml(t("preflight.dismiss"))}" title="${escapeHtml(t("preflight.dismiss"))}">×</button>
+          </div>
+        </div>`
       : "";
 
     let preflightHtml = "";
@@ -3555,30 +3839,58 @@
         `;
       }).join("");
       preflightHtml = `
-        <div class="banner banner-${kind}" style="margin-bottom:12px;">
-          <strong>${escapeHtml(headline)}</strong>
+        <div class="banner banner-${kind}" style="margin-bottom:10px;">
+          <div class="run-banner-head">
+            <strong>${escapeHtml(headline)}</strong>
+            <button type="button" class="banner-close-btn" id="run-dismiss-preflight" aria-label="${escapeHtml(t("preflight.dismiss"))}" title="${escapeHtml(t("preflight.dismiss"))}">×</button>
+          </div>
           ${sysNotes.join("")}
           ${itemsHtml}
         </div>
       `;
     }
 
+    const execSummary = state.execMode === "parallel"
+      ? `${t("exec.parallel")} (${state.maxWorkers})`
+      : t("exec.serial");
+    const pfBadge = state.preflightResult
+      ? (state.preflightResult.ok && !state.preflightResult.results.some((r) => !r.ok)
+          ? `<span class="badge badge-ok">${escapeHtml(t("preflight.badge_ok"))}</span>`
+          : `<span class="badge badge-err">${escapeHtml(t("preflight.badge_err"))}</span>`)
+      : "";
+
     mount.innerHTML = `
-      <div class="card">
-        ${errsHtml}
-        ${noticeHtml}
-        ${preflightHtml}
-        <div class="btn-row">
-          <button type="button" class="btn btn-primary btn-lg" id="run-polymer-btn" ${state.selectedProducts.length === 0 ? "disabled" : ""}>
-            ${escapeHtml(t("process.run"))}
-          </button>
-          <button type="button" class="btn" id="preflight-check-btn" ${state.selectedProducts.length === 0 || state.preflightBusy ? "disabled" : ""}>
-            ${escapeHtml(state.preflightBusy ? t("preflight.checking") : t("preflight.btn"))}
-          </button>
+      <div class="run-bar-inner">
+        <div class="run-bar-notices">
+          ${errsHtml}
+          ${noticeHtml}
+          ${preflightHtml}
+        </div>
+        <div class="run-bar-row">
+          <div class="run-bar-summary">
+            <strong>${escapeHtml(t("process.selected_count", { n: state.selectedProducts.length }))}</strong>
+            <span>·</span>
+            <span>${escapeHtml(execSummary)}</span>
+            ${pfBadge}
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn" id="preflight-check-btn" ${state.selectedProducts.length === 0 || state.preflightBusy ? "disabled" : ""}>
+              ${escapeHtml(state.preflightBusy ? t("preflight.checking") : t("preflight.btn"))}
+            </button>
+            <button type="button" class="btn btn-primary btn-lg" id="run-polymer-btn" ${state.selectedProducts.length === 0 ? "disabled" : ""}>
+              ${escapeHtml(t("process.run"))}
+            </button>
+          </div>
         </div>
       </div>
     `;
 
+    const dismissErr = document.getElementById("run-dismiss-errors");
+    if (dismissErr) dismissErr.addEventListener("click", () => { state.processErrors = []; renderRunPanel(); });
+    const dismissNotice = document.getElementById("run-dismiss-notice");
+    if (dismissNotice) dismissNotice.addEventListener("click", () => { state.processNotice = ""; renderRunPanel(); });
+    const dismissPf = document.getElementById("run-dismiss-preflight");
+    if (dismissPf) dismissPf.addEventListener("click", () => { state.preflightResult = null; renderRunPanel(); });
     document.getElementById("run-polymer-btn").addEventListener("click", submitEnqueue);
     document.getElementById("preflight-check-btn").addEventListener("click", runPreflightCheck);
   }
@@ -3740,6 +4052,11 @@
           if (p.type === "json") {
             const parsed = parseJsonOrThrow(p.name, val);
             if (parsed !== null) polymer_kwargs[p.name] = parsed;
+          } else if (p.type === "multiselect") {
+            const cur = Array.isArray(val) ? val : [];
+            if (JSON.stringify(cur) !== JSON.stringify(p.default) || state.dirtyParams.has(p.name)) {
+              polymer_kwargs[p.name] = cur;
+            }
           } else if (val !== p.default || state.dirtyParams.has(p.name)) {
             if (val !== null && val !== "" && !Number.isNaN(val)) {
               polymer_kwargs[p.name] = val;
@@ -3894,6 +4211,7 @@
       state.batchRows = [];
       state.batchFailedCount = 0;
       state.jobs = res.state;
+      state.jobsDrawerOpen = true;
       syncPrevRunning();
       connectSSE();
       renderJobsPanel();
@@ -3927,73 +4245,78 @@
     const pngName = `${current.name}${state.previewMode === "flags" ? "_flags" : (state.selectedPreviewVar ? `_${state.selectedPreviewVar}` : "_preview")}.png`;
 
     mount.innerHTML = `
-      <h2 class="card-title" style="margin-bottom:12px;">${escapeHtml(t("phase.3_4"))}</h2>
-      <div class="card">
-        <div class="form-grid" style="align-items:end;">
-          <div class="field">
-            <label for="res-file-select">${escapeHtml(t("results.pick"))}</label>
-            <select id="res-file-select">
-              ${files.map((f) => `<option value="${escapeHtml(f.name)}"${f.name === current.name ? " selected" : ""}>${escapeHtml(f.name)}</option>`).join("")}
-            </select>
+      <div class="results-split">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">${escapeHtml(t("phase.3_4"))}</h2>
+            <button type="button" class="btn btn-sm" id="res-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
           </div>
-          <div class="btn-row">
+          <div class="output-list" role="listbox" aria-label="${escapeHtml(t("results.pick"))}">
+            ${files.map((f) => `
+              <button type="button" class="output-row${f.name === current.name ? " selected" : ""}" data-output-name="${escapeHtml(f.name)}">
+                <div class="output-row-name">${escapeHtml(f.name)}</div>
+                <div class="output-row-meta">${escapeHtml(String(f.size_mb))} MB · ${escapeHtml(f.mtime || "")}</div>
+              </button>
+            `).join("")}
+          </div>
+          <div class="btn-row" style="flex-direction:column;align-items:stretch;">
             <a class="btn btn-primary" href="/api/outputs/${encodeURIComponent(current.name)}/download" download>
               ${escapeHtml(t("results.download"))}
             </a>
             <a class="btn" href="${geotiffHref}" download>
               ${escapeHtml(t("results.export_geotiff"))}
             </a>
-            <button type="button" class="btn" id="res-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
           </div>
+          ${current.size_mb > 500 ? `<div class="banner banner-warn markdown-block" style="margin-top:10px;margin-bottom:0;">${renderMarkdown(t("results.too_big", { size: current.size_mb }))}</div>` : ""}
         </div>
-        <p style="margin:10px 0 0;font-size:13px;color:var(--text-muted);">
-          ${escapeHtml(t("results.info", { name: current.name, size: current.size_mb, when: current.mtime }))}
-        </p>
-        ${current.size_mb > 500 ? `<div class="banner banner-warn markdown-block" style="margin-top:10px;margin-bottom:0;">${renderMarkdown(t("results.too_big", { size: current.size_mb }))}</div>` : ""}
-      </div>
 
-      <div class="card">
-        <h3 class="card-title" style="margin-bottom:6px;">${escapeHtml(t("results.preview_header"))}</h3>
-        <p class="section-sub">${escapeHtml(t("results.preview_hint"))}</p>
-        <div class="form-grid" style="align-items:end;">
-          <div class="field">
-            <label for="res-mode-select">${escapeHtml(t("results.preview_mode"))}</label>
-            <select id="res-mode-select">
-              <option value="var"${state.previewMode === "var" ? " selected" : ""}>${escapeHtml(t("results.mode_var"))}</option>
-              <option value="flags"${state.previewMode === "flags" ? " selected" : ""}>${escapeHtml(t("results.mode_flags"))}</option>
-            </select>
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">${escapeHtml(t("results.preview_header"))}</h3>
+              <p class="section-sub" style="margin:2px 0 0;">${escapeHtml(t("results.preview_hint"))}</p>
+            </div>
           </div>
-          ${state.previewMode === "var" ? `
+          <div class="form-grid" style="align-items:end;">
             <div class="field">
-              <label for="res-var-select">${escapeHtml(t("results.variable"))}</label>
-              <select id="res-var-select">
-                <option value=""${state.selectedPreviewVar === "" ? " selected" : ""}>${escapeHtml(t("results.auto"))}</option>
-                ${state.outputVars.map((v) => `<option value="${escapeHtml(v)}"${state.selectedPreviewVar === v ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}
+              <label for="res-mode-select">${escapeHtml(t("results.preview_mode"))}</label>
+              <select id="res-mode-select">
+                <option value="var"${state.previewMode === "var" ? " selected" : ""}>${escapeHtml(t("results.mode_var"))}</option>
+                <option value="flags"${state.previewMode === "flags" ? " selected" : ""}>${escapeHtml(t("results.mode_flags"))}</option>
               </select>
             </div>
-          ` : `
-            <div class="field">
-              <label for="res-flag-select">${escapeHtml(t("results.flag_label"))}</label>
-              <select id="res-flag-select">
-                <option value=""${state.selectedPreviewFlag === "" ? " selected" : ""}>${escapeHtml(t("results.flag_summary"))}</option>
-                ${flagNames.map((fn) => `<option value="${escapeHtml(fn)}"${state.selectedPreviewFlag === fn ? " selected" : ""}>${escapeHtml(fn)}</option>`).join("")}
-              </select>
+            ${state.previewMode === "var" ? `
+              <div class="field">
+                <label for="res-var-select">${escapeHtml(t("results.variable"))}</label>
+                <select id="res-var-select">
+                  <option value=""${state.selectedPreviewVar === "" ? " selected" : ""}>${escapeHtml(t("results.auto"))}</option>
+                  ${state.outputVars.map((v) => `<option value="${escapeHtml(v)}"${state.selectedPreviewVar === v ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}
+                </select>
+              </div>
+            ` : `
+              <div class="field">
+                <label for="res-flag-select">${escapeHtml(t("results.flag_label"))}</label>
+                <select id="res-flag-select">
+                  <option value=""${state.selectedPreviewFlag === "" ? " selected" : ""}>${escapeHtml(t("results.flag_summary"))}</option>
+                  ${flagNames.map((fn) => `<option value="${escapeHtml(fn)}"${state.selectedPreviewFlag === fn ? " selected" : ""}>${escapeHtml(fn)}</option>`).join("")}
+                </select>
+              </div>
+            `}
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary" id="res-preview-btn" ${state.previewLoading ? "disabled" : ""}>
+                ${escapeHtml(state.previewLoading ? t("results.generating") : t("results.preview_make"))}
+              </button>
+              ${state.previewUrl ? `<a class="btn" href="${state.previewUrl}" download="${escapeHtml(pngName)}">${escapeHtml(t("results.download_png"))}</a>` : ""}
             </div>
-          `}
-          <div class="btn-row">
-            <button type="button" class="btn btn-primary" id="res-preview-btn" ${state.previewLoading ? "disabled" : ""}>
-              ${escapeHtml(state.previewLoading ? t("results.generating") : t("results.preview_make"))}
-            </button>
-            ${state.previewUrl ? `<a class="btn" href="${state.previewUrl}" download="${escapeHtml(pngName)}">${escapeHtml(t("results.download_png"))}</a>` : ""}
           </div>
+          ${state.previewError ? `<div class="banner banner-warn" style="margin-top:12px;margin-bottom:0;">${escapeHtml(t("process.preview_unavailable", { exc: state.previewError }))}</div>` : ""}
+          ${state.previewUrl ? `
+            <div class="preview-frame">
+              <img src="${state.previewUrl}" alt="${escapeHtml(state.previewCaption || current.name)}">
+              ${state.previewCaption ? `<div class="preview-caption">${escapeHtml(state.previewCaption)}</div>` : ""}
+            </div>
+          ` : ""}
         </div>
-        ${state.previewError ? `<div class="banner banner-warn" style="margin-top:12px;margin-bottom:0;">${escapeHtml(t("process.preview_unavailable", { exc: state.previewError }))}</div>` : ""}
-        ${state.previewUrl ? `
-          <div class="preview-frame">
-            <img src="${state.previewUrl}" alt="${escapeHtml(state.previewCaption || current.name)}">
-            ${state.previewCaption ? `<div class="preview-caption">${escapeHtml(state.previewCaption)}</div>` : ""}
-          </div>
-        ` : ""}
       </div>
 
       <div id="workdirs-panel-mount"></div>
@@ -4001,16 +4324,18 @@
 
     renderWorkdirsPanel();
 
-    document.getElementById("res-file-select").addEventListener("change", (e) => {
-      state.selectedOutput = e.target.value;
-      state.selectedPreviewVar = "";
-      state.previewCaption = "";
-      state.previewError = "";
-      if (state.previewUrl) {
-        URL.revokeObjectURL(state.previewUrl);
-        state.previewUrl = "";
-      }
-      loadOutputVars(state.selectedOutput);
+    mount.querySelectorAll("[data-output-name]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.selectedOutput = btn.dataset.outputName;
+        state.selectedPreviewVar = "";
+        state.previewCaption = "";
+        state.previewError = "";
+        if (state.previewUrl) {
+          URL.revokeObjectURL(state.previewUrl);
+          state.previewUrl = "";
+        }
+        loadOutputVars(state.selectedOutput);
+      });
     });
     document.getElementById("res-refresh-btn").addEventListener("click", refreshOutputs);
     document.getElementById("res-mode-select").addEventListener("change", (e) => {
@@ -4192,6 +4517,7 @@
       state.profileNotice = null;
       state.processNotice = t("history.loaded_notice", { id: runId });
       state.activeTab = "process";
+      renderSidebar();
       renderMainArea();
     } catch (_) {
       state.historyNotice = { kind: "warn", text: t("history.load_missing") };

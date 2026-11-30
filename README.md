@@ -63,8 +63,6 @@ opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
 
    From the TUI menu, choose **1 Start Polymer and open browser** (it automatically
    starts Docker Desktop when supported, builds/starts the container, and opens the Web UI).
-   The classic interface opens by default; press **`u`** in the TUI (or pass
-   `--beta` / open `http://localhost:8501/?ui=beta`) to try the new Beta workbench UI.
    The first build takes **10–20 minutes** (it downloads ~4 GB of scientific
    libraries and compiles the modules). This happens only once.
 4. The browser opens at **<http://localhost:8501>**. The first launch shows a

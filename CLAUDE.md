@@ -34,17 +34,18 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
 `VERSION` is still `0.2.0` (the next release has not been cut yet).
 
 **Major post-`v0.2.0` evolution on `master`:**
-- **Migrated UI from Streamlit to FastAPI + vanilla JS/CSS** (`docker/app/server.py`,
-  `docker/app/static/{index.html,app.js,style.css}`), cutting idle RAM and adding
-  streaming uploads/downloads, SSE live updates, serial/parallel batch runner with
-  CPU core balancing and batch ETA, and a **Quit Polymer** shutdown modal.
-- **Optional Beta Web UI** (`docker/app/static/beta/{index.html,style.css,app.js}`):
-  light editorial workbench with a collapsible SVG left navigation rail, top telemetry
-  bar with toggleable queue drawer, tabbed parameter inspector, and sticky bottom
-  execution bar. Classic UI remains the default (`POLYMER_UI_MODE=classic`); selectable
-  via TUI (`u`), CLI (`--beta` / `--ui beta`), `/?ui=beta`, or `/beta`.
+- **Light Editorial Workbench Web UI** (`docker/app/server.py`,
+  `docker/app/static/{index.html,app.js,style.css}`):
+  migrated from Streamlit to FastAPI + vanilla JS/CSS with a collapsible SVG left
+  navigation rail, top telemetry bar with toggleable queue drawer, tabbed parameter
+  inspector, 2-column Results quicklook view, sticky bottom Run/Preflight execution
+  bar, streaming uploads/downloads, SSE live updates, serial/parallel batch runner
+  with CPU core balancing and batch ETA, and a **Quit Polymer** shutdown modal.
 - **Polymer API v4 + v5 support** (`polymer.main.run_atm_corr` and
-  `polymer.main_v5.run_polymer`), supporting `PACE_OCI`, `HYPSO`, and `OLCI` on v5.
+  `polymer.main_v5.run_polymer`), supporting `PACE_OCI`, `HYPSO`, and `OLCI` on v5,
+  plus v4 `Level1_NETCDF`, `Level1_ASCII` (`.csv`), `ECMWFT` ancillary for MSI,
+  explicit `altitude` forwarding, all upstream `atm_model` / `metrics` /
+  `absorption` / `bbopt` options, and configurable Level-2 `datasets` + `compress`.
 - **Masks Manager**: land handling (`mask` / `process` / `gsw` with configurable
   `gsw_threshold` & `gsw_agg`, combinable with `process_land`), cloud mask toggle
   & thresholds, external mask upload/selection (`.nc`, `.hdf`, `.h5`, `.tif`,

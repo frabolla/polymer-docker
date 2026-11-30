@@ -66,7 +66,6 @@ In the TUI, select **1 Start Polymer and open browser**. The **first run** takes
 compute modules). Later starts are almost instant.
 
 When it is ready, the browser opens by itself at **<http://localhost:8501>**.
-(Classic UI is the default; in the TUI press **`u`** or run `./start-polymer.command start --beta` / visit `/?ui=beta` for the new Beta light workbench.)
 
 > Alternatively, from a terminal in the repository folder:
 > ```bash

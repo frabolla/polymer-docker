@@ -53,9 +53,105 @@ GSW_DIR = DATA_ROOT / "auxdata" / "gsw"
 # Readers whose constructor accepts `landmask=` (Level1_NASA / the generic
 # Level1 dispatcher do not).
 _LANDMASK_SENSORS = {"olci", "msi", "meris", "prisma", "hico", "landsat8"}
+_ALTITUDE_SENSORS = {"olci", "msi", "meris", "modis", "viirs", "seawifs", "landsat8", "auto", ""}
+_ASCII_SENSORS = {
+    "olci": "OLCI",
+    "meris": "MERIS",
+    "modis": "MODIS",
+    "viirs": "VIIRS",
+    "seawifs": "SeaWiFS",
+}
+_V4_DATASET_PRESETS = {
+    "default",
+    "default+analysis",
+    "default+ancillary",
+    "default+analysis+ancillary",
+    "all",
+}
 _V5_ONLY_SENSORS = {"pace_oci", "hypso"}
 _V5_SUPPORTED_SENSORS = {"olci", "pace_oci", "hypso"}
 _KEEP = object()  # sentinel: leave the reader's own landmask default alone
+
+
+def _is_crop_active(l1_kw: dict) -> bool:
+    return (
+        l1_kw.get("sline") not in (None, "", 0)
+        or l1_kw.get("scol") not in (None, "", 0)
+        or l1_kw.get("eline") not in (None, "", -1)
+        or l1_kw.get("ecol") not in (None, "", -1)
+    )
+
+
+def _is_snap_netcdf_v4(src: str | Path, sensor: str, api: str) -> bool:
+    if api != "v4":
+        return False
+    if Path(src).suffix.lower() != ".nc":
+        return False
+    return sensor in ("", "auto", "olci", "meris", "msi")
+
+
+def _pop_non_solver_kwargs(pk: dict) -> None:
+    """Remove UI/Level2-only keys before passing kwargs to Polymer solvers."""
+    for key in ("v4_dataset_preset", "datasets", "compress"):
+        pk.pop(key, None)
+
+
+def resolve_v4_datasets(cfg: dict) -> list[str] | None:
+    """Resolve Polymer v4 Level2 `datasets=` list from explicit list, preset, and uncertainties."""
+    pk = dict(cfg.get("polymer_kwargs") or {})
+    explicit = pk.get("datasets") if "datasets" in pk else cfg.get("datasets")
+    if explicit is not None:
+        if (
+            not isinstance(explicit, list)
+            or not explicit
+            or any(not isinstance(item, str) or not item.strip() for item in explicit)
+        ):
+            raise ValueError("Parameter 'datasets' must be a non-empty JSON list of dataset names.")
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in explicit:
+            name = item.strip()
+            if name not in seen:
+                seen.add(name)
+                out.append(name)
+        return out
+
+    preset = str(
+        pk.get("v4_dataset_preset") or cfg.get("v4_dataset_preset") or "default"
+    ).strip().lower()
+    if preset not in _V4_DATASET_PRESETS:
+        raise ValueError(f"Unknown v4_dataset_preset: {preset!r}")
+
+    try:
+        want_unc = bool(int(pk.get("uncertainties", 0))) if pk.get("uncertainties") is not None else False
+    except (TypeError, ValueError):
+        want_unc = bool(pk.get("uncertainties"))
+
+    if preset == "default" and not want_unc:
+        return None
+
+    from polymer.level2 import (
+        analysis_datasets,
+        ancillary_datasets,
+        default_datasets,
+        uncertainty_datasets,
+    )
+
+    parts = list(default_datasets)
+    if "analysis" in preset or preset == "all":
+        parts.extend(analysis_datasets)
+    if "ancillary" in preset or preset == "all":
+        parts.extend(ancillary_datasets)
+    if preset == "all" or want_unc:
+        parts.extend(uncertainty_datasets)
+
+    seen_p: set[str] = set()
+    ordered: list[str] = []
+    for ds_name in parts:
+        if ds_name not in seen_p:
+            seen_p.add(ds_name)
+            ordered.append(ds_name)
+    return ordered
 
 
 def resolve_sensor(cfg: dict) -> str:
@@ -465,12 +561,47 @@ def build_level1(cfg: dict):
     from polymer.level1 import Level1
 
     src = cfg["input"]
+    suffix = Path(src).suffix.lower()
     sensor = effective_v4_sensor(cfg)
     l1_kwargs = dict(cfg.get("l1_kwargs") or {})
+
+    if suffix == ".csv":
+        ascii_sensor = _ASCII_SENSORS.get(sensor)
+        if not ascii_sensor:
+            raise ValueError(
+                f"ASCII CSV input requires sensor OLCI, MERIS, MODIS, VIIRS or SeaWiFS (got '{sensor or 'auto'}')."
+            )
+        from polymer.level1_ascii import Level1_ASCII
+        from polymer.params import dir_static
+
+        ascii_kw: dict = {"sensor": ascii_sensor}
+        if ascii_sensor == "MERIS":
+            # level1_ascii defaults to dir_static / '/meris/smile/v2/' (absolute path bug)
+            ascii_kw["dir_smile"] = str(dir_static / "meris" / "smile" / "v2")
+        return Level1_ASCII(src, **ascii_kw)
 
     anc = build_ancillary(cfg.get("ancillary", "auto"))
     if anc is not None:
         l1_kwargs["ancillary"] = anc
+
+    # Polymer v4 reads `block.altitude` from Level1 rather than `params.altitude`,
+    # so forward non-default scalar `altitude` to Level1 readers that accept it.
+    if sensor in _ALTITUDE_SENSORS and "altitude" not in l1_kwargs:
+        alt_raw = (cfg.get("polymer_kwargs") or {}).get("altitude")
+        if alt_raw not in (None, "") and not isinstance(alt_raw, bool):
+            alt_val = float(alt_raw)
+            if alt_val != 0.0:
+                l1_kwargs["altitude"] = alt_val
+
+    if _is_snap_netcdf_v4(src, sensor, "v4"):
+        for crop_k in ("sline", "eline", "scol", "ecol"):
+            l1_kwargs.pop(crop_k, None)
+        if sensor in _LANDMASK_SENSORS or _land_mode(cfg) != "mask":
+            lm = _resolve_landmask(cfg)
+            if lm is not _KEEP:
+                l1_kwargs["landmask"] = lm
+        from polymer.level1_netcdf import Level1_NETCDF
+        return Level1_NETCDF(src, **l1_kwargs)
 
     if sensor in _LANDMASK_SENSORS:
         lm = _resolve_landmask(cfg)
@@ -532,6 +663,8 @@ def build_ancillary(kind: str):
     if kind == "era5":
         from polymer.ancillary_era5 import Ancillary_ERA5
         return Ancillary_ERA5()
+    if kind == "ecmwft":
+        return "ECMWFT"
     if kind == "nasa":
         from polymer.ancillary import Ancillary_NASA
         return Ancillary_NASA()
@@ -579,11 +712,20 @@ def build_level2(cfg: dict):
     name = safe_output_name(cfg.get("output_name") or "")
     Path(out_dir).mkdir(parents=True, exist_ok=True)
 
+    pk = dict(cfg.get("polymer_kwargs") or {})
+    l2_kwargs: dict = {"fmt": fmt, "overwrite": True}
+    datasets = resolve_v4_datasets(cfg)
+    if datasets is not None:
+        l2_kwargs["datasets"] = datasets
+    compress = pk.get("compress") if "compress" in pk else cfg.get("compress", True)
+    if compress is False:
+        l2_kwargs["compress"] = False
+
     if name:
         filename = str(Path(out_dir) / name)
-        return Level2(filename=filename, fmt=fmt, overwrite=True)
+        return Level2(filename=filename, **l2_kwargs)
     ext = ".polymer.nc" if fmt == "netcdf4" else ".polymer.hdf"
-    return Level2(fmt=fmt, outdir=out_dir, ext=ext, overwrite=True)
+    return Level2(outdir=out_dir, ext=ext, **l2_kwargs)
 
 
 def build_v5_roi(l1_kwargs: dict) -> dict | None:
@@ -709,6 +851,27 @@ def _preflight(cfg: dict) -> str | None:
             )
 
     kind = (cfg.get("ancillary") or "auto").lower()
+    eff_sensor = effective_v4_sensor(cfg)
+    if src.suffix.lower() == ".csv":
+        if api == "v5":
+            return "ASCII CSV inputs are supported with Polymer API v4 only."
+        if eff_sensor not in _ASCII_SENSORS:
+            return (
+                "ASCII CSV input requires choosing sensor OLCI, MERIS, MODIS, "
+                "VIIRS, or SeaWiFS."
+            )
+
+    if kind == "ecmwft":
+        if api == "v5":
+            return (
+                "Embedded ECMWF ('ECMWFT') is only supported for Sentinel-2 MSI "
+                "with Polymer API v4."
+            )
+        if eff_sensor not in ("", "auto", "msi"):
+            return (
+                f"Embedded ECMWF ('ECMWFT') is only supported for Sentinel-2 MSI "
+                f"(not '{eff_sensor}'). Choose NASA Earthdata, Copernicus ERA5, or 'none'."
+            )
     if kind == "nasa" and not _has_nasa_credentials():
         return (
             "NASA Earthdata was chosen as the meteorological source, but no "
@@ -784,6 +947,13 @@ def _preflight(cfg: dict) -> str | None:
         return f"Crop end line 'eline' ({eline}) must be greater than 'sline' ({sline}), or negative."
     if ecol >= 0 and ecol <= scol:
         return f"Crop end column 'ecol' ({ecol}) must be greater than 'scol' ({scol}), or negative."
+    if api == "v4" and _is_crop_active(l1_kw) and (
+        src.suffix.lower() == ".csv" or _is_snap_netcdf_v4(src, eff_sensor, api)
+    ):
+        return (
+            "Crop bounds (sline/eline/scol/ecol) are not supported for ASCII CSV "
+            "or SNAP NetCDF inputs in Polymer v4."
+        )
 
     ext_mask = (cfg.get("external_mask_path") or "").strip()
     regions = cfg.get("custom_mask_regions") or []
@@ -800,8 +970,22 @@ def _preflight(cfg: dict) -> str | None:
         if not mp.is_file():
             return f"External mask file not found: {mp.name}."
 
+    pk_in = dict(cfg.get("polymer_kwargs") or {})
+    alt_raw = pk_in.get("altitude")
+    if alt_raw not in (None, ""):
+        if isinstance(alt_raw, bool):
+            return f"Invalid 'altitude' value: {alt_raw!r}"
+        try:
+            alt_f = float(alt_raw)
+        except (TypeError, ValueError):
+            return f"Invalid 'altitude' value: {alt_raw!r}"
+        if not math.isfinite(alt_f):
+            return f"Invalid 'altitude' value: {alt_raw!r}"
+
     try:
-        normalize_calib(dict(cfg.get("polymer_kwargs") or {}))
+        normalize_calib(pk_in)
+        if api == "v4":
+            resolve_v4_datasets(cfg)
     except ValueError as exc:
         return str(exc)
 
@@ -855,12 +1039,57 @@ def inspect_job_preflight(cfg: dict) -> dict:
     if err:
         errors.append(err)
 
-    if api == "v4" and sensor == "auto":
+    if api == "v4" and sensor == "auto" and not _is_snap_netcdf_v4(src, sensor, api):
         warnings.append(
             "Could not auto-detect sensor from filename; consider choosing the sensor explicitly."
         )
+    if api == "v4" and src.suffix.lower() == ".csv":
+        info.append("Input format: ASCII CSV (Level1_ASCII)")
+    elif _is_snap_netcdf_v4(src, sensor, api):
+        info.append("Input format: SNAP NetCDF (Level1_NETCDF)")
+
+    kind = (cfg.get("ancillary") or "auto").lower()
+    if api == "v4" and sensor == "msi" and kind == "none":
+        if not _has_nasa_credentials():
+            warnings.append(
+                "Level1_MSI treats ancillary 'none' as NASA Earthdata fallback, and no Earthdata account is saved. Choose 'ECMWFT' (embedded ECMWF) or 'ERA5'."
+            )
+        else:
+            warnings.append(
+                "Level1_MSI treats ancillary 'none' as NASA Earthdata fallback; choose 'ECMWFT' to use embedded Sentinel-2 ECMWF data."
+            )
+
+    pk_in = dict(cfg.get("polymer_kwargs") or {})
+    alt_raw = pk_in.get("altitude")
+    try:
+        alt_val = float(alt_raw) if alt_raw not in (None, "") and not isinstance(alt_raw, bool) else 0.0
+    except (TypeError, ValueError):
+        alt_val = 0.0
+    if alt_val != 0.0:
+        if api == "v5":
+            warnings.append("Polymer API v5 uses the DEM option rather than scalar 'altitude'.")
+        elif sensor in ("prisma", "hico") or src.suffix.lower() == ".csv":
+            warnings.append(f"The '{sensor}'/CSV reader ignores scalar 'altitude'.")
+
+    try:
+        if int(pk_in.get("partial") or 0) > 0:
+            warnings.append(
+                f"Partial processing mode ({pk_in.get('partial')}) is active: full atmospheric optimization will be skipped."
+            )
+    except (TypeError, ValueError):
+        pass
+
+    if api == "v4" and not errors:
+        try:
+            ds_list = resolve_v4_datasets(cfg)
+            if ds_list is not None:
+                info.append(f"v4 datasets: {len(ds_list)} selected")
+        except ValueError:
+            pass
 
     if _land_mode(cfg) == "gsw":
+        if api == "v4" and src.suffix.lower() == ".csv":
+            warnings.append("ASCII CSV reader ignores GSW/geographic land masks.")
         has_tiles = GSW_DIR.is_dir() and any(
             p for p in GSW_DIR.iterdir() if not p.name.startswith(".")
         )
@@ -891,13 +1120,7 @@ def inspect_job_preflight(cfg: dict) -> dict:
                     errors.append(f"External mask must be 2D, got shape {shape}.")
         except Exception:
             pass
-        l1_kw = cfg.get("l1_kwargs") or {}
-        crop_active = (
-            l1_kw.get("sline") not in (None, "", 0)
-            or l1_kw.get("scol") not in (None, "", 0)
-            or l1_kw.get("eline") not in (None, "", -1)
-            or l1_kw.get("ecol") not in (None, "", -1)
-        )
+        crop_active = _is_crop_active(cfg.get("l1_kwargs") or {})
         if crop_active:
             warnings.append(
                 "Crop is active: if the external mask has full-scene dimensions, it will be cropped automatically."
@@ -1012,6 +1235,7 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     v5 = dict(cfg.get("v5_kwargs") or {})
     mp = int(pk.pop("multiprocessing", 0) or 0)
     pk.pop("external_mask", None)
+    _pop_non_solver_kwargs(pk)
     roi = build_v5_roi(dict(cfg.get("l1_kwargs") or {}))
 
     call_kw: dict = {
@@ -1160,6 +1384,7 @@ def run(args) -> int:
                     else:
                         pk["external_mask"] = reg_mask
                 l2 = build_level2(cfg)
+                _pop_non_solver_kwargs(pk)
                 result = run_atm_corr(target_l1, l2, **pk)
                 out = str(getattr(result, "filename", None) or cfg.get("output_dir"))
     except Exception:

@@ -52,13 +52,31 @@ def test_param_schema_keys_defined():
 
 
 def test_frontend_only_uses_defined_keys():
-    app_js = APP / "static" / "app.js"
-    if not app_js.is_file():
-        return
-    src = app_js.read_text()
     keys = set(i18n._STRINGS)
+    app_js = APP / "static" / "app.js"
+    assert app_js.is_file()
+    src = app_js.read_text()
     static = set(re.findall(r"""(?<![\w.$])t\(\s*["']([a-zA-Z0-9_.]+)["']""", src))
     assert not (static - keys), f"undefined i18n keys in app.js: {sorted(static - keys)}"
+
+
+def test_select_option_keys_defined():
+    keys = set(i18n._STRINGS)
+    option_groups = [
+        ("ancillary.", params_schema.ANCILLARY_SOURCES),
+        ("atm_model.", params_schema.ATM_MODELS),
+        ("metrics.", params_schema.METRICS_OPTIONS),
+        ("absorption.", params_schema.ABSORPTION_OPTIONS),
+        ("bbopt.", params_schema.BBOPT_OPTIONS),
+        ("v4_datasets.", params_schema.V4_DATASET_PRESETS),
+    ]
+    missing = [
+        f"{prefix}{opt}"
+        for prefix, opts in option_groups
+        for opt in opts
+        if f"{prefix}{opt}" not in keys
+    ]
+    assert not missing, f"missing select option translation keys: {missing}"
 
 
 def test_translate_formats_and_falls_back():

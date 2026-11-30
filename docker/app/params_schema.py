@@ -5,7 +5,7 @@ Only names, types, constraints, and defaults live here. All user-facing labels
 and help texts are translated in i18n.py (keys "param.<name>.label" /
 "param.<name>.help", "group.<id>", "watermodel.*", "normalize.*",
 "ancillary.*", "atm_model.*", "min_abs.*", "bbopt.*", "partial.*", "dem.*",
-"v5_mode.*", "v5_tag.*").
+"metrics.*", "absorption.*", "v4_datasets.*", "v5_mode.*", "v5_tag.*").
 
 Meanings and defaults come from ``run_atm_corr`` (polymer/main.py),
 ``polymer/params.py``, and Polymer v5 configuration.
@@ -53,7 +53,7 @@ NORMALIZE = [0, 1, 2, 3]
 
 # Codes only; descriptions come from i18n ("ancillary.<code>"). No "auto": the
 # meteorological source is an explicit per-run choice (never silently NASA).
-ANCILLARY_SOURCES = ["NASA", "ERA5", "none"]
+ANCILLARY_SOURCES = ["NASA", "ERA5", "ECMWFT", "none"]
 
 # How land is handled. Codes only; descriptions come from i18n ("landmask.<code>").
 #   mask    : Polymer's default — land pixels are flagged and NOT corrected
@@ -77,26 +77,52 @@ BITMASK_REJECT_DEFAULT = 1023
 MASK_EXTENSIONS = [".nc", ".hdf", ".h5", ".tif", ".tiff", ".npy"]
 MASK_REGION_MODES = ["exclude", "include"]
 
-# Atmospheric model choices.
-ATM_MODELS = ["T0,-1,Rmol", "T0,-1,-4", "none"]
+# Atmospheric model choices (polymer/atm.py).
+ATM_MODELS = [
+    "T0,-1,Rmol",
+    "T0,-1,-4",
+    "T0,-1",
+    "T0,-2",
+    "T0,-1,veg",
+    "T0,-1,-4,veg",
+    "none",
+]
 
-# Cost-function metric choices.
-METRICS_OPTIONS = ["W_dR2_norm", "polymer_3_5"]
+# Cost-function metric choices (polymer/polymer_minimizer.pyx).
+METRICS_OPTIONS = [
+    "W_dR2_norm",
+    "W_absdR",
+    "W_absdR_norm",
+    "W_absdR_Rprime",
+    "W_absdR2_Rprime2",
+    "W_dR2_Rprime_noglint2",
+    "W_dR2_Rprime_noglint2_norm",
+    "polymer_3_5",
+]
 
-# Phytoplankton absorption parameterization choices.
-ABSORPTION_OPTIONS = ["bricaud98_aphy", "bricaud95_aphy"]
+# Phytoplankton absorption parameterization choices (polymer/water.pyx).
+ABSORPTION_OPTIONS = ["bricaud98_aphy", "bricaud95_aphy", "matsuoka"]
 
 # Particulate absorption mode choices.
 MIN_ABS_OPTIONS = [0, 1, 2, -2]
 
-# Particulate backscattering model choices.
-BBOPT_OPTIONS = [0, 1]
+# Particulate backscattering model choices (polymer/water.pyx).
+BBOPT_OPTIONS = [0, 1, 2, 3]
 
 # Partial processing stop stages.
 PARTIAL_OPTIONS = [0, 1, 2, 3, 4, 5]
 
 # Digital Elevation Model sources for v5 processing.
 DEM_OPTIONS = ["", "zero", "gtopo30", "copernicus"]
+
+# Polymer v4 Level-2 dataset presets (polymer/level2.py).
+V4_DATASET_PRESETS = [
+    "default",
+    "default+analysis",
+    "default+ancillary",
+    "default+analysis+ancillary",
+    "all",
+]
 
 # Polymer v5 output selection modes and tags.
 V5_OUTPUT_MODES = ["tags", "created_modified", "all", "named"]
@@ -188,6 +214,15 @@ PARAM_GROUPS = [
         ],
     },
     {
+        "id": "v4",
+        "api": "v4",
+        "params": [
+            {"name": "v4_dataset_preset", "type": "select", "default": "default", "options": V4_DATASET_PRESETS},
+            {"name": "datasets", "type": "json", "default": None},
+            {"name": "compress", "type": "bool", "default": True},
+        ],
+    },
+    {
         "id": "v5",
         "api": "v5",
         "params": [
@@ -242,6 +277,7 @@ def to_dict() -> dict:
         "BBOPT_OPTIONS": list(BBOPT_OPTIONS),
         "PARTIAL_OPTIONS": list(PARTIAL_OPTIONS),
         "DEM_OPTIONS": list(DEM_OPTIONS),
+        "V4_DATASET_PRESETS": list(V4_DATASET_PRESETS),
         "V5_OUTPUT_MODES": list(V5_OUTPUT_MODES),
         "V5_OUTPUT_TAGS": list(V5_OUTPUT_TAGS),
         "PRESETS": list(PRESETS),

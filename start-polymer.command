@@ -9,8 +9,7 @@
 #
 # Usage:
 #   ./start-polymer.command              Open interactive TUI (double-click friendly)
-#   ./start-polymer.command start        Start Docker (if needed), container & browser (classic UI)
-#   ./start-polymer.command start --beta Start with new Beta web UI
+#   ./start-polymer.command start        Start Docker (if needed), container & browser
 #   ./start-polymer.command stop         Stop container
 #   ./start-polymer.command restart      Restart container & open browser
 #   ./start-polymer.command rebuild      Rebuild Docker image & start
@@ -32,11 +31,6 @@ BASE_IMAGE="mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c
 UPSTREAM_REPO="https://github.com/hygeos/polymer"
 FORK_REPO="https://github.com/frabolla/polymer-docker"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "dev")"
-UI_MODE="${POLYMER_UI_MODE:-classic}"
-case "$(printf '%s' "$UI_MODE" | tr '[:upper:]' '[:lower:]')" in
-  beta) UI_MODE="beta" ;;
-  *)    UI_MODE="classic" ;;
-esac
 
 # Detect a working UTF-8 locale for wc/awk character-length calculations.
 detect_utf8_locale() {
@@ -147,7 +141,7 @@ ${C_YELLOW}[FORK]${C_RESET} Fork non ufficiale dell'originale ${C_BOLD}Polymer${
   Pacchetto/UI   : Francesco Tarini (@frabolla) — ${FORK_REPO}
 
 ${C_BOLD}Uso:${C_RESET}
-  ./${me} [comando] [--beta | --classic]
+  ./${me} [comando]
 
 ${C_BOLD}Comandi:${C_RESET}
   ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker (se chiuso), avvia Polymer e apre il browser
@@ -161,10 +155,6 @@ ${C_BOLD}Comandi:${C_RESET}
   ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza
   ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito senza argomenti)
   ${C_TEAL}help${C_RESET}    | -h       Mostra questo aiuto
-
-${C_BOLD}Opzioni interfaccia web:${C_RESET}
-  ${C_TEAL}--classic${C_RESET}          Interfaccia classica (predefinita)
-  ${C_TEAL}--beta${C_RESET}             Nuova interfaccia web light workbench (beta)
 EOF
   else
     cat <<EOF
@@ -174,7 +164,7 @@ ${C_YELLOW}[FORK]${C_RESET} Unofficial fork of the original ${C_BOLD}Polymer${C_
   Packaging/UI   : Francesco Tarini (@frabolla) — ${FORK_REPO}
 
 ${C_BOLD}Usage:${C_RESET}
-  ./${me} [command] [--beta | --classic]
+  ./${me} [command]
 
 ${C_BOLD}Commands:${C_RESET}
   ${C_TEAL}start${C_RESET}              Start Docker (if stopped), start Polymer & open browser
@@ -188,10 +178,6 @@ ${C_BOLD}Commands:${C_RESET}
   ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info
   ${C_TEAL}tui${C_RESET}                Open interactive TUI (default with no arguments)
   ${C_TEAL}help${C_RESET}    | -h       Show this help
-
-${C_BOLD}Web UI options:${C_RESET}
-  ${C_TEAL}--classic${C_RESET}          Classic web interface (default)
-  ${C_TEAL}--beta${C_RESET}             New light workbench web interface (beta)
 EOF
   fi
 }
@@ -530,7 +516,6 @@ setup_compose_env() {
            data/auxdata/masks data/ancillary/METEO data/ancillary/ERA5 data/config
 
   export POLYMER_HOST_DIR="$REPO_ROOT/data"
-  export POLYMER_UI_MODE="$UI_MODE"
   if [ "$HOST_OS" = "linux" ]; then
     export POLYMER_UID="$(id -u)"
     export POLYMER_GID="$(id -g)"
@@ -539,24 +524,6 @@ setup_compose_env() {
   COMPOSE_ARGS=(-f docker/docker-compose.yml)
   if [ -f data/config/dirs.env ]; then
     COMPOSE_ARGS=(--env-file data/config/dirs.env "${COMPOSE_ARGS[@]}")
-  fi
-}
-
-container_ui_mode() {
-  if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" 2>/dev/null | grep -qx 'POLYMER_UI_MODE=beta'; then
-    echo "beta"
-  else
-    echo "classic"
-  fi
-}
-
-browser_url() {
-  if [ "$UI_MODE" = "beta" ]; then
-    printf '%s/?ui=beta' "$URL"
-  elif container_running && [ "$(container_ui_mode)" = "beta" ]; then
-    printf '%s/?ui=classic' "$URL"
-  else
-    printf '%s' "$URL"
   fi
 }
 
@@ -578,27 +545,25 @@ prepull_base() {
 }
 
 open_browser() {
-  local target_url
-  target_url="$(browser_url)"
   case "$HOST_OS" in
     macos)
-      command -v open >/dev/null 2>&1 && open "$target_url"
+      command -v open >/dev/null 2>&1 && open "$URL"
       ;;
     linux)
       if command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "$target_url" >/dev/null 2>&1 &
+        xdg-open "$URL" >/dev/null 2>&1 &
       fi
       ;;
     wsl)
       if command -v wslview >/dev/null 2>&1; then
-        wslview "$target_url" >/dev/null 2>&1 &
+        wslview "$URL" >/dev/null 2>&1 &
       elif command -v cmd.exe >/dev/null 2>&1; then
-        cmd.exe /c start "" "$target_url" >/dev/null 2>&1 || true
+        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
       fi
       ;;
     windows)
       if command -v cmd.exe >/dev/null 2>&1; then
-        cmd.exe /c start "" "$target_url" >/dev/null 2>&1 || true
+        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
       fi
       ;;
   esac
@@ -737,7 +702,7 @@ do_restart() {
   ensure_docker || return 1
   setup_compose_env
   echo "${C_TEAL}▸ $(msg "Restarting Polymer container..." "Riavvio container Polymer...")${C_RESET}"
-  if container_running && [ "$(container_ui_mode)" = "$UI_MODE" ]; then
+  if container_running; then
     docker compose "${COMPOSE_ARGS[@]}" restart
   else
     docker compose "${COMPOSE_ARGS[@]}" up -d
@@ -1335,11 +1300,10 @@ tui_draw() {
   fork_line="$(msg "Fork of original Polymer by HYGEOS (unofficial)" "Fork di Polymer originale di HYGEOS (non ufficiale)")"
   credits_line="HYGEOS (Polymer) · Francesco Tarini (@frabolla)"
 
-  local lbl_docker lbl_cont lbl_ui lbl_uimode lbl_res lbl_dirs
+  local lbl_docker lbl_cont lbl_ui lbl_res lbl_dirs
   lbl_docker="$(msg "Docker        " "Docker        ")"
   lbl_cont="$(msg   "Container     " "Container     ")"
   lbl_ui="$(msg     "Web UI        " "Web UI        ")"
-  lbl_uimode="$(msg "Web UI mode   " "Interfaccia   ")"
   lbl_res="$(msg    "Resources     " "Risorse       ")"
   lbl_dirs="$(msg   "Folders       " "Cartelle      ")"
 
@@ -1408,18 +1372,6 @@ tui_draw() {
     "$C_TEAL" "$C_RESET" "$lbl_dirs" "$C_DIM" \
     "$(_pad_right "$dirs_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
 
-  local ui_mode_txt ui_mode_col
-  if [ "$UI_MODE" = "beta" ]; then
-    ui_mode_txt="$(msg "Beta (new light workbench)" "Beta (nuova interfaccia)")"
-    ui_mode_col="$C_YELLOW"
-  else
-    ui_mode_txt="$(msg "Classic (default)" "Classica (predefinita)")"
-    ui_mode_col="$C_GREEN"
-  fi
-  printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
-    "$C_TEAL" "$C_RESET" "$lbl_uimode" "$ui_mode_col" \
-    "$(_pad_right "$ui_mode_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
-
   printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
 
   local first_label
@@ -1435,13 +1387,6 @@ tui_draw() {
     lang_label="Change language (Italiano -> English)"
   fi
 
-  local ui_toggle_label
-  if [ "$UI_MODE" = "beta" ]; then
-    ui_toggle_label="$(msg "Switch Web UI (Beta -> Classic)" "Cambia Web UI (Beta -> Classica)")"
-  else
-    ui_toggle_label="$(msg "Switch Web UI (Classic -> Beta)" "Cambia Web UI (Classica -> Beta)")"
-  fi
-
   local items=(
     "1  $first_label"
     "2  $(msg "Restart container" "Riavvia container")"
@@ -1452,7 +1397,6 @@ tui_draw() {
     "7  $(msg "Select Input/Output folders" "Scegli cartelle Input/Output")"
     "8  $(msg "About, credits & original repo" "Informazioni, crediti e repo originale")"
     "9  $lang_label"
-    "u  $ui_toggle_label"
     "c  $(msg "Official Polymer CLI (terminal)" "Polymer CLI ufficiale (terminale)")"
     "q  $(msg "Quit" "Esci")"
   )
@@ -1480,7 +1424,7 @@ tui_draw() {
     printf "\033[K\n"
   fi
   printf "  %s%s%s\033[K\n" "$C_DIM" \
-    "$(msg "↑/↓ Move  •  Enter Run  •  1-9,u,c Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9,u,c Tasto rapido  •  q Esci")" \
+    "$(msg "↑/↓ Move  •  Enter Run  •  1-9,c Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9,c Tasto rapido  •  q Esci")" \
     "$C_RESET"
   printf '\033[J'
 }
@@ -1968,32 +1912,17 @@ tui_run_action() {
     return
   fi
 
-  # Fast toggle Web UI (Classic <-> Beta) without clearing/exiting raw UI flow
-  if [ "$idx" -eq 9 ]; then
-    if [ "$UI_MODE" = "classic" ]; then
-      UI_MODE="beta"
-      TUI_MSG="✓ $(msg "Web UI switched to Beta (open/start to launch it)" "Web UI impostata su Beta (usa Avvia/Apri per usarla)")"
-    else
-      UI_MODE="classic"
-      TUI_MSG="✓ $(msg "Web UI switched to Classic (default)" "Web UI impostata su Classica (predefinita)")"
-    fi
-    TUI_MSG_KIND="ok"
-    return
-  fi
-
   tput cnorm 2>/dev/null || printf '\033[?25h'
   printf '\033[2J\033[H'
   case "$idx" in
     0)
-      local open_target
-      open_target="$(browser_url)"
       if [ "$TUI_RUNNING" -eq 1 ]; then
         open_browser
-        TUI_MSG="✓ $(msg "Browser opened at" "Browser aperto su") $open_target"
+        TUI_MSG="✓ $(msg "Browser opened at" "Browser aperto su") $URL"
         TUI_MSG_KIND="ok"
       else
         if do_start auto; then
-          TUI_MSG="✓ $(msg "Polymer started at" "Polymer avviato su") $open_target"
+          TUI_MSG="✓ $(msg "Polymer started at" "Polymer avviato su") $URL"
           TUI_MSG_KIND="ok"
         else
           TUI_MSG="× $(msg "Startup failed" "Errore durante l'avvio")"
@@ -2058,11 +1987,11 @@ tui_run_action() {
       pause_prompt
       TUI_MSG=""
       ;;
-    10)
+    9)
       do_cli_tui
       TUI_MSG=""
       ;;
-    11)
+    10)
       exit 0
       ;;
   esac
@@ -2077,7 +2006,7 @@ do_tui() {
   fi
 
   local selected=0
-  local count=12
+  local count=11
   local need_draw=1
   tput civis 2>/dev/null || printf '\033[?25l'
   printf '\033[2J\033[H'
@@ -2114,7 +2043,7 @@ do_tui() {
       esac
     elif [ "$key" = "" ] || [ "$key" = $'\n' ] || [ "$key" = $'\r' ]; then
       tui_run_action "$selected"
-      [ "$selected" -ne 8 ] && [ "$selected" -ne 9 ] && tui_collect_status
+      [ "$selected" -ne 8 ] && tui_collect_status
     else
       case "$key" in
         1) selected=0; tui_run_action 0; tui_collect_status ;;
@@ -2126,8 +2055,7 @@ do_tui() {
         7) selected=6; tui_run_action 6; tui_collect_status ;;
         8) selected=7; tui_run_action 7; tui_collect_status ;;
         9) selected=8; tui_run_action 8 ;;
-        u|U) selected=9; tui_run_action 9 ;;
-        c|C) selected=10; tui_run_action 10; tui_collect_status ;;
+        c|C) selected=9; tui_run_action 9; tui_collect_status ;;
         q|Q) exit 0 ;;
         k|K) selected=$(( (selected - 1 + count) % count )) ;;
         j|J) selected=$(( (selected + 1) % count )) ;;
@@ -2141,33 +2069,6 @@ CMD=""
 CLI_SUB_ARGS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --beta|-b)
-      UI_MODE="beta"
-      ;;
-    --classic)
-      UI_MODE="classic"
-      ;;
-    --ui=beta)
-      UI_MODE="beta"
-      ;;
-    --ui=classic)
-      UI_MODE="classic"
-      ;;
-    --ui)
-      shift
-      if [ "$#" -eq 0 ]; then
-        echo "${C_RED}$(msg "Missing value for --ui (use classic or beta)." "Valore mancante per --ui (usa classic o beta).")${C_RESET}"
-        exit 1
-      fi
-      case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
-        beta) UI_MODE="beta" ;;
-        classic) UI_MODE="classic" ;;
-        *)
-          echo "${C_RED}$(msg "Invalid --ui value:" "Valore --ui non valido:") $1${C_RESET}"
-          exit 1
-          ;;
-      esac
-      ;;
     cli|--cli)
       CMD="cli"
       shift

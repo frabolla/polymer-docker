@@ -872,3 +872,202 @@ def test_preflight_crop_bounds_and_3d_mask(tmp_path, monkeypatch):
     assert res["ok"] is False
     assert any("must be 2D" in e for e in res["errors"])
     assert any("empty bounds" in w for w in res["warnings"])
+
+
+def test_build_ancillary_ecmwft_and_preflight(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    assert pj.build_ancillary("ECMWFT") == "ECMWFT"
+
+    olci = tmp_path / "S3A_OL_1_EFR.SEN3"
+    olci.mkdir()
+    assert "Sentinel-2 MSI" in pj._preflight({
+        "input": str(olci), "sensor": "OLCI", "ancillary": "ECMWFT",
+    })
+    assert "Sentinel-2 MSI" in pj._preflight({
+        "input": str(olci), "sensor": "OLCI", "api": "v5", "ancillary": "ECMWFT",
+    })
+
+    msi = tmp_path / "S2A_MSIL1C_2024.SAFE"
+    msi.mkdir()
+    assert pj._preflight({
+        "input": str(msi), "sensor": "MSI", "ancillary": "ECMWFT",
+    }) is None
+
+    res = pj.inspect_job_preflight({
+        "input": str(msi), "sensor": "MSI", "ancillary": "none",
+    })
+    assert any("NASA Earthdata fallback" in w for w in res["warnings"])
+
+
+def test_build_level1_altitude_forwarding(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    calls = []
+
+    class DummyReader:
+        def __init__(self, src, **kwargs):
+            calls.append((src, kwargs))
+
+    mod_olci = types.ModuleType("polymer.level1_olci")
+    mod_olci.Level1_OLCI = DummyReader
+    mod_prisma = types.ModuleType("polymer.level1_prisma")
+    mod_prisma.Level1_PRISMA = DummyReader
+    mod_hico = types.ModuleType("polymer.level1_hico")
+    mod_hico.Level1_HICO = DummyReader
+    monkeypatch.setitem(sys.modules, "polymer.level1_olci", mod_olci)
+    monkeypatch.setitem(sys.modules, "polymer.level1_prisma", mod_prisma)
+    monkeypatch.setitem(sys.modules, "polymer.level1_hico", mod_hico)
+    monkeypatch.setitem(sys.modules, "polymer.level1", types.SimpleNamespace(Level1=object))
+
+    pj.build_level1({
+        "input": "/data/input/S3A_OL_1.SEN3",
+        "sensor": "OLCI",
+        "ancillary": "none",
+        "polymer_kwargs": {"altitude": 450.0},
+    })
+    assert calls[-1][1]["altitude"] == 450.0
+
+    pj.build_level1({
+        "input": "/data/input/PRS_L1_STD_OFFL_123.he5",
+        "sensor": "PRISMA",
+        "ancillary": "none",
+        "polymer_kwargs": {"altitude": 450.0},
+    })
+    assert "altitude" not in calls[-1][1]
+
+    pj.build_level1({
+        "input": "/data/input/iss_hico.nc",
+        "sensor": "HICO",
+        "ancillary": "none",
+        "polymer_kwargs": {"altitude": 450.0},
+    })
+    assert "altitude" not in calls[-1][1]
+
+    f_olci = tmp_path / "S3A_OL_1.SEN3"
+    f_olci.mkdir()
+    res_v5 = pj.inspect_job_preflight({
+        "input": str(f_olci), "sensor": "OLCI", "api": "v5",
+        "polymer_kwargs": {"altitude": 250.0},
+    })
+    assert any("DEM" in w for w in res_v5["warnings"])
+
+
+def test_csv_and_snap_netcdf_dispatch_and_preflight(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    csv_file = tmp_path / "extract.csv"
+    csv_file.write_text("col1;col2\n1;2\n")
+    nc_file = tmp_path / "subset_olci.nc"
+    nc_file.write_text("nc")
+
+    assert "sensor OLCI, MERIS" in pj._preflight({
+        "input": str(csv_file), "sensor": "auto", "ancillary": "none",
+    })
+    assert "Crop bounds" in pj._preflight({
+        "input": str(csv_file), "sensor": "MERIS", "ancillary": "none",
+        "l1_kwargs": {"sline": 10},
+    })
+    assert "Crop bounds" in pj._preflight({
+        "input": str(nc_file), "sensor": "auto", "ancillary": "none",
+        "l1_kwargs": {"eline": 50},
+    })
+
+    calls = []
+
+    class DummyL1:
+        def __init__(self, src, **kwargs):
+            calls.append((src, kwargs))
+
+    monkeypatch.setitem(sys.modules, "polymer.level1", types.SimpleNamespace(Level1=object))
+    monkeypatch.setitem(sys.modules, "polymer.level1_ascii", types.SimpleNamespace(Level1_ASCII=DummyL1))
+    monkeypatch.setitem(sys.modules, "polymer.level1_netcdf", types.SimpleNamespace(Level1_NETCDF=DummyL1))
+    monkeypatch.setitem(sys.modules, "polymer.params", types.SimpleNamespace(dir_static=tmp_path / "static"))
+
+    pj.build_level1({"input": str(csv_file), "sensor": "MERIS", "ancillary": "none"})
+    assert calls[-1][1]["sensor"] == "MERIS"
+    assert calls[-1][1]["dir_smile"].endswith("meris/smile/v2")
+
+    pj.build_level1({
+        "input": str(nc_file), "sensor": "auto", "ancillary": "none",
+        "l1_kwargs": {"sline": 0, "eline": -1, "scol": 0, "ecol": -1},
+    })
+    assert "sline" not in calls[-1][1]
+
+
+def test_build_level2_datasets_compress_and_run_pops_ui_keys(tmp_path, monkeypatch):
+    import json
+    import sys
+    import types
+
+    l2_calls = []
+
+    class FakeLevel2:
+        def __init__(self, **kwargs):
+            l2_calls.append(kwargs)
+            self.filename = str(tmp_path / "out.nc")
+
+    mod_l2 = types.SimpleNamespace(
+        Level2=FakeLevel2,
+        default_datasets=["latitude", "Rw", "logchl"],
+        analysis_datasets=["Rtoa", "niter"],
+        ancillary_datasets=["ozone"],
+        uncertainty_datasets=["logchl_unc", "rho_w_unc"],
+    )
+    monkeypatch.setitem(sys.modules, "polymer.level2", mod_l2)
+
+    pj.build_level2({"fmt": "netcdf4", "output_dir": str(tmp_path)})
+    assert "datasets" not in l2_calls[-1]
+    assert "compress" not in l2_calls[-1]
+
+    pj.build_level2({
+        "fmt": "netcdf4", "output_dir": str(tmp_path),
+        "polymer_kwargs": {"uncertainties": 1},
+    })
+    assert "logchl_unc" in l2_calls[-1]["datasets"]
+
+    pj.build_level2({
+        "fmt": "netcdf4", "output_dir": str(tmp_path),
+        "polymer_kwargs": {"v4_dataset_preset": "default+analysis+ancillary", "compress": False},
+    })
+    assert "niter" in l2_calls[-1]["datasets"]
+    assert "ozone" in l2_calls[-1]["datasets"]
+    assert l2_calls[-1]["compress"] is False
+
+    pj.build_level2({
+        "fmt": "netcdf4", "output_dir": str(tmp_path),
+        "polymer_kwargs": {"datasets": ["Rw443", "logchl"]},
+    })
+    assert l2_calls[-1]["datasets"] == ["Rw443", "logchl"]
+
+    l1_dir = tmp_path / "S3A_OL_1_EFR.SEN3"
+    l1_dir.mkdir()
+    cfg_path = tmp_path / "job.json"
+    res_path = tmp_path / "res.json"
+    cfg_path.write_text(json.dumps({
+        "input": str(l1_dir), "sensor": "OLCI", "output_dir": str(tmp_path),
+        "fmt": "netcdf4", "ancillary": "none",
+        "polymer_kwargs": {
+            "v4_dataset_preset": "default+analysis",
+            "datasets": ["Rw443", "logchl"],
+            "compress": False,
+        },
+    }))
+
+    captured_pk = {}
+
+    class DummyL1:
+        height = 10
+        width = 10
+        blocksize = 10
+
+    monkeypatch.setattr(pj, "build_level1", lambda cfg: DummyL1())
+    monkeypatch.setitem(
+        sys.modules, "polymer.main",
+        types.SimpleNamespace(run_atm_corr=lambda l1, l2, **pk: captured_pk.update(pk) or l2),
+    )
+    rc = pj.run(types.SimpleNamespace(config=str(cfg_path), run_id="r_ds", result=str(res_path)))
+    assert rc == 0
+    for stripped in ("v4_dataset_preset", "datasets", "compress"):
+        assert stripped not in captured_pk

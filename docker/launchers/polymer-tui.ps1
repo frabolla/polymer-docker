@@ -6,9 +6,7 @@ Docker packaging, Web UI & TUI by Francesco Tarini (@frabolla).
 
 Usage:
   Start-Polymer-Windows.bat            Open interactive TUI
-  Start-Polymer-Windows.bat            Open interactive TUI
-  Start-Polymer-Windows.bat start      Start Docker Desktop, container & browser (classic UI)
-  Start-Polymer-Windows.bat start --beta  Start with new Beta web UI
+  Start-Polymer-Windows.bat start      Start Docker Desktop, container & browser
   Start-Polymer-Windows.bat stop       Stop container
   Start-Polymer-Windows.bat restart    Restart container & open browser
   Start-Polymer-Windows.bat rebuild    Rebuild Docker image & start
@@ -40,31 +38,13 @@ $VersionFile = Join-Path $RepoRoot "VERSION"
 $Version = if (Test-Path $VersionFile) { (Get-Content -Path $VersionFile -Raw).Trim() } else { "dev" }
 if (-not $Version) { $Version = "dev" }
 
-$Script:UiMode = if ($env:POLYMER_UI_MODE -and $env:POLYMER_UI_MODE.ToLower() -eq "beta") { "beta" } else { "classic" }
 $Command = ""
 $Script:SubCliArgs = @()
 $Script:LastCliExitCode = 0
 for ($i = 0; $i -lt $CliArgs.Count; $i++) {
     $tok = [string]$CliArgs[$i]
     $low = $tok.ToLower()
-    if ($low -eq "--beta" -or $low -eq "-beta" -or $low -eq "-b" -or $low -eq "--ui=beta") {
-        $Script:UiMode = "beta"
-    } elseif ($low -eq "--classic" -or $low -eq "-classic" -or $low -eq "--ui=classic") {
-        $Script:UiMode = "classic"
-    } elseif ($low -eq "--ui" -or $low -eq "-ui") {
-        if ($i + 1 -ge $CliArgs.Count) {
-            Write-Host "Missing value for $tok (use classic or beta)."
-            exit 1
-        }
-        $i++
-        $val = ([string]$CliArgs[$i]).ToLower()
-        if ($val -eq "beta" -or $val -eq "classic") {
-            $Script:UiMode = $val
-        } else {
-            Write-Host "Invalid UI value: $val"
-            exit 1
-        }
-    } elseif (-not $Command) {
+    if (-not $Command) {
         $Command = $tok
         if ($low -eq "cli" -or $low -eq "--cli") {
             if ($i + 1 -lt $CliArgs.Count) {
@@ -177,7 +157,7 @@ function Show-Help {
         Write-Host "  Repo originale : $UpstreamRepo"
         Write-Host "  Pacchetto/UI   : Francesco Tarini (@frabolla) - $ForkRepo"
         Write-Host ""
-        Write-Host "${C_BOLD}Uso:${C_RESET} Start-Polymer-Windows.bat [comando] [--beta | --classic]"
+        Write-Host "${C_BOLD}Uso:${C_RESET} Start-Polymer-Windows.bat [comando]"
         Write-Host ""
         Write-Host "${C_BOLD}Comandi:${C_RESET}"
         Write-Host "  ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker Desktop (se chiuso), Polymer e browser"
@@ -191,17 +171,13 @@ function Show-Help {
         Write-Host "  ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza"
         Write-Host "  ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito)"
         Write-Host "  ${C_TEAL}help${C_RESET}    | -h       Mostra questo aiuto"
-        Write-Host ""
-        Write-Host "${C_BOLD}Opzioni interfaccia web:${C_RESET}"
-        Write-Host "  ${C_TEAL}--classic${C_RESET}          Interfaccia classica (predefinita)"
-        Write-Host "  ${C_TEAL}--beta${C_RESET}             Nuova interfaccia web light workbench (beta)"
     } else {
         Write-Host "${C_BTEAL}Polymer Docker Launcher${C_RESET} ${C_DIM}(v$Version)${C_RESET}"
         Write-Host "${C_YELLOW}[FORK]${C_RESET} Unofficial fork of the original ${C_BOLD}Polymer${C_RESET} by ${C_BOLD}HYGEOS${C_RESET}"
         Write-Host "  Original repo  : $UpstreamRepo"
         Write-Host "  Packaging/UI   : Francesco Tarini (@frabolla) - $ForkRepo"
         Write-Host ""
-        Write-Host "${C_BOLD}Usage:${C_RESET} Start-Polymer-Windows.bat [command] [--beta | --classic]"
+        Write-Host "${C_BOLD}Usage:${C_RESET} Start-Polymer-Windows.bat [command]"
         Write-Host ""
         Write-Host "${C_BOLD}Commands:${C_RESET}"
         Write-Host "  ${C_TEAL}start${C_RESET}              Start Docker Desktop (if stopped), Polymer & browser"
@@ -215,10 +191,6 @@ function Show-Help {
         Write-Host "  ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info"
         Write-Host "  ${C_TEAL}tui${C_RESET}                Open interactive TUI (default)"
         Write-Host "  ${C_TEAL}help${C_RESET}    | -h       Show this help"
-        Write-Host ""
-        Write-Host "${C_BOLD}Web UI options:${C_RESET}"
-        Write-Host "  ${C_TEAL}--classic${C_RESET}          Classic web interface (default)"
-        Write-Host "  ${C_TEAL}--beta${C_RESET}             New light workbench web interface (beta)"
     }
 }
 
@@ -447,7 +419,6 @@ function Get-ComposeArgs {
         }
     }
     $env:POLYMER_HOST_DIR = Join-Path $RepoRoot "data"
-    $env:POLYMER_UI_MODE = $Script:UiMode
 
     $argsList = @()
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
@@ -473,27 +444,8 @@ function Prepull-Base {
     return $false
 }
 
-function Get-ContainerUiMode {
-    $envLines = (& docker inspect -f "{{range .Config.Env}}{{println .}}{{end}}" $Container 2>$null)
-    if ($LASTEXITCODE -eq 0 -and ($envLines -contains "POLYMER_UI_MODE=beta")) {
-        return "beta"
-    }
-    return "classic"
-}
-
-function Get-BrowserUrl {
-    if ($Script:UiMode -eq "beta") {
-        return "$Url/?ui=beta"
-    }
-    if ((Test-ContainerRunning) -and (Get-ContainerUiMode) -eq "beta") {
-        return "$Url/?ui=classic"
-    }
-    return $Url
-}
-
 function Open-Browser {
-    $targetUrl = Get-BrowserUrl
-    try { Start-Process $targetUrl | Out-Null } catch {}
+    try { Start-Process $Url | Out-Null } catch {}
 }
 
 function Wait-Healthy {
@@ -574,7 +526,7 @@ function Do-Restart {
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
     Write-Host "${C_TEAL}> $(Msg 'Restarting Polymer container...' 'Riavvio container Polymer...')${C_RESET}"
-    if ((Test-ContainerRunning) -and ((Get-ContainerUiMode) -eq $Script:UiMode)) {
+    if (Test-ContainerRunning) {
         & docker compose @cArgs restart
     } else {
         & docker compose @cArgs up -d
@@ -1165,7 +1117,6 @@ function Draw-Tui {
     $lblDocker = Msg "Docker        " "Docker        "
     $lblCont   = Msg "Container     " "Container     "
     $lblUi     = Msg "Web UI        " "Web UI        "
-    $lblUiMode = Msg "Web UI mode   " "Interfaccia   "
     $lblRes    = Msg "Resources     " "Risorse       "
     $lblDirs   = Msg "Folders       " "Cartelle      "
 
@@ -1213,14 +1164,6 @@ function Draw-Tui {
         Msg "default (.\data)" "predefinite (.\data)"
     }
     $lines.Add("$C_TEAL$vt$C_RESET  $lblDirs : $C_DIM$(Pad-RightExact $dirsTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
-    if ($Script:UiMode -eq "beta") {
-        $uiModeTxt = Msg "Beta (new light workbench)" "Beta (nuova interfaccia)"
-        $uiModeCol = $C_YELLOW
-    } else {
-        $uiModeTxt = Msg "Classic (default)" "Classica (predefinita)"
-        $uiModeCol = $C_GREEN
-    }
-    $lines.Add("$C_TEAL$vt$C_RESET  $lblUiMode : $uiModeCol$(Pad-RightExact $uiModeTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
     $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
 
     $firstLabel = if ($Script:TuiRunning) {
@@ -1233,11 +1176,6 @@ function Draw-Tui {
     } else {
         "Change language (English -> Italiano)"
     }
-    $uiToggleLabel = if ($Script:UiMode -eq "beta") {
-        Msg "Switch Web UI (Beta -> Classic)" "Cambia Web UI (Beta -> Classica)"
-    } else {
-        Msg "Switch Web UI (Classic -> Beta)" "Cambia Web UI (Classica -> Beta)"
-    }
 
     $items = @(
         "1  $firstLabel",
@@ -1249,7 +1187,6 @@ function Draw-Tui {
         "7  $(Msg 'Select Input/Output folders' 'Scegli cartelle Input/Output')",
         "8  $(Msg 'About, credits & original repo' 'Informazioni, crediti e repo originale')",
         "9  $langLabel",
-        "u  $uiToggleLabel",
         "c  $(Msg 'Official Polymer CLI (terminal)' 'Polymer CLI ufficiale (terminale)')",
         "q  $(Msg 'Quit' 'Esci')"
     )
@@ -1273,7 +1210,7 @@ function Draw-Tui {
     } else {
         $lines.Add($clr)
     }
-    $hint = Msg "Up/Down Move  |  Enter Run  |  1-9,u,c Shortcut  |  q Quit" "Su/Giu Muovi  |  Invio Esegui  |  1-9,u,c Tasto rapido  |  q Esci"
+    $hint = Msg "Up/Down Move  |  Enter Run  |  1-9,c Shortcut  |  q Quit" "Su/Giu Muovi  |  Invio Esegui  |  1-9,c Tasto rapido  |  q Esci"
     $lines.Add("  $C_DIM$hint$C_RESET$clr")
 
     $tail = if ($Script:UseAnsi) { "$ESC[J" } else { "" }
@@ -1685,31 +1622,19 @@ function Invoke-TuiAction {
         $Script:TuiMsgKind = "ok"
         return $true
     }
-    if ($Idx -eq 9) {
-        if ($Script:UiMode -eq "classic") {
-            $Script:UiMode = "beta"
-            $Script:TuiMsg = "v $(Msg 'Web UI switched to Beta (use Start/Open)' 'Web UI impostata su Beta (usa Avvia/Apri)')"
-        } else {
-            $Script:UiMode = "classic"
-            $Script:TuiMsg = "v $(Msg 'Web UI switched to Classic (default)' 'Web UI impostata su Classica (predefinita)')"
-        }
-        $Script:TuiMsgKind = "ok"
-        return $true
-    }
 
     Restore-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
 
     switch ($Idx) {
         0 {
-            $openTarget = Get-BrowserUrl
             if ($Script:TuiRunning) {
                 Open-Browser
-                $Script:TuiMsg = "v $(Msg 'Browser opened at' 'Browser aperto su') $openTarget"
+                $Script:TuiMsg = "v $(Msg 'Browser opened at' 'Browser aperto su') $Url"
                 $Script:TuiMsgKind = "ok"
             } else {
                 if (Do-Start "auto") {
-                    $Script:TuiMsg = "v $(Msg 'Polymer started at' 'Polymer avviato su') $openTarget"
+                    $Script:TuiMsg = "v $(Msg 'Polymer started at' 'Polymer avviato su') $Url"
                     $Script:TuiMsgKind = "ok"
                 } else {
                     $Script:TuiMsg = "x $(Msg 'Startup failed' 'Errore durante l''avvio')"
@@ -1772,11 +1697,11 @@ function Invoke-TuiAction {
             Pause-Prompt
             $Script:TuiMsg = ""
         }
-        10 {
+        9 {
             Do-CliTui
             $Script:TuiMsg = ""
         }
-        11 {
+        10 {
             return $false
         }
     }
@@ -1821,7 +1746,7 @@ function Do-Tui {
     }
 
     $selected = 0
-    $count = 12
+    $count = 11
     $needDraw = $true
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
@@ -1853,19 +1778,16 @@ function Do-Tui {
             } elseif ($k -eq [ConsoleKey]::Enter) {
                 $cont = Invoke-TuiAction $selected
                 if (-not $cont) { break }
-                if ($selected -ne 8 -and $selected -ne 9) { Update-TuiStatus }
+                if ($selected -ne 8) { Update-TuiStatus }
             } elseif ($ch -ge '1' -and $ch -le '9') {
                 $idx = [int][string]$ch - 1
                 $selected = $idx
                 $cont = Invoke-TuiAction $idx
                 if (-not $cont) { break }
                 if ($idx -ne 8) { Update-TuiStatus }
-            } elseif ($ch -eq 'u' -or $ch -eq 'U') {
+            } elseif ($ch -eq 'c' -or $ch -eq 'C') {
                 $selected = 9
                 $null = Invoke-TuiAction 9
-            } elseif ($ch -eq 'c' -or $ch -eq 'C') {
-                $selected = 10
-                $null = Invoke-TuiAction 10
                 Update-TuiStatus
             } elseif ($ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
                 break
