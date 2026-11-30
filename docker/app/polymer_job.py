@@ -72,6 +72,57 @@ def resolve_sensor(cfg: dict) -> str:
     return sensor
 
 
+def _autodetect_v4_sensor(input_path: str | Path) -> str | None:
+    """Mirror polymer.level1.Level1.autodetect() (+ MERIS SAFE / MSI GRANULE) in pure Python."""
+    raw = str(input_path or "")
+    b = Path(raw).name
+    if (b.startswith("MER_RR") or b.startswith("MER_FR") or b.startswith("MER_")) and b.endswith((".N1", ".SEN3")):
+        return "meris"
+    if (b.startswith("S3A_OL_1") or b.startswith("S3B_OL_1")) and b.endswith(".SEN3"):
+        return "olci"
+    if (b.startswith("V") or "_VIIRS" in b) and ".L1C" in b:
+        return "viirs"
+    if b.startswith("A") and ".L1C" in b:
+        return "modis"
+    if b.startswith("S") and ".L1C" in b:
+        return "seawifs"
+    if b[:3] in ("S2A", "S2B", "S2C") or "/GRANULE/" in raw.replace("\\", "/"):
+        return "msi"
+    if b.startswith(("LC8", "LC08", "LC09")):
+        return "landsat8"
+    return None
+
+
+def detect_sensor_label(input_path: str | Path) -> str | None:
+    """Return canonical uppercase sensor name for UI display, or None if unknown."""
+    detected = resolve_sensor({"input": str(input_path), "sensor": "auto"})
+    if detected in ("", "auto"):
+        detected = _autodetect_v4_sensor(input_path) or ""
+    if not detected or detected == "auto":
+        return None
+    return {
+        "olci": "OLCI",
+        "msi": "MSI",
+        "meris": "MERIS",
+        "modis": "MODIS",
+        "viirs": "VIIRS",
+        "seawifs": "SeaWiFS",
+        "prisma": "PRISMA",
+        "landsat8": "LANDSAT8",
+        "hico": "HICO",
+        "pace_oci": "PACE_OCI",
+        "hypso": "HYPSO",
+    }.get(detected)
+
+
+def effective_v4_sensor(cfg: dict) -> str:
+    """Resolve sensor for v4 dispatch, falling back to Level1 filename autodetection."""
+    sensor = resolve_sensor(cfg)
+    if sensor in ("", "auto"):
+        return _autodetect_v4_sensor(cfg.get("input", "")) or "auto"
+    return sensor
+
+
 def resolve_api(cfg: dict) -> str:
     """Determine Polymer API ('v4' or 'v5') from explicit choice and sensor."""
     api = (cfg.get("api") or "auto").lower()
@@ -138,13 +189,25 @@ def apply_preset(cfg: dict, pk: dict) -> None:
 
 
 def _resolve_external_mask_path(path_str: str) -> Path:
-    """Validate that an external mask path stays inside DATA_ROOT."""
+    """Validate that an external mask path stays strictly inside DATA_ROOT."""
     p = Path(path_str)
-    if not p.is_absolute():
-        p = DATA_ROOT / "input" / p
-    resolved = p.resolve()
     root = DATA_ROOT.resolve()
-    if resolved != root and not resolved.is_relative_to(root):
+    if not p.is_absolute():
+        input_root = (DATA_ROOT / "input").resolve()
+        masks_root = (DATA_ROOT / "auxdata" / "masks").resolve()
+        in_input = (input_root / p).resolve()
+        in_masks = (masks_root / p).resolve()
+        if not in_input.is_relative_to(input_root):
+            raise ValueError("External mask path must stay inside /data/input or /data/auxdata/masks.")
+        if in_input.is_file():
+            resolved = in_input
+        elif in_masks.is_relative_to(masks_root) and in_masks.is_file():
+            resolved = in_masks
+        else:
+            resolved = in_input
+    else:
+        resolved = p.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
         raise ValueError("External mask path must be inside /data/.")
     return resolved
 
@@ -165,7 +228,7 @@ def load_external_mask(
     import numpy as np
 
     resolved = _resolve_external_mask_path(path_str)
-    if not resolved.exists():
+    if not resolved.is_file():
         raise FileNotFoundError(f"External mask file not found: {resolved.name}")
 
     ext = resolved.suffix.lower()
@@ -254,7 +317,7 @@ def build_level1(cfg: dict):
     from polymer.level1 import Level1
 
     src = cfg["input"]
-    sensor = resolve_sensor(cfg)
+    sensor = effective_v4_sensor(cfg)
     l1_kwargs = dict(cfg.get("l1_kwargs") or {})
 
     anc = build_ancillary(cfg.get("ancillary", "auto"))
@@ -393,19 +456,38 @@ def build_v5_roi(l1_kwargs: dict) -> dict | None:
     return roi or None
 
 
+def blocks_for_level1(probe) -> int | None:
+    """Compute total block count from an already-initialized Level1 reader."""
+    try:
+        h = getattr(probe, "height", None)
+        w = getattr(probe, "width", None)
+        if h is None or w is None:
+            return None
+        h_int, w_int = int(h), int(w)
+        bs = getattr(probe, "blocksize", 100)
+        if isinstance(bs, (tuple, list)):
+            bsy, bsx = int(bs[0]), int(bs[1])
+            if bsy <= 0 or bsx <= 0:
+                return None
+            return math.ceil(h_int / bsy) * math.ceil(w_int / bsx)
+        bsy = int(bs)
+        if bsy <= 0:
+            return None
+        return 0 if w_int <= 0 else math.ceil(h_int / bsy)
+    except Exception as exc:  # never fatal — progress is a nice-to-have
+        print(f"[polymer_job] block estimate skipped ({exc})", flush=True)
+        return None
+
+
 def estimate_total_blocks(cfg: dict) -> int | None:
     """Best-effort: open the Level-1 once to read its shape and block size."""
     # PRISMA's reader downloads ancillary data in __init__ and has no context
     # manager, so probing it would do that expensive work twice. Skip it.
-    if resolve_api(cfg) == "v5" or resolve_sensor(cfg) == "prisma":
+    if resolve_api(cfg) == "v5" or effective_v4_sensor(cfg) == "prisma":
         return None
     try:
         with build_level1(cfg) as probe:
-            bs = getattr(probe, "blocksize", 100)
-            bsy, bsx = bs if isinstance(bs, (tuple, list)) else (bs, bs)
-            h = int(getattr(probe, "height"))
-            w = int(getattr(probe, "width"))
-            return math.ceil(h / bsy) * math.ceil(w / bsx)
+            return blocks_for_level1(probe)
     except Exception as exc:  # never fatal — progress is a nice-to-have
         print(f"[polymer_job] block estimate skipped ({exc})", flush=True)
         return None
@@ -511,9 +593,10 @@ def _preflight(cfg: dict) -> str | None:
             )
 
     if (cfg.get("landmask") or "").lower() == "gsw":
-        if api == "v4" and sensor not in _LANDMASK_SENSORS and sensor not in ("", "auto"):
+        eff_sensor = effective_v4_sensor(cfg)
+        if api == "v4" and eff_sensor not in _LANDMASK_SENSORS and eff_sensor not in ("", "auto"):
             return (
-                f"The '{sensor}' reader does not support the GSW land mask. Pick "
+                f"The '{eff_sensor}' reader does not support the GSW land mask. Pick "
                 "'Mask land out (default)' or 'Correct land pixels too' for "
                 "Land handling."
             )
@@ -536,7 +619,7 @@ def _preflight(cfg: dict) -> str | None:
             mp = _resolve_external_mask_path(ext_mask)
         except ValueError as exc:
             return str(exc)
-        if not mp.exists():
+        if not mp.is_file():
             return f"External mask file not found: {mp.name}."
 
     return None
@@ -667,8 +750,8 @@ def run(args) -> int:
     mp = int(pk.get("multiprocessing", 0) or 0)
     os.environ.setdefault("OMP_NUM_THREADS", "1" if mp != 0 else str(os.cpu_count() or 1))
 
-    resolved = resolve_sensor(cfg)
     api = resolve_api(cfg)
+    resolved = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
     print(f"[polymer_job] run-id  = {args.run_id or '-'}", flush=True)
     print(f"[polymer_job] input   = {cfg['input']}", flush=True)
     print(
@@ -709,27 +792,40 @@ def run(args) -> int:
         _write_result(args.result, args.run_id, 1, None, friendly)
         return 1
 
-    total = estimate_total_blocks(cfg)
-    print(f"[polymer_job] BLOCKS_TOTAL {total if total else 'unknown'}", flush=True)
-
     try:
         if api == "v5":
+            print("[polymer_job] BLOCKS_TOTAL unknown", flush=True)
             out = str(_run_v5(cfg, pk))
         else:
             from polymer.main import run_atm_corr
 
             l1 = build_level1(cfg)
             regions = cfg.get("custom_mask_regions") or []
+            if getattr(l1, "height", None) is not None and getattr(l1, "width", None) is not None:
+                total = blocks_for_level1(l1)
+                shape = (int(l1.height), int(l1.width))
+            else:
+                try:
+                    with l1 as opened:
+                        total = blocks_for_level1(opened)
+                        shape = (
+                            (int(opened.height), int(opened.width))
+                            if regions
+                            else None
+                        )
+                except Exception as exc:
+                    if regions:
+                        raise
+                    print(f"[polymer_job] block estimate skipped ({exc})", flush=True)
+                    total = None
+                    shape = None
+            print(f"[polymer_job] BLOCKS_TOTAL {total if total else 'unknown'}", flush=True)
+
             if regions:
                 import numpy as np
 
-                # PRISMA sets height/width in __init__ (avoid double-init / ancillary fetch).
-                if getattr(l1, "height", None) is not None and getattr(l1, "width", None) is not None:
-                    shape = (int(l1.height), int(l1.width))
-                else:
-                    with l1 as opened:
-                        shape = (int(opened.height), int(opened.width))
-                    l1 = build_level1(cfg)
+                if shape is None:
+                    raise RuntimeError("Could not determine Level-1 dimensions for custom mask regions.")
                 reg_mask = build_regions_mask(
                     shape,
                     regions,

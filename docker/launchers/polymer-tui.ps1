@@ -29,7 +29,7 @@ Set-Location $RepoRoot
 $Url = "http://localhost:8501"
 $Container = "polymer-gui"
 $ShutdownReqFile = Join-Path $RepoRoot "data\config\.polymer_shutdown_request"
-$BaseImage = "mambaorg/micromamba:1.5-jammy"
+$BaseImage = "mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
 $UpstreamRepo = "https://github.com/hygeos/polymer"
 $ForkRepo = "https://github.com/frabolla/polymer-docker"
 $VersionFile = Join-Path $RepoRoot "VERSION"

@@ -359,3 +359,161 @@ def test_load_external_mask_npy_and_invert(tmp_path, monkeypatch):
     inverted = pj.load_external_mask("roi.npy", invert=True)
     assert inverted.dtype == np.uint8
     assert np.array_equal(inverted, 1 - expected)
+
+
+def test_effective_v4_sensor_and_auto_gsw_preflight(tmp_path):
+    assert pj.effective_v4_sensor(_cfg("S3A_OL_1_EFR.SEN3")) == "olci"
+    assert pj.effective_v4_sensor(_cfg("S2A_MSIL1C_2024.SAFE")) == "msi"
+    assert pj.effective_v4_sensor(_cfg("S2B_MSIL1C.SAFE/GRANULE/L1C_T32")) == "msi"
+    assert pj.effective_v4_sensor(_cfg("MER_RR__1P.N1")) == "meris"
+    assert pj.effective_v4_sensor(_cfg("MER_FR__1P.SEN3")) == "meris"
+    assert pj.effective_v4_sensor(_cfg("LC08_L1TP.tar")) == "landsat8"
+    assert pj.effective_v4_sensor(_cfg("LC09_L1TP.tar")) == "landsat8"
+    assert pj.effective_v4_sensor(_cfg("A2004181.L1C")) == "modis"
+    assert pj.effective_v4_sensor(_cfg("V2020001.L1C")) == "viirs"
+    assert pj.effective_v4_sensor(_cfg("S2000001.L1C")) == "seawifs"
+
+    modis = tmp_path / "A2004181.L1C"
+    modis.write_bytes(b"x")
+    err = pj._preflight({"input": str(modis), "sensor": "auto", "landmask": "gsw"})
+    assert err and "does not support the GSW land mask" in err
+
+
+def test_blocks_for_level1_scalar_and_tuple():
+    import types
+
+    # OLCI / MSI / MERIS / PRISMA / HICO use scalar blocksize -> full-width row strips
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=200, width=300, blocksize=100)) == 2
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=1000, width=1000, blocksize=100)) == 10
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=4000, width=4865, blocksize=100)) == 40
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=1830, width=1830, blocksize=198)) == 10
+
+    # NASA / Landsat8 use 2-tuple (bsy, bsx)
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=200, width=300, blocksize=(100, 100))) == 6
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=200, width=300, blocksize=(500, 400))) == 1
+
+    # Invalid / missing dimensions
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=None, width=300, blocksize=100)) is None
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=200, width=300, blocksize=0)) is None
+    assert pj.blocks_for_level1(types.SimpleNamespace(height=200, width=300, blocksize=(100, 0))) is None
+
+
+def test_build_level1_applies_landmask_when_sensor_auto(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+
+    class DummyOLCI:
+        def __init__(self, src, **kwargs):
+            calls.append((src, kwargs))
+
+    mod_l1 = types.ModuleType("polymer.level1")
+    mod_l1.Level1 = object
+    mod_olci = types.ModuleType("polymer.level1_olci")
+    mod_olci.Level1_OLCI = DummyOLCI
+    monkeypatch.setitem(sys.modules, "polymer.level1", mod_l1)
+    monkeypatch.setitem(sys.modules, "polymer.level1_olci", mod_olci)
+
+    pj.build_level1({
+        "input": "/data/input/S3A_OL_1_EFR.SEN3",
+        "sensor": "auto",
+        "ancillary": "none",
+        "landmask": "process",
+    })
+    assert len(calls) == 1
+    assert calls[0][1].get("landmask") is None
+
+
+def test_run_opens_level1_only_once_for_blocks_and_regions(tmp_path, monkeypatch, capsys):
+    import json
+    import pytest
+    import sys
+    import types
+
+    pytest.importorskip("numpy")
+
+    l1_file = tmp_path / "S3A_OL_1_EFR.SEN3"
+    l1_file.mkdir()
+    cfg_path = tmp_path / "job.json"
+    res_path = tmp_path / "res.json"
+    cfg_path.write_text(json.dumps({
+        "input": str(l1_file),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "fmt": "netcdf4",
+        "ancillary": "none",
+        "custom_mask_regions": [{"sline": 0, "eline": 2, "scol": 0, "ecol": 2}],
+    }))
+
+    build_calls = []
+
+    class DummyL1:
+        height = 200
+        width = 300
+        blocksize = 100
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    def fake_build_level1(cfg):
+        build_calls.append(cfg["input"])
+        return DummyL1()
+
+    class DummyL2:
+        filename = str(tmp_path / "out.nc")
+
+    captured_pk = {}
+    mod_main = types.ModuleType("polymer.main")
+
+    def fake_run_atm_corr(l1, l2, **pk):
+        captured_pk.update(pk)
+        return l2
+
+    mod_main.run_atm_corr = fake_run_atm_corr
+    monkeypatch.setitem(sys.modules, "polymer.main", mod_main)
+    monkeypatch.setattr(pj, "build_level1", fake_build_level1)
+    monkeypatch.setattr(pj, "build_level2", lambda cfg: DummyL2())
+
+    args = types.SimpleNamespace(config=str(cfg_path), run_id="r1", result=str(res_path))
+    rc = pj.run(args)
+    assert rc == 0
+    assert len(build_calls) == 1
+    out = capsys.readouterr().out
+    assert "[polymer_job] BLOCKS_TOTAL 2" in out
+    assert captured_pk["external_mask"].shape == (200, 300)
+
+
+def test_resolve_external_mask_path_checks_masks_dir_and_blocks_traversal(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    inp = tmp_path / "input"
+    inp.mkdir()
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir()
+    (cfg_dir / ".netrc").write_text("secret")
+    masks_dir = tmp_path / "auxdata" / "masks"
+    masks_dir.mkdir(parents=True)
+    m = masks_dir / "coast.npy"
+    m.write_bytes(b"x")
+
+    assert pj._resolve_external_mask_path("coast.npy") == m.resolve()
+    for bad in ("../../etc/passwd", "../config/.netrc", "../../config/.netrc", str(tmp_path)):
+        try:
+            pj._resolve_external_mask_path(bad)
+        except ValueError:
+            pass
+        else:  # pragma: no cover
+            raise AssertionError(f"expected ValueError for {bad!r}")
+
+    # Directory inside /data/ must be rejected by _preflight
+    l1 = inp / "S3A_OL_1_EFR.SEN3"
+    l1.mkdir()
+    err_dir = pj._preflight({
+        "input": str(l1),
+        "sensor": "OLCI",
+        "external_mask_path": str(inp),
+    })
+    assert err_dir and "External mask file not found" in err_dir

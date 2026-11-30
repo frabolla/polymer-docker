@@ -130,10 +130,11 @@ docker/
                              2gb); commented mem_limit; healthcheck on
                              /_stcore/health
   environment.yml (repo root)  exact conda linux-64 lock (amd64) — UPSTREAM file
-  docker/environment.arm64.yml version-floor spec for aarch64, solved fresh;
-                             keep in sync with pyproject.toml [tool.pixi.deps]
-                             and environment.yml's pip: section. pyepr is pip
-                             (no conda-forge aarch64 build).
+  docker/environment.arm64.yml input spec for aarch64; keep in sync with
+                             pyproject.toml [tool.pixi.deps] and environment.yml.
+                             Used to generate docker/conda-linux-aarch64.lock
+                             (@EXPLICIT lockfile consumed by Dockerfile). pyepr
+                             is pip (no conda-forge aarch64 build).
   Dockerfile.dockerignore    trims the build context (excludes docker/tests/ etc.)
   entrypoint.sh              mkdir /data/* incl. /data/ancillary/METEO; chmod
                              0700 /data/config, 0600 the credential files;
@@ -243,7 +244,7 @@ docker/
                              the UI translates it (config.aux_dns).
   launchers/
     Start-Polymer-macOS-Linux.command / Start-Polymer-Windows.bat
-       Pre-pull `mambaorg/micromamba:1.5-jammy` (retry ×3) before the build —
+       Pre-pull `mambaorg/micromamba:1.5-jammy@sha256:210b5453...` (retry ×3) before the build —
        BuildKit's `load metadata` step gives Docker Hub only ~10 s and fails the
        whole build on a slow/blocked network; `docker pull` retries and warns
        about VPN/proxy. The build itself is retried once. Also export
@@ -373,15 +374,21 @@ Priority order:
 3. `credentials.test_earthdata` / `test_cds` endpoints + auth scheme are
    unverified with real valid accounts — a valid account might show "bad".
    Best-effort, never blocks saving; revisit if users complain.
-4. `estimate_total_blocks` still opens non-PRISMA Level-1 products twice (once to
-   probe shape, once for the real run). PRISMA is now skipped. Minor I/O waste.
+4. ~~`estimate_total_blocks` still opens non-PRISMA Level-1 products twice~~ — **done**:
+   `polymer_job.run()` now instantiates `l1 = build_level1(cfg)` once for v4
+   and passes it to `blocks_for_level1(l1)` and `custom_mask_regions` before
+   `run_atm_corr`, while `effective_v4_sensor()` resolves concrete readers even
+   when `sensor="auto"`.
 5. PRISMA + `ancillary="none"` in the UI is effectively ignored (the reader
    forces `Ancillary_NASA` when no ancillary object is passed). The "none" option
    is still selectable for PRISMA in the Processing tab; could disable it there
    or document it more visibly (the Setup-config caption already flags it).
-6. Base image `mambaorg/micromamba:1.5-jammy` is pinned by minor tag, not digest.
-7. `environment.arm64.yml` is solved fresh each build — a transitive package
-   could shift under it. A real `conda-lock` aarch64 lock would pin it.
+6. ~~Base image `mambaorg/micromamba:1.5-jammy` is pinned by minor tag, not digest~~ — **done**:
+   pinned by multi-arch OCI index digest in `docker/Dockerfile` and launchers.
+7. ~~`environment.arm64.yml` is solved fresh each build~~ — **done**:
+   `docker/conda-linux-aarch64.lock` (`@EXPLICIT` conda-lock file) is used by
+   `docker/Dockerfile` on `arm64`/`aarch64`, with `pyepr==1.2.0` and pinned
+   FastAPI/Uvicorn/python-multipart versions.
 7b. **Image size ~4.0 GB is expected and near-irreducible.** Breakdown: the conda
    env ~3.0 GB (gdal, numba/llvmlite, scipy/pandas/xarray/dask, netcdf4, h5py,
    pyhdf, rasterio, eccodes, matplotlib, glymur, shapely, pyproj …), Ubuntu base
@@ -410,19 +417,13 @@ Priority order:
     (by design): Streamlit has no Host-header check, so a DNS-rebinding page could
     in theory drive the UI while it runs — the port is localhost-only and the
     worst primitives (host mounts, key display) are now closed.
-11. **TODO — more land-mask options.** Today's "Land handling" control
-    (`params_schema.LANDMASK_MODES`) only has `mask` / `process` / `gsw`
-    (2026-09-08/12, see §2). Requested follow-up: more mask sources/finer
-    control, e.g. (a) a GSHHS coastline mask if a suitable class exists upstream,
-    (b) exposing the GSW `threshold`/`agg` knobs instead of hardcoded defaults,
-    (c) a way to supply `external_mask` (an `.hdf`/`.nc` file with a `mask`
-    dataset — `polymer/params.py` already supports it as a raw kwarg, just not
-    wired into the UI), (d) letting "process land" and "GSW" be combined instead
-    of being mutually exclusive options in one selectbox. Land handling lives in
-    `polymer_job.py` (`_resolve_landmask`, `apply_land_mode`, `_LANDMASK_SENSORS`,
-    `GSW_DIR`) + `streamlit_app.py` (the two-column ancillary/landmask selectors
-    in `tab_process`) + `params_schema.py` (`LANDMASK_MODES`,
-    `BITMASK_INVALID_PROCESS_LAND`) — extend the same three places.
+11. ~~**TODO — more land-mask options.**~~ — **mostly done**: GSW `threshold`/`agg`
+    (`gsw_threshold`, `gsw_agg`), `external_mask` (file upload/selection +
+    `var_name` + `invert` + rectangular `custom_mask_regions`), and combining
+    `process_land` with `mask`/`gsw` are all implemented in `polymer_job.py`,
+    `server.py`, `params_schema.py`, and the FastAPI Masks Manager UI;
+    `effective_v4_sensor()` also ensures `landmask` applies when `sensor="auto"`.
+    Remaining gap: upstream `polymer/` has no GSHHS coastline mask class.
 
 ## 8. Git / workflow conventions
 

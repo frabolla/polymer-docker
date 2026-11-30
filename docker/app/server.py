@@ -35,7 +35,7 @@ import params_schema
 import quicklook
 import setup_status as status
 import uploads
-from polymer_job import resolve_api, safe_output_name
+from polymer_job import detect_sensor_label, resolve_api, safe_output_name
 from sound import chime_wav_bytes
 
 APP_DIR = Path(__file__).parent
@@ -302,23 +302,7 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _autodetect_sensor(path: Path) -> str | None:
-    name = path.name
-    upper = name.upper()
-    if name.startswith(("PRS_L1_STD_OFFL_", "PRS_L2C", "PRS_L2D")):
-        return "PRISMA"
-    if upper.startswith("PACE_OCI"):
-        return "PACE_OCI"
-    if "HYPSO" in upper:
-        return "HYPSO"
-    if name.startswith(("S3A_OL_1_", "S3B_OL_1_")):
-        return "OLCI"
-    if name.startswith(("S2A_MSIL1C_", "S2B_MSIL1C_", "S2C_MSIL1C_")) or "/GRANULE/" in str(path):
-        return "MSI"
-    if name.startswith("MER_"):
-        return "MERIS"
-    if name.startswith("LC08_") or name.startswith("LC09_"):
-        return "LANDSAT8"
-    return None
+    return detect_sensor_label(path)
 
 
 # --------------------------------------------------------------- request models

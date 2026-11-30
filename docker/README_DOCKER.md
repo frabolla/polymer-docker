@@ -155,7 +155,8 @@ mounted read-write into the container.
 ## Known limits
 
 - The image builds natively for `linux/amd64` and `linux/arm64` (Apple Silicon
-  uses a version-pinned `docker/environment.arm64.yml` instead of the amd64 lock).
+  uses the explicit lockfile `docker/conda-linux-aarch64.lock`, generated from
+  `docker/environment.arm64.yml`, instead of the amd64 lock).
 - **PRISMA needs two files** (`PRS_L1_STD_OFFL_*.he5` **and** `PRS_L2C_STD_*.he5`,
   same name, both in `data/input/`) **and** a NASA Earthdata / Copernicus CDS
   account for the meteo data. The interface checks both and refuses to start

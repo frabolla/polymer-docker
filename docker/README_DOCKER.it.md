@@ -158,7 +158,8 @@ cartella viene montata in lettura e scrittura nel container.
 ## Limiti noti
 
 - L'immagine si costruisce nativa per `linux/amd64` e `linux/arm64` (su Apple
-  Silicon usa `docker/environment.arm64.yml` con versioni fissate, non il lock amd64).
+  Silicon usa il lockfile esplicito `docker/conda-linux-aarch64.lock`, generato
+  da `docker/environment.arm64.yml`, al posto del lock amd64).
 - **PRISMA richiede due file** (`PRS_L1_STD_OFFL_*.he5` **e** `PRS_L2C_STD_*.he5`,
   stesso nome, entrambi in `data/input/`) **e** un account NASA Earthdata /
   Copernicus CDS per i dati meteo. L'interfaccia controlla entrambi e non parte

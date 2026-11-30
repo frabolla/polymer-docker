@@ -80,6 +80,6 @@ jobs:
         timeout-minutes: 10
         run: |
           docker run --rm --entrypoint micromamba polymer-gui:ci \
-            run -n polymer python -c "import polymer.polymer_main, polymer.water; from polymer.main import run_atm_corr; from polymer.main_v5 import run_polymer; print('Polymer v4+v5 OK')"
+            run -n polymer python -c "import polymer.polymer_main, polymer.water, epr, netCDF4, osgeo.gdal, fastapi, uvicorn; from polymer.main import run_atm_corr; from polymer.main_v5 import run_polymer; print('Polymer v4+v5 OK')"
           docker run --rm --entrypoint bash polymer-gui:ci -lc \
             "cd /app && micromamba run -n polymer python -c 'import ast, glob, server; [ast.parse(open(f).read()) for f in glob.glob(\"*.py\")]; print(\"app OK\")'"

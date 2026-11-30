@@ -1,8 +1,10 @@
-# Conda environment for Polymer on linux/arm64 (Apple Silicon, etc.).
+# Conda environment spec for Polymer on linux/arm64 (Apple Silicon, etc.).
 #
 # The repository's environment.yml is an exact conda-forge lock for linux-64 and
-# cannot be solved on aarch64. This file lists the same dependencies with version
-# floors only, so micromamba solves a fresh, native arm64 environment.
+# cannot be solved on aarch64. This file is the input spec used to generate the
+# exact explicit lockfile docker/conda-linux-aarch64.lock:
+#   conda-lock lock -f <conda-only-copy> -p linux-aarch64 --kind explicit \
+#     --filename-template "docker/conda-{platform}.lock"
 #
 # Keep this in sync with:
 #   - pyproject.toml  [tool.pixi.dependencies]
@@ -60,9 +62,9 @@ dependencies:
   - pip:
       # pyepr (ENVISAT MERIS reader) has no conda-forge aarch64 build; build it
       # from source (needs numpy + Cython + a C compiler, all present).
-      - pyepr
-      # HYGEOS packages, pinned to the same commits as environment.yml
-      - core @ git+https://github.com/hygeos/core#71527c54f49955dd5aa6d604efb917d2e554d0b5
-      - eoread @ git+https://github.com/hygeos/eoread#57fba2321ba950b3982246ee861d1213926f60f9
-      - eotools @ git+https://github.com/hygeos/eotools#7729b45d3d9a9760e5216447ef86f228fc59dbf7
-      - luts @ git+https://github.com/hygeos/luts#1d6452697e65af60304cf49448a6ce336b498b69
+      - pyepr==1.2.0
+      # HYGEOS packages, pinned to the exact pixi.lock commits used in Dockerfile
+      - core @ git+https://github.com/hygeos/core@552e142aced6b7af70f13c32cee747350697011d
+      - eoread @ git+https://github.com/hygeos/eoread@0892b312656ac28a3b9382db0de08f26f94ea76b
+      - eotools @ git+https://github.com/hygeos/eotools@f5dc1f6d262b9d601be6537746ceb70a8946b624
+      - luts @ git+https://github.com/hygeos/luts@1d6452697e65af60304cf49448a6ce336b498b69

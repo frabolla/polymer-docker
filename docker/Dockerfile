@@ -8,8 +8,8 @@
 #
 # Multi-architecture:
 #   - linux/amd64 uses the exact conda-forge lock environment.yml
-#   - linux/arm64 (Apple Silicon, etc.) uses docker/environment.arm64.yml, a
-#     version-pinned but not build-locked spec solved fresh for aarch64
+#   - linux/arm64 (Apple Silicon, etc.) uses the explicit conda-lock file
+#     docker/conda-linux-aarch64.lock (generated from docker/environment.arm64.yml)
 #
 # Two stages: the builder has the C toolchain and compiles the Cython modules;
 # the final image copies only the finished conda env + Polymer source, so
@@ -18,7 +18,7 @@
 # =========================================================================
 # Stage 1 — builder: conda env + Cython compilation
 # =========================================================================
-FROM mambaorg/micromamba:1.5-jammy AS builder
+FROM mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4 AS builder
 
 ARG TARGETARCH
 ARG POLYMER_GUI_VERSION=dev
@@ -29,17 +29,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # --- "polymer" conda environment ---
-COPY environment.yml                 /tmp/environment.amd64.yml
-COPY docker/environment.arm64.yml    /tmp/environment.arm64.yml
+COPY environment.yml                  /tmp/environment.amd64.yml
+COPY docker/conda-linux-aarch64.lock  /tmp/conda-linux-aarch64.lock
 RUN set -eux; \
     case "${TARGETARCH:-amd64}" in \
-      arm64|aarch64) ENVFILE=/tmp/environment.arm64.yml ;; \
-      *)             ENVFILE=/tmp/environment.amd64.yml ;; \
+      arm64|aarch64) \
+        echo "Using /tmp/conda-linux-aarch64.lock for TARGETARCH=${TARGETARCH}"; \
+        micromamba create -y -n polymer -f /tmp/conda-linux-aarch64.lock; \
+        micromamba run -n polymer pip install --no-cache-dir "pyepr==1.2.0" \
+        ;; \
+      *) \
+        echo "Using /tmp/environment.amd64.yml for TARGETARCH=${TARGETARCH:-amd64}"; \
+        micromamba create -y -n polymer -f /tmp/environment.amd64.yml \
+        ;; \
     esac; \
-    echo "Using $ENVFILE for TARGETARCH=${TARGETARCH:-amd64}"; \
-    micromamba create -y -n polymer -f "$ENVFILE"; \
     micromamba run -n polymer pip install --no-cache-dir \
-        "fastapi>=0.115,<1" "uvicorn>=0.32,<1" "python-multipart>=0.0.12,<1"; \
+        "fastapi==0.141.1" "uvicorn==0.52.4" "python-multipart==0.0.32"; \
     micromamba clean -y --all
 
 # Pin HYGEOS packages to the exact pixi.lock commits expected by Polymer v4+v5
@@ -68,7 +73,7 @@ RUN micromamba run -n polymer make \
 # =========================================================================
 # Stage 2 — final image: runtime only, no C toolchain
 # =========================================================================
-FROM mambaorg/micromamba:1.5-jammy
+FROM mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4
 
 ARG POLYMER_GUI_VERSION=dev
 
@@ -111,7 +116,7 @@ ENV DIR_DATA=/data \
 RUN mkdir -p /data/input /data/output /data/auxdata/static /data/auxdata/gsw \
              /data/auxdata/masks /data/config /data/ancillary \
              /data/ancillary/METEO /data/ancillary/ERA5 \
-    && micromamba run -n polymer python -c "import polymer.polymer_main, polymer.water; from polymer.main import run_atm_corr; from polymer.main_v5 import run_polymer; print('Polymer v4+v5 import OK')"
+    && micromamba run -n polymer python -c "import polymer.polymer_main, polymer.water, epr, netCDF4, osgeo.gdal, fastapi, uvicorn; from polymer.main import run_atm_corr; from polymer.main_v5 import run_polymer; print('Polymer v4+v5 & runtime OK')"
 
 # --- lightweight web GUI + licence + version (shown inside the app) ---
 COPY docker/app/  /app/
