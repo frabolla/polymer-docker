@@ -76,6 +76,24 @@ Quando è pronto, il browser si apre da solo su **<http://localhost:8501>**.
 >
 > **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` su Windows) per lanciare `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
 
+### Interfaccia web Classica o Beta
+
+Le due interfacce web usano lo stesso motore, le stesse cartelle, coda, storico
+e profili salvati, quindi puoi passare dall'una all'altra in qualsiasi momento:
+
+- **Classica** (predefinita) — <http://localhost:8501>
+- **Beta** — <http://localhost:8501/beta>: interfaccia riprogettata attorno al
+  flusso di lavoro (*Panoramica → Preparazione → Nuova correzione in 5 passi
+  guidati → Attività → Risultati*), con tema chiaro/scuro, riepilogo in tempo
+  reale della correzione che stai configurando, verifica pre-avvio automatica e
+  bozza che sopravvive al ricaricamento della pagina.
+
+Scegli quale apre il launcher: premi **`u`** nella TUI, oppure esegui
+`./start-polymer.command ui beta` / `ui classic` (`start-polymer.bat ui beta` su
+Windows). La scelta viene salvata in `data/config/.polymer_ui`. Aggiungi
+`--beta` o `--classic` a qualsiasi comando per forzarla una sola volta (es.
+`start --beta`). Ogni interfaccia ha anche un link all'altra nella barra laterale.
+
 ## 4. Prima configurazione (nell'interfaccia)
 
 Al primo avvio si apre una pagina dedicata **"Configura Polymer — una volta

@@ -57,7 +57,7 @@ def test_unix_tui_box_lines_have_uniform_width():
         res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
         assert res.returncode == 0, res.stderr
         box_lines = [
-            ln.replace("\x1b[H", "").replace("\x1b[K", "").replace("\x1b[J", "")
+            ln.replace("\x1b[H", "").replace("\x1b[K", "").replace("\x1b[J", "").replace("\x1b[?2026h", "").replace("\x1b[?2026l", "")
             for ln in res.stdout.splitlines()
             if ln.strip() and any(ch in ln for ch in ("╭", "│", "├", "╰"))
         ]
@@ -94,7 +94,7 @@ def test_unix_tui_cli_submenu_box_lines_have_uniform_width():
             res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
             assert res.returncode == 0, res.stderr
             box_lines = [
-                ln.replace("\x1b[H", "").replace("\x1b[K", "").replace("\x1b[J", "")
+                ln.replace("\x1b[H", "").replace("\x1b[K", "").replace("\x1b[J", "").replace("\x1b[?2026h", "").replace("\x1b[?2026l", "")
                 for ln in res.stdout.splitlines()
                 if ln.strip() and any(ch in ln for ch in ("╭", "│", "├", "╰"))
             ]
@@ -352,3 +352,87 @@ def test_tui_ascii_banner_and_scroll_parity():
     unix_text = UNIX_TUI.read_text(encoding="utf-8")
     assert "stty -echo" in unix_text
     assert "_tui_read_key" in unix_text
+
+
+def test_unix_launcher_web_ui_choice_persists(tmp_path):
+    """`ui beta|classic` persists the choice; --beta/--classic override it once."""
+    fake_repo = tmp_path / "repo"
+    fake_repo.mkdir()
+    fake_tui = fake_repo / "start-polymer.command"
+    fake_tui.write_text(UNIX_TUI.read_text(encoding="utf-8"), encoding="utf-8")
+    fake_tui.chmod(0o755)
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "POLYMER_TUI_LANG": "en"}
+
+    def run(*args, extra_env=None):
+        return subprocess.run(
+            ["bash", str(fake_tui), *args],
+            env={**env, **(extra_env or {})},
+            capture_output=True,
+            text=True,
+        )
+
+    res = run("ui")
+    assert res.returncode == 0, res.stderr
+    assert "Classic" in res.stdout and "http://localhost:8501" in res.stdout
+
+    res = run("ui", "beta")
+    assert res.returncode == 0, res.stderr
+    pref = fake_repo / "data" / "config" / ".polymer_ui"
+    assert pref.read_text().strip() == "beta"
+    assert "http://localhost:8501/beta" in run("ui").stdout
+
+    # One-shot override does not touch the saved choice.
+    assert "http://localhost:8501/beta" not in run("ui", "--classic").stdout
+    assert pref.read_text().strip() == "beta"
+    assert "http://localhost:8501/beta" not in run("ui", extra_env={"POLYMER_UI": "classic"}).stdout
+
+    res = run("ui", "classic")
+    assert res.returncode == 0
+    assert pref.read_text().strip() == "classic"
+
+    res = run("ui", "nonsense")
+    assert res.returncode != 0
+    assert pref.read_text().strip() == "classic"
+
+    # The italian alias works too.
+    res = run("interfaccia", "beta", extra_env={"POLYMER_TUI_LANG": "it"})
+    assert res.returncode == 0, res.stderr
+    assert pref.read_text().strip() == "beta"
+
+
+def test_unix_tui_draw_shows_beta_ui_entry():
+    for mode, url in (("classic", "http://localhost:8501  [Classic]"), ("beta", "http://localhost:8501/beta  [Beta]")):
+        cmd = (
+            f'POLYMER_TUI_LANG=en POLYMER_UI={mode} bash -c \''
+            f'eval "$(sed -n "1,/^# ---* Dispatch/p" "{UNIX_TUI}")"; '
+            f'TUI_DOCKER_INSTALLED=1 TUI_DOCKER_OK=1 TUI_RUNNING=1 TUI_STATS=""; '
+            f'tui_draw 10\''
+        )
+        res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+        assert url in res.stdout
+        assert "u  Web interface:" in res.stdout
+        assert "1-9,c,u Shortcut" in res.stdout
+
+
+def test_windows_launcher_has_web_ui_choice():
+    text = WIN_TUI.read_text(encoding="utf-8")
+    for expected in (
+        "function ConvertTo-UiMode",
+        "function Get-UiMode",
+        "function Save-UiMode",
+        "function Get-UiUrl",
+        "function Do-Ui",
+        'data\\config\\.polymer_ui',
+        '"$Url/beta"',
+        "Start-Process (Get-UiUrl)",
+        "--beta",
+        "--classic",
+        '"ui"      { if (-not (Do-Ui $Script:UiArg)) { exit 1 } }',
+        "Web interface: Classic -> switch to Beta",
+        "Interfaccia web: Classica -> passa a Beta",
+        "$count = 12",
+    ):
+        assert expected in text, f"Missing in polymer-tui.ps1: {expected}"
+    # Windows PowerShell 5.1 reads BOM-less scripts as ANSI: keep the launcher ASCII-only.
+    text.encode("ascii")

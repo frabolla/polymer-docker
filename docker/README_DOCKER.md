@@ -74,6 +74,23 @@ When it is ready, the browser opens by itself at **<http://localhost:8501>**.
 >
 > **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` on Windows) to run `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
 
+### Classic or Beta web interface
+
+Two web interfaces run on the same engine, folders, queue, history and saved
+profiles, so you can switch between them at any time:
+
+- **Classic** (default) — <http://localhost:8501>
+- **Beta** — <http://localhost:8501/beta>: a redesigned, workflow-first
+  interface (*Overview → Setup → New correction in 5 guided steps → Activity →
+  Results*), with light/dark theme, a live summary of the run being configured,
+  automatic pre-run check, and a draft that survives a page reload.
+
+Choose which one the launcher opens: press **`u`** in the TUI, or run
+`./start-polymer.command ui beta` / `ui classic` (`start-polymer.bat ui beta` on
+Windows). The choice is saved in `data/config/.polymer_ui`. Add `--beta` or
+`--classic` to any command to override it once (e.g. `start --beta`). Each
+interface also has a link to the other one in its sidebar.
+
 ## 4. First-time setup (in the interface)
 
 The first launch opens a focused **"Set up Polymer — one time"** page. When the

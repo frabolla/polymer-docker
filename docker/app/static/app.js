@@ -872,6 +872,15 @@
           <select id="lang-select">${langOpts}</select>
         </div>
 
+        <a class="rail-item" href="/beta" title="${escapeHtml(t("beta.classic_link"))}" style="text-decoration:none;">
+          <span class="rail-item-main">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+            </svg>
+            <span class="rail-label">${escapeHtml(t("beta.classic_link"))}</span>
+          </span>
+        </a>
+
         <button type="button" class="rail-item btn-quit-rail" id="quit-polymer-btn" title="${escapeHtml(t("shutdown.btn"))}">
           <span class="rail-item-main">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

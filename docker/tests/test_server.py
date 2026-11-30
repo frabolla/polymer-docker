@@ -517,3 +517,28 @@ def test_root_serves_web_ui_and_static_assets(client):
     r_js = client.get("/static/app.js")
     assert r_js.status_code == 200
     assert "renderTopbarJobsPill" in r_js.text
+
+
+def test_beta_ui_served_with_cache_busted_assets(client):
+    for path in ("/beta", "/beta/"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert "text/html" in r.headers["content-type"]
+        assert "/static/beta/app.js?v=" in r.text
+        assert "/static/beta/style.css?v=" in r.text
+        assert "__ASSET_V__" not in r.text
+        assert r.headers.get("cache-control") == "no-cache"
+
+    r_js = client.get("/static/beta/app.js")
+    assert r_js.status_code == 200
+    assert "buildJobsPayload" in r_js.text
+    assert "/api/jobs/enqueue" in r_js.text
+
+    r_css = client.get("/static/beta/style.css")
+    assert r_css.status_code == 200
+    assert '[data-theme="dark"]' in r_css.text
+
+    # The beta page is behind the same DNS-rebinding guard as the classic one.
+    assert client.get("/beta", headers={"Host": "evil.example.com"}).status_code == 403
+    # The classic interface links to the beta one.
+    assert "/beta" in client.get("/static/app.js").text

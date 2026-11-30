@@ -475,6 +475,25 @@ def index():
     return FileResponse(str(html_path), media_type="text/html")
 
 
+@app.get("/beta")
+@app.get("/beta/")
+def index_beta():
+    """Beta web interface: same API, redesigned workflow-first frontend."""
+    beta_dir = STATIC_DIR / "beta"
+    html_path = beta_dir / "index.html"
+    if not html_path.is_file():
+        return Response("Polymer beta web frontend missing.", status_code=500)
+    # Cache-bust the JS/CSS so a browser never mixes an old app.js with a new backend.
+    stamp = 0
+    for name in ("app.js", "style.css"):
+        try:
+            stamp = max(stamp, int((beta_dir / name).stat().st_mtime))
+        except OSError:
+            pass
+    html = html_path.read_text(encoding="utf-8").replace("__ASSET_V__", str(stamp))
+    return Response(html, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/api/bootstrap")
 def bootstrap():
     job_runner.poll()

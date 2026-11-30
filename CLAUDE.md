@@ -132,6 +132,14 @@ docker/
       app.js                 Full client SPA (Setup, Processing, Results,
                              History, Guide, Masks Manager, Profiles, Modals)
       style.css              Light teal theme + collapsible sidebar + modals
+      beta/                  BETA interface served at /beta (classic stays at /):
+                             index.html (asset ?v= cache-bust injected by
+                             server.index_beta), app.js (hash router: overview,
+                             setup, run/{scenes,essentials,masks,tuning,review},
+                             activity/{live,history}, results, guide; same API,
+                             profile format shared with classic, form draft in
+                             localStorage), style.css (light/dark "ocean" theme).
+                             All strings are i18n keys "beta.*".
     i18n.py                  t() + EN/IT string table (_STRINGS); saved in
                              /data/config/.polymer_lang
     sound.py                 chime_wav_bytes(): short success WAV in memory
@@ -208,6 +216,12 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
   - `upload_masks`, `_resolve_external_mask_path`, `_safe_existing_output`,
     `_safe_profile_path`, `_resolve_browse_dir`, and `validate_workdir` all
     enforce strict path containment.
+- **Two web UIs**: classic (`/`, `static/app.js`) and beta (`/beta`,
+  `static/beta/`). Launchers open the one stored in
+  `data/config/.polymer_ui` (`classic`|`beta`; TUI key `u`, command
+  `ui [classic|beta]`, one-shot `--beta`/`--classic`, env `POLYMER_UI`).
+  When changing backend payloads keep `buildJobsPayload` (beta) and
+  `buildJobsRequestPayload` (classic) in sync.
 - **Persistent state** lives only in bind-mounted `data/`:
   `data/config/{.netrc,.cdsapirc,.polymer_licence_accepted,.polymer_lang,dirs.env,profiles/}`,
   `data/auxdata/{static,gsw,masks}`, `data/ancillary`, `data/output/{_jobs.log,_run/}`.

@@ -60,6 +60,27 @@ def test_frontend_only_uses_defined_keys():
     assert not (static - keys), f"undefined i18n keys in app.js: {sorted(static - keys)}"
 
 
+def test_beta_frontend_only_uses_defined_keys():
+    keys = set(i18n._STRINGS)
+    app_js = APP / "static" / "beta" / "app.js"
+    assert app_js.is_file()
+    src = app_js.read_text()
+    static = set(re.findall(r"""(?<![\w.$])t\(\s*["']([a-zA-Z0-9_.]+)["']""", src))
+    assert static, "no t() calls found in beta app.js"
+    assert not (static - keys), f"undefined i18n keys in beta/app.js: {sorted(static - keys)}"
+    # Keys built dynamically from a template literal in beta/app.js.
+    dynamic = (
+        [f"beta.step.{s}" for s in ("scenes", "essentials", "masks", "tuning", "review")]
+        + [f"beta.step.{s}_hint" for s in ("scenes", "essentials", "masks", "tuning", "review")]
+        + [f"beta.guide.{s}_{k}" for s in ("setup", "scenes", "essentials", "masks", "tuning", "review", "activity", "results") for k in ("title", "body")]
+        + [f"beta.mask.land_{m}" for m in params_schema.LANDMASK_MODES]
+        + [f"beta.ess.anc_{a}" for a in params_schema.ANCILLARY_SOURCES if a not in ("NASA", "ERA5")]
+        + [f"beta.theme.{x}" for x in ("auto", "light", "dark")]
+    )
+    missing = [k for k in dynamic if k not in keys]
+    assert not missing, f"missing dynamic beta keys: {missing}"
+
+
 def test_select_option_keys_defined():
     keys = set(i18n._STRINGS)
     option_groups = [

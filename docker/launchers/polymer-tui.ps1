@@ -15,7 +15,10 @@ Usage:
   Start-Polymer-Windows.bat folders    Pick Input/Output folders
   Start-Polymer-Windows.bat cli <cmd>  Run official Polymer CLI in container
   Start-Polymer-Windows.bat about      Show fork notice, credits & licence info
+  Start-Polymer-Windows.bat ui [classic|beta]  Show / choose the web interface to open
   Start-Polymer-Windows.bat help       Show help
+
+Options (any command): --beta / --classic open that web interface this time only.
 #>
 param(
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -29,6 +32,7 @@ $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..\..")).Path
 Set-Location $RepoRoot
 
 $Url = "http://localhost:8501"
+$UiPrefFile = Join-Path $RepoRoot "data\config\.polymer_ui"
 $Container = "polymer-gui"
 $ShutdownReqFile = Join-Path $RepoRoot "data\config\.polymer_shutdown_request"
 $BaseImage = "mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
@@ -41,9 +45,20 @@ if (-not $Version) { $Version = "dev" }
 $Command = ""
 $Script:SubCliArgs = @()
 $Script:LastCliExitCode = 0
+$Script:UiOverride = ""
+$Script:UiArg = ""
 for ($i = 0; $i -lt $CliArgs.Count; $i++) {
     $tok = [string]$CliArgs[$i]
     $low = $tok.ToLower()
+    if ($low -eq "--beta" -or $low -eq "--classic") {
+        # One-shot override of the web interface for this invocation.
+        $Script:UiOverride = $low.Substring(2)
+        continue
+    }
+    if ($Command -and ($Command.ToLower() -eq "ui" -or $Command.ToLower() -eq "interfaccia") -and -not $Script:UiArg) {
+        $Script:UiArg = $tok
+        continue
+    }
     if (-not $Command) {
         $Command = $tok
         if ($low -eq "cli" -or $low -eq "--cli") {
@@ -124,6 +139,55 @@ function Msg {
     return $En
 }
 
+# ------------------------------------------------------------------ Web interface choice
+# "classic" (default, served at /) or "beta" (redesigned interface, served at /beta).
+# Persisted in data\config\.polymer_ui; POLYMER_UI or --beta/--classic override it.
+function ConvertTo-UiMode {
+    param([string]$Value)
+    $v = ("" + $Value).Trim().ToLower()
+    if (@("beta", "b", "new", "nuova") -contains $v) { return "beta" }
+    if (@("classic", "c", "old", "classica") -contains $v) { return "classic" }
+    return ""
+}
+
+function Get-UiMode {
+    $val = ""
+    if ($env:POLYMER_UI) { $val = ConvertTo-UiMode $env:POLYMER_UI }
+    if (-not $val -and (Test-Path $UiPrefFile)) {
+        try { $val = ConvertTo-UiMode ((Get-Content -Path $UiPrefFile -TotalCount 1) -join "") } catch {}
+    }
+    if (-not $val) { $val = "classic" }
+    return $val
+}
+
+function Save-UiMode {
+    param([string]$Mode)
+    $m = ConvertTo-UiMode $Mode
+    if (-not $m) { return $false }
+    try {
+        $dir = Split-Path -Parent $UiPrefFile
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        [System.IO.File]::WriteAllText($UiPrefFile, "$m`n")
+        $Script:UiMode = $m
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-UiUrl {
+    if ($Script:UiMode -eq "beta") { return "$Url/beta" }
+    return $Url
+}
+
+function Get-UiLabel {
+    if ($Script:UiMode -eq "beta") { return "Beta" }
+    return (Msg "Classic" "Classica")
+}
+
+$Script:UiMode = Get-UiMode
+if ($Script:UiOverride) { $Script:UiMode = ConvertTo-UiMode $Script:UiOverride }
+
 function Restore-Cursor {
     if ($Script:UseAnsi) {
         [Console]::Write("$ESC[?25h")
@@ -169,8 +233,12 @@ function Show-Help {
         Write-Host "  ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output"
         Write-Host "  ${C_TEAL}cli${C_RESET} <comando>      Esegue i comandi CLI ufficiali di Polymer (cli help)"
         Write-Host "  ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza"
+        Write-Host "  ${C_TEAL}ui${C_RESET} [classic|beta]  Mostra / sceglie l'interfaccia web da aprire (attuale: $(Get-UiLabel))"
         Write-Host "  ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito)"
         Write-Host "  ${C_TEAL}help${C_RESET}    | -h       Mostra questo aiuto"
+        Write-Host ""
+        Write-Host "${C_BOLD}Opzioni:${C_RESET}"
+        Write-Host "  ${C_TEAL}--beta${C_RESET} / ${C_TEAL}--classic${C_RESET}  Apre quell'interfaccia web solo per questa volta (es. start --beta)"
     } else {
         Write-Host "${C_BTEAL}Polymer Docker Launcher${C_RESET} ${C_DIM}(v$Version)${C_RESET}"
         Write-Host "${C_YELLOW}[FORK]${C_RESET} Unofficial fork of the original ${C_BOLD}Polymer${C_RESET} by ${C_BOLD}HYGEOS${C_RESET}"
@@ -189,8 +257,12 @@ function Show-Help {
         Write-Host "  ${C_TEAL}folders${C_RESET}            Choose Input/Output folders"
         Write-Host "  ${C_TEAL}cli${C_RESET} <cmd>          Run official Polymer CLI in container (cli help for details)"
         Write-Host "  ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info"
+        Write-Host "  ${C_TEAL}ui${C_RESET} [classic|beta]  Show / choose the web interface to open (current: $(Get-UiLabel))"
         Write-Host "  ${C_TEAL}tui${C_RESET}                Open interactive TUI (default)"
         Write-Host "  ${C_TEAL}help${C_RESET}    | -h       Show this help"
+        Write-Host ""
+        Write-Host "${C_BOLD}Options:${C_RESET}"
+        Write-Host "  ${C_TEAL}--beta${C_RESET} / ${C_TEAL}--classic${C_RESET}  Open that web interface this time only (e.g. start --beta)"
     }
 }
 
@@ -445,7 +517,7 @@ function Prepull-Base {
 }
 
 function Open-Browser {
-    try { Start-Process $Url | Out-Null } catch {}
+    try { Start-Process (Get-UiUrl) | Out-Null } catch {}
 }
 
 function Wait-Healthy {
@@ -540,7 +612,7 @@ function Do-Restart {
 function Do-Status {
     if (-not (Ensure-Docker)) { return $false }
     if (Test-ContainerRunning) {
-        Write-Host "${C_GREEN}* $(Msg 'Polymer RUNNING' 'Polymer ATTIVO')${C_RESET} - $Url"
+        Write-Host "${C_GREEN}* $(Msg 'Polymer RUNNING' 'Polymer ATTIVO')${C_RESET} - $(Get-UiUrl) ($(Msg 'web interface' 'interfaccia web'): $(Get-UiLabel))"
         & docker stats --no-stream --format "  RAM: {{.MemUsage}} ({{.MemPerc}})  |  CPU: {{.CPUPerc}}" $Container 2>$null
     } else {
         Write-Host "${C_DIM}o $(Msg 'Polymer STOPPED' 'Polymer FERMO')${C_RESET}"
@@ -1155,14 +1227,14 @@ function Draw-Tui {
     if ($Script:TuiRunning) {
         $cTxt = Msg "* RUNNING" "* IN ESECUZIONE"
         $lines.Add("$C_TEAL$vt$C_RESET  $lblCont : $C_GREEN$(Pad-RightExact $cTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
-        $lines.Add("$C_TEAL$vt$C_RESET  $lblUi : $C_BTEAL$(Pad-RightExact $Url 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+        $lines.Add("$C_TEAL$vt$C_RESET  $lblUi : $C_BTEAL$(Pad-RightExact "$(Get-UiUrl)  [$(Get-UiLabel)]" 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
         if ($Script:TuiStats) {
             $lines.Add("$C_TEAL$vt$C_RESET  $lblRes : $C_DIM$(Pad-RightExact $Script:TuiStats 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
         }
     } else {
         $cTxt = Msg "o STOPPED" "o FERMO"
         $lines.Add("$C_TEAL$vt$C_RESET  $lblCont : $C_DIM$(Pad-RightExact $cTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
-        $lines.Add("$C_TEAL$vt$C_RESET  $lblUi : $C_DIM$(Pad-RightExact "$Url (offline)" 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+        $lines.Add("$C_TEAL$vt$C_RESET  $lblUi : $C_DIM$(Pad-RightExact "$(Get-UiUrl) (offline)  [$(Get-UiLabel)]" 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
     }
 
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
@@ -1178,6 +1250,11 @@ function Draw-Tui {
         Msg "Open Polymer in browser" "Apri Polymer nel browser"
     } else {
         Msg "Start Polymer and open browser" "Avvia Polymer e apri browser"
+    }
+    $uiItemLabel = if ($Script:UiMode -eq "beta") {
+        Msg "Web interface: Beta -> switch to Classic" "Interfaccia web: Beta -> passa a Classica"
+    } else {
+        Msg "Web interface: Classic -> switch to Beta" "Interfaccia web: Classica -> passa a Beta"
     }
     $langLabel = if ($Script:UiLang -eq "it") {
         "Change language (Italiano -> English)"
@@ -1196,6 +1273,7 @@ function Draw-Tui {
         "8  $(Msg 'About, credits & original repo' 'Informazioni, crediti e repo originale')",
         "9  $langLabel",
         "c  $(Msg 'Official Polymer CLI (terminal)' 'Polymer CLI ufficiale (terminale)')",
+        "u  $uiItemLabel",
         "q  $(Msg 'Quit' 'Esci')"
     )
 
@@ -1218,11 +1296,12 @@ function Draw-Tui {
     } else {
         $lines.Add($clr)
     }
-    $hint = Msg "Up/Down Move  |  Enter Run  |  1-9,c Shortcut  |  q Quit" "Su/Giu Muovi  |  Invio Esegui  |  1-9,c Tasto rapido  |  q Esci"
+    $hint = Msg "Up/Down Move  |  Enter Run  |  1-9,c,u Shortcut  |  q Quit" "Su/Giu Muovi  |  Invio Esegui  |  1-9,c,u Tasto rapido  |  q Esci"
     $lines.Add("  $C_DIM$hint$C_RESET$clr")
 
-    $tail = if ($Script:UseAnsi) { "$ESC[J" } else { "" }
-    [Console]::Write(($lines -join "`n") + "`n" + $tail)
+    $tail = if ($Script:UseAnsi) { "$ESC[J$ESC[?2026l" } else { "" }
+    $head = if ($Script:UseAnsi) { "$ESC[?2026h" } else { "" }
+    [Console]::Write($head + ($lines -join "`n") + "`n" + $tail)
 }
 
 $Script:TuiCliMsg = ""
@@ -1313,8 +1392,9 @@ function Draw-CliTui {
     $hint = Msg "Up/Down Move  |  Enter Run  |  1-5 Shortcut  |  b/Esc Back" "Su/Giu Muovi  |  Invio Esegui  |  1-5 Tasto rapido  |  b/Esc Indietro"
     $lines.Add("  $C_DIM$hint$C_RESET$clr")
 
-    $tail = if ($Script:UseAnsi) { "$ESC[J" } else { "" }
-    [Console]::Write(($lines -join "`n") + "`n" + $tail)
+    $tail = if ($Script:UseAnsi) { "$ESC[J$ESC[?2026l" } else { "" }
+    $head = if ($Script:UseAnsi) { "$ESC[?2026h" } else { "" }
+    [Console]::Write($head + ($lines -join "`n") + "`n" + $tail)
 }
 
 function Invoke-CliWizardPolymer {
@@ -1632,6 +1712,18 @@ function Do-CliTui {
 
 function Invoke-TuiAction {
     param([int]$Idx)
+    if ($Idx -eq 10) {
+        $next = if ($Script:UiMode -eq "beta") { "classic" } else { "beta" }
+        if (Save-UiMode $next) {
+            $Script:TuiMsg = "v $(Msg 'Web interface set to' 'Interfaccia web impostata su') $(Get-UiLabel) - $(Get-UiUrl)"
+            $Script:TuiMsgKind = "ok"
+        } else {
+            $Script:UiMode = $next
+            $Script:TuiMsg = "! $(Msg 'Using' 'Uso') $(Get-UiLabel) $(Msg 'for this session (could not save the choice)' 'per questa sessione (impossibile salvare la scelta)')"
+            $Script:TuiMsgKind = "err"
+        }
+        return $true
+    }
     if ($Idx -eq 8) {
         if ($Script:UiLang -eq "en") {
             $Script:UiLang = "it"
@@ -1651,11 +1743,11 @@ function Invoke-TuiAction {
         0 {
             if ($Script:TuiRunning) {
                 Open-Browser
-                $Script:TuiMsg = "v $(Msg 'Browser opened at' 'Browser aperto su') $Url"
+                $Script:TuiMsg = "v $(Msg 'Browser opened at' 'Browser aperto su') $(Get-UiUrl)"
                 $Script:TuiMsgKind = "ok"
             } else {
                 if (Do-Start "auto") {
-                    $Script:TuiMsg = "v $(Msg 'Polymer started at' 'Polymer avviato su') $Url"
+                    $Script:TuiMsg = "v $(Msg 'Polymer started at' 'Polymer avviato su') $(Get-UiUrl)"
                     $Script:TuiMsgKind = "ok"
                 } else {
                     $Script:TuiMsg = "x $(Msg 'Startup failed' 'Errore durante l''avvio')"
@@ -1722,7 +1814,7 @@ function Invoke-TuiAction {
             Do-CliTui
             $Script:TuiMsg = ""
         }
-        10 {
+        11 {
             return $false
         }
     }
@@ -1767,7 +1859,7 @@ function Do-Tui {
     }
 
     $selected = 0
-    $count = 11
+    $count = 12
     $needDraw = $true
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
@@ -1802,7 +1894,7 @@ function Do-Tui {
             } elseif ($k -eq [ConsoleKey]::Enter) {
                 $cont = Invoke-TuiAction $selected
                 if (-not $cont) { break }
-                if ($selected -ne 8) { Update-TuiStatus }
+                if ($selected -ne 8 -and $selected -ne 10) { Update-TuiStatus }
             } elseif ($ch -ge '1' -and $ch -le '9') {
                 $idx = [int][string]$ch - 1
                 $selected = $idx
@@ -1813,6 +1905,9 @@ function Do-Tui {
                 $selected = 9
                 $null = Invoke-TuiAction 9
                 Update-TuiStatus
+            } elseif ($ch -eq 'u' -or $ch -eq 'U') {
+                $selected = 10
+                $null = Invoke-TuiAction 10
             } elseif ($ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
                 break
             } else {
@@ -1823,6 +1918,25 @@ function Do-Tui {
         Restore-Cursor
         Write-Host ""
     }
+}
+
+function Do-Ui {
+    param([string]$Want = "")
+    if (-not $Want) {
+        Write-Host "$(Msg 'Web interface opened by the launcher:' 'Interfaccia web aperta dal launcher:') ${C_BOLD}$(Get-UiLabel)${C_RESET} - $(Get-UiUrl)"
+        Write-Host "${C_DIM}$(Msg 'Change it with: ui classic | ui beta  (both are always reachable: / and /beta)' 'Cambiala con: ui classic | ui beta  (entrambe sempre raggiungibili: / e /beta)')${C_RESET}"
+        return $true
+    }
+    if (-not (ConvertTo-UiMode $Want)) {
+        Write-Host "${C_RED}x $(Msg 'Unknown interface:' 'Interfaccia sconosciuta:') $Want ($(Msg 'use classic or beta' 'usa classic o beta'))${C_RESET}"
+        return $false
+    }
+    if (Save-UiMode $Want) {
+        Write-Host "${C_GREEN}v $(Msg 'Web interface set to' 'Interfaccia web impostata su') $(Get-UiLabel) - $(Get-UiUrl)${C_RESET}"
+        return $true
+    }
+    Write-Host "${C_RED}x $(Msg 'Could not save the choice in' 'Impossibile salvare la scelta in') $UiPrefFile${C_RESET}"
+    return $false
 }
 
 # ------------------------------------------------------------------ Dispatch
@@ -1854,6 +1968,8 @@ switch ($Command.ToLower()) {
     "about"   { Do-About }
     "--about" { Do-About }
     "crediti" { Do-About }
+    "ui"      { if (-not (Do-Ui $Script:UiArg)) { exit 1 } }
+    "interfaccia" { if (-not (Do-Ui $Script:UiArg)) { exit 1 } }
     "help"    { Show-Help }
     "-h"      { Show-Help }
     "--help"  { Show-Help }
