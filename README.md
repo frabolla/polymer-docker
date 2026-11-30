@@ -174,8 +174,7 @@ Additional options, for example:
   python literal; can be repeated
 
 ```
-polymer <level1> -o <output_directory> -j -1 --roi y=0:500,x=0:500 \
-    -p thres_Rcloud=0.1 -p "bands_rw=[412, 443, 490]"
+polymer <level1> -o <output_directory> -j -1 --roi y=0:500,x=0:500
 ```
 
 See `polymer -h` for more help.
