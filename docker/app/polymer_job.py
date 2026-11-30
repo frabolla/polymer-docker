@@ -42,6 +42,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -188,6 +189,43 @@ def apply_preset(cfg: dict, pk: dict) -> None:
         pk.setdefault(k, v)
 
 
+def normalize_calib(pk: dict) -> None:
+    """Ensure JSON-decoded `calib` dict uses positive integer band keys and positive float gains."""
+    calib = pk.get("calib")
+    if calib is None:
+        return
+    if not isinstance(calib, dict):
+        raise ValueError("Parameter 'calib' must be a JSON object mapping wavelength (int) to gain (float).")
+    if not calib:
+        raise ValueError("Parameter 'calib' cannot be empty; use null to disable calibration.")
+    normalized: dict[int, float] = {}
+    for k, v in calib.items():
+        if isinstance(k, bool):
+            raise ValueError(f"Invalid band key in 'calib': {k!r}")
+        if isinstance(k, int):
+            band = k
+        elif isinstance(k, float) and math.isfinite(k) and k.is_integer():
+            band = int(k)
+        elif isinstance(k, str) and re.fullmatch(r"[+-]?\d+(?:\.0+)?", k.strip()):
+            band = int(k.strip().split(".", 1)[0])
+        else:
+            raise ValueError(f"Invalid band key in 'calib': {k!r} (expected positive integer wavelength in nm).")
+        if band <= 0:
+            raise ValueError(f"Invalid band key in 'calib': {k!r} (expected positive integer wavelength in nm).")
+        if band in normalized:
+            raise ValueError(f"Duplicate band key in 'calib': {band}")
+        if isinstance(v, bool):
+            raise ValueError(f"Invalid gain value for band {band} in 'calib': {v!r}")
+        try:
+            gain = float(v)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid gain value for band {band} in 'calib': {v!r}") from exc
+        if not math.isfinite(gain) or gain <= 0:
+            raise ValueError(f"Invalid gain value for band {band} in 'calib': {v!r} (expected positive finite number).")
+        normalized[band] = gain
+    pk["calib"] = normalized
+
+
 def _resolve_external_mask_path(path_str: str) -> Path:
     """Validate that an external mask path stays strictly inside DATA_ROOT."""
     p = Path(path_str)
@@ -255,20 +293,75 @@ def load_external_mask(
         sd = SD(str(resolved))
         try:
             datasets = sd.datasets()
-            key = var_name if (var_name and var_name in datasets) else (
-                "mask" if "mask" in datasets else next(iter(datasets))
-            )
+            if not datasets:
+                raise ValueError(f"No datasets found in HDF4 mask: {resolved.name}")
+            if var_name:
+                if var_name not in datasets:
+                    raise KeyError(f"Dataset {var_name!r} not found in {resolved.name}")
+                key = var_name
+            else:
+                key = "mask" if "mask" in datasets else next(iter(datasets))
             arr = sd.select(key).get()
         finally:
             sd.end()
+    elif ext == ".h5":
+        import h5py
+
+        with h5py.File(str(resolved), "r") as h5:
+            datasets: list[tuple[str, object]] = []
+
+            def _collect(name, obj):
+                if isinstance(obj, h5py.Dataset):
+                    datasets.append((name, obj))
+
+            h5.visititems(_collect)
+            if not datasets:
+                raise ValueError(f"No datasets found in HDF5 mask: {resolved.name}")
+            chosen = None
+            var_clean = var_name.strip("/") if var_name else ""
+            if var_clean:
+                if var_name in h5 and isinstance(h5[var_name], h5py.Dataset):
+                    chosen = h5[var_name]
+                elif var_clean in h5 and isinstance(h5[var_clean], h5py.Dataset):
+                    chosen = h5[var_clean]
+                else:
+                    chosen = next(
+                        (obj for path, obj in datasets if path == var_clean or path.rsplit("/", 1)[-1] == var_clean),
+                        None,
+                    )
+                    if chosen is None:
+                        raise KeyError(f"Dataset {var_name!r} not found in {resolved.name}")
+            if chosen is None:
+                chosen = next(
+                    (
+                        obj
+                        for path, obj in datasets
+                        if (path == "mask" or path.rsplit("/", 1)[-1] == "mask") and getattr(obj, "ndim", 0) >= 2
+                    ),
+                    None,
+                )
+            if chosen is None:
+                chosen = next((obj for _, obj in datasets if getattr(obj, "ndim", 0) == 2), None)
+            if chosen is None:
+                chosen = next((obj for _, obj in datasets if getattr(obj, "ndim", 0) >= 2), datasets[0][1])
+            arr = chosen[()]
     else:
         import xarray as xr
 
         ds = xr.open_dataset(str(resolved))
         try:
-            key = var_name if (var_name and var_name in ds.data_vars) else (
-                "mask" if "mask" in ds.data_vars else next(iter(ds.data_vars))
-            )
+            if not ds.data_vars and not ds.variables:
+                raise ValueError(f"No variables found in NetCDF mask: {resolved.name}")
+            if var_name:
+                if var_name not in ds.variables:
+                    raise KeyError(f"Variable {var_name!r} not found in {resolved.name}")
+                key = var_name
+            elif "mask" in ds.data_vars:
+                key = "mask"
+            elif ds.data_vars:
+                key = next(iter(ds.data_vars))
+            else:
+                key = next(iter(ds.variables))
             arr = ds[key].values
         finally:
             ds.close()
@@ -282,6 +375,12 @@ def load_external_mask(
     if invert:
         mask_bool = ~mask_bool
     return mask_bool.astype(np.uint8)
+
+
+def _opt_int(val, default: int) -> int:
+    if val is None or val == "":
+        return default
+    return int(val)
 
 
 def build_regions_mask(
@@ -301,11 +400,11 @@ def build_regions_mask(
     h, w = int(shape[0]), int(shape[1])
     hit = np.zeros((h, w), dtype=bool)
     for reg in regions or []:
-        r0 = max(0, int(reg.get("sline", 0)))
-        r1 = int(reg.get("eline", h))
+        r0 = max(0, _opt_int(reg.get("sline"), 0))
+        r1 = _opt_int(reg.get("eline"), h)
         r1 = h if r1 < 0 else min(h, r1)
-        c0 = max(0, int(reg.get("scol", 0)))
-        c1 = int(reg.get("ecol", w))
+        c0 = max(0, _opt_int(reg.get("scol"), 0))
+        c1 = _opt_int(reg.get("ecol"), w)
         c1 = w if c1 < 0 else min(w, c1)
         if r0 < r1 and c0 < c1:
             hit[r0:r1, c0:c1] = True
@@ -622,6 +721,22 @@ def _preflight(cfg: dict) -> str | None:
         if not mp.is_file():
             return f"External mask file not found: {mp.name}."
 
+    try:
+        normalize_calib(dict(cfg.get("polymer_kwargs") or {}))
+    except ValueError as exc:
+        return str(exc)
+
+    if api == "v5":
+        v5 = dict(cfg.get("v5_kwargs") or {})
+        if v5.get("outputs") == "named":
+            names = v5.get("outputs_names")
+            if (
+                not isinstance(names, list)
+                or not names
+                or any(not isinstance(n, str) or not n.strip() for n in names)
+            ):
+                return "Polymer API v5 output mode 'named' requires a non-empty list of variable names in 'outputs_names'."
+
     return None
 
 
@@ -720,8 +835,10 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     }
     if v5.get("chunks"):
         call_kw["chunks"] = v5["chunks"]
-    if v5.get("outputs_names"):
-        call_kw["outputs_names"] = v5["outputs_names"]
+    if v5.get("outputs") == "named" and isinstance(v5.get("outputs_names"), list):
+        call_kw["outputs_names"] = [
+            n.strip() if isinstance(n, str) else n for n in v5["outputs_names"]
+        ]
 
     dem = (v5.get("dem") or "").strip()
     if dem:
@@ -777,6 +894,7 @@ def run(args) -> int:
 
     try:
         apply_preset(cfg, pk)
+        normalize_calib(pk)
         ext_mask = (cfg.get("external_mask_path") or "").strip()
         if ext_mask:
             pk["external_mask"] = load_external_mask(

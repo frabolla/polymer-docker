@@ -195,6 +195,7 @@ PARAM_GROUPS = [
             {"name": "split_bands", "type": "bool", "default": True},
             {"name": "outputs", "type": "select", "default": "tags", "options": V5_OUTPUT_MODES},
             {"name": "outputs_tags", "type": "multiselect", "default": ["level2"], "options": V5_OUTPUT_TAGS},
+            {"name": "outputs_names", "type": "json", "default": None},
             {"name": "chunks", "type": "json", "default": None},
         ],
     },

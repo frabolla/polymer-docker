@@ -517,3 +517,182 @@ def test_resolve_external_mask_path_checks_masks_dir_and_blocks_traversal(tmp_pa
         "external_mask_path": str(inp),
     })
     assert err_dir and "External mask file not found" in err_dir
+
+
+def test_normalize_calib_and_preflight(tmp_path):
+    pk = {"calib": {"443": 1.01, "560": "0.99", 665: 1, "754.0": 1.02, 865.0: 1.0}}
+    pj.normalize_calib(pk)
+    assert pk["calib"] == {443: 1.01, 560: 0.99, 665: 1.0, 754: 1.02, 865: 1.0}
+    assert all(isinstance(k, int) for k in pk["calib"])
+
+    pk_none = {"calib": None}
+    pj.normalize_calib(pk_none)
+    assert pk_none["calib"] is None
+
+    for bad in (
+        [1.0],
+        {},
+        {"abc": 1.0},
+        {"-443": 1.0},
+        {"--443": 1.0},
+        {-443: 1.0},
+        {"0": 1.0},
+        {0: 1.0},
+        {"443.5": 1.0},
+        {443.5: 1.0},
+        {"443²": 1.0},
+        {"443": 1.0, "443.0": 1.01},
+        {"443": "bad"},
+        {"443": True},
+        {"443": 0},
+        {"443": -0.5},
+        {"443": float("nan")},
+        {"443": float("inf")},
+        {True: 1.0},
+    ):
+        try:
+            pj.normalize_calib({"calib": bad})
+        except ValueError:
+            pass
+        else:  # pragma: no cover
+            raise AssertionError(f"expected ValueError for calib={bad!r}")
+
+    l1 = tmp_path / "S3A_OL_1_EFR.SEN3"
+    l1.mkdir()
+    err = pj._preflight({"input": str(l1), "sensor": "OLCI", "polymer_kwargs": {"calib": {"bad": 1.0}}})
+    assert err and "calib" in err
+
+
+def test_preflight_v5_named_outputs_validation(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    pace = tmp_path / "PACE_OCI_test.nc"
+    pace.write_bytes(b"x")
+    for bad_v5 in (
+        {"outputs": "named"},
+        {"outputs": "named", "outputs_names": []},
+        {"outputs": "named", "outputs_names": ["   "]},
+        {"outputs": "named", "outputs_names": [None]},
+        {"outputs": "named", "outputs_names": [123]},
+        {"outputs": "named", "outputs_names": ["rho_w", ""]},
+    ):
+        err = pj._preflight({
+            "input": str(pace),
+            "sensor": "PACE_OCI",
+            "api": "v5",
+            "v5_kwargs": bad_v5,
+        })
+        assert err and "outputs_names" in err
+
+    assert pj._preflight({
+        "input": str(pace),
+        "sensor": "PACE_OCI",
+        "api": "v5",
+        "v5_kwargs": {"outputs": "named", "outputs_names": ["rho_w", "flags"]},
+    }) is None
+
+    captured = {}
+    mod_v5 = types.ModuleType("polymer.main_v5")
+
+    def fake_run_polymer(inp, **kw):
+        captured.update(kw)
+        return tmp_path / "out.nc"
+
+    mod_v5.run_polymer = fake_run_polymer
+    monkeypatch.setitem(sys.modules, "polymer.main_v5", mod_v5)
+    pj._run_v5(
+        {
+            "input": str(pace),
+            "output_dir": str(tmp_path),
+            "ancillary": "none",
+            "v5_kwargs": {"outputs": "named", "outputs_names": [" rho_w ", " flags"]},
+        },
+        {},
+    )
+    assert captured["outputs"] == "named"
+    assert captured["outputs_names"] == ["rho_w", "flags"]
+
+
+def test_load_external_mask_h5_nested_dataset(tmp_path, monkeypatch):
+    import pytest
+    import sys
+    import types
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    masks_dir = tmp_path / "auxdata" / "masks"
+    masks_dir.mkdir(parents=True)
+    h5_file = masks_dir / "nested.h5"
+    h5_file.write_bytes(b"placeholder")
+
+    arr = np.array([[0, 1], [2, 0]], dtype=np.uint8)
+    cube = np.zeros((3, 2, 2), dtype=np.uint8)
+
+    class FakeDataset:
+        def __init__(self, data):
+            self._data = data
+            self.ndim = data.ndim
+
+        def __getitem__(self, item):
+            return self._data
+
+    class FakeH5File:
+        def __init__(self, path, mode):
+            self._items = {
+                "grp/cube": FakeDataset(cube),
+                "grp/custom": FakeDataset(arr),
+            }
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def __contains__(self, key):
+            return key in self._items
+
+        def __getitem__(self, key):
+            return self._items[key]
+
+        def visititems(self, fn):
+            for k, v in self._items.items():
+                fn(k, v)
+
+    fake_h5py = types.ModuleType("h5py")
+    fake_h5py.Dataset = FakeDataset
+    fake_h5py.File = FakeH5File
+    monkeypatch.setitem(sys.modules, "h5py", fake_h5py)
+
+    loaded = pj.load_external_mask("nested.h5", var_name="custom")
+    assert loaded.dtype == np.uint8
+    assert np.array_equal(loaded, np.array([[0, 1], [1, 0]], dtype=np.uint8))
+
+    loaded_slash = pj.load_external_mask("nested.h5", var_name="/grp/custom")
+    assert np.array_equal(loaded_slash, np.array([[0, 1], [1, 0]], dtype=np.uint8))
+
+    # Empty var_name prefers 2D dataset over earlier 3D cube
+    loaded_auto = pj.load_external_mask("nested.h5")
+    assert np.array_equal(loaded_auto, np.array([[0, 1], [1, 0]], dtype=np.uint8))
+
+    try:
+        pj.load_external_mask("nested.h5", var_name="missing")
+    except KeyError:
+        pass
+    else:  # pragma: no cover
+        raise AssertionError("expected KeyError for missing HDF5 dataset")
+
+
+def test_build_regions_mask_handles_none_and_empty_bounds():
+    import pytest
+
+    np = pytest.importorskip("numpy")
+    m = pj.build_regions_mask(
+        (4, 5),
+        [{"sline": "", "eline": None, "scol": 2, "ecol": ""}],
+        mode="exclude",
+    )
+    assert m.shape == (4, 5)
+    assert np.array_equal(m[:, :2], np.zeros((4, 2), dtype=np.uint8))
+    assert np.array_equal(m[:, 2:], np.ones((4, 3), dtype=np.uint8))

@@ -248,10 +248,17 @@ def test_masks_upload_list_and_delete(client):
 
     r_up = client.post(
         "/api/masks/upload",
-        files=[("files", ("roi_mask.npy", io.BytesIO(b"NUMPY-MOCK"), "application/octet-stream"))],
+        files=[
+            ("files", ("roi_mask.npy", io.BytesIO(b"NUMPY-MOCK"), "application/octet-stream")),
+            ("files", (".hidden.nc", io.BytesIO(b"DOT-MOCK"), "application/octet-stream")),
+            ("files", ("C:\\fakepath\\win_mask.h5", io.BytesIO(b"H5-MOCK"), "application/octet-stream")),
+        ],
     )
     assert r_up.status_code == 200
-    assert any("saved: roi_mask.npy" in m for m in r_up.json()["messages"])
+    msgs = r_up.json()["messages"]
+    assert any("saved: roi_mask.npy" in m for m in msgs)
+    assert any("ignored .hidden.nc" in m for m in msgs)
+    assert any("saved: win_mask.h5" in m for m in msgs)
 
     r_list = client.get("/api/masks")
     assert r_list.status_code == 200
@@ -260,6 +267,7 @@ def test_masks_upload_list_and_delete(client):
     assert len(uploaded) == 1
     assert uploaded[0]["deletable"] is True
     assert uploaded[0]["source"] == "auxdata/masks"
+    assert any(m["name"] == "win_mask.h5" for m in masks)
 
     r_del = client.delete("/api/masks/roi_mask.npy")
     assert r_del.status_code == 200
@@ -269,6 +277,31 @@ def test_masks_upload_list_and_delete(client):
     assert client.delete("/api/masks/../x.nc").status_code in (400, 404)
     assert client.delete("/api/masks/..%2Fx.nc").status_code in (400, 404)
     assert client.delete("/api/masks/bad.txt").status_code == 400
+
+
+def test_enqueue_preserves_calib_null_and_advanced_bitmask(client):
+    r_enq = client.post(
+        "/api/jobs/enqueue",
+        json={
+            "mode": "serial",
+            "max_workers": 1,
+            "jobs": [
+                {
+                    "input": "A.nc",
+                    "polymer_kwargs": {"calib": {"443": 1.01}},
+                    "advanced_text": "BITMASK_INVALID = 0",
+                    "override_kwargs": {"calib": None},
+                }
+            ],
+        },
+    )
+    assert r_enq.status_code == 200
+    rid = r_enq.json()["state"]["active"][0]["run_id"]
+    cfg_saved = server.json.loads((job_runner.RUN_DIR / f"{rid}.cfg.json").read_text())
+    assert cfg_saved["polymer_kwargs"]["BITMASK_INVALID"] == 0
+    assert "calib" in cfg_saved["polymer_kwargs"]
+    assert cfg_saved["polymer_kwargs"]["calib"] is None
+    client.post("/api/jobs/cancel", json={})
 
 
 def test_folders_browse_and_create(client):

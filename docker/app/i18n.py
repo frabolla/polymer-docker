@@ -720,6 +720,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "PRISMA cannot use built-in climatologies ('None'). Choose **NASA Earthdata** or **Copernicus ERA5** as the meteorological data source.",
         "it": "PRISMA non può usare le climatologie interne ('Nessuno'). Scegli **NASA Earthdata** oppure **Copernicus ERA5** come fonte dei dati meteo.",
     },
+    "process.v5_outputs_named_missing": {
+        "en": "Polymer v5 output mode 'named' requires a non-empty JSON list in 'Output variable names'.",
+        "it": "La modalità di output Polymer v5 'named' richiede una lista JSON non vuota in 'Nomi variabili di output'.",
+    },
     "process.ancillary": {"en": "Auxiliary meteorological data", "it": "Dati meteo ausiliari"},
     "process.common_params": {"en": "**Common parameters**", "it": "**Parametri comuni**"},
     "process.water_model": {"en": "Water model", "it": "Modello dell'acqua"},
@@ -1284,6 +1288,11 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Variable groups to include when output selection mode is 'tags'.",
         "it": "Gruppi di variabili da includere quando la modalità di selezione output è 'tags'.",
     },
+    "param.outputs_names.label": {"en": "Output variable names (JSON)", "it": "Nomi variabili di output (JSON)"},
+    "param.outputs_names.help": {
+        "en": "JSON list of variable names to include when output selection mode is 'named', e.g. [\"rho_w\", \"flags\"].",
+        "it": "Lista JSON di nomi di variabili da includere quando la modalità output è 'named', es. [\"rho_w\", \"flags\"].",
+    },
     "param.chunks.label": {"en": "Dask chunks (JSON)", "it": "Chunk Dask (JSON)"},
     "param.chunks.help": {
         "en": "Optional JSON object specifying chunk sizes for v5 processing, e.g. {\"y\": 512, \"x\": 512}.",
@@ -1533,6 +1542,18 @@ _STRINGS: dict[str, dict[str, str]] = {
     "mask.preset_no_land": {"en": "Include land (550)", "it": "Includi terra (550)"},
     "mask.preset_no_cloud": {"en": "Include clouds", "it": "Includi nuvole"},
     "mask.preset_none": {"en": "Clear all (0)", "it": "Nessun flag (0)"},
+    "mask.v5_gsw_thr_note": {
+        "en": "Polymer API v5 uses GSW's default water threshold; only the aggregation factor applies here.",
+        "it": "Polymer API v5 usa la soglia acqua predefinita di GSW; qui viene applicato solo il fattore di aggregazione.",
+    },
+    "mask.v5_cloud_note": {
+        "en": "Polymer API v5 uses fixed cloud thresholds (disabling cloud mask and custom Rcloud thresholds apply to v4 only; NIR band applies to both).",
+        "it": "Polymer API v5 usa soglie nuvole fisse (disattivazione e soglie Rcloud personalizzate valgono solo per v4; la banda NIR vale per entrambi).",
+    },
+    "mask.v5_external_note": {
+        "en": "Polymer API v5 does not support external mask files or rectangular mask regions (v4 only).",
+        "it": "Polymer API v5 non supporta file maschera esterni o regioni rettangolari (solo v4).",
+    },
 
     # -- new parameter labels & options
     "param.band_cloudmask.label": {

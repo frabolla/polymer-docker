@@ -264,7 +264,7 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
 
     ov_kwargs = item.get("override_kwargs") or {}
     if isinstance(ov_kwargs, dict):
-        pk.update({k: v for k, v in ov_kwargs.items() if v is not None and v != ""})
+        pk.update({k: v for k, v in ov_kwargs.items() if v != ""})
 
     v5_kwargs = dict(item.get("v5_kwargs") or {})
     v5_kwargs = {k: v for k, v in v5_kwargs.items() if v is not None and v != ""}
@@ -595,9 +595,9 @@ async def upload_masks(files: list[UploadFile] = File(...)):
     messages: list[str] = []
     for uf in files:
         try:
-            name = Path(uf.filename or "").name
+            name = Path((uf.filename or "").replace("\\", "/")).name
             ext = Path(name).suffix.lower()
-            if not name or name in (".", "..") or ext not in _MASK_EXTS:
+            if not name or name in (".", "..") or name.startswith(".") or ext not in _MASK_EXTS:
                 messages.append(
                     f"ignored {name}: allowed extensions {', '.join(sorted(_MASK_EXTS))}"
                 )

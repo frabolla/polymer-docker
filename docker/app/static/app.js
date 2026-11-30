@@ -45,6 +45,7 @@
     gswThreshold: 50,
     gswAgg: 1,
     processLandExtra: false,
+    landBitClearedByLandMode: false,
     cloudmaskEnabled: true,
     externalMaskPath: "",
     externalMaskVar: "",
@@ -304,11 +305,16 @@
       }
     }
     const vals = PRESET_VALUES[presetCode];
-    if (!vals) return;
-    for (const [k, v] of Object.entries(vals)) {
-      if (!state.dirtyParams.has(k)) {
-        state.paramValues[k] = v;
+    if (vals) {
+      for (const [k, v] of Object.entries(vals)) {
+        if (!state.dirtyParams.has(k)) {
+          state.paramValues[k] = v;
+        }
       }
+    }
+    if (!state.dirtyParams.has("BITMASK_INVALID") && (state.landmask === "process" || state.processLandExtra)) {
+      state.paramValues.BITMASK_INVALID = Number(state.paramValues.BITMASK_INVALID ?? 551) & ~1;
+      state.landBitClearedByLandMode = true;
     }
   }
 
@@ -354,7 +360,7 @@
     const v5Only = new Set((state.schema && state.schema.V5_ONLY_SENSORS) || []);
     const eff = effectiveSensorForBatch();
     if (v5Only.has(eff)) return "v5";
-    const anyV5Only = state.inputs.products.some(
+    const anyV5Only = state.sensor === "auto" && state.inputs.products.some(
       (p) => state.selectedProducts.includes(p.name) && v5Only.has(p.detected_sensor)
     );
     return anyV5Only ? "v5" : "v4";
@@ -2226,6 +2232,7 @@
       }
       renderUploader();
       renderProductSelector();
+      renderMasksManager();
     };
     xhr.onerror = () => {
       state.uploadProgress = null;
@@ -2326,6 +2333,7 @@
   function onSelectionChanged() {
     renderProductSelector();
     renderCoreOptions();
+    renderMasksManager();
     renderCropGroup();
     renderParamGroups();
     renderOverridesPanel();
@@ -2511,12 +2519,14 @@
       state.sensor = e.target.value;
       renderProductSelector();
       renderCoreOptions();
+      renderMasksManager();
       renderCropGroup();
       renderParamGroups();
     });
     document.getElementById("opt-api").addEventListener("change", (e) => {
       state.api = e.target.value;
       renderCoreOptions();
+      renderMasksManager();
       renderCropGroup();
       renderParamGroups();
     });
@@ -2543,6 +2553,7 @@
     const mount = document.getElementById("masks-manager-mount");
     if (!mount || !state.schema) return;
     const sc = state.schema;
+    const isV5 = effectiveApiForBatch() === "v5";
     const masks = state.masks && state.masks.length
       ? state.masks
       : (state.inputs.mask_candidates || []).map((p) => ({
@@ -2632,8 +2643,9 @@
             ${state.landmask === "gsw" ? `
               <div class="field">
                 <label for="opt-gsw-thr">${escapeHtml(t("process.gsw_threshold"))}</label>
-                <input type="number" id="opt-gsw-thr" min="0" max="100" step="1" value="${state.gswThreshold}">
+                <input type="number" id="opt-gsw-thr" min="0" max="100" step="1" value="${state.gswThreshold}" ${isV5 ? "disabled" : ""}>
                 <span class="field-help">${escapeHtml(t("process.gsw_threshold_help"))}</span>
+                ${isV5 ? `<div class="banner banner-info" style="margin-top:6px;margin-bottom:0;font-size:12px;">${escapeHtml(t("mask.v5_gsw_thr_note"))}</div>` : ""}
               </div>
               <div class="field">
                 <label for="opt-gsw-agg">${escapeHtml(t("process.gsw_agg"))}</label>
@@ -2663,6 +2675,7 @@
               <strong>${escapeHtml(t("mask.cloud_enabled"))}</strong>
             </label>
           </div>
+          ${isV5 ? `<div class="banner banner-info" style="margin-bottom:8px;">${escapeHtml(t("mask.v5_cloud_note"))}</div>` : ""}
           ${!state.cloudmaskEnabled
             ? `<div class="banner banner-info" style="margin-bottom:0;">${escapeHtml(t("mask.cloud_disabled_note"))}</div>`
             : `<div class="form-grid">${cloudParams.map(renderParamField).join("")}</div>`
@@ -2677,6 +2690,7 @@
               <button type="button" class="btn btn-sm" id="mask-upload-btn">${escapeHtml(t("mask.upload_btn"))}</button>
             </div>
           </div>
+          ${isV5 ? `<div class="banner banner-warn" style="margin-bottom:8px;">${escapeHtml(t("mask.v5_external_note"))}</div>` : ""}
           <p class="field-help" style="margin:0 0 6px;">${escapeHtml(t("mask.upload_hint"))}</p>
           ${maskMsgsHtml}
           ${maskFilesHtml}
@@ -2707,6 +2721,7 @@
             <h4>D. ${escapeHtml(t("mask.regions_title"))}</h4>
             <button type="button" class="btn btn-sm" id="mask-region-add-btn">${escapeHtml(t("mask.region_add"))}</button>
           </div>
+          ${isV5 ? `<div class="banner banner-warn" style="margin-bottom:8px;">${escapeHtml(t("mask.v5_external_note"))}</div>` : ""}
           <p class="field-help" style="margin:0 0 8px;">${escapeHtml(t("mask.regions_hint"))}</p>
           <div class="field" style="max-width:360px;">
             <label for="opt-custom-mask-mode">${escapeHtml(t("mask.region_mode"))}</label>
@@ -2742,9 +2757,15 @@
       state.landmask = e.target.value;
       const curMask = Number(state.paramValues.BITMASK_INVALID ?? 551);
       if (state.landmask === "process") {
-        state.paramValues.BITMASK_INVALID = curMask & ~1;
+        if ((curMask & 1) !== 0) {
+          state.paramValues.BITMASK_INVALID = curMask & ~1;
+          state.landBitClearedByLandMode = true;
+        }
       } else if (prev === "process" && !state.processLandExtra) {
-        state.paramValues.BITMASK_INVALID = curMask | 1;
+        if (state.landBitClearedByLandMode || !state.dirtyParams.has("BITMASK_INVALID")) {
+          state.paramValues.BITMASK_INVALID = curMask | 1;
+        }
+        state.landBitClearedByLandMode = false;
       }
       renderMasksManager();
     });
@@ -2757,7 +2778,17 @@
       pleEl.addEventListener("change", (e) => {
         state.processLandExtra = e.target.checked;
         const curMask = Number(state.paramValues.BITMASK_INVALID ?? 551);
-        state.paramValues.BITMASK_INVALID = state.processLandExtra ? (curMask & ~1) : (curMask | 1);
+        if (state.processLandExtra) {
+          if ((curMask & 1) !== 0) {
+            state.paramValues.BITMASK_INVALID = curMask & ~1;
+            state.landBitClearedByLandMode = true;
+          }
+        } else if (state.landmask !== "process") {
+          if (state.landBitClearedByLandMode || !state.dirtyParams.has("BITMASK_INVALID")) {
+            state.paramValues.BITMASK_INVALID = curMask | 1;
+          }
+          state.landBitClearedByLandMode = false;
+        }
         renderMasksManager();
       });
     }
@@ -2788,6 +2819,13 @@
         state.masks = (data && data.masks) || [];
         state.inputs.masks = state.masks;
         state.inputs.mask_candidates = state.masks.map((m) => m.path);
+        const savedNames = state.maskUploadMessages
+          .filter((m) => m.startsWith("saved: "))
+          .map((m) => m.slice("saved: ".length));
+        if (savedNames.length && (savedNames.length === 1 || !state.externalMaskPath)) {
+          const uploaded = state.masks.find((m) => m.name === savedNames[0] && m.source === "auxdata/masks");
+          if (uploaded) state.externalMaskPath = uploaded.path;
+        }
       } catch (err) {
         state.maskUploadMessages = [err.message || "Upload failed"];
       } finally {
@@ -2838,7 +2876,9 @@
         const idx = Number(inp.dataset.regIdx);
         const key = inp.dataset.regKey;
         if (state.customMaskRegions[idx]) {
-          state.customMaskRegions[idx][key] = inp.value === "" ? 0 : parseInt(inp.value, 10);
+          const fallback = (key === "eline" || key === "ecol") ? -1 : 0;
+          const parsed = parseInt(inp.value, 10);
+          state.customMaskRegions[idx][key] = (inp.value === "" || Number.isNaN(parsed)) ? fallback : parsed;
         }
       });
     });
@@ -2853,7 +2893,14 @@
     // Bind E. Bitmask presets + editors
     mount.querySelectorAll("[data-bitmask-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const val = Number(btn.dataset.bitmaskPreset);
+        let val = Number(btn.dataset.bitmaskPreset);
+        const globalProcessLand = state.landmask === "process" || state.processLandExtra;
+        if (val === 549 && globalProcessLand) {
+          val = val & ~1;
+          state.landBitClearedByLandMode = true;
+        } else {
+          state.landBitClearedByLandMode = false;
+        }
         state.paramValues.BITMASK_INVALID = val;
         state.dirtyParams.add("BITMASK_INVALID");
         renderMasksManager();
@@ -3005,6 +3052,7 @@
         const name = inp.dataset.paramBitmask;
         const val = Math.max(0, parseInt(inp.value, 10) || 0);
         state.dirtyParams.add(name);
+        if (name === "BITMASK_INVALID") state.landBitClearedByLandMode = false;
         state.paramValues[name] = val;
         const hexEl = mount.querySelector(`[data-bitmask-hex="${CSS.escape(name)}"]`);
         if (hexEl) hexEl.textContent = `0x${val.toString(16).toUpperCase()}`;
@@ -3023,6 +3071,7 @@
         if (cb.checked) cur |= bit;
         else cur &= ~bit;
         state.dirtyParams.add(name);
+        if (name === "BITMASK_INVALID") state.landBitClearedByLandMode = false;
         state.paramValues[name] = cur;
         const numInp = mount.querySelector(`[data-param-bitmask="${CSS.escape(name)}"]`);
         if (numInp) numInp.value = String(cur);
@@ -3249,10 +3298,45 @@
     const txt = String(raw || "").trim();
     if (!txt) return {};
     if (txt.startsWith("{")) {
-      return JSON.parse(txt);
+      const parsed = JSON.parse(txt);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("custom_params JSON must be an object");
+      }
+      return parsed;
     }
+    const parts = [];
+    let start = 0;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < txt.length; i++) {
+      const ch = txt[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === "\"") inStr = false;
+        continue;
+      }
+      if (ch === "\"") {
+        inStr = true;
+      } else if (ch === "{" || ch === "[") {
+        depth++;
+      } else if (ch === "}" || ch === "]") {
+        if (depth > 0) depth--;
+      } else if (depth === 0) {
+        if (ch === "\n" || ch === ";") {
+          parts.push(txt.slice(start, i));
+          start = i + 1;
+        } else if (ch === "," && /^\s*[A-Za-z_][A-Za-z0-9_]*\s*=/.test(txt.slice(i + 1))) {
+          parts.push(txt.slice(start, i));
+          start = i + 1;
+        }
+      }
+    }
+    parts.push(txt.slice(start));
+
     const out = {};
-    for (const part of txt.split(/[\n,;]+/)) {
+    for (const part of parts) {
       const s = part.trim();
       if (!s || !s.includes("=")) continue;
       const eq = s.indexOf("=");
@@ -3347,6 +3431,13 @@
           if (!state.cloudmaskEnabled && MASK_MANAGED_ATMOS.has(p.name)) {
             continue;
           }
+          if (
+            p.name === "BITMASK_INVALID" &&
+            !state.dirtyParams.has("BITMASK_INVALID") &&
+            (Number(val) | 1) === p.default
+          ) {
+            continue;
+          }
           if (p.type === "json") {
             const parsed = parseJsonOrThrow(p.name, val);
             if (parsed !== null) polymer_kwargs[p.name] = parsed;
@@ -3362,16 +3453,53 @@
     }
 
     let jobsPayload = [];
+    const v5OnlySet = new Set((state.schema && state.schema.V5_ONLY_SENSORS) || []);
     try {
+      const optNum = (v, fallback) => {
+        if (v === null || v === undefined || v === "") return fallback;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fallback;
+      };
       const cleanRegions = (state.customMaskRegions || []).map((r) => ({
-        sline: Number(r.sline ?? 0),
-        eline: Number(r.eline ?? -1),
-        scol: Number(r.scol ?? 0),
-        ecol: Number(r.ecol ?? -1),
+        sline: optNum(r.sline, 0),
+        eline: optNum(r.eline, -1),
+        scol: optNum(r.scol, 0),
+        ecol: optNum(r.ecol, -1),
       }));
+      const globalProcessLand = state.landmask === "process" || state.processLandExtra;
       jobsPayload = state.selectedProducts.map((prodName) => {
+        const prodMeta = prodMap.get(prodName);
         const ov = state.overrides[prodName] || {};
         const ovPk = ov.custom_params ? parseOverrideParams(ov.custom_params) : {};
+        const effLandmask = ov.landmask || state.landmask;
+        const effProcessLand = effLandmask === "process" || (!ov.landmask && state.processLandExtra);
+        const jobPk = { ...polymer_kwargs };
+        if ("BITMASK_INVALID" in jobPk && !("BITMASK_INVALID" in ovPk)) {
+          const bm = Number(jobPk.BITMASK_INVALID);
+          if (effProcessLand && !globalProcessLand) {
+            jobPk.BITMASK_INVALID = bm & ~1;
+          } else if (!effProcessLand && globalProcessLand) {
+            jobPk.BITMASK_INVALID = bm | 1;
+          }
+        }
+        const effJobSensor = (ov.sensor && ov.sensor !== "auto")
+          ? ov.sensor
+          : (state.sensor && state.sensor !== "auto" ? state.sensor : (prodMeta && prodMeta.detected_sensor) || "auto");
+        const rawJobApi = ov.api || state.api;
+        const effJobApi = (rawJobApi === "v4" || rawJobApi === "v5")
+          ? rawJobApi
+          : (v5OnlySet.has(effJobSensor) ? "v5" : "v4");
+        if (
+          effJobApi === "v5" &&
+          v5_kwargs.outputs === "named" &&
+          (
+            !Array.isArray(v5_kwargs.outputs_names) ||
+            !v5_kwargs.outputs_names.length ||
+            v5_kwargs.outputs_names.some((n) => typeof n !== "string" || !n.trim())
+          )
+        ) {
+          errs.push(t("process.v5_outputs_named_missing"));
+        }
         const rawOutName = state.selectedProducts.length === 1
           ? state.outputName
           : (ov.output_name || "");
@@ -3382,8 +3510,8 @@
           fmt: state.fmt,
           resolution: state.resolution,
           ancillary: ov.ancillary || state.ancillary,
-          landmask: ov.landmask || state.landmask,
-          process_land: state.processLandExtra,
+          landmask: effLandmask,
+          process_land: effProcessLand,
           cloudmask_enabled: state.cloudmaskEnabled,
           gsw_threshold: state.gswThreshold,
           gsw_agg: state.gswAgg,
@@ -3396,7 +3524,7 @@
           balance_cores: state.balanceCores,
           output_name: rawOutName,
           l1_kwargs,
-          polymer_kwargs: { ...polymer_kwargs },
+          polymer_kwargs: jobPk,
           override_kwargs: ovPk,
           v5_kwargs,
           advanced_text: state.advancedText,
