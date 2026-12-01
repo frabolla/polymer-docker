@@ -504,41 +504,29 @@ def test_quicklook_flags_and_geotiff_endpoints(client, monkeypatch):
     assert "\r" not in cd and "\n" not in cd and ";" in cd.split("filename=")[0]
 
 
-def test_root_serves_web_ui_and_static_assets(client):
-    r_root = client.get("/")
-    assert r_root.status_code == 200
-    assert "/static/style.css" in r_root.text
-    assert "/static/app.js" in r_root.text
-
-    r_css = client.get("/static/style.css")
-    assert r_css.status_code == 200
-    assert ".rail-nav" in r_css.text
+def test_root_serves_web_ui_with_cache_busted_assets(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "/static/app.js?v=" in r.text
+    assert "/static/style.css?v=" in r.text
+    assert "__ASSET_V__" not in r.text
+    assert r.headers.get("cache-control") == "no-cache"
 
     r_js = client.get("/static/app.js")
-    assert r_js.status_code == 200
-    assert "renderTopbarJobsPill" in r_js.text
-
-
-def test_beta_ui_served_with_cache_busted_assets(client):
-    for path in ("/beta", "/beta/"):
-        r = client.get(path)
-        assert r.status_code == 200
-        assert "text/html" in r.headers["content-type"]
-        assert "/static/beta/app.js?v=" in r.text
-        assert "/static/beta/style.css?v=" in r.text
-        assert "__ASSET_V__" not in r.text
-        assert r.headers.get("cache-control") == "no-cache"
-
-    r_js = client.get("/static/beta/app.js")
     assert r_js.status_code == 200
     assert "buildJobsPayload" in r_js.text
     assert "/api/jobs/enqueue" in r_js.text
 
-    r_css = client.get("/static/beta/style.css")
+    r_css = client.get("/static/style.css")
     assert r_css.status_code == 200
     assert '[data-theme="dark"]' in r_css.text
 
-    # The beta page is behind the same DNS-rebinding guard as the classic one.
-    assert client.get("/beta", headers={"Host": "evil.example.com"}).status_code == 403
-    # The classic interface links to the beta one.
-    assert "/beta" in client.get("/static/app.js").text
+    # Old /beta bookmarks are redirected to the (now default) interface.
+    for path in ("/beta", "/beta/"):
+        r_old = client.get(path, follow_redirects=False)
+        assert r_old.status_code == 308
+        assert r_old.headers["location"] == "/"
+
+    # The page is behind the same DNS-rebinding guard as the API.
+    assert client.get("/", headers={"Host": "evil.example.com"}).status_code == 403

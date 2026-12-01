@@ -1,6 +1,17 @@
+/*
+ * Polymer Web GUI — single-page client for the FastAPI backend (server.py).
+ *
+ * A guided, workflow-first interface served at "/".
+ *
+ * Logical flow:  Overview → Setup (once) → New correction (5-step wizard)
+ *                → Activity (live queue + history) → Results (quicklook & export)
+ *
+ * Every user-facing string goes through t() (keys defined in docker/app/i18n.py).
+ */
 (() => {
   "use strict";
 
+  // ============================================================ constants
   const PARAM_PREFIX = {
     atm_model: "atm_model.",
     water_model: "watermodel.",
@@ -17,285 +28,7 @@
     firstguess_method: "firstguess.",
   };
 
-  const state = {
-    lang: "en",
-    languages: { en: "English", it: "Italiano" },
-    strings: {},
-    schema: null,
-    setup: null,
-    jobs: null,
-    inputs: { products: [], mask_candidates: [], masks: [], free_space_mb: 0 },
-    masks: [],
-    maskUploadMessages: [],
-    outputs: [],
-    history: [],
-    licenceText: "",
-    licenceChecked: false,
-    activeTab: "process",
-
-    // Processing form state (preserved across lang switches & SSE updates)
-    selectedProducts: [],
-    execMode: "serial",
-    maxWorkers: 2,
-    balanceCores: true,
-    sensor: "auto",
-    api: "auto",
-    fmt: "hdf4",
-    resolution: "60",
-    preset: "none",
-    ancillary: "",
-    landmask: "mask",
-    gswThreshold: 50,
-    gswAgg: 1,
-    processLandExtra: false,
-    landBitClearedByLandMode: false,
-    cloudmaskEnabled: true,
-    externalMaskPath: "",
-    externalMaskVar: "",
-    invertExternalMask: false,
-    customMaskMode: "exclude",
-    customMaskRegions: [],
-    outputName: "",
-    paramValues: {},
-    dirtyParams: new Set(),
-    advancedText: "",
-    overrides: {}, // product -> { sensor, api, ancillary, landmask, output_name, custom_params }
-
-    // Upload state
-    uploadFiles: [],
-    uploadProgress: null,
-    uploadMessages: [],
-
-    // Batch tracking & chime
-    lastBatchId: null,
-    batchRows: [],
-    batchFailedCount: 0,
-    chimePlayedBatches: new Set(),
-    openJobLogs: new Set(),
-    auxLogOpen: false,
-    jobLogCache: {},
-    prevRunningIds: new Set(),
-    prevAuxRunning: false,
-
-    // Validation & action feedback
-    processErrors: [],
-    processNotice: "",
-    nasaTestResult: null,
-    cdsTestResult: null,
-    credNotice: null,
-    copiedFolderKey: null,
-    copiedFolderTimer: null,
-    workdirModalOpen: false,
-    workdirActiveRoot: "input",
-    workdirDraft: { input_dir: "", output_dir: "" },
-    workdirNotice: null,
-    folderBrowser: {
-      root: "input",
-      sub: "",
-      host_path: "",
-      container_path: "",
-      subdirs: [],
-      loading: false,
-      error: "",
-    },
-    newFolderName: "",
-
-    // Quicklook state
-    selectedOutput: "",
-    outputVars: [],
-    previewMode: "var", // "var" | "flags"
-    selectedPreviewVar: "",
-    selectedPreviewFlag: "",
-    previewUrl: "",
-    previewCaption: "",
-    previewLoading: false,
-    previewError: "",
-
-    // Profiles & interactive preflight
-    profiles: [],
-    selectedProfile: "",
-    profileNameDraft: "",
-    profileNotice: null,
-    preflightBusy: false,
-    preflightResult: null,
-
-    // History sort & filter
-    historySortKey: "when",
-    historySortAsc: false,
-    historyFilter: "",
-    historyNotice: null,
-
-    // Storage maintenance
-    storageSummary: null,
-    cleanupTargets: { ancillary: false, gsw_cache: false, run_logs: false },
-    cleanupBusy: false,
-    cleanupNotice: null,
-
-    // SSE handle
-    sse: null,
-    sseBatchId: null,
-    sseRetryTimer: null,
-
-    // Shutdown modal & state
-    shutdownModalOpen: false,
-    shutdownQuitDesktop: false,
-    shutdownBusy: false,
-    shutdownError: "",
-    shutdownDone: false,
-
-    // Sidebar collapse & view state
-    sidebarCollapsed: (() => {
-      try { return localStorage.getItem("polymer_sidebar_collapsed") === "1"; } catch (_) { return false; }
-    })(),
-    activeParamGroup: null,
-    jobsDrawerOpen: true,
-    uploaderOpen: false,
-    overridesOpen: false,
-    profilesOpen: false,
-  };
-
-  function clearStalePreflight() {
-    if (!state.preflightResult) return;
-    state.preflightResult = null;
-    renderRunPanel();
-  }
-
-  function toggleSidebar(collapsed) {
-    state.sidebarCollapsed = Boolean(collapsed);
-    try {
-      localStorage.setItem("polymer_sidebar_collapsed", state.sidebarCollapsed ? "1" : "0");
-    } catch (_) {}
-    const layout = document.querySelector(".layout");
-    if (layout) layout.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
-    renderSidebar();
-  }
-
-  // ------------------------------------------------------------------ i18n & escaping
-  function t(key, vars) {
-    const raw = (state.strings && state.strings[key]) || key;
-    if (!vars) return raw;
-    return raw.replace(/\{(\w+)(?::([^}]+))?\}/g, (_, k, fmt) => {
-      if (vars[k] === undefined || vars[k] === null) return `{${k}}`;
-      const v = vars[k];
-      if (fmt) {
-        const m = fmt.match(/^\.(\d+)f$/);
-        if (m) {
-          const num = Number(v);
-          if (!Number.isNaN(num)) return num.toFixed(Number(m[1]));
-        }
-      }
-      return String(v);
-    });
-  }
-
-  function escapeHtml(str) {
-    return String(str ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
-  function formatInlineMd(escaped) {
-    // Extract markdown links first, then bare https URLs
-    const tokens = [];
-    let s = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
-      const idx = tokens.length;
-      tokens.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
-      return `\u0000LINK${idx}\u0000`;
-    });
-    s = s.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
-      const clean = url.replace(/[.,;!?)]+$/, "");
-      const trail = url.slice(clean.length);
-      const idx = tokens.length;
-      tokens.push(`<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>`);
-      return `\u0000LINK${idx}\u0000${trail}`;
-    });
-    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
-    s = s.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => tokens[Number(idx)]);
-    return s;
-  }
-
-  function renderMarkdown(text) {
-    const escaped = escapeHtml(text || "");
-    const lines = escaped.split("\n");
-    const html = [];
-    let listType = null;
-    let para = [];
-
-    const flushPara = () => {
-      if (para.length) {
-        html.push(`<p>${para.map(formatInlineMd).join("<br>")}</p>`);
-        para = [];
-      }
-    };
-    const closeList = () => {
-      if (listType) {
-        html.push(listType === "ol" ? "</ol>" : "</ul>");
-        listType = null;
-      }
-    };
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        flushPara();
-        closeList();
-        continue;
-      }
-      const ol = trimmed.match(/^(\d+)\.\s+(.*)$/);
-      const ul = trimmed.match(/^[-*]\s+(.*)$/);
-      if (ol) {
-        flushPara();
-        if (listType !== "ol") {
-          closeList();
-          html.push("<ol>");
-          listType = "ol";
-        }
-        html.push(`<li>${formatInlineMd(ol[2])}</li>`);
-      } else if (ul) {
-        flushPara();
-        if (listType !== "ul") {
-          closeList();
-          html.push("<ul>");
-          listType = "ul";
-        }
-        html.push(`<li>${formatInlineMd(ul[1])}</li>`);
-      } else {
-        closeList();
-        para.push(trimmed);
-      }
-    }
-    flushPara();
-    closeList();
-    return html.join("");
-  }
-
-  // ------------------------------------------------------------------ HTTP helpers
-  async function apiJson(url, opts = {}) {
-    const res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
-      ...opts,
-    });
-    let data = null;
-    try {
-      data = await res.json();
-    } catch (_) {
-      data = null;
-    }
-    if (!res.ok) {
-      const err = new Error((data && data.detail) || `HTTP ${res.status}`);
-      err.status = res.status;
-      err.detail = data && data.detail;
-      throw err;
-    }
-    return data;
-  }
-
-  // ------------------------------------------------------------------ Schema helpers
+  // Curated presets from polymer/params.py.
   const PRESET_VALUES = {
     v3_5: {
       reinit_rw_neg: true,
@@ -320,3038 +53,507 @@
     },
   };
 
-  function applyPresetToForm(presetCode) {
-    if (!state.schema || !state.schema.PARAM_GROUPS) return;
-    // Reset non-dirty fields back to schema defaults first
-    for (const grp of state.schema.PARAM_GROUPS) {
-      for (const p of grp.params) {
-        if (state.dirtyParams.has(p.name)) continue;
-        if (p.type === "multiselect") {
-          state.paramValues[p.name] = Array.isArray(p.default) ? [...p.default] : [];
-        } else if (p.type === "json") {
-          state.paramValues[p.name] = p.default ? JSON.stringify(p.default) : "";
-        } else {
-          state.paramValues[p.name] = p.default;
-        }
-      }
-    }
-    const vals = PRESET_VALUES[presetCode];
-    if (vals) {
-      for (const [k, v] of Object.entries(vals)) {
-        if (!state.dirtyParams.has(k)) {
-          state.paramValues[k] = v;
-        }
-      }
-    }
-    if (!state.dirtyParams.has("BITMASK_INVALID") && (state.landmask === "process" || state.processLandExtra)) {
-      state.paramValues.BITMASK_INVALID = Number(state.paramValues.BITMASK_INVALID ?? 551) & ~1;
-      state.landBitClearedByLandMode = true;
-    }
-  }
-
-  function initParamDefaults() {
-    if (!state.schema || !state.schema.PARAM_GROUPS) return;
-    for (const grp of state.schema.PARAM_GROUPS) {
-      for (const p of grp.params) {
-        if (!(p.name in state.paramValues)) {
-          if (p.type === "multiselect") {
-            state.paramValues[p.name] = Array.isArray(p.default) ? [...p.default] : [];
-          } else if (p.type === "json") {
-            state.paramValues[p.name] = p.default ? JSON.stringify(p.default) : "";
-          } else {
-            state.paramValues[p.name] = p.default;
-          }
-        }
-      }
-    }
-    const cpus = (state.jobs && state.jobs.resources && state.jobs.resources.cpu_count) || 2;
-    if (state.maxWorkers < 2) state.maxWorkers = Math.min(2, Math.max(2, cpus));
-  }
-
-  function effectiveSensorForBatch() {
-    if (state.sensor && state.sensor !== "auto") return state.sensor;
-    const picked = state.inputs.products.filter((p) => state.selectedProducts.includes(p.name));
-    const detected = new Set(picked.map((p) => p.detected_sensor).filter(Boolean));
-    if (detected.size === 1) return [...detected][0];
-    return "auto";
-  }
-
-  function hasAnySelectedSensor(target) {
-    if (state.sensor === target) return true;
-    const prodMap = new Map((state.inputs.products || []).map((p) => [p.name, p]));
-    return state.selectedProducts.some((name) => {
-      const ov = state.overrides[name] || {};
-      const eff = ov.sensor || state.sensor;
-      if (eff === target) return true;
-      if (eff === "auto") {
-        const p = prodMap.get(name);
-        return Boolean(p && p.detected_sensor === target);
-      }
-      return false;
-    });
-  }
-
-  function effectiveApiForBatch() {
-    if (state.api === "v4" || state.api === "v5") return state.api;
-    const v5Only = new Set((state.schema && state.schema.V5_ONLY_SENSORS) || []);
-    const eff = effectiveSensorForBatch();
-    if (v5Only.has(eff)) return "v5";
-    const anyV5Only = state.sensor === "auto" && state.inputs.products.some(
-      (p) => state.selectedProducts.includes(p.name) && v5Only.has(p.detected_sensor)
-    );
-    return anyV5Only ? "v5" : "v4";
-  }
-
-  function formatOptionLabel(paramName, opt) {
-    const prefix = PARAM_PREFIX[paramName];
-    if (!prefix) return String(opt);
-    return t(`${prefix}${String(opt)}`);
-  }
-
-  function formatLandmaskOption(code) {
-    if (code === "mask") return t("landmask.mask");
-    if (code === "process") return t("landmask.process");
-    if (code === "gsw") return t("landmask.gsw");
-    return code;
-  }
-
-  function formatApiOption(code) {
-    if (code === "auto") return t("api.auto");
-    if (code === "v4") return t("api.v4");
-    if (code === "v5") return t("api.v5");
-    return code;
-  }
-
-  function formatFmtOption(code) {
-    if (code === "hdf4") return t("fmt.hdf4");
-    if (code === "netcdf4") return t("fmt.netcdf4");
-    return code;
-  }
-
-  function formatPresetOption(code) {
-    if (code === "none") return t("preset.none");
-    if (code === "v3_5") return t("preset.v3_5");
-    if (code === "minabs2_OLCI") return t("preset.minabs2_OLCI");
-    if (code === "minabs2_MSI") return t("preset.minabs2_MSI");
-    return code;
-  }
-
-  function formatAncillaryOption(code) {
-    if (code === "NASA") return t("ancillary.NASA");
-    if (code === "ERA5") return t("ancillary.ERA5");
-    if (code === "none") return t("ancillary.none");
-    if (code === "auto") return t("ancillary.auto");
-    return code;
-  }
-
-  function formatPhase(phase) {
-    if (phase === "reading") return t("run.phase_reading");
-    if (phase === "meteo") return t("run.phase_meteo");
-    if (phase === "starting") return t("run.phase_starting");
-    if (phase === "processing") return t("run.phase_processing");
-    return t("run.phase_download");
-  }
-
-  function formatDuration(sec) {
-    const total = Math.max(0, Math.round(Number(sec) || 0));
-    if (total < 60) return `${total}s`;
-    if (total < 3600) {
-      const m = Math.floor(total / 60);
-      const s = total % 60;
-      return `${m}m ${s}s`;
-    }
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    return `${h}h ${m}m`;
-  }
-
-  function translateServerDetail(detail) {
-    if (!detail) return "";
-    const folderMap = {
-      "folders.invalid.chars": t("folders.invalid.chars"),
-      "folders.invalid.relative": t("folders.invalid.relative"),
-      "folders.invalid.root": t("folders.invalid.root"),
-      "folders.invalid.system": t("folders.invalid.system"),
-      "folders.invalid.parent": t("folders.invalid.parent"),
-    };
-    if (folderMap[detail]) return folderMap[detail];
-    if (detail === "config.cred_invalid_chars") return t("config.cred_invalid_chars");
-    if (detail === "config.nasa_need_both") return t("config.nasa_need_both");
-    if (detail === "config.cds_need_key") return t("config.cds_need_key");
-    return detail;
-  }
-
-  // ------------------------------------------------------------------ Data fetching & SSE
-  async function loadAllData() {
-    const boot = await apiJson("/api/bootstrap");
-    state.lang = boot.lang;
-    state.languages = boot.languages;
-    state.strings = boot.strings;
-    state.schema = boot.schema;
-    state.setup = boot.setup;
-    state.jobs = boot.jobs;
-    state.profiles = boot.profiles || [];
-    document.documentElement.lang = state.lang;
-    initParamDefaults();
-
-    if (state.setup.licence_accepted) {
-      const [inputsRes, outputsRes, historyRes] = await Promise.all([
-        apiJson("/api/inputs").catch(() => ({ products: [], mask_candidates: [], masks: [], free_space_mb: 0 })),
-        apiJson("/api/outputs").catch(() => ({ files: [] })),
-        apiJson("/api/history").catch(() => ({ rows: [] })),
-      ]);
-      state.inputs = inputsRes;
-      state.masks = inputsRes.masks || [];
-      if (!state.masks.length) {
-        const mRes = await apiJson("/api/masks").catch(() => ({ masks: [] }));
-        state.masks = mRes.masks || [];
-      }
-      state.outputs = outputsRes.files || [];
-      state.history = historyRes.rows || [];
-      if (!state.selectedOutput && state.outputs.length) {
-        state.selectedOutput = state.outputs[0].name;
-      }
-      if (state.setup.configured && state.selectedOutput) {
-        loadOutputVars(state.selectedOutput);
-      }
-    } else {
-      const lic = await apiJson("/api/licence").catch(() => ({ text: "" }));
-      state.licenceText = lic.text || "";
-    }
-    syncPrevRunning();
-  }
-
-  function syncPrevRunning() {
-    const active = (state.jobs && state.jobs.active) || [];
-    state.prevRunningIds = new Set(active.map((j) => j.run_id));
-    state.prevAuxRunning = Boolean(state.setup && state.setup.aux_job && state.setup.aux_job.running);
-  }
-
-  async function refreshInputs() {
-    state.inputs = await apiJson("/api/inputs");
-    state.masks = state.inputs.masks || [];
-    const valid = new Set(state.inputs.products.map((p) => p.name));
-    state.selectedProducts = state.selectedProducts.filter((n) => valid.has(n));
-    render();
-  }
-
-  async function refreshOutputs() {
-    const res = await apiJson("/api/outputs");
-    const prevSelected = state.selectedOutput;
-    state.outputs = res.files || [];
-    if (state.outputs.length && !state.outputs.some((f) => f.name === state.selectedOutput)) {
-      state.selectedOutput = state.outputs[0].name;
-      if (prevSelected && prevSelected !== state.selectedOutput) {
-        if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
-        state.selectedPreviewVar = "";
-        state.selectedPreviewFlag = "";
-        state.previewUrl = "";
-        state.previewCaption = "";
-        state.previewError = "";
-      }
-      await loadOutputVars(state.selectedOutput);
-    } else if (!state.outputs.length) {
-      state.selectedOutput = "";
-      state.outputVars = [];
-      state.selectedPreviewVar = "";
-      state.selectedPreviewFlag = "";
-      if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
-      state.previewUrl = "";
-      state.previewCaption = "";
-      state.previewError = "";
-    }
-    if (state.activeTab === "results") renderMainContent();
-    const outBadge = document.getElementById("rail-outputs-count");
-    if (outBadge) outBadge.textContent = String(state.outputs.length);
-  }
-
-  async function refreshHistory() {
-    const res = await apiJson("/api/history");
-    state.history = res.rows || [];
-    if (state.activeTab === "history") renderMainContent();
-  }
-
-  async function refreshSetupStatus() {
-    state.setup = await apiJson("/api/status");
-    renderSidebarStatus();
-    if (!state.setup.configured) {
-      render();
-    } else {
-      renderAuxPanel();
-    }
-  }
-
-  async function loadOutputVars(filename) {
-    if (!filename) {
-      state.outputVars = [];
-      return;
-    }
-    try {
-      const res = await apiJson(`/api/outputs/${encodeURIComponent(filename)}/vars`);
-      state.outputVars = res.vars || [];
-    } catch (_) {
-      state.outputVars = [];
-    }
-    if (state.activeTab === "results") renderMainContent();
-    const outBadge = document.getElementById("rail-outputs-count");
-    if (outBadge) outBadge.textContent = String(state.outputs.length);
-  }
-
-  function connectSSE() {
-    const wantedBatch = state.lastBatchId || "";
-    if (state.sse && state.sseBatchId === wantedBatch) return;
-    if (state.sse) {
-      state.sse.close();
-      state.sse = null;
-    }
-    if (state.sseRetryTimer) {
-      clearTimeout(state.sseRetryTimer);
-      state.sseRetryTimer = null;
-    }
-    if (!state.setup || !state.setup.licence_accepted) return;
-
-    state.sseBatchId = wantedBatch;
-    const url = wantedBatch
-      ? `/api/jobs/stream?batch_id=${encodeURIComponent(wantedBatch)}`
-      : "/api/jobs/stream";
-    const es = new EventSource(url);
-    state.sse = es;
-
-    es.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data);
-        handleStreamUpdate(msg);
-      } catch (_) {}
-    };
-
-    es.onerror = () => {
-      es.close();
-      if (state.sse === es) state.sse = null;
-      if (!state.sseRetryTimer) {
-        state.sseRetryTimer = setTimeout(() => {
-          state.sseRetryTimer = null;
-          connectSSE();
-        }, 2500);
-      }
-    };
-  }
-
-  function handleStreamUpdate(msg) {
-    if (msg.jobs) {
-      const prevActive = state.prevRunningIds;
-      const nextActive = new Set((msg.jobs.active || []).map((j) => j.run_id));
-      state.jobs = msg.jobs;
-
-      const finishedAny = [...prevActive].some((id) => !nextActive.has(id));
-      state.prevRunningIds = nextActive;
-
-      if (msg.batch_rows !== undefined) {
-        state.batchRows = msg.batch_rows || [];
-        state.batchFailedCount = msg.batch_failed_count || 0;
-      }
-
-      if (finishedAny) {
-        refreshOutputs();
-        refreshHistory();
-        refreshSetupStatus();
-      }
-
-      // Refresh open job logs
-      for (const rid of state.openJobLogs) {
-        if (nextActive.has(rid)) {
-          fetchJobLog(rid);
-        }
-      }
-
-      updateBatchChime();
-      renderSidebarResources();
-      renderTopbarJobsPill();
-      renderWorkflowStepper();
-      renderJobsPanel();
-      renderBatchBanner();
-    }
-
-    if (msg.aux_job && state.setup) {
-      const wasRunning = state.prevAuxRunning;
-      const isRunning = Boolean(msg.aux_job.running);
-      state.setup.aux_job = msg.aux_job;
-      state.prevAuxRunning = isRunning;
-
-      if (wasRunning && !isRunning) {
-        refreshSetupStatus();
-      } else {
-        renderAuxPanel();
-      }
-    }
-  }
-
-  async function fetchJobLog(runId) {
-    try {
-      const res = await apiJson(`/api/jobs/${encodeURIComponent(runId)}/log?tail=300`);
-      state.jobLogCache[runId] = res.log || "";
-      const el = document.querySelector(`[data-job-log="${CSS.escape(runId)}"]`);
-      if (el) {
-        const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
-        el.textContent = state.jobLogCache[runId];
-        if (atBottom) el.scrollTop = el.scrollHeight;
-      }
-    } catch (_) {}
-  }
-
-  function updateBatchChime() {
-    if (!state.lastBatchId || !state.batchRows.length) return;
-    const active = (state.jobs && state.jobs.active) || [];
-    const queue = (state.jobs && state.jobs.queue) || [];
-    const stillInBatch = [...active, ...queue].some((j) => j.batch_id === state.lastBatchId);
-    if (stillInBatch) return;
-    if (state.chimePlayedBatches.has(state.lastBatchId)) return;
-
-    const okCount = state.batchRows.filter((r) => r.result === "ok").length;
-    state.chimePlayedBatches.add(state.lastBatchId);
-    if (okCount > 0) {
-      try {
-        const audio = new Audio("/api/chime.wav");
-        audio.play().catch(() => {});
-      } catch (_) {}
-    }
-  }
-
-  // ------------------------------------------------------------------ Actions
-  async function changeLanguage(newLang) {
-    if (!newLang || newLang === state.lang) return;
-    const res = await apiJson("/api/lang", {
-      method: "POST",
-      body: JSON.stringify({ lang: newLang }),
-    });
-    state.lang = res.lang;
-    state.strings = res.strings;
-    document.documentElement.lang = state.lang;
-    render();
-  }
-
-  async function acceptLicence() {
-    await apiJson("/api/licence/accept", { method: "POST" });
-    await loadAllData();
-    render();
-    connectSSE();
-  }
-
-  async function skipCredentials() {
-    const res = await apiJson("/api/setup/skip-creds", { method: "POST" });
-    state.setup = res.setup;
-    render();
-  }
-
-  async function startAuxDownload() {
-    const res = await apiJson("/api/auxdata/start", { method: "POST" });
-    state.setup.aux_job = res.status;
-    state.prevAuxRunning = Boolean(res.status.running);
-    renderAuxPanel();
-  }
-
-  async function cancelAuxDownload() {
-    const res = await apiJson("/api/auxdata/cancel", { method: "POST" });
-    state.setup.aux_job = res.status;
-    state.prevAuxRunning = false;
-    await refreshSetupStatus();
-  }
-
-  async function clearAuxBanner() {
-    const res = await apiJson("/api/auxdata/clear", { method: "POST" });
-    state.setup.aux_job = res.status;
-    renderAuxPanel();
-  }
-
-  // ------------------------------------------------------------------ Rendering: Shell & Sidebar
-  function render() {
-    const root = document.getElementById("app-root");
-    if (state.shutdownDone) {
-      root.innerHTML = renderShutdownScreen();
-      const closeBtn = document.getElementById("shutdown-close-tab-btn");
-      if (closeBtn) {
-        closeBtn.addEventListener("click", () => {
-          try { window.open("", "_self"); window.close(); } catch (_e) {}
-        });
-      }
-      const modalMount = document.getElementById("modal-root");
-      if (modalMount) modalMount.innerHTML = "";
-      return;
-    }
-    if (!state.setup) return;
-
-    if (!state.setup.licence_accepted) {
-      root.innerHTML = renderLicenceGate();
-      bindLicenceEvents();
-      return;
-    }
-
-    root.innerHTML = `
-      <div class="layout${state.sidebarCollapsed ? " sidebar-collapsed" : ""}">
-        <aside class="sidebar" id="sidebar-mount"></aside>
-        <main class="main-area" id="main-mount"></main>
-      </div>
-    `;
-    renderSidebar();
-    renderMainArea();
-    renderModal();
-  }
-
-  function navIconSvg(id) {
-    const attrs = 'width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
-    if (id === "process") {
-      return `<svg ${attrs}><polygon points="5 3 19 12 5 21 5 3"/></svg>`;
-    }
-    if (id === "results") {
-      return `<svg ${attrs}><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
-    }
-    if (id === "history") {
-      return `<svg ${attrs}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
-    }
-    if (id === "config") {
-      return `<svg ${attrs}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
-    }
-    return `<svg ${attrs}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`;
-  }
-
-  function renderSidebar() {
-    const mount = document.getElementById("sidebar-mount");
-    if (!mount) return;
-    const langOpts = Object.entries(state.languages)
-      .map(([code, label]) => `<option value="${escapeHtml(code)}"${code === state.lang ? " selected" : ""}>${escapeHtml(label)}</option>`)
-      .join("");
-    const configured = Boolean(state.setup && state.setup.configured);
-    const navTabs = configured
-      ? [
-          { id: "process", key: "tab.process" },
-          { id: "results", key: "tab.results", count: (state.outputs || []).length },
-          { id: "history", key: "tab.history" },
-          { id: "config", key: "tab.config" },
-          { id: "guide", key: "tab.guide" },
-        ]
-      : [];
-
-    mount.innerHTML = `
-      <div class="sidebar-top">
-        <div class="brand">
-          <div class="rail-label">
-            <div class="brand-wordmark">POLYMER</div>
-            <p class="brand-caption">${escapeHtml(t("sidebar.version", { v: state.setup.version || "dev" }))}</p>
-          </div>
-          <button type="button" class="sidebar-toggle-btn" id="sidebar-collapse-btn"
-            title="${escapeHtml(state.sidebarCollapsed ? t("sidebar.expand") : t("sidebar.collapse"))}"
-            aria-label="${escapeHtml(state.sidebarCollapsed ? t("sidebar.expand") : t("sidebar.collapse"))}"
-            aria-expanded="${!state.sidebarCollapsed}">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>
-            </svg>
-          </button>
-        </div>
-
-        ${navTabs.length ? `
-          <nav class="rail-nav" role="tablist" aria-label="Polymer sections">
-            ${navTabs.map((tb) => `
-              <button type="button" role="tab" aria-selected="${state.activeTab === tb.id}"
-                class="rail-item${state.activeTab === tb.id ? " active" : ""}"
-                data-tab="${tb.id}" title="${escapeHtml(t(tb.key))}">
-                <span class="rail-item-main">
-                  ${navIconSvg(tb.id)}
-                  <span class="rail-label">${escapeHtml(t(tb.key))}</span>
-                </span>
-                ${tb.id === "results" ? `<span class="rail-meta rail-count" id="rail-outputs-count">${tb.count}</span>` : ""}
-              </button>
-            `).join("")}
-          </nav>
-        ` : ""}
-
-        <div class="sidebar-section" id="sidebar-status-mount"></div>
-      </div>
-
-      <div class="sidebar-bottom">
-        <div class="rail-meta rail-lang-row">
-          <label for="lang-select">${escapeHtml(t("sidebar.language"))}</label>
-          <select id="lang-select">${langOpts}</select>
-        </div>
-
-        <a class="rail-item" href="/beta" title="${escapeHtml(t("beta.classic_link"))}" style="text-decoration:none;">
-          <span class="rail-item-main">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
-            </svg>
-            <span class="rail-label">${escapeHtml(t("beta.classic_link"))}</span>
-          </span>
-        </a>
-
-        <button type="button" class="rail-item btn-quit-rail" id="quit-polymer-btn" title="${escapeHtml(t("shutdown.btn"))}">
-          <span class="rail-item-main">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>
-            </svg>
-            <span class="rail-label">${escapeHtml(t("shutdown.btn"))}</span>
-          </span>
-        </button>
-
-        <div class="sidebar-footer">
-          <div class="markdown-block">${renderMarkdown(t("app.fork_note"))}</div>
-          <div class="markdown-block">${renderMarkdown(t("app.author"))}</div>
-        </div>
-      </div>
-    `;
-
-    document.getElementById("lang-select").addEventListener("change", (e) => {
-      changeLanguage(e.target.value);
-    });
-    const collapseBtn = document.getElementById("sidebar-collapse-btn");
-    if (collapseBtn) {
-      collapseBtn.addEventListener("click", () => toggleSidebar(!state.sidebarCollapsed));
-    }
-    mount.querySelectorAll("[data-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.activeTab = btn.dataset.tab;
-        renderSidebar();
-        renderMainArea();
-        if (state.activeTab === "results") refreshOutputs();
-        if (state.activeTab === "history") refreshHistory();
-        if (state.activeTab === "config") refreshStorageSummary();
-      });
-    });
-    document.getElementById("quit-polymer-btn").addEventListener("click", () => {
-      state.shutdownModalOpen = true;
-      state.shutdownBusy = false;
-      state.shutdownError = "";
-      renderModal();
-    });
-    renderSidebarStatus();
-    renderSidebarResources();
-  }
-
-  function renderSidebarStatus() {
-    const mount = document.getElementById("sidebar-status-mount");
-    if (!mount || !state.setup) return;
-    const s = state.setup;
-    const c = s.credentials || {};
-    const nasaText = c.earthdata
-      ? `${t("status.earthdata")} (${c.earthdata_login || t("check.saved_short")})`
-      : t("status.earthdata");
-    const cdsText = c.cds
-      ? `${t("status.cds")} (${t("check.saved_short")})`
-      : t("status.cds");
-
-    mount.innerHTML = `
-      <h3>${escapeHtml(t("status.header"))}</h3>
-      <ul class="check-list">
-        <li class="check-item">
-          <span class="sym ${s.modules_ok ? "sym-ok" : "sym-err"}">${s.modules_ok ? "✓" : "×"}</span>
-          <span>${escapeHtml(t("status.modules"))}</span>
-        </li>
-        <li class="check-item">
-          <span class="sym ${s.auxdata_ok ? "sym-ok" : "sym-err"}">${s.auxdata_ok ? "✓" : "×"}</span>
-          <span>${escapeHtml(t("status.auxdata", { size: s.auxdata_size_mb || 0 }))}</span>
-        </li>
-        <li class="check-item">
-          <span class="sym ${c.earthdata ? "sym-ok" : "sym-muted"}">${c.earthdata ? "✓" : "–"}</span>
-          <span>${escapeHtml(nasaText)}</span>
-        </li>
-        <li class="check-item">
-          <span class="sym ${c.cds ? "sym-ok" : "sym-muted"}">${c.cds ? "✓" : "–"}</span>
-          <span>${escapeHtml(cdsText)}</span>
-        </li>
-      </ul>
-      ${!s.auxdata_ok ? `<div class="banner banner-warn markdown-block" style="margin-top:10px;margin-bottom:0;font-size:12px;">${renderMarkdown(t("status.need_auxdata"))}</div>` : ""}
-    `;
-  }
-
-  function renderSidebarResources() {
-    const mount = document.getElementById("sidebar-resources-mount");
-    if (!mount || !state.setup) return;
-    const res = (state.jobs && state.jobs.resources) || {};
-    const cpus = res.cpu_count || 1;
-    const availGb = res.mem_available_mb != null ? (res.mem_available_mb / 1024).toFixed(1) : "–";
-    const totalGb = res.mem_total_mb != null ? (res.mem_total_mb / 1024).toFixed(1) : "–";
-    const freeMb = state.setup.free_space_mb || 0;
-    const freeGb = (freeMb / 1024).toFixed(1);
-
-    mount.innerHTML = `<span class="topbar-telemetry">${escapeHtml(String(cpus))} CPU · RAM ${escapeHtml(String(availGb))}/${escapeHtml(String(totalGb))} GB · ${escapeHtml(t("sidebar.disk"))} ${escapeHtml(freeGb)} GB</span>`;
-  }
-
-  function renderTopbarJobsPill() {
-    const mount = document.getElementById("topbar-jobs-pill-mount");
-    if (!mount || !state.jobs) return;
-    const active = state.jobs.active || [];
-    const queue = state.jobs.queue || [];
-    const total = active.length + queue.length;
-    if (!total) {
-      mount.innerHTML = "";
-      return;
-    }
-    const bp = state.jobs.batch_progress || {};
-    const pct = Math.round(Math.min(100, Math.max(0, Number(bp.overall_pct) || 0)));
-    const label = queue.length
-      ? t("topbar.jobs_active_queued", { n: active.length, q: queue.length, pct })
-      : t("topbar.jobs_active", { n: active.length, pct });
-    const expanded = state.activeTab === "process" && state.jobsDrawerOpen;
-    mount.innerHTML = `
-      <button type="button" class="topbar-jobs-pill active" id="topbar-jobs-toggle-btn" aria-expanded="${expanded}">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span>${escapeHtml(label)}</span>
-      </button>
-    `;
-    document.getElementById("topbar-jobs-toggle-btn").addEventListener("click", () => {
-      if (state.activeTab !== "process") {
-        state.activeTab = "process";
-        state.jobsDrawerOpen = true;
-        renderSidebar();
-        renderMainArea();
-      } else {
-        state.jobsDrawerOpen = !state.jobsDrawerOpen;
-        renderJobsPanel();
-      }
-      if (state.jobsDrawerOpen) {
-        const jp = document.getElementById("jobs-panel-mount");
-        if (jp) jp.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
-    });
-  }
-
-  // ------------------------------------------------------------------ Licence Gate
-  function renderLicenceGate() {
-    const langOpts = Object.entries(state.languages)
-      .map(([code, label]) => `<option value="${escapeHtml(code)}"${code === state.lang ? " selected" : ""}>${escapeHtml(label)}</option>`)
-      .join("");
-
-    return `
-      <div class="gate-wrap">
-        <div class="gate-top">
-          <div class="brand">
-            <div>
-              <div class="brand-wordmark">POLYMER</div>
-              <p class="brand-caption">${escapeHtml(t("app.caption"))}</p>
-            </div>
-          </div>
-          <div style="width:150px;">
-            <select id="gate-lang-select" aria-label="${escapeHtml(t("sidebar.language"))}">${langOpts}</select>
-          </div>
-        </div>
-
-        <div class="banner banner-warn markdown-block">${renderMarkdown(t("licence.warning"))}</div>
-
-        <div class="card">
-          <h2 class="card-title" style="margin-bottom:8px;">${escapeHtml(t("licence.steps_header"))}</h2>
-          <div class="markdown-block">${renderMarkdown(t("licence.steps_body"))}</div>
-        </div>
-
-        <div class="card">
-          <h2 class="card-title" style="margin-bottom:8px;">${escapeHtml(t("licence.title"))}</h2>
-          <pre class="licence-box">${escapeHtml(state.licenceText)}</pre>
-          <label class="check-row" style="margin-bottom:14px;">
-            <input type="checkbox" id="licence-agree" ${state.licenceChecked ? "checked" : ""}>
-            <span>${escapeHtml(t("licence.checkbox"))}</span>
-          </label>
-          <button type="button" class="btn btn-primary btn-lg" id="licence-continue" ${state.licenceChecked ? "" : "disabled"}>
-            ${escapeHtml(t("licence.continue"))}
-          </button>
-        </div>
-
-        <div class="markdown-block" style="font-size:12px;color:var(--text-muted);text-align:center;">${renderMarkdown(t("app.footer"))}</div>
-      </div>
-    `;
-  }
-
-  function bindLicenceEvents() {
-    const langSel = document.getElementById("gate-lang-select");
-    if (langSel) {
-      langSel.addEventListener("change", (e) => changeLanguage(e.target.value));
-    }
-    const cb = document.getElementById("licence-agree");
-    const btn = document.getElementById("licence-continue");
-    if (cb && btn) {
-      cb.addEventListener("change", () => {
-        state.licenceChecked = cb.checked;
-        btn.disabled = !cb.checked;
-      });
-      btn.addEventListener("click", () => {
-        btn.disabled = true;
-        acceptLicence().catch(() => {
-          btn.disabled = false;
-        });
-      });
-    }
-  }
-
-  // ------------------------------------------------------------------ Main Area (First-Run vs 5-Tab)
-  function renderSidebarExpandBar() {
-    return "";
-  }
-
-  function bindSidebarExpandBar() {}
-
-  function renderMainArea() {
-    const main = document.getElementById("main-mount");
-    if (!main || !state.setup) return;
-
-    if (!state.setup.configured) {
-      const s = state.setup;
-      const hasCreds = Boolean(s.credentials && (s.credentials.earthdata || s.credentials.cds));
-      main.innerHTML = `
-        <header class="topbar">
-          <div class="topbar-left">
-            <h1 class="topbar-title">${escapeHtml(t("firstrun.title"))}</h1>
-          </div>
-          <div class="topbar-right">
-            <div id="sidebar-resources-mount"></div>
-          </div>
-        </header>
-        <div class="workspace-content first-run">
-          <div class="card card-accent">
-            <h2 class="card-title" style="font-size:16px;margin-bottom:8px;">${escapeHtml(t("firstrun.title"))}</h2>
-            <div class="markdown-block" style="margin-bottom:14px;">${renderMarkdown(t("firstrun.intro"))}</div>
-            <ul class="check-list">
-              <li class="check-item">
-                <span class="sym ${s.modules_ok ? "sym-ok" : "sym-err"}">${s.modules_ok ? "✓" : "×"}</span>
-                <span>${escapeHtml(t("status.modules"))}</span>
-              </li>
-              <li class="check-item">
-                <span class="sym ${s.auxdata_ok ? "sym-ok" : "sym-warn"}">${s.auxdata_ok ? "✓" : "–"}</span>
-                <span>${escapeHtml(t("check.auxdata"))}</span>
-              </li>
-              <li class="check-item">
-                <span class="sym ${hasCreds ? "sym-ok" : "sym-muted"}">${hasCreds ? "✓" : "–"}</span>
-                <span>${escapeHtml(t("check.creds"))}</span>
-              </li>
-            </ul>
-          </div>
-          <div id="aux-panel-mount"></div>
-          <div id="creds-panel-mount"></div>
-          <div id="workdirs-panel-mount"></div>
-          ${s.modules_ok && s.auxdata_ok ? `
-            <div class="card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-              <span style="font-size:12.5px;color:var(--text-muted);max-width:650px;">${escapeHtml(t("firstrun.skip_creds_note"))}</span>
-              <button type="button" class="btn btn-subtle" id="skip-creds-btn">${escapeHtml(t("firstrun.skip_creds"))}</button>
-            </div>
-          ` : ""}
-        </div>
-      `;
-      renderSidebarResources();
-      renderAuxPanel();
-      renderCredsPanel();
-      renderWorkdirsPanel();
-      const skipBtn = document.getElementById("skip-creds-btn");
-      if (skipBtn) skipBtn.addEventListener("click", skipCredentials);
-      return;
-    }
-
-    const titleMap = {
-      config: "tab.config",
-      process: "tab.process",
-      results: "tab.results",
-      history: "tab.history",
-      guide: "tab.guide",
-    };
-    const showBottomBar = state.activeTab === "process" && state.setup.modules_ok && state.setup.auxdata_ok;
-
-    main.innerHTML = `
-      <header class="topbar">
-        <div class="topbar-left">
-          <h1 class="topbar-title">${escapeHtml(t(titleMap[state.activeTab] || "tab.process"))}</h1>
-          <span class="topbar-sep" aria-hidden="true">|</span>
-          <div id="workflow-stepper-mount"></div>
-        </div>
-        <div class="topbar-right">
-          <div id="sidebar-resources-mount"></div>
-          <div id="topbar-jobs-pill-mount"></div>
-        </div>
-      </header>
-      <div class="workspace-content" id="tab-content-mount"></div>
-      ${showBottomBar ? `<div class="run-bar-sticky" id="run-panel-mount"></div>` : ""}
-    `;
-    renderSidebarResources();
-    renderTopbarJobsPill();
-    renderWorkflowStepper();
-    renderMainContent();
-  }
-
-  function renderWorkflowStepper() {
-    const mount = document.getElementById("workflow-stepper-mount");
-    if (!mount || !state.setup || !state.setup.configured) {
-      if (mount) mount.innerHTML = "";
-      return;
-    }
-    const activeCount = (state.jobs && state.jobs.active ? state.jobs.active.length : 0);
-    const queuedCount = (state.jobs && state.jobs.queue ? state.jobs.queue.length : 0);
-    const hasOps = activeCount + queuedCount > 0;
-    const step1Active = state.activeTab === "config";
-    const step2Active = state.activeTab === "process" && !hasOps;
-    const step3Active = state.activeTab === "results" || (state.activeTab === "process" && hasOps);
-
-    mount.innerHTML = `
-      <div class="workflow-stepper" role="navigation" aria-label="Workflow">
-        <button type="button" class="stepper-step done${step1Active ? " active" : ""}" id="step-nav-1">
-          <span class="stepper-step-main">
-            <span class="stepper-num">✓</span>
-            <span class="stepper-label">${escapeHtml(t("workflow.phase1"))}</span>
-          </span>
-        </button>
-        <span class="stepper-divider" aria-hidden="true">/</span>
-        <button type="button" class="stepper-step${step3Active ? " done" : ""}${step2Active ? " active" : ""}" id="step-nav-2">
-          <span class="stepper-step-main">
-            <span class="stepper-num">${step3Active ? "✓" : "2."}</span>
-            <span class="stepper-label">${escapeHtml(t("workflow.phase2"))}</span>
-          </span>
-        </button>
-        <span class="stepper-divider" aria-hidden="true">/</span>
-        <button type="button" class="stepper-step${step3Active ? " active" : ""}" id="step-nav-3">
-          <span class="stepper-step-main">
-            <span class="stepper-num">3.</span>
-            <span class="stepper-label">${escapeHtml(t("workflow.phase3"))}</span>
-          </span>
-          ${activeCount > 0 ? `<span class="badge badge-ok">${activeCount}</span>` : ""}
-        </button>
-      </div>
-    `;
-
-    document.getElementById("step-nav-1").addEventListener("click", () => {
-      state.activeTab = "config";
-      renderSidebar();
-      renderMainArea();
-      refreshStorageSummary();
-    });
-    document.getElementById("step-nav-2").addEventListener("click", () => {
-      state.activeTab = "process";
-      renderSidebar();
-      renderMainArea();
-      const target = document.getElementById("phase2-section");
-      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-    document.getElementById("step-nav-3").addEventListener("click", () => {
-      const a = (state.jobs && state.jobs.active ? state.jobs.active.length : 0);
-      const q = (state.jobs && state.jobs.queue ? state.jobs.queue.length : 0);
-      if (a + q > 0) {
-        state.activeTab = "process";
-        state.jobsDrawerOpen = true;
-        renderSidebar();
-        renderMainArea();
-        const target = document.getElementById("phase3-section");
-        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-      } else {
-        state.activeTab = "results";
-        renderSidebar();
-        renderMainArea();
-        refreshOutputs();
-      }
-    });
-  }
-
-  function renderMainContent() {
-    const mount = document.getElementById("tab-content-mount");
-    if (!mount) return;
-    if (state.activeTab === "process") renderProcessingTab(mount);
-    else if (state.activeTab === "results") renderResultsTab(mount);
-    else if (state.activeTab === "config") renderSetupTab(mount);
-    else if (state.activeTab === "history") renderHistoryTab(mount);
-    else if (state.activeTab === "guide") renderGuideTab(mount);
-  }
-
-  // ------------------------------------------------------------------ Setup panels (Auxdata, Creds, Workdirs)
-  function renderAuxPanel() {
-    const mount = document.getElementById("aux-panel-mount");
-    if (!mount || !state.setup) return;
-    const s = state.setup;
-    const aux = s.aux_job || {};
-    const running = Boolean(aux.running);
-    const lowDisk = (s.free_space_mb || 0) < 1500 && !s.auxdata_ok;
-
-    let statusBanner = "";
-    if (running) {
-      statusBanner = `
-        <div class="banner banner-info">
-          <div style="margin-bottom:8px;">${escapeHtml(t("config.aux_running", { s: aux.elapsed_s || 0 }))}</div>
-          <div class="progress-track"><div class="progress-fill indeterminate"></div></div>
-        </div>
-      `;
-    } else if (aux.rc === 0) {
-      statusBanner = `
-        <div class="banner banner-ok" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <span>${escapeHtml(t("config.aux_ok"))}</span>
-          <button type="button" class="btn btn-sm" id="aux-dismiss-btn">${escapeHtml(t("config.aux_dismiss"))}</button>
-        </div>
-      `;
-    } else if (aux.rc === 130 || aux.error === "cancelled") {
-      statusBanner = `
-        <div class="banner banner-warn" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <span>${escapeHtml(t("config.aux_cancelled"))}</span>
-          <button type="button" class="btn btn-sm" id="aux-dismiss-btn">${escapeHtml(t("config.aux_dismiss"))}</button>
-        </div>
-      `;
-    } else if (aux.rc != null && aux.rc !== 0) {
-      const dnsHint = aux.error === "dns"
-        ? `<div class="banner banner-warn markdown-block">${renderMarkdown(t("config.aux_dns"))}</div>`
-        : "";
-      const lockHint = (aux.tail || "").includes("Timeout on Lockfile")
-        ? `<div class="banner banner-info">${escapeHtml(t("config.aux_retry_hint"))}</div>`
-        : "";
-      statusBanner = `
-        <div class="banner banner-err" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <span>${escapeHtml(t("config.aux_fail", { rc: aux.rc }))}</span>
-          <div class="btn-row">
-            <button type="button" class="btn btn-sm btn-primary" id="aux-retry-btn">${escapeHtml(t("config.aux_retry"))}</button>
-            <button type="button" class="btn btn-sm" id="aux-dismiss-btn">${escapeHtml(t("config.aux_dismiss"))}</button>
-          </div>
-        </div>
-        ${dnsHint}
-        ${lockHint}
-      `;
-    }
-
-    const logBlock = aux.tail
-      ? `<details class="panel" id="aux-log-details" style="margin-top:12px;margin-bottom:0;" ${running || state.auxLogOpen ? "open" : ""}>
-          <summary>${escapeHtml(t("config.aux_log"))}</summary>
-          <div class="panel-body"><pre class="log-box">${escapeHtml(aux.tail)}</pre></div>
-        </details>`
-      : "";
-
-    mount.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">${escapeHtml(t("phase.1_1"))}</h3>
-          ${s.auxdata_ok
-            ? `<span class="badge badge-ok">✓ ${escapeHtml(t("config.aux_present", { size: s.auxdata_size_mb || 0 }))}</span>`
-            : `<span class="badge badge-warn">– ${escapeHtml(t("sidebar.freespace", { mb: s.free_space_mb || 0 }))}</span>`
-          }
-        </div>
-        <div class="markdown-block" style="margin-bottom:8px;">${renderMarkdown(t("config.aux_text"))}</div>
-        <div class="markdown-block section-sub">${renderMarkdown(t("config.aux_always_required"))}</div>
-        ${lowDisk ? `<div class="banner banner-warn markdown-block">${renderMarkdown(t("config.low_disk", { mb: s.free_space_mb || 0 }))}</div>` : ""}
-        ${statusBanner}
-        <div class="btn-row">
-          ${running
-            ? `<button type="button" class="btn btn-danger" id="aux-cancel-btn">${escapeHtml(t("config.aux_cancel"))}</button>`
-            : `<button type="button" class="btn btn-primary" id="aux-start-btn">${escapeHtml(t("config.aux_button"))}</button>`
-          }
-        </div>
-        ${logBlock}
-      </div>
-    `;
-
-    const auxDet = document.getElementById("aux-log-details");
-    if (auxDet) {
-      auxDet.addEventListener("toggle", () => {
-        state.auxLogOpen = auxDet.open;
-      });
-    }
-
-    const startBtn = document.getElementById("aux-start-btn");
-    const retryBtn = document.getElementById("aux-retry-btn");
-    const cancelBtn = document.getElementById("aux-cancel-btn");
-    const dismissBtn = document.getElementById("aux-dismiss-btn");
-    if (startBtn) startBtn.addEventListener("click", startAuxDownload);
-    if (retryBtn) retryBtn.addEventListener("click", startAuxDownload);
-    if (cancelBtn) cancelBtn.addEventListener("click", cancelAuxDownload);
-    if (dismissBtn) dismissBtn.addEventListener("click", clearAuxBanner);
-  }
-
-  function renderCredResult(res) {
-    if (!res) return "";
-    if (res.verdict === "ok") return `<div class="banner banner-ok" style="margin-top:10px;margin-bottom:0;">✓ ${escapeHtml(t("config.cred_test_ok"))}</div>`;
-    if (res.verdict === "bad") return `<div class="banner banner-err" style="margin-top:10px;margin-bottom:0;">× ${escapeHtml(t("config.cred_test_bad", { msg: res.message || "" }))}</div>`;
-    return `<div class="banner banner-warn" style="margin-top:10px;margin-bottom:0;">${escapeHtml(t("config.cred_test_skip", { msg: res.message || "" }))}</div>`;
-  }
-
-  function renderCredsPanel() {
-    const mount = document.getElementById("creds-panel-mount");
-    if (!mount || !state.setup) return;
-    const c = state.setup.credentials || {};
-    const noticeHtml = state.credNotice
-      ? `<div class="banner banner-${state.credNotice.kind}" style="margin-bottom:12px;">${escapeHtml(state.credNotice.text)}</div>`
-      : "";
-
-    mount.innerHTML = `
-      <div class="card">
-        <h3 class="card-title" style="margin-bottom:8px;">${escapeHtml(t("phase.1_2"))}</h3>
-        <div class="markdown-block" style="margin-bottom:6px;">${renderMarkdown(t("config.cred_text"))}</div>
-        <div class="markdown-block section-sub">${renderMarkdown(t("config.cred_persist"))}</div>
-        ${noticeHtml}
-
-        <div class="form-grid">
-          <div class="card" style="margin-bottom:0;background:var(--surface-alt);">
-            <div class="card-header" style="margin-bottom:8px;">
-              <strong>${escapeHtml(t("status.earthdata"))}</strong>
-              ${c.earthdata
-                ? `<span class="badge badge-ok">✓ ${escapeHtml(t("config.saved_as", { who: c.earthdata_login || t("check.saved_short") }))}</span>`
-                : `<span class="badge badge-muted">${escapeHtml(t("config.not_saved"))}</span>`
-              }
-            </div>
-            <div class="field" style="margin-bottom:10px;">
-              <label for="nasa-user">${escapeHtml(t("config.nasa_user"))}</label>
-              <input type="text" id="nasa-user" autocomplete="username" value="${escapeHtml(c.earthdata_login || "")}">
-            </div>
-            <div class="field" style="margin-bottom:10px;">
-              <label for="nasa-pass">${escapeHtml(t("config.nasa_pass"))}</label>
-              <input type="password" id="nasa-pass" autocomplete="current-password" value="">
-            </div>
-            <div class="field-help markdown-block" style="margin-bottom:12px;">${renderMarkdown(t("config.nasa_hint"))}</div>
-            <div class="btn-row">
-              <button type="button" class="btn btn-primary btn-sm" id="nasa-save-btn">${escapeHtml(t("config.nasa_save"))}</button>
-              <button type="button" class="btn btn-sm" id="nasa-test-btn">${escapeHtml(t("config.cred_test"))}</button>
-              ${c.earthdata ? `<button type="button" class="btn btn-danger btn-sm" id="nasa-del-btn">${escapeHtml(t("config.remove"))}</button>` : ""}
-            </div>
-            ${renderCredResult(state.nasaTestResult)}
-          </div>
-
-          <div class="card" style="margin-bottom:0;background:var(--surface-alt);">
-            <div class="card-header" style="margin-bottom:8px;">
-              <strong>${escapeHtml(t("status.cds"))}</strong>
-              ${c.cds
-                ? `<span class="badge badge-ok">✓ ${escapeHtml(t("config.saved_as", { who: t("check.saved_short") }))}</span>`
-                : `<span class="badge badge-muted">${escapeHtml(t("config.not_saved"))}</span>`
-              }
-            </div>
-            <div class="field" style="margin-bottom:10px;">
-              <label for="cds-key">${escapeHtml(t("config.cds_key"))}</label>
-              <input type="password" id="cds-key" autocomplete="off" value="" placeholder="${c.cds ? escapeHtml(t("config.cds_key_keep")) : ""}">
-              <span class="field-help">${escapeHtml(t("config.cds_key_help"))}</span>
-            </div>
-            <div class="field-help markdown-block" style="margin-bottom:12px;">${renderMarkdown(t("config.cds_hint"))}</div>
-            <div class="btn-row">
-              <button type="button" class="btn btn-primary btn-sm" id="cds-save-btn">${escapeHtml(t("config.cds_save"))}</button>
-              <button type="button" class="btn btn-sm" id="cds-test-btn">${escapeHtml(t("config.cred_test"))}</button>
-              ${c.cds ? `<button type="button" class="btn btn-danger btn-sm" id="cds-del-btn">${escapeHtml(t("config.remove"))}</button>` : ""}
-            </div>
-            ${renderCredResult(state.cdsTestResult)}
-          </div>
-        </div>
-      </div>
-    `;
-
-    document.getElementById("nasa-save-btn").addEventListener("click", async () => {
-      const login = document.getElementById("nasa-user").value;
-      const password = document.getElementById("nasa-pass").value;
-      state.nasaTestResult = null;
-      try {
-        const res = await apiJson("/api/credentials/nasa", {
-          method: "POST",
-          body: JSON.stringify({ login, password }),
-        });
-        state.setup = res.setup;
-        state.credNotice = { kind: "ok", text: t("config.nasa_saved") };
-        render();
-      } catch (err) {
-        state.credNotice = { kind: "err", text: translateServerDetail(err.detail || err.message) };
-        renderCredsPanel();
-      }
-    });
-
-    document.getElementById("nasa-test-btn").addEventListener("click", async () => {
-      const login = document.getElementById("nasa-user").value;
-      const password = document.getElementById("nasa-pass").value;
-      try {
-        state.nasaTestResult = await apiJson("/api/credentials/nasa/test", {
-          method: "POST",
-          body: JSON.stringify({ login, password }),
-        });
-      } catch (err) {
-        state.credNotice = { kind: "err", text: translateServerDetail(err.detail || err.message) };
-      }
-      renderCredsPanel();
-    });
-
-    const nasaDel = document.getElementById("nasa-del-btn");
-    if (nasaDel) {
-      nasaDel.addEventListener("click", async () => {
-        const res = await apiJson("/api/credentials/nasa", { method: "DELETE" });
-        state.setup = res.setup;
-        state.nasaTestResult = null;
-        state.credNotice = { kind: "ok", text: t("config.nasa_removed") };
-        render();
-      });
-    }
-
-    document.getElementById("cds-save-btn").addEventListener("click", async () => {
-      const key = document.getElementById("cds-key").value;
-      state.cdsTestResult = null;
-      try {
-        const res = await apiJson("/api/credentials/cds", {
-          method: "POST",
-          body: JSON.stringify({ key }),
-        });
-        state.setup = res.setup;
-        state.credNotice = { kind: "ok", text: t("config.cds_saved") };
-        render();
-      } catch (err) {
-        state.credNotice = { kind: "err", text: translateServerDetail(err.detail || err.message) };
-        renderCredsPanel();
-      }
-    });
-
-    document.getElementById("cds-test-btn").addEventListener("click", async () => {
-      const key = document.getElementById("cds-key").value;
-      try {
-        state.cdsTestResult = await apiJson("/api/credentials/cds/test", {
-          method: "POST",
-          body: JSON.stringify({ key }),
-        });
-      } catch (err) {
-        state.credNotice = { kind: "err", text: translateServerDetail(err.detail || err.message) };
-      }
-      renderCredsPanel();
-    });
-
-    const cdsDel = document.getElementById("cds-del-btn");
-    if (cdsDel) {
-      cdsDel.addEventListener("click", async () => {
-        const res = await apiJson("/api/credentials/cds", { method: "DELETE" });
-        state.setup = res.setup;
-        state.cdsTestResult = null;
-        state.credNotice = { kind: "ok", text: t("config.cds_removed") };
-        render();
-      });
-    }
-  }
-
-  function openFolderPickerModal(root) {
-    const wd = (state.setup && state.setup.workdirs) || {};
-    state.workdirDraft = {
-      input_dir: wd.input || "",
-      output_dir: wd.output || "",
-    };
-    state.workdirActiveRoot = root === "output" ? "output" : "input";
-    state.workdirNotice = null;
-    state.newFolderName = "";
-    state.workdirModalOpen = true;
-    renderModal();
-    loadFolderBrowser(state.workdirActiveRoot, "");
-  }
-
-  async function loadFolderBrowser(root, sub) {
-    state.folderBrowser = {
-      ...state.folderBrowser,
-      root,
-      sub: sub || "",
-      loading: true,
-      error: "",
-    };
-    renderModal();
-    try {
-      const qs = `?root=${encodeURIComponent(root)}&sub=${encodeURIComponent(sub || "")}`;
-      const res = await apiJson(`/api/folders/browse${qs}`);
-      state.folderBrowser = {
-        root: res.root || root,
-        sub: res.sub || "",
-        host_path: res.host_path || "",
-        container_path: res.container_path || "",
-        subdirs: res.subdirs || [],
-        loading: false,
-        error: "",
-      };
-    } catch (err) {
-      state.folderBrowser = {
-        ...state.folderBrowser,
-        loading: false,
-        error: translateServerDetail(err.detail || err.message),
-      };
-    }
-    renderModal();
-  }
-
-  function renderWorkdirsPanel() {
-    const mount = document.getElementById("workdirs-panel-mount");
-    if (!mount || !state.setup) return;
-    const wd = state.setup.workdirs || {};
-    const hasHost = Boolean(wd.input || wd.output || wd.config);
-    const inputPath = wd.input || "/data/input";
-    const outputPath = wd.output || "/data/output";
-    const configPath = wd.config || "/data/config";
-    const showVal = (v, fallback) => v
-      ? `<code>${escapeHtml(v)}</code>`
-      : `<code>${escapeHtml(fallback)}</code> <span class="badge badge-muted">${escapeHtml(t("folders.in_container"))}</span>`;
-
-    const copyBtn = (key, pathVal) => {
-      const copied = state.copiedFolderKey === key;
-      return `<button type="button" class="btn btn-sm" data-copy-key="${key}" data-copy-path="${escapeHtml(pathVal)}">${copied ? `✓ ${escapeHtml(t("folders.copied"))}` : escapeHtml(t("folders.copy"))}</button>`;
-    };
-
-    mount.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">${escapeHtml(t("phase.1_3"))}</h3>
-        </div>
-        <p class="section-sub">${escapeHtml(t("folders.open_hint"))}</p>
-        ${wd.custom ? `<div class="banner banner-info">${escapeHtml(t("folders.custom_active"))}</div>` : ""}
-        ${state.workdirNotice ? `<div class="banner banner-${state.workdirNotice.kind}">${escapeHtml(state.workdirNotice.text)}</div>` : ""}
-        <div>
-          <div class="workdir-row">
-            <strong>${escapeHtml(t("folders.input"))}</strong>
-            <div class="workdir-path">${showVal(wd.input, "/data/input")}</div>
-            <div class="workdir-actions">
-              ${copyBtn("input", inputPath)}
-              <button type="button" class="btn btn-primary btn-sm" id="select-input-folder-btn">${escapeHtml(t("folders.select_input"))}</button>
-            </div>
-          </div>
-          <div class="workdir-row">
-            <strong>${escapeHtml(t("folders.output"))}</strong>
-            <div class="workdir-path">${showVal(wd.output, "/data/output")}</div>
-            <div class="workdir-actions">
-              ${copyBtn("output", outputPath)}
-              <button type="button" class="btn btn-primary btn-sm" id="select-output-folder-btn">${escapeHtml(t("folders.select_output"))}</button>
-            </div>
-          </div>
-          <div class="workdir-row">
-            <strong>${escapeHtml(t("folders.config"))}</strong>
-            <div class="workdir-path">${showVal(wd.config, "/data/config")}</div>
-            <div class="workdir-actions">
-              ${copyBtn("config", configPath)}
-            </div>
-          </div>
-        </div>
-        ${!hasHost ? `<div class="markdown-block section-sub" style="margin-top:10px;">${renderMarkdown(t("folders.container_note"))}</div>` : ""}
-      </div>
-    `;
-
-    mount.querySelectorAll("[data-copy-key]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const key = btn.dataset.copyKey;
-        const val = btn.dataset.copyPath;
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(val);
-          }
-          state.copiedFolderKey = key;
-          if (state.copiedFolderTimer) clearTimeout(state.copiedFolderTimer);
-          renderWorkdirsPanel();
-          state.copiedFolderTimer = setTimeout(() => {
-            state.copiedFolderKey = null;
-            renderWorkdirsPanel();
-          }, 1800);
-        } catch (_) {}
-      });
-    });
-
-    document.getElementById("select-input-folder-btn").addEventListener("click", () => {
-      openFolderPickerModal("input");
-    });
-    document.getElementById("select-output-folder-btn").addEventListener("click", () => {
-      openFolderPickerModal("output");
-    });
-  }
-
-  function renderShutdownScreen() {
-    const descKey = state.shutdownQuitDesktop ? "shutdown.done_desc_desktop" : "shutdown.done_desc";
-    return `
-      <div class="shutdown-screen">
-        <div class="card card-accent shutdown-card">
-          <div class="shutdown-icon" aria-hidden="true">⏻</div>
-          <h2>${escapeHtml(t("shutdown.done_title"))}</h2>
-          <p>${escapeHtml(t(descKey))}</p>
-          <button type="button" class="btn btn-primary" id="shutdown-close-tab-btn">${escapeHtml(t("shutdown.close_tab"))}</button>
-        </div>
-      </div>
-    `;
-  }
-
-  function renderShutdownModal(mount) {
-    const counts = (state.jobs && state.jobs.counts) || {};
-    const activeJobs = (counts.running || 0) + (counts.queued || 0);
-
-    mount.innerHTML = `
-      <div class="modal-backdrop" id="shutdown-backdrop">
-        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="shutdown-modal-title">
-          <h3 id="shutdown-modal-title">${escapeHtml(t("shutdown.title"))}</h3>
-          <p class="section-sub">${escapeHtml(t("shutdown.desc"))}</p>
-          ${activeJobs > 0 ? `<div class="banner banner-warn">${escapeHtml(t("shutdown.active_jobs_warn", { n: activeJobs }))}</div>` : ""}
-          ${state.shutdownError ? `<div class="banner banner-err">${escapeHtml(state.shutdownError)}</div>` : ""}
-          <label class="shutdown-check-box">
-            <input type="checkbox" id="shutdown-quit-desktop"${state.shutdownQuitDesktop ? " checked" : ""}${state.shutdownBusy ? " disabled" : ""}>
-            <div>
-              <div class="shutdown-check-title">${escapeHtml(t("shutdown.ask_docker_desktop"))}</div>
-              <div class="shutdown-check-hint">${escapeHtml(t("shutdown.ask_docker_desktop_hint"))}</div>
-            </div>
-          </label>
-          <div class="modal-actions">
-            <button type="button" class="btn" id="shutdown-cancel-btn"${state.shutdownBusy ? " disabled" : ""}>${escapeHtml(t("shutdown.cancel"))}</button>
-            <button type="button" class="btn btn-danger" id="shutdown-confirm-btn"${state.shutdownBusy ? " disabled" : ""}>${escapeHtml(state.shutdownBusy ? t("shutdown.working") : t("shutdown.confirm"))}</button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    document.getElementById("shutdown-backdrop").addEventListener("click", (e) => {
-      if (e.target.id === "shutdown-backdrop" && !state.shutdownBusy) {
-        state.shutdownModalOpen = false;
-        renderModal();
-      }
-    });
-    document.getElementById("shutdown-cancel-btn").addEventListener("click", () => {
-      if (state.shutdownBusy) return;
-      state.shutdownModalOpen = false;
-      renderModal();
-    });
-    document.getElementById("shutdown-quit-desktop").addEventListener("change", (e) => {
-      state.shutdownQuitDesktop = Boolean(e.target.checked);
-    });
-    document.getElementById("shutdown-confirm-btn").addEventListener("click", async () => {
-      if (state.shutdownBusy) return;
-      state.shutdownBusy = true;
-      state.shutdownError = "";
-      renderModal();
-
-      if (state.sse) {
-        try { state.sse.close(); } catch (_e) {}
-        state.sse = null;
-      }
-      if (state.sseRetryTimer) {
-        clearTimeout(state.sseRetryTimer);
-        state.sseRetryTimer = null;
-      }
-
-      try {
-        await apiJson("/api/shutdown", {
-          method: "POST",
-          body: JSON.stringify({ quit_docker_desktop: state.shutdownQuitDesktop }),
-        });
-        state.shutdownModalOpen = false;
-        state.shutdownBusy = false;
-        state.shutdownDone = true;
-        render();
-        try {
-          window.open("", "_self");
-          window.close();
-        } catch (_e) {}
-      } catch (err) {
-        state.shutdownBusy = false;
-        state.shutdownError = t("shutdown.error", { err: err.detail || err.message || String(err) });
-        renderModal();
-      }
-    });
-  }
-
-  function renderModal() {
-    const mount = document.getElementById("modal-root");
-    if (!mount) return;
-    if (state.shutdownModalOpen) {
-      renderShutdownModal(mount);
-      return;
-    }
-    if (!state.workdirModalOpen) {
-      mount.innerHTML = "";
-      return;
-    }
-
-    const fb = state.folderBrowser || {};
-    const activeRoot = state.workdirActiveRoot === "output" ? "output" : "input";
-    const activeLabel = activeRoot === "input" ? t("folders.input") : t("folders.output");
-    const displayPath = fb.host_path || fb.container_path || (activeRoot === "input" ? "/data/input" : "/data/output");
-    const canGoUp = Boolean(fb.sub);
-
-    mount.innerHTML = `
-      <div class="modal-backdrop" id="workdir-backdrop">
-        <div class="modal-card modal-wide" role="dialog" aria-modal="true">
-          <h3>${escapeHtml(t("folders.change_title"))}</h3>
-          <div class="markdown-block section-sub">${renderMarkdown(t("folders.change_hint"))}</div>
-          <div class="banner banner-info" style="font-size:12.5px;margin-bottom:12px;">${escapeHtml(t("folders.mac_finder_tip"))}</div>
-          ${state.workdirNotice && state.workdirNotice.kind === "err"
-            ? `<div class="banner banner-err">${escapeHtml(state.workdirNotice.text)}</div>` : ""}
-
-          <div class="field" style="margin-bottom:12px;">
-            <label for="wd-input">${escapeHtml(t("folders.input"))}</label>
-            <div class="input-with-btn">
-              <input type="text" id="wd-input" value="${escapeHtml(state.workdirDraft.input_dir)}" placeholder="/path/to/input">
-              <button type="button" class="btn btn-sm" id="wd-paste-input">${escapeHtml(t("folders.paste"))}</button>
-              <button type="button" class="btn btn-sm${activeRoot === "input" ? " btn-primary" : ""}" id="wd-browse-input">${escapeHtml(t("folders.browse_sub"))}</button>
-            </div>
-          </div>
-
-          <div class="field" style="margin-bottom:14px;">
-            <label for="wd-output">${escapeHtml(t("folders.output"))}</label>
-            <div class="input-with-btn">
-              <input type="text" id="wd-output" value="${escapeHtml(state.workdirDraft.output_dir)}" placeholder="/path/to/output">
-              <button type="button" class="btn btn-sm" id="wd-paste-output">${escapeHtml(t("folders.paste"))}</button>
-              <button type="button" class="btn btn-sm${activeRoot === "output" ? " btn-primary" : ""}" id="wd-browse-output">${escapeHtml(t("folders.browse_sub"))}</button>
-            </div>
-          </div>
-
-          <div class="folder-browser">
-            <div class="folder-browser-head">
-              <strong style="font-size:13px;color:var(--primary-dark);">${escapeHtml(t("folders.browse_sub"))} — ${escapeHtml(activeLabel)}</strong>
-              <div class="btn-row">
-                ${canGoUp ? `<button type="button" class="btn btn-sm" id="wd-up-btn">${escapeHtml(t("folders.up_dir"))}</button>` : ""}
-                <button type="button" class="btn btn-primary btn-sm" id="wd-use-this-btn" ${fb.host_path ? "" : "disabled"}>${escapeHtml(t("folders.use_this"))}</button>
-              </div>
-            </div>
-            <div class="folder-browser-path">${escapeHtml(displayPath)}</div>
-            ${fb.error ? `<div class="banner banner-err" style="margin-bottom:8px;">${escapeHtml(fb.error)}</div>` : ""}
-            <div class="folder-browser-list">
-              ${fb.loading
-                ? `<div style="padding:10px;font-size:12.5px;color:var(--text-muted);">...</div>`
-                : (fb.subdirs && fb.subdirs.length
-                    ? fb.subdirs.map((subName) => `
-                        <button type="button" class="folder-browser-item" data-browse-sub="${escapeHtml(subName)}">
-                          <span>${escapeHtml(subName)}</span>
-                          <span style="color:var(--text-muted);">→</span>
-                        </button>
-                      `).join("")
-                    : `<div style="padding:10px;font-size:12.5px;color:var(--text-muted);">${escapeHtml(t("folders.no_subfolders"))}</div>`)
-              }
-            </div>
-            <div class="folder-create-row">
-              <input type="text" id="wd-new-folder-name" value="${escapeHtml(state.newFolderName)}" placeholder="${escapeHtml(t("folders.new_folder_ph"))}">
-              <button type="button" class="btn btn-sm" id="wd-create-folder-btn">${escapeHtml(t("folders.create_folder"))}</button>
-            </div>
-          </div>
-
-          <div class="btn-row" style="justify-content:space-between;">
-            <button type="button" class="btn btn-subtle btn-sm" id="wd-reset-btn">${escapeHtml(t("folders.reset"))}</button>
-            <div class="btn-row">
-              <button type="button" class="btn btn-sm" id="wd-cancel-btn">${escapeHtml(t("config.aux_dismiss"))}</button>
-              <button type="button" class="btn btn-primary btn-sm" id="wd-save-btn">${escapeHtml(t("folders.save"))}</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const syncDraftInputs = () => {
-      const inpEl = document.getElementById("wd-input");
-      const outEl = document.getElementById("wd-output");
-      if (inpEl) state.workdirDraft.input_dir = inpEl.value;
-      if (outEl) state.workdirDraft.output_dir = outEl.value;
-    };
-
-    document.getElementById("wd-input").addEventListener("input", syncDraftInputs);
-    document.getElementById("wd-output").addEventListener("input", syncDraftInputs);
-
-    const pasteInto = async (fieldKey, inputId) => {
-      syncDraftInputs();
-      const targetEl = document.getElementById(inputId);
-      try {
-        if (navigator.clipboard && navigator.clipboard.readText) {
-          const txt = await navigator.clipboard.readText();
-          if (txt && txt.trim()) {
-            state.workdirDraft[fieldKey] = txt.trim();
-            if (targetEl) targetEl.value = state.workdirDraft[fieldKey];
-            return;
-          }
-        }
-      } catch (_) {}
-      if (targetEl) targetEl.focus();
-    };
-
-    document.getElementById("wd-paste-input").addEventListener("click", () => pasteInto("input_dir", "wd-input"));
-    document.getElementById("wd-paste-output").addEventListener("click", () => pasteInto("output_dir", "wd-output"));
-
-    document.getElementById("wd-browse-input").addEventListener("click", () => {
-      syncDraftInputs();
-      state.workdirActiveRoot = "input";
-      loadFolderBrowser("input", "");
-    });
-    document.getElementById("wd-browse-output").addEventListener("click", () => {
-      syncDraftInputs();
-      state.workdirActiveRoot = "output";
-      loadFolderBrowser("output", "");
-    });
-
-    const upBtn = document.getElementById("wd-up-btn");
-    if (upBtn) {
-      upBtn.addEventListener("click", () => {
-        syncDraftInputs();
-        const parts = String(fb.sub || "").split("/").filter(Boolean);
-        parts.pop();
-        loadFolderBrowser(activeRoot, parts.join("/"));
-      });
-    }
-
-    document.getElementById("wd-use-this-btn").addEventListener("click", () => {
-      syncDraftInputs();
-      const chosen = fb.host_path || "";
-      if (chosen) {
-        if (activeRoot === "input") state.workdirDraft.input_dir = chosen;
-        else state.workdirDraft.output_dir = chosen;
-      }
-      renderModal();
-    });
-
-    mount.querySelectorAll("[data-browse-sub]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        syncDraftInputs();
-        const subName = btn.dataset.browseSub;
-        const nextSub = fb.sub ? `${fb.sub}/${subName}` : subName;
-        loadFolderBrowser(activeRoot, nextSub);
-      });
-    });
-
-    const newFolderInp = document.getElementById("wd-new-folder-name");
-    newFolderInp.addEventListener("input", () => {
-      state.newFolderName = newFolderInp.value;
-    });
-    document.getElementById("wd-create-folder-btn").addEventListener("click", async () => {
-      syncDraftInputs();
-      const name = (newFolderInp.value || "").trim();
-      if (!name) return;
-      try {
-        const res = await apiJson("/api/folders/create", {
-          method: "POST",
-          body: JSON.stringify({ root: activeRoot, sub: fb.sub || "", name }),
-        });
-        state.newFolderName = "";
-        state.folderBrowser = {
-          root: res.root || activeRoot,
-          sub: res.sub || "",
-          host_path: res.host_path || "",
-          container_path: res.container_path || "",
-          subdirs: res.subdirs || [],
-          loading: false,
-          error: "",
-        };
-        renderModal();
-      } catch (err) {
-        state.folderBrowser = {
-          ...state.folderBrowser,
-          error: translateServerDetail(err.detail || err.message),
-        };
-        renderModal();
-      }
-    });
-
-    document.getElementById("workdir-backdrop").addEventListener("click", (e) => {
-      if (e.target.id === "workdir-backdrop") {
-        state.workdirModalOpen = false;
-        renderModal();
-      }
-    });
-    document.getElementById("wd-cancel-btn").addEventListener("click", () => {
-      state.workdirModalOpen = false;
-      renderModal();
-    });
-    document.getElementById("wd-save-btn").addEventListener("click", async () => {
-      syncDraftInputs();
-      try {
-        const res = await apiJson("/api/workdirs", {
-          method: "POST",
-          body: JSON.stringify(state.workdirDraft),
-        });
-        state.setup.workdirs = res.workdirs;
-        state.workdirModalOpen = false;
-        state.workdirNotice = { kind: "ok", text: t("folders.saved_restart") };
-        renderModal();
-        renderWorkdirsPanel();
-      } catch (err) {
-        state.workdirNotice = { kind: "err", text: translateServerDetail(err.detail || err.message) };
-        renderModal();
-      }
-    });
-    document.getElementById("wd-reset-btn").addEventListener("click", async () => {
-      const res = await apiJson("/api/workdirs", { method: "DELETE" });
-      state.setup.workdirs = res.workdirs;
-      state.workdirModalOpen = false;
-      state.workdirNotice = { kind: "ok", text: t("folders.reset_done") };
-      renderModal();
-      renderWorkdirsPanel();
-    });
-  }
-
-  // ------------------------------------------------------------------ Processing Tab
-  function renderProcessingTab(mount) {
-    if (!state.setup.modules_ok || !state.setup.auxdata_ok) {
-      mount.innerHTML = `<div class="banner banner-warn markdown-block">${renderMarkdown(t("process.incomplete"))}</div>`;
-      return;
-    }
-
-    mount.innerHTML = `
-      <div id="phase3-section">
-        <div id="jobs-panel-mount"></div>
-        <div id="batch-banner-mount"></div>
-      </div>
-      <div id="phase2-section">
-        <div id="profiles-bar-mount"></div>
-        <div class="card">
-          <div id="products-mount"></div>
-          <div id="uploader-mount" style="margin-top:10px;"></div>
-        </div>
-        <div class="proc-split-grid">
-          <div>
-            <div id="exec-mode-mount"></div>
-            <div id="core-opts-mount"></div>
-            <div id="masks-manager-mount"></div>
-          </div>
-          <div>
-            <div id="crop-group-mount"></div>
-            <div id="param-groups-mount"></div>
-            <div id="overrides-mount"></div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    renderJobsPanel();
-    renderBatchBanner();
-    renderProfilesBar();
-    renderProductSelector();
-    renderUploader();
-    renderExecutionModeBar();
-    renderCoreOptions();
-    renderMasksManager();
-    renderCropGroup();
-    renderParamGroups();
-    renderOverridesPanel();
-    renderRunPanel();
-  }
-
-  function renderJobsPanel() {
-    renderWorkflowStepper();
-    renderTopbarJobsPill();
-    const mount = document.getElementById("jobs-panel-mount");
-    if (!mount || !state.jobs) return;
-    const active = state.jobs.active || [];
-    const queue = state.jobs.queue || [];
-
-    if ((!active.length && !queue.length) || !state.jobsDrawerOpen) {
-      mount.innerHTML = "";
-      return;
-    }
-
-    // Preserve live-workers input focus if editing
-    const focused = document.activeElement && document.activeElement.id === "live-workers-input";
-    const focusedVal = focused ? document.activeElement.value : null;
-
-    const cpus = (state.jobs.resources && state.jobs.resources.cpu_count) || 4;
-    const maxWorkersLimit = Math.max(4, cpus);
-    const bp = state.jobs.batch_progress || {
-      total_tasks: active.length + queue.length,
-      completed_tasks: 0,
-      active_tasks: active.length,
-      queued_tasks: queue.length,
-      overall_pct: 0,
-      batch_eta_s: null,
-    };
-    const overallPct = Math.min(100, Math.max(0, Number(bp.overall_pct) || 0));
-    const overallPctLabel = `${Math.round(overallPct)}%`;
-    const totalEtaText = bp.batch_eta_s != null
-      ? t("batch.eta_total", { t: formatDuration(bp.batch_eta_s) })
-      : t("batch.eta_calculating");
-
-    const activeHtml = active.length
-      ? `
-        <div class="phase-subblock">
-          <h3 class="phase-subtitle">${escapeHtml(t("phase.3_2"))} <span class="badge badge-ok">${active.length}</span></h3>
-          ${active.map((job) => {
-            const hasPct = job.progress_pct !== null && job.progress_pct !== undefined;
-            const pctVal = hasPct ? Math.min(100, Math.max(0, Number(job.progress_pct) || 0)) : 0;
-            const pctText = hasPct ? `${Math.round(pctVal)}%` : "";
-            const hasTotal = job.blocks_total != null && job.blocks_total > 0;
-            const blocksLabel = hasTotal
-              ? t("run.blocks", { d: job.blocks_done || 0, n: job.blocks_total })
-              : t("run.blocks_nototal", { d: job.blocks_done || 0 });
-            const taskEtaText = job.eta_s != null
-              ? t(job.eta_estimated ? "run.eta_task_est" : "run.eta_task", { t: formatDuration(job.eta_s) })
-              : t("batch.eta_calculating");
-            const isOpen = state.openJobLogs.has(job.run_id);
-            const logText = state.jobLogCache[job.run_id] || "";
-
-            return `
-              <div class="job-card">
-                <div class="job-top">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span class="badge badge-ok">${escapeHtml(t("exec.status_running"))}</span>
-                    <span class="job-name">${escapeHtml(job.input_name || job.input)}</span>
-                    <span class="badge">${escapeHtml(job.sensor || "auto")} · ${escapeHtml(job.api || "auto")}</span>
-                  </div>
-                  <button type="button" class="btn btn-danger btn-sm" data-cancel-run="${escapeHtml(job.run_id)}">
-                    ${escapeHtml(t("exec.cancel_one"))}
-                  </button>
-                </div>
-                <div class="job-meta">
-                  <span>${escapeHtml(t("run.batch_pos", { i: job.index || 1, n: job.total_in_batch || 1, q: queue.length }))}</span>
-                  <span>${escapeHtml(formatPhase(job.phase || "reading"))}</span>
-                  <span>${escapeHtml(blocksLabel)}</span>
-                  <span>${escapeHtml(t("run.elapsed_fmt", { t: formatDuration(job.elapsed_s || 0) }))}</span>
-                  <span class="eta-pill">${escapeHtml(taskEtaText)}</span>
-                </div>
-                <div class="progress-bar-row">
-                  <div class="progress-track">
-                    <div class="progress-fill${hasPct ? "" : " indeterminate"}" style="${hasPct ? `width:${pctVal}%` : ""}"></div>
-                  </div>
-                  ${hasPct ? `<span class="progress-pct-label">${escapeHtml(pctText)}</span>` : ""}
-                </div>
-                <details class="panel" style="margin-top:10px;margin-bottom:0;" data-log-toggle="${escapeHtml(job.run_id)}" ${isOpen ? "open" : ""}>
-                  <summary style="padding:7px 11px;font-size:12.5px;">${escapeHtml(t("run.log"))}</summary>
-                  <div class="panel-body" style="padding:8px 11px;">
-                    <pre class="log-box" data-job-log="${escapeHtml(job.run_id)}">${escapeHtml(logText)}</pre>
-                  </div>
-                </details>
-              </div>
-            `;
-          }).join("")}
-        </div>
-      `
-      : "";
-
-    const queueHtml = queue.length
-      ? `
-        <div class="phase-subblock">
-          <h3 class="phase-subtitle">${escapeHtml(t("phase.3_3"))} <span class="badge badge-muted">${queue.length}</span></h3>
-          ${queue.map((q) => `
-            <div class="queue-row">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span class="badge badge-muted">${escapeHtml(t("exec.status_queued"))}</span>
-                <span class="mono" style="font-size:12.5px;">${escapeHtml(q.input_name || q.input)}</span>
-                <span class="badge">${escapeHtml(q.sensor || "auto")} · ${escapeHtml(q.api || "auto")}</span>
-              </div>
-              <button type="button" class="btn btn-sm" data-cancel-run="${escapeHtml(q.run_id)}">
-                ${escapeHtml(t("exec.remove_queued"))}
-              </button>
-            </div>
-          `).join("")}
-        </div>
-      `
-      : "";
-
-    mount.innerHTML = `
-      <div class="card card-accent">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">${escapeHtml(t("run.title"))}</h2>
-            <span class="section-sub" style="margin:0;">
-              ${escapeHtml(t("exec.active_title", { n: active.length }))} · ${escapeHtml(t("exec.queue_title", { n: queue.length }))}
-            </span>
-          </div>
-          <div class="btn-row">
-            <label for="live-workers-input" style="font-size:12.5px;font-weight:600;">${escapeHtml(t("exec.live_workers"))}</label>
-            <input type="number" id="live-workers-input" min="1" max="${maxWorkersLimit}" style="width:70px;"
-              value="${escapeHtml(focusedVal !== null ? focusedVal : state.jobs.max_workers)}">
-            <button type="button" class="btn btn-danger btn-sm" id="cancel-all-jobs-btn">${escapeHtml(t("exec.cancel_all"))}</button>
-          </div>
-        </div>
-
-        <div class="batch-progress-box">
-          <div class="progress-header-row">
-            <h3 class="phase-subtitle" style="margin:0;">${escapeHtml(t("phase.3_1"))}</h3>
-            <span class="eta-pill">${escapeHtml(totalEtaText)}</span>
-          </div>
-          <div style="margin-bottom:8px;">
-            <span class="badge">${escapeHtml(t("batch.progress_counts", {
-              done: bp.completed_tasks ?? 0,
-              total: bp.total_tasks ?? 0,
-              active: bp.active_tasks ?? active.length,
-              queued: bp.queued_tasks ?? queue.length,
-            }))}</span>
-          </div>
-          <div class="progress-bar-row">
-            <div class="progress-track">
-              <div class="progress-fill" style="width:${overallPct}%"></div>
-            </div>
-            <span class="progress-pct-label">${escapeHtml(overallPctLabel)}</span>
-          </div>
-        </div>
-
-        ${activeHtml}
-        ${queueHtml}
-        <div style="margin-top:10px;font-size:12.5px;color:var(--text-muted);">
-          ${escapeHtml(t("exec.enqueue_more"))}
-        </div>
-      </div>
-    `;
-
-    if (focused) {
-      const inp = document.getElementById("live-workers-input");
-      if (inp) inp.focus();
-    }
-
-    const lwInp = document.getElementById("live-workers-input");
-    if (lwInp) {
-      lwInp.addEventListener("change", async () => {
-        const val = Math.max(1, Math.min(32, parseInt(lwInp.value, 10) || 1));
-        const res = await apiJson("/api/jobs/settings", {
-          method: "POST",
-          body: JSON.stringify({ max_workers: val }),
-        });
-        state.jobs = res.state;
-        renderJobsPanel();
-      });
-    }
-
-    document.getElementById("cancel-all-jobs-btn").addEventListener("click", async () => {
-      const res = await apiJson("/api/jobs/cancel", {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      state.jobs = res.state;
-      renderJobsPanel();
-      refreshOutputs();
-      refreshHistory();
-    });
-
-    mount.querySelectorAll("[data-cancel-run]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const res = await apiJson("/api/jobs/cancel", {
-          method: "POST",
-          body: JSON.stringify({ run_id: btn.dataset.cancelRun }),
-        });
-        state.jobs = res.state;
-        renderJobsPanel();
-        refreshOutputs();
-        refreshHistory();
-      });
-    });
-
-    mount.querySelectorAll("[data-log-toggle]").forEach((det) => {
-      det.addEventListener("toggle", () => {
-        const rid = det.dataset.logToggle;
-        if (det.open) {
-          state.openJobLogs.add(rid);
-          fetchJobLog(rid);
-        } else {
-          state.openJobLogs.delete(rid);
-        }
-      });
-    });
-  }
-
-  function renderBatchBanner() {
-    const mount = document.getElementById("batch-banner-mount");
-    if (!mount) return;
-    if (!state.lastBatchId || !state.batchRows.length) {
-      mount.innerHTML = "";
-      return;
-    }
-    const active = (state.jobs && state.jobs.active) || [];
-    const queue = (state.jobs && state.jobs.queue) || [];
-    if ([...active, ...queue].some((j) => j.batch_id === state.lastBatchId)) {
-      mount.innerHTML = "";
-      return;
-    }
-
-    const rows = state.batchRows;
-    const okRows = rows.filter((r) => r.result === "ok");
-    const failRows = rows.filter((r) => r.result !== "ok");
-    const kind = failRows.length === 0 ? "ok" : okRows.length === 0 ? "err" : "warn";
-
-    let headline = t("done.title", { n: okRows.length });
-    if (okRows.length > 0 && failRows.length > 0) headline = t("done.partial", { ok: okRows.length, fail: failRows.length });
-    else if (okRows.length === 0) headline = t("done.failed", { n: failRows.length });
-
-    const outLinks = okRows
-      .filter((r) => r.output)
-      .map((r) => {
-        const base = String(r.output).split("/").pop();
-        return `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid rgba(0,0,0,0.06);">
-            <span class="mono" style="font-size:12.5px;">${escapeHtml(t("done.file", { name: base }))}</span>
-            <a class="btn btn-sm" href="/api/outputs/${encodeURIComponent(base)}/download" download>${escapeHtml(t("done.download"))}</a>
-          </div>
-        `;
-      }).join("");
-
-    const failList = failRows.map((r) => {
-      const inName = String(r.input || "").split("/").pop();
-      return `
-        <div style="padding:6px 0;border-bottom:1px solid rgba(0,0,0,0.06);">
-          <strong class="mono">${escapeHtml(inName)}</strong>: ${escapeHtml(r.error || r.result)}
-        </div>
-      `;
-    }).join("");
-
-    mount.innerHTML = `
-      <div class="banner banner-${kind}">
-        <div class="card-header" style="margin-bottom:6px;">
-          <div>
-            <strong>${escapeHtml(t("batch.title"))}</strong> — ${escapeHtml(headline)}
-            <span style="margin-left:6px;font-size:12.5px;">(${escapeHtml(t("batch.summary", { ok: okRows.length, fail: failRows.length, n: rows.length }))})</span>
-          </div>
-          <div class="btn-row">
-            ${okRows.length > 0 ? `<button type="button" class="btn btn-sm" id="batch-open-results">${escapeHtml(t("done.results_tab"))}</button>` : ""}
-            ${state.batchFailedCount > 0 ? `<button type="button" class="btn btn-primary btn-sm" id="batch-rerun-failed">${escapeHtml(t("batch.rerun_failed", { n: state.batchFailedCount }))}</button>` : ""}
-            <button type="button" class="btn btn-sm" id="batch-dismiss">${escapeHtml(t("batch.dismiss"))}</button>
-          </div>
-        </div>
-        ${outLinks}
-        ${failList}
-      </div>
-    `;
-
-    const resBtn = document.getElementById("batch-open-results");
-    if (resBtn) {
-      resBtn.addEventListener("click", () => {
-        state.activeTab = "results";
-        renderSidebar();
-        renderMainArea();
-        refreshOutputs();
-      });
-    }
-    const rerunBtn = document.getElementById("batch-rerun-failed");
-    if (rerunBtn) {
-      rerunBtn.addEventListener("click", async () => {
-        const res = await apiJson(`/api/jobs/rerun-failed/${encodeURIComponent(state.lastBatchId)}`, {
-          method: "POST",
-        });
-        state.lastBatchId = res.batch_id;
-        state.batchRows = [];
-        state.batchFailedCount = 0;
-        state.jobs = res.state;
-        syncPrevRunning();
-        connectSSE();
-        renderJobsPanel();
-        renderBatchBanner();
-      });
-    }
-    document.getElementById("batch-dismiss").addEventListener("click", () => {
-      state.lastBatchId = null;
-      state.batchRows = [];
-      state.batchFailedCount = 0;
-      connectSSE();
-      renderBatchBanner();
-    });
-  }
-
-  function renderUploader() {
-    const mount = document.getElementById("uploader-mount");
-    if (!mount) return;
-
-    const msgs = state.uploadMessages.length
-      ? `<div class="banner banner-info" style="margin-top:10px;margin-bottom:0;">
-          ${state.uploadMessages.map((m) => `<div class="mono" style="font-size:12px;">${escapeHtml(m)}</div>`).join("")}
-        </div>`
-      : "";
-
-    const prog = state.uploadProgress !== null
-      ? `<div style="margin-top:10px;">
-          <div class="progress-track"><div class="progress-fill" style="width:${state.uploadProgress}%"></div></div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${state.uploadProgress}%</div>
-        </div>`
-      : "";
-
-    mount.innerHTML = `
-      <details class="panel" id="uploader-details" ${state.uploaderOpen || state.uploadFiles.length || state.uploadMessages.length || state.uploadProgress !== null ? "open" : ""}>
-        <summary>${escapeHtml(t("upload.header"))}</summary>
-        <div class="panel-body">
-          <div class="dropzone" id="upload-dropzone">
-            <input type="file" id="upload-file-input" multiple>
-            <div style="margin-bottom:8px;">${escapeHtml(t("upload.label"))}</div>
-            <div class="btn-row" style="justify-content:center;">
-              <button type="button" class="btn btn-sm" id="upload-pick-btn">${escapeHtml(t("upload.header"))}</button>
-              <button type="button" class="btn btn-primary btn-sm" id="upload-save-btn" ${state.uploadFiles.length ? "" : "disabled"}>
-                ${escapeHtml(t("upload.save"))}${state.uploadFiles.length ? ` (${state.uploadFiles.length})` : ""}
-              </button>
-            </div>
-            ${state.uploadFiles.length ? `<div class="mono" style="font-size:12px;margin-top:8px;color:var(--text-muted);">${state.uploadFiles.map((f) => escapeHtml(f.name)).join(", ")}</div>` : ""}
-          </div>
-          ${prog}
-          ${msgs}
-        </div>
-      </details>
-    `;
-
-    const dz = document.getElementById("upload-dropzone");
-    const inp = document.getElementById("upload-file-input");
-    const pickBtn = document.getElementById("upload-pick-btn");
-    const saveBtn = document.getElementById("upload-save-btn");
-    const det = document.getElementById("uploader-details");
-    if (det) {
-      det.addEventListener("toggle", () => { state.uploaderOpen = det.open; });
-    }
-
-    pickBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      inp.click();
-    });
-    dz.addEventListener("click", () => inp.click());
-    dz.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      dz.classList.add("dragover");
-    });
-    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
-    dz.addEventListener("drop", (e) => {
-      e.preventDefault();
-      dz.classList.remove("dragover");
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-        state.uploadFiles = [...e.dataTransfer.files];
-        renderUploader();
-      }
-    });
-    inp.addEventListener("change", () => {
-      state.uploadFiles = [...(inp.files || [])];
-      renderUploader();
-    });
-    saveBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      uploadSelectedFiles();
-    });
-  }
-
-  function uploadSelectedFiles() {
-    if (!state.uploadFiles.length) return;
-    const fd = new FormData();
-    for (const f of state.uploadFiles) fd.append("files", f);
-
-    state.uploadProgress = 0;
-    state.uploadMessages = [];
-    renderUploader();
-
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/inputs/upload");
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) {
-        state.uploadProgress = Math.round((e.loaded / e.total) * 100);
-        renderUploader();
-      }
-    };
-    xhr.onload = () => {
-      state.uploadProgress = null;
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          const data = JSON.parse(xhr.responseText);
-          state.uploadMessages = data.messages || [];
-          if (data.inputs) {
-            state.inputs = data.inputs;
-            state.masks = data.inputs.masks || state.masks;
-          }
-          state.uploadFiles = [];
-        } catch (_) {
-          state.uploadMessages = [`HTTP ${xhr.status}`];
-        }
-      } else {
-        state.uploadMessages = [`HTTP ${xhr.status}`];
-      }
-      renderUploader();
-      renderProductSelector();
-      renderMasksManager();
-    };
-    xhr.onerror = () => {
-      state.uploadProgress = null;
-      state.uploadMessages = ["Network error"];
-      renderUploader();
-    };
-    xhr.send(fd);
-  }
-
-  function renderProductSelector() {
-    const mount = document.getElementById("products-mount");
-    if (!mount) return;
-    const products = state.inputs.products || [];
-    const selSet = new Set(state.selectedProducts);
-
-    let detectionBanner = "";
-    if (state.selectedProducts.length === 1) {
-      const p = products.find((x) => x.name === state.selectedProducts[0]);
-      if (p) {
-        if (p.detected_sensor) {
-          detectionBanner = `<div class="banner banner-info markdown-block" style="margin-top:10px;margin-bottom:0;">${renderMarkdown(t("process.detected", { sensor: p.detected_sensor }))}</div>`;
-        } else if (state.sensor === "auto") {
-          detectionBanner = `<div class="banner banner-warn" style="margin-top:10px;margin-bottom:0;">${escapeHtml(t("process.detect_fail"))}</div>`;
-        }
-      }
-    }
-
-    const needsExplicit = new Set((state.schema && state.schema.NEEDS_EXPLICIT_SENSOR) || []);
-    const eff = effectiveSensorForBatch();
-    const explicitWarn = state.sensor === "auto" && needsExplicit.has(eff)
-      ? `<div class="banner banner-warn" style="margin-top:10px;margin-bottom:0;">${escapeHtml(t("process.explicit_sensor", { sensor: eff }))}</div>`
-      : "";
-
-    mount.innerHTML = `
-      <div>
-        <div class="card-header">
-          <div>
-            <h3 class="card-title">${escapeHtml(t("phase.2_1"))}</h3>
-            <span class="section-sub" style="margin:0;">${escapeHtml(t("process.products_help"))}</span>
-          </div>
-          <div class="btn-row">
-            <span class="badge">${escapeHtml(t("process.selected_count", { n: state.selectedProducts.length }))}</span>
-            <button type="button" class="btn btn-sm" id="prod-all-btn">${escapeHtml(t("process.select_all"))}</button>
-            <button type="button" class="btn btn-sm" id="prod-none-btn">${escapeHtml(t("process.select_none"))}</button>
-            <button type="button" class="btn btn-sm" id="prod-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
-          </div>
-        </div>
-        ${!products.length
-          ? `<div class="banner banner-warn markdown-block" style="margin-bottom:0;">${renderMarkdown(t("process.no_products"))}</div>`
-          : `<div class="product-list">
-              ${products.map((p) => {
-                const checked = selSet.has(p.name);
-                return `
-                  <div class="product-item">
-                    <div class="product-row">
-                      <label>
-                        <input type="checkbox" data-product-name="${escapeHtml(p.name)}" ${checked ? "checked" : ""}>
-                        <span>${escapeHtml(p.name)}</span>
-                      </label>
-                      ${p.detected_sensor ? `<span class="badge">${escapeHtml(p.detected_sensor)}</span>` : ""}
-                    </div>
-                    ${p.missing_companion
-                      ? `<div class="product-warn markdown-block">${renderMarkdown(t("process.prisma_needs_pair", { product: p.name, companion: p.missing_companion }))}</div>`
-                      : ""}
-                  </div>
-                `;
-              }).join("")}
-            </div>`
-        }
-        ${detectionBanner}
-        ${explicitWarn}
-      </div>
-    `;
-
-    document.getElementById("prod-all-btn").addEventListener("click", () => {
-      state.selectedProducts = products.map((p) => p.name);
-      onSelectionChanged();
-    });
-    document.getElementById("prod-none-btn").addEventListener("click", () => {
-      state.selectedProducts = [];
-      onSelectionChanged();
-    });
-    document.getElementById("prod-refresh-btn").addEventListener("click", refreshInputs);
-
-    mount.querySelectorAll("[data-product-name]").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        const name = cb.dataset.productName;
-        if (cb.checked && !state.selectedProducts.includes(name)) {
-          state.selectedProducts.push(name);
-        } else if (!cb.checked) {
-          state.selectedProducts = state.selectedProducts.filter((n) => n !== name);
-        }
-        onSelectionChanged();
-      });
-    });
-  }
-
-  function onSelectionChanged() {
-    state.preflightResult = null;
-    renderProductSelector();
-    renderCoreOptions();
-    renderMasksManager();
-    renderCropGroup();
-    renderParamGroups();
-    renderOverridesPanel();
-    renderRunPanel();
-  }
-
-  function renderExecutionModeBar() {
-    const mount = document.getElementById("exec-mode-mount");
-    if (!mount) return;
-    const res = (state.jobs && state.jobs.resources) || {};
-    const cpus = res.cpu_count || 2;
-    const maxW = Math.max(2, cpus);
-    if (state.maxWorkers > maxW) state.maxWorkers = maxW;
-    if (state.maxWorkers < 2) state.maxWorkers = 2;
-
-    const availMb = res.mem_available_mb;
-    const availGb = availMb != null ? (availMb / 1024).toFixed(1) : "–";
-    const totalGb = res.mem_total_mb != null ? (res.mem_total_mb / 1024).toFixed(1) : "–";
-    const ramExceeded = state.execMode === "parallel" && availMb != null && state.maxWorkers * 2048 > availMb;
-
-    mount.innerHTML = `
-      <div class="card card-accent">
-        <div class="card-header">
-          <h3 class="card-title">${escapeHtml(t("phase.2_2"))}</h3>
-          <span class="badge">${escapeHtml(t("exec.ram_hint", { avail: availGb, total: totalGb }))}</span>
-        </div>
-        <div class="field" style="margin-bottom:12px;">
-          <span class="field-label">${escapeHtml(t("exec.mode"))}</span>
-          <div class="seg-group">
-            <label class="seg-option${state.execMode === "serial" ? " selected" : ""}">
-              <input type="radio" name="exec-mode" value="serial" ${state.execMode === "serial" ? "checked" : ""}>
-              <div>
-                <strong>${escapeHtml(t("exec.serial"))}</strong>
-                <small>${escapeHtml(t("exec.serial_help"))}</small>
-              </div>
-            </label>
-            <label class="seg-option${state.execMode === "parallel" ? " selected" : ""}">
-              <input type="radio" name="exec-mode" value="parallel" ${state.execMode === "parallel" ? "checked" : ""}>
-              <div>
-                <strong>${escapeHtml(t("exec.parallel"))}</strong>
-                <small>${escapeHtml(t("exec.parallel_help"))}</small>
-              </div>
-            </label>
-          </div>
-        </div>
-        ${state.execMode === "parallel" ? `
-          <div class="form-grid">
-            <div class="field">
-              <label for="parallel-workers-num">${escapeHtml(t("exec.workers"))}</label>
-              <div style="display:flex;align-items:center;gap:10px;">
-                <input type="range" id="parallel-workers-range" min="2" max="${maxW}" value="${state.maxWorkers}" style="flex:1;">
-                <input type="number" id="parallel-workers-num" min="2" max="${maxW}" value="${state.maxWorkers}" style="width:76px;">
-              </div>
-              <span class="field-help">${escapeHtml(t("exec.workers_help"))}</span>
-            </div>
-            <div class="field" style="justify-content:center;">
-              <label class="check-row">
-                <input type="checkbox" id="balance-cores-cb" ${state.balanceCores ? "checked" : ""}>
-                <span>
-                  <strong>${escapeHtml(t("exec.balance_cores"))}</strong><br>
-                  <span class="field-help">${escapeHtml(t("exec.balance_cores_help"))}</span>
-                </span>
-              </label>
-            </div>
-          </div>
-          ${ramExceeded ? `<div class="banner banner-warn" style="margin-top:10px;margin-bottom:0;">${escapeHtml(t("exec.ram_warn", { n: state.maxWorkers }))}</div>` : ""}
-        ` : ""}
-      </div>
-    `;
-
-    mount.querySelectorAll('input[name="exec-mode"]').forEach((r) => {
-      r.addEventListener("change", () => {
-        state.execMode = r.value;
-        renderExecutionModeBar();
-        renderRunPanel();
-      });
-    });
-
-    const rng = document.getElementById("parallel-workers-range");
-    const num = document.getElementById("parallel-workers-num");
-    const bal = document.getElementById("balance-cores-cb");
-    if (rng && num) {
-      const updateW = (v) => {
-        state.maxWorkers = Math.max(2, Math.min(maxW, parseInt(v, 10) || 2));
-        renderExecutionModeBar();
-        renderRunPanel();
-      };
-      rng.addEventListener("input", () => { num.value = rng.value; });
-      rng.addEventListener("change", () => updateW(rng.value));
-      num.addEventListener("change", () => updateW(num.value));
-    }
-    if (bal) {
-      bal.addEventListener("change", () => {
-        state.balanceCores = bal.checked;
-      });
-    }
-  }
-
-  function renderCoreOptions() {
-    const mount = document.getElementById("core-opts-mount");
-    if (!mount || !state.schema) return;
-    const sc = state.schema;
-    const creds = (state.setup && state.setup.credentials) || {};
-    const savedSrcs = [];
-    if (creds.earthdata) savedSrcs.push("NASA");
-    if (creds.cds) savedSrcs.push("ERA5");
-
-    const showMsi = hasAnySelectedSensor("MSI");
-    const effApi = effectiveApiForBatch();
-    const showSingleOut = state.selectedProducts.length === 1;
-
-    mount.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">${escapeHtml(t("phase.2_3"))}</h3>
-        </div>
-        <div class="form-grid">
-          <div class="field">
-            <label for="opt-sensor">${escapeHtml(t("process.sensor"))}</label>
-            <select id="opt-sensor">
-              ${sc.SENSORS.map((s) => `<option value="${escapeHtml(s)}"${state.sensor === s ? " selected" : ""}>${escapeHtml(s)}</option>`).join("")}
-            </select>
-          </div>
-
-          <div class="field">
-            <label for="opt-api">${escapeHtml(t("process.api"))}</label>
-            <select id="opt-api">
-              ${sc.APIS.map((a) => `<option value="${escapeHtml(a)}"${state.api === a ? " selected" : ""}>${escapeHtml(formatApiOption(a))}</option>`).join("")}
-            </select>
-            <span class="field-help">${escapeHtml(t("process.api_help"))}</span>
-            ${effApi === "v5" ? `<span class="badge" style="margin-top:4px;width:fit-content;">${escapeHtml(t("process.v5_hint"))}</span>` : ""}
-          </div>
-
-          <div class="field">
-            <label for="opt-fmt">${escapeHtml(t("process.fmt"))}</label>
-            <select id="opt-fmt" ${effApi === "v5" ? "disabled" : ""}>
-              ${sc.OUTPUT_FORMATS.map((f) => `<option value="${escapeHtml(f)}"${(effApi === "v5" ? f === "netcdf4" : state.fmt === f) ? " selected" : ""}>${escapeHtml(formatFmtOption(f))}</option>`).join("")}
-            </select>
-            <span class="field-help">${escapeHtml(t("process.fmt_help"))}</span>
-          </div>
-
-          ${showMsi ? `
-            <div class="field">
-              <label for="opt-res">${escapeHtml(t("process.msi_res"))}</label>
-              <select id="opt-res">
-                ${["10", "20", "60"].map((r) => `<option value="${r}"${state.resolution === r ? " selected" : ""}>${r}</option>`).join("")}
-              </select>
-            </div>
-          ` : ""}
-
-          <div class="field">
-            <label for="opt-preset">${escapeHtml(t("process.preset"))}</label>
-            <select id="opt-preset">
-              ${sc.PRESETS.map((p) => `<option value="${escapeHtml(p)}"${state.preset === p ? " selected" : ""}>${escapeHtml(formatPresetOption(p))}</option>`).join("")}
-            </select>
-            <span class="field-help">${escapeHtml(t("process.preset_help"))}</span>
-          </div>
-
-          <div class="field">
-            <label for="opt-ancillary">${escapeHtml(t("process.ancillary"))}</label>
-            <select id="opt-ancillary">
-              <option value=""${state.ancillary === "" ? " selected" : ""}>${escapeHtml(t("process.ancillary_choose"))}</option>
-              ${sc.ANCILLARY_SOURCES.map((a) => `<option value="${escapeHtml(a)}"${state.ancillary === a ? " selected" : ""}>${escapeHtml(formatAncillaryOption(a))}</option>`).join("")}
-            </select>
-            <span class="field-help">${escapeHtml(t("process.ancillary_help"))}</span>
-            <span class="field-help">
-              ${savedSrcs.length
-                ? escapeHtml(t("process.ancillary_configured", { srcs: savedSrcs.join(", ") }))
-                : escapeHtml(t("process.ancillary_none_configured"))}
-            </span>
-          </div>
-
-          ${showSingleOut ? `
-            <div class="field">
-              <label for="opt-output-name">${escapeHtml(t("process.output_name"))}</label>
-              <input type="text" id="opt-output-name" value="${escapeHtml(state.outputName)}">
-              <span class="field-help">${escapeHtml(t("process.output_name_help"))}</span>
-            </div>
-          ` : ""}
-        </div>
-      </div>
-    `;
-
-    document.getElementById("opt-sensor").addEventListener("change", (e) => {
-      state.sensor = e.target.value;
-      state.preflightResult = null;
-      renderProductSelector();
-      renderCoreOptions();
-      renderMasksManager();
-      renderCropGroup();
-      renderParamGroups();
-      renderRunPanel();
-    });
-    document.getElementById("opt-api").addEventListener("change", (e) => {
-      state.api = e.target.value;
-      state.preflightResult = null;
-      renderCoreOptions();
-      renderMasksManager();
-      renderCropGroup();
-      renderParamGroups();
-      renderRunPanel();
-    });
-    document.getElementById("opt-fmt").addEventListener("change", (e) => {
-      state.fmt = e.target.value;
-      clearStalePreflight();
-    });
-    const resEl = document.getElementById("opt-res");
-    if (resEl) {
-      resEl.addEventListener("change", (e) => {
-        state.resolution = e.target.value;
-        clearStalePreflight();
-      });
-    }
-    document.getElementById("opt-preset").addEventListener("change", (e) => {
-      state.preset = e.target.value;
-      state.preflightResult = null;
-      applyPresetToForm(state.preset);
-      renderMasksManager();
-      renderParamGroups();
-      renderRunPanel();
-    });
-    document.getElementById("opt-ancillary").addEventListener("change", (e) => {
-      state.ancillary = e.target.value;
-      state.preflightResult = null;
-      renderRunPanel();
-    });
-    const outEl = document.getElementById("opt-output-name");
-    if (outEl) {
-      outEl.addEventListener("input", (e) => {
-        state.outputName = e.target.value;
-        clearStalePreflight();
-      });
-    }
-  }
-
-  function renderMasksManager() {
-    const mount = document.getElementById("masks-manager-mount");
-    if (!mount || !state.schema) return;
-    const sc = state.schema;
-    const isV5 = effectiveApiForBatch() === "v5";
-    const masks = state.masks && state.masks.length
-      ? state.masks
-      : (state.inputs.mask_candidates || []).map((p) => ({
-          name: String(p).split("/").pop(),
-          path: p,
-          source: String(p).includes("auxdata/masks") ? "auxdata/masks" : "input",
-          size_kb: null,
-          deletable: false,
-        }));
-
-    const cloudParams = ["thres_Rcloud", "thres_Rcloud_std", "band_cloudmask"]
-      .map((n) => findParamDef(n))
-      .filter((p) => p && p.type !== "text");
-
-    const bitInvalidDef = findParamDef("BITMASK_INVALID");
-    const bitRejectDef = findParamDef("BITMASK_REJECT");
-
-    const maskMsgsHtml = state.maskUploadMessages.length
-      ? `<div class="banner banner-info" style="margin-top:8px;margin-bottom:8px;">
-          ${state.maskUploadMessages.map((m) => `<div class="mono" style="font-size:12px;">${escapeHtml(m)}</div>`).join("")}
-        </div>`
-      : "";
-
-    const maskFilesHtml = masks.length
-      ? `<div class="mask-files-list">
-          ${masks.map((m) => `
-            <div class="mask-file-row">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-                <span class="mono">${escapeHtml(m.name)}</span>
-                <span class="badge badge-muted">${escapeHtml(m.source || "")}</span>
-                ${m.size_kb != null ? `<span style="color:var(--text-muted);">${escapeHtml(String(m.size_kb))} KB</span>` : ""}
-              </div>
-              ${m.deletable
-                ? `<button type="button" class="btn btn-danger btn-sm" data-delete-mask="${escapeHtml(m.name)}">${escapeHtml(t("mask.delete_btn"))}</button>`
-                : ""}
-            </div>
-          `).join("")}
-        </div>`
-      : `<p class="field-help" style="margin:6px 0 10px;">${escapeHtml(t("mask.none_uploaded"))}</p>`;
-
-    const regionsHtml = state.customMaskRegions.length
-      ? `<div class="mask-region-list">
-          ${state.customMaskRegions.map((reg, idx) => `
-            <div class="mask-region-row">
-              <div class="field">
-                <label for="reg-sline-${idx}">${escapeHtml(t("param.sline.label"))}</label>
-                <input type="number" id="reg-sline-${idx}" min="0" data-reg-idx="${idx}" data-reg-key="sline" value="${escapeHtml(String(reg.sline ?? 0))}">
-              </div>
-              <div class="field">
-                <label for="reg-eline-${idx}">${escapeHtml(t("param.eline.label"))}</label>
-                <input type="number" id="reg-eline-${idx}" min="-1" data-reg-idx="${idx}" data-reg-key="eline" value="${escapeHtml(String(reg.eline ?? -1))}">
-              </div>
-              <div class="field">
-                <label for="reg-scol-${idx}">${escapeHtml(t("param.scol.label"))}</label>
-                <input type="number" id="reg-scol-${idx}" min="0" data-reg-idx="${idx}" data-reg-key="scol" value="${escapeHtml(String(reg.scol ?? 0))}">
-              </div>
-              <div class="field">
-                <label for="reg-ecol-${idx}">${escapeHtml(t("param.ecol.label"))}</label>
-                <input type="number" id="reg-ecol-${idx}" min="-1" data-reg-idx="${idx}" data-reg-key="ecol" value="${escapeHtml(String(reg.ecol ?? -1))}">
-              </div>
-              <button type="button" class="btn btn-danger btn-sm" data-reg-remove="${idx}">${escapeHtml(t("mask.region_remove"))}</button>
-            </div>
-          `).join("")}
-        </div>`
-      : "";
-
-    mount.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">${escapeHtml(t("phase.2_4"))}</h3>
-        </div>
-
-        <div class="masks-subsection">
-          <div class="masks-subhead">
-            <h4>A. ${escapeHtml(t("mask.land_title"))}</h4>
-          </div>
-          <div class="form-grid">
-            <div class="field">
-              <label for="opt-landmask">${escapeHtml(t("process.landmask"))}</label>
-              <select id="opt-landmask">
-                ${sc.LANDMASK_MODES.map((m) => `<option value="${escapeHtml(m)}"${state.landmask === m ? " selected" : ""}>${escapeHtml(formatLandmaskOption(m))}</option>`).join("")}
-              </select>
-              <span class="field-help">${escapeHtml(t("process.landmask_help"))}</span>
-              ${state.landmask === "process" ? `<div class="banner banner-info" style="margin-top:6px;margin-bottom:0;font-size:12px;">${escapeHtml(t("process.landmask_process_note"))}</div>` : ""}
-            </div>
-
-            ${state.landmask === "gsw" ? `
-              <div class="field">
-                <label for="opt-gsw-thr">${escapeHtml(t("process.gsw_threshold"))}</label>
-                <input type="number" id="opt-gsw-thr" min="0" max="100" step="1" value="${state.gswThreshold}" ${isV5 ? "disabled" : ""}>
-                <span class="field-help">${escapeHtml(t("process.gsw_threshold_help"))}</span>
-                ${isV5 ? `<div class="banner banner-info" style="margin-top:6px;margin-bottom:0;font-size:12px;">${escapeHtml(t("mask.v5_gsw_thr_note"))}</div>` : ""}
-              </div>
-              <div class="field">
-                <label for="opt-gsw-agg">${escapeHtml(t("process.gsw_agg"))}</label>
-                <select id="opt-gsw-agg">
-                  ${sc.GSW_AGG_VALUES.map((v) => `<option value="${v}"${Number(state.gswAgg) === Number(v) ? " selected" : ""}>${v}</option>`).join("")}
-                </select>
-                <span class="field-help">${escapeHtml(t("process.gsw_agg_help"))}</span>
-              </div>
-            ` : ""}
-
-            ${state.landmask !== "process" ? `
-              <div class="field" style="justify-content:center;">
-                <label class="check-row">
-                  <input type="checkbox" id="opt-process-land-extra" ${state.processLandExtra ? "checked" : ""}>
-                  <span>${escapeHtml(t("process.process_land_extra"))}</span>
-                </label>
-              </div>
-            ` : ""}
-          </div>
-        </div>
-
-        <div class="masks-subsection">
-          <div class="masks-subhead">
-            <h4>B. ${escapeHtml(t("mask.cloud_title"))}</h4>
-            <label class="check-row">
-              <input type="checkbox" id="opt-cloudmask-enabled" ${state.cloudmaskEnabled ? "checked" : ""}>
-              <strong>${escapeHtml(t("mask.cloud_enabled"))}</strong>
-            </label>
-          </div>
-          ${isV5 ? `<div class="banner banner-info" style="margin-bottom:8px;">${escapeHtml(t("mask.v5_cloud_note"))}</div>` : ""}
-          ${!state.cloudmaskEnabled
-            ? `<div class="banner banner-info" style="margin-bottom:0;">${escapeHtml(t("mask.cloud_disabled_note"))}</div>`
-            : `<div class="form-grid">${cloudParams.map(renderParamField).join("")}</div>`
-          }
-        </div>
-
-        <div class="masks-subsection">
-          <div class="masks-subhead">
-            <h4>C. ${escapeHtml(t("mask.external_title"))}</h4>
-            <div>
-              <input type="file" id="mask-file-input" multiple accept=".nc,.hdf,.h5,.tif,.tiff,.npy" class="hidden">
-              <button type="button" class="btn btn-sm" id="mask-upload-btn">${escapeHtml(t("mask.upload_btn"))}</button>
-            </div>
-          </div>
-          ${isV5 ? `<div class="banner banner-warn" style="margin-bottom:8px;">${escapeHtml(t("mask.v5_external_note"))}</div>` : ""}
-          <p class="field-help" style="margin:0 0 6px;">${escapeHtml(t("mask.upload_hint"))}</p>
-          ${maskMsgsHtml}
-          ${maskFilesHtml}
-          <div class="form-grid">
-            <div class="field">
-              <label for="opt-ext-mask">${escapeHtml(t("process.external_mask"))}</label>
-              <select id="opt-ext-mask">
-                <option value="">${escapeHtml(t("process.external_mask_none"))}</option>
-                ${masks.map((m) => `<option value="${escapeHtml(m.path)}"${state.externalMaskPath === m.path ? " selected" : ""}>${escapeHtml(m.name)}${m.source ? ` (${escapeHtml(m.source)})` : ""}</option>`).join("")}
-                ${state.externalMaskPath && !masks.some((m) => m.path === state.externalMaskPath)
-                  ? `<option value="${escapeHtml(state.externalMaskPath)}" selected>${escapeHtml(state.externalMaskPath.split("/").pop())} (!)</option>`
-                  : ""}
-              </select>
-              <span class="field-help">${escapeHtml(t("process.external_mask_help"))}</span>
-            </div>
-            <div class="field">
-              <label for="opt-ext-mask-var">${escapeHtml(t("mask.var_name"))}</label>
-              <input type="text" id="opt-ext-mask-var" value="${escapeHtml(state.externalMaskVar)}" placeholder="${escapeHtml(t("mask.var_name_ph"))}">
-            </div>
-            <div class="field field-full">
-              <label class="check-row">
-                <input type="checkbox" id="opt-invert-ext-mask" ${state.invertExternalMask ? "checked" : ""}>
-                <span>${escapeHtml(t("mask.invert"))}</span>
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <div class="masks-subsection">
-          <div class="masks-subhead">
-            <h4>D. ${escapeHtml(t("mask.regions_title"))}</h4>
-            <button type="button" class="btn btn-sm" id="mask-region-add-btn">${escapeHtml(t("mask.region_add"))}</button>
-          </div>
-          ${isV5 ? `<div class="banner banner-warn" style="margin-bottom:8px;">${escapeHtml(t("mask.v5_external_note"))}</div>` : ""}
-          <p class="field-help" style="margin:0 0 8px;">${escapeHtml(t("mask.regions_hint"))}</p>
-          <div class="field" style="max-width:360px;">
-            <label for="opt-custom-mask-mode">${escapeHtml(t("mask.region_mode"))}</label>
-            <select id="opt-custom-mask-mode">
-              <option value="exclude"${state.customMaskMode === "exclude" ? " selected" : ""}>${escapeHtml(t("mask.mode_exclude"))}</option>
-              <option value="include"${state.customMaskMode === "include" ? " selected" : ""}>${escapeHtml(t("mask.mode_include"))}</option>
-            </select>
-          </div>
-          ${regionsHtml}
-        </div>
-
-        <div class="masks-subsection">
-          <div class="masks-subhead">
-            <h4>E. ${escapeHtml(t("mask.bitmask_title"))}</h4>
-          </div>
-          <div class="preset-bar">
-            <button type="button" class="btn btn-sm" data-bitmask-preset="551">${escapeHtml(t("mask.preset_default"))}</button>
-            <button type="button" class="btn btn-sm" data-bitmask-preset="550">${escapeHtml(t("mask.preset_no_land"))}</button>
-            <button type="button" class="btn btn-sm" data-bitmask-preset="549">${escapeHtml(t("mask.preset_no_cloud"))}</button>
-            <button type="button" class="btn btn-sm" data-bitmask-preset="0">${escapeHtml(t("mask.preset_none"))}</button>
-          </div>
-          <div class="form-grid">
-            ${bitInvalidDef ? renderParamField(bitInvalidDef) : ""}
-            ${bitRejectDef ? renderParamField(bitRejectDef) : ""}
-          </div>
-        </div>
-      </div>
-    `;
-
-    // Bind A. Land mask (keep BITMASK_INVALID LAND bit=1 in sync visually)
-    document.getElementById("opt-landmask").addEventListener("change", (e) => {
-      const prev = state.landmask;
-      state.landmask = e.target.value;
-      const curMask = Number(state.paramValues.BITMASK_INVALID ?? 551);
-      if (state.landmask === "process") {
-        if ((curMask & 1) !== 0) {
-          state.paramValues.BITMASK_INVALID = curMask & ~1;
-          state.landBitClearedByLandMode = true;
-        }
-      } else if (prev === "process" && !state.processLandExtra) {
-        if (state.landBitClearedByLandMode || !state.dirtyParams.has("BITMASK_INVALID")) {
-          state.paramValues.BITMASK_INVALID = curMask | 1;
-        }
-        state.landBitClearedByLandMode = false;
-      }
-      state.preflightResult = null;
-      renderMasksManager();
-      renderRunPanel();
-    });
-    const thrEl = document.getElementById("opt-gsw-thr");
-    if (thrEl) {
-      const onThr = (e) => {
-        state.gswThreshold = Number(e.target.value);
-        clearStalePreflight();
-      };
-      thrEl.addEventListener("input", onThr);
-      thrEl.addEventListener("change", onThr);
-    }
-    const aggEl = document.getElementById("opt-gsw-agg");
-    if (aggEl) {
-      aggEl.addEventListener("change", (e) => {
-        state.gswAgg = Number(e.target.value);
-        clearStalePreflight();
-      });
-    }
-    const pleEl = document.getElementById("opt-process-land-extra");
-    if (pleEl) {
-      pleEl.addEventListener("change", (e) => {
-        state.processLandExtra = e.target.checked;
-        const curMask = Number(state.paramValues.BITMASK_INVALID ?? 551);
-        if (state.processLandExtra) {
-          if ((curMask & 1) !== 0) {
-            state.paramValues.BITMASK_INVALID = curMask & ~1;
-            state.landBitClearedByLandMode = true;
-          }
-        } else if (state.landmask !== "process") {
-          if (state.landBitClearedByLandMode || !state.dirtyParams.has("BITMASK_INVALID")) {
-            state.paramValues.BITMASK_INVALID = curMask | 1;
-          }
-          state.landBitClearedByLandMode = false;
-        }
-        state.preflightResult = null;
-        renderMasksManager();
-        renderRunPanel();
-      });
-    }
-
-    // Bind B. Cloud mask
-    document.getElementById("opt-cloudmask-enabled").addEventListener("change", (e) => {
-      state.cloudmaskEnabled = e.target.checked;
-      state.preflightResult = null;
-      renderMasksManager();
-      renderRunPanel();
-    });
-
-    // Bind C. External mask
-    const maskInp = document.getElementById("mask-file-input");
-    document.getElementById("mask-upload-btn").addEventListener("click", () => maskInp.click());
-    maskInp.addEventListener("change", async () => {
-      const files = [...(maskInp.files || [])];
-      if (!files.length) return;
-      const fd = new FormData();
-      for (const f of files) fd.append("files", f);
-      state.maskUploadMessages = [];
-      try {
-        const res = await fetch("/api/masks/upload", { method: "POST", body: fd });
-        let data = null;
-        try { data = await res.json(); } catch (_) {}
-        if (!res.ok) {
-          throw new Error((data && data.detail) || `HTTP ${res.status}`);
-        }
-        state.maskUploadMessages = (data && data.messages) || [];
-        state.masks = (data && data.masks) || [];
-        state.inputs.masks = state.masks;
-        state.inputs.mask_candidates = state.masks.map((m) => m.path);
-        const savedNames = state.maskUploadMessages
-          .filter((m) => m.startsWith("saved: "))
-          .map((m) => m.slice("saved: ".length));
-        if (savedNames.length && (savedNames.length === 1 || !state.externalMaskPath)) {
-          const uploaded = state.masks.find((m) => m.name === savedNames[0] && m.source === "auxdata/masks");
-          if (uploaded) state.externalMaskPath = uploaded.path;
-        }
-      } catch (err) {
-        state.maskUploadMessages = [err.message || "Upload failed"];
-      } finally {
-        maskInp.value = "";
-      }
-      renderMasksManager();
-    });
-
-    mount.querySelectorAll("[data-delete-mask]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const fname = btn.dataset.deleteMask;
-        try {
-          const data = await apiJson(`/api/masks/${encodeURIComponent(fname)}`, { method: "DELETE" });
-          state.masks = data.masks || [];
-          state.inputs.masks = state.masks;
-          state.inputs.mask_candidates = state.masks.map((m) => m.path);
-          if (state.externalMaskPath && state.externalMaskPath.endsWith(`/${fname}`)) {
-            state.externalMaskPath = "";
-          }
-          renderMasksManager();
-        } catch (err) {
-          state.maskUploadMessages = [err.detail || err.message];
-          renderMasksManager();
-        }
-      });
-    });
-
-    document.getElementById("opt-ext-mask").addEventListener("change", (e) => {
-      state.externalMaskPath = e.target.value;
-      clearStalePreflight();
-    });
-    document.getElementById("opt-ext-mask-var").addEventListener("input", (e) => {
-      state.externalMaskVar = e.target.value;
-      clearStalePreflight();
-    });
-    document.getElementById("opt-invert-ext-mask").addEventListener("change", (e) => {
-      state.invertExternalMask = e.target.checked;
-      clearStalePreflight();
-    });
-
-    // Bind D. Rectangular Mask Regions
-    document.getElementById("opt-custom-mask-mode").addEventListener("change", (e) => {
-      state.customMaskMode = e.target.value;
-      clearStalePreflight();
-    });
-    document.getElementById("mask-region-add-btn").addEventListener("click", () => {
-      state.customMaskRegions.push({ sline: 0, eline: -1, scol: 0, ecol: -1 });
-      state.preflightResult = null;
-      renderMasksManager();
-      renderRunPanel();
-    });
-    mount.querySelectorAll("[data-reg-idx]").forEach((inp) => {
-      inp.addEventListener("input", () => {
-        const idx = Number(inp.dataset.regIdx);
-        const key = inp.dataset.regKey;
-        if (state.customMaskRegions[idx]) {
-          const fallback = (key === "eline" || key === "ecol") ? -1 : 0;
-          const parsed = parseInt(inp.value, 10);
-          state.customMaskRegions[idx][key] = (inp.value === "" || Number.isNaN(parsed)) ? fallback : parsed;
-          clearStalePreflight();
-        }
-      });
-    });
-    mount.querySelectorAll("[data-reg-remove]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.dataset.regRemove);
-        state.customMaskRegions.splice(idx, 1);
-        state.preflightResult = null;
-        renderMasksManager();
-        renderRunPanel();
-      });
-    });
-
-    // Bind E. Bitmask presets + editors
-    mount.querySelectorAll("[data-bitmask-preset]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        let val = Number(btn.dataset.bitmaskPreset);
-        const globalProcessLand = state.landmask === "process" || state.processLandExtra;
-        if (val === 549 && globalProcessLand) {
-          val = val & ~1;
-          state.landBitClearedByLandMode = true;
-        } else {
-          state.landBitClearedByLandMode = false;
-        }
-        state.paramValues.BITMASK_INVALID = val;
-        state.dirtyParams.add("BITMASK_INVALID");
-        state.preflightResult = null;
-        renderMasksManager();
-        renderRunPanel();
-      });
-    });
-
-    bindParamControls(mount);
-  }
-
-  function renderParamField(p) {
-    const val = state.paramValues[p.name];
-    const label = t(`param.${p.name}.label`);
-    const help = t(`param.${p.name}.help`);
-    const id = `param-${p.name}`;
-
-    if (p.type === "bool") {
-      return `
-        <div class="field">
-          <label class="check-row">
-            <input type="checkbox" id="${id}" data-param="${escapeHtml(p.name)}" ${val ? "checked" : ""}>
-            <span>
-              <strong>${escapeHtml(label)}</strong><br>
-              <span class="field-help">${escapeHtml(help)}</span>
-            </span>
-          </label>
-        </div>
-      `;
-    }
-
-    if (p.type === "select") {
-      return `
-        <div class="field">
-          <label for="${id}">${escapeHtml(label)}</label>
-          <select id="${id}" data-param="${escapeHtml(p.name)}">
-            ${p.options.map((opt) => `
-              <option value="${escapeHtml(String(opt))}"${String(val) === String(opt) ? " selected" : ""}>
-                ${escapeHtml(formatOptionLabel(p.name, opt))}
-              </option>
-            `).join("")}
-          </select>
-          <span class="field-help">${escapeHtml(help)}</span>
-        </div>
-      `;
-    }
-
-    if (p.type === "multiselect") {
-      const arr = Array.isArray(val) ? val : [];
-      return `
-        <div class="field field-full">
-          <span class="field-label">${escapeHtml(label)}</span>
-          <div class="multiselect-row">
-            ${p.options.map((opt) => `
-              <label class="multiselect-chip">
-                <input type="checkbox" data-param-multi="${escapeHtml(p.name)}" value="${escapeHtml(opt)}" ${arr.includes(opt) ? "checked" : ""}>
-                <span>${escapeHtml(formatOptionLabel(p.name, opt))}</span>
-              </label>
-            `).join("")}
-          </div>
-          <span class="field-help">${escapeHtml(help)}</span>
-        </div>
-      `;
-    }
-
-    if (p.type === "bitmask") {
-      const numVal = Number(val) || 0;
-      const flags = (state.schema && state.schema.L2_FLAGS) || {};
-      return `
-        <div class="field field-full">
-          <label for="${id}">${escapeHtml(label)}</label>
-          <div class="bitmask-box">
-            <div class="bitmask-head">
-              <input type="number" id="${id}" data-param-bitmask="${escapeHtml(p.name)}" min="0" value="${numVal}">
-              <span class="mono" data-bitmask-hex="${escapeHtml(p.name)}" style="font-size:12px;color:var(--text-muted);">0x${numVal.toString(16).toUpperCase()}</span>
-            </div>
-            <div class="bitmask-flags">
-              ${Object.entries(flags).map(([fname, fbit]) => `
-                <label class="bitmask-flag">
-                  <input type="checkbox" data-bitmask-flag="${escapeHtml(p.name)}" data-bit="${fbit}" ${(numVal & fbit) !== 0 ? "checked" : ""}>
-                  <span>${escapeHtml(fname)} (${fbit})</span>
-                </label>
-              `).join("")}
-            </div>
-          </div>
-          <span class="field-help">${escapeHtml(help)}</span>
-        </div>
-      `;
-    }
-
-    if (p.type === "json") {
-      return `
-        <div class="field">
-          <label for="${id}">${escapeHtml(label)}</label>
-          <input type="text" class="mono" id="${id}" data-param="${escapeHtml(p.name)}" value="${escapeHtml(val || "")}" placeholder="null">
-          <span class="field-help">${escapeHtml(help)}</span>
-        </div>
-      `;
-    }
-
-    const attrs = [
-      p.min !== undefined ? `min="${p.min}"` : "",
-      p.max !== undefined ? `max="${p.max}"` : "",
-      p.step !== undefined ? `step="${p.step}"` : `step="${p.type === "float" ? "any" : "1"}"`,
-    ].filter(Boolean).join(" ");
-
-    return `
-      <div class="field">
-        <label for="${id}">${escapeHtml(label)}</label>
-        <input type="number" id="${id}" data-param="${escapeHtml(p.name)}" ${attrs} value="${escapeHtml(String(val ?? ""))}">
-        <span class="field-help">${escapeHtml(help)}</span>
-      </div>
-    `;
-  }
-
+  // Parameters edited in the Masks step rather than in the parameter groups.
   const MASK_MANAGED_ATMOS = new Set(["thres_Rcloud", "thres_Rcloud_std", "band_cloudmask"]);
   const MASK_MANAGED_OPT = new Set(["BITMASK_INVALID", "BITMASK_REJECT"]);
 
-  function bindParamControls(mount) {
-    // Bind standard param controls
-    mount.querySelectorAll("[data-param]").forEach((el) => {
-      const name = el.dataset.param;
-      const def = findParamDef(name);
-      const evtName = el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input";
-      el.addEventListener(evtName, () => {
-        state.dirtyParams.add(name);
-        if (def.type === "bool") state.paramValues[name] = el.checked;
-        else if (def.type === "int") state.paramValues[name] = el.value === "" ? def.default : parseInt(el.value, 10);
-        else if (def.type === "float") state.paramValues[name] = el.value === "" ? def.default : parseFloat(el.value);
-        else if (def.type === "select") {
-          state.paramValues[name] = typeof def.default === "number" ? Number(el.value) : el.value;
-        } else {
-          state.paramValues[name] = el.value;
+  const STORE = {
+    draft: "polymer_draft_v1",
+    theme: "polymer_theme",
+    batch: "polymer_last_batch",
+  };
+
+  // Only used when /api/bootstrap fails, i.e. before the i18n bundle is available.
+  const BOOT_RELOAD_LABEL = { en: "Reload", it: "Ricarica" };
+
+  const VIEWS = ["overview", "setup", "run", "activity", "results", "guide"];
+  const STEPS = ["scenes", "essentials", "masks", "tuning", "review"];
+  const NON_PREFLIGHT_FIELDS = new Set(["execMode", "maxWorkers", "balanceCores"]);
+
+  // ============================================================ storage helpers
+  function lsGet(key, fallback) {
+    try {
+      const v = localStorage.getItem(key);
+      return v === null ? fallback : v;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function lsSet(key, value) {
+    try {
+      if (value === null || value === undefined) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch (_) {}
+  }
+
+  // ============================================================ state
+  function defaultForm() {
+    return {
+      selectedProducts: [],
+      overrides: {}, // product -> { sensor, api, ancillary, landmask, output_name, custom_params }
+      execMode: "serial",
+      maxWorkers: 2,
+      balanceCores: true,
+      sensor: "auto",
+      api: "auto",
+      fmt: "hdf4",
+      resolution: "60",
+      preset: "none",
+      ancillary: "",
+      landmask: "mask",
+      gswThreshold: 50,
+      gswAgg: 1,
+      processLandExtra: false,
+      landBitClearedByLandMode: false,
+      cloudmaskEnabled: true,
+      externalMaskPath: "",
+      externalMaskVar: "",
+      invertExternalMask: false,
+      customMaskMode: "exclude",
+      customMaskRegions: [],
+      outputName: "",
+      paramValues: {},
+      dirtyParams: new Set(),
+      advancedText: "",
+    };
+  }
+
+  const state = {
+    lang: "en",
+    languages: { en: "English", it: "Italiano" },
+    strings: {},
+    schema: null,
+    setup: null,
+    jobs: null,
+    profiles: [],
+    inputs: { products: [], mask_candidates: [], masks: [], free_space_mb: 0 },
+    masks: [],
+    outputs: [],
+    history: [],
+    licenceText: "",
+    licenceChecked: false,
+
+    route: { view: "overview", step: "scenes", tab: "live" },
+    navOpen: false,
+    theme: lsGet(STORE.theme, "auto"),
+
+    // Correction form (the same structure is stored in saved profiles)
+    f: defaultForm(),
+    productFilter: "",
+    openGroups: new Set(),
+    closedGroups: new Set(),
+
+    // Review & launch
+    preflight: null,
+    preflightBusy: false,
+    preflightGen: 0,
+    launchBusy: false,
+    launchErrors: [],
+
+    // Uploads
+    uploadFiles: [],
+    uploadProgress: null,
+    uploadMessages: [],
+    maskUploadMessages: [],
+
+    // Jobs & batches
+    lastBatchId: lsGet(STORE.batch, "") || null,
+    batchRows: [],
+    batchFailedCount: 0,
+    chimePlayed: new Set(),
+    openJobLogs: new Set(),
+    jobLogCache: {},
+    prevRunningIds: new Set(),
+    prevAuxRunning: false,
+
+    // Setup
+    // Credential fields being typed: kept here so background re-renders never wipe them.
+    credDraft: { nasaUser: null, nasaPass: "", cdsKey: "" },
+    nasaTest: null,
+    cdsTest: null,
+    auxLogOpen: false,
+    storage: null,
+    cleanup: { ancillary: false, gsw_cache: false, run_logs: false },
+    cleanupBusy: false,
+    copiedKey: null,
+
+    // Modals
+    modal: null,
+    workdirDraft: { input_dir: "", output_dir: "" },
+    workdirRoot: "input",
+    folderBrowser: { root: "input", sub: "", host_path: "", container_path: "", subdirs: [], loading: false, error: "" },
+    newFolderName: "",
+    profileNameDraft: "",
+    shutdownQuitDesktop: false,
+    shutdownBusy: false,
+    shutdownError: "",
+    shutdownDone: false,
+
+    // Results
+    selectedOutput: "",
+    outputVars: [],
+    outputFilter: "",
+    previewMode: "var",
+    previewVar: "",
+    previewFlag: "",
+    previewUrl: "",
+    previewCaption: "",
+    previewLoading: false,
+    previewError: "",
+
+    // History
+    historyFilter: "",
+    historySortKey: "when",
+    historySortAsc: false,
+
+    // Plumbing
+    sse: null,
+    sseBatchId: null,
+    sseRetryTimer: null,
+    draftTimer: null,
+  };
+
+  let pendingConfirm = null;
+
+  // ============================================================ i18n, escaping, markdown
+  function t(key, vars) {
+    const raw = (state.strings && state.strings[key]) || key;
+    if (!vars) return raw;
+    return raw.replace(/\{(\w+)(?::([^}]+))?\}/g, (_, k, fmt) => {
+      if (vars[k] === undefined || vars[k] === null) return `{${k}}`;
+      const v = vars[k];
+      if (fmt) {
+        const m = fmt.match(/^\.(\d+)f$/);
+        if (m) {
+          const num = Number(v);
+          if (!Number.isNaN(num)) return num.toFixed(Number(m[1]));
         }
-        clearStalePreflight();
-        updateActiveParamTabDot();
-      });
-    });
-
-    // Bind multiselect checkboxes
-    mount.querySelectorAll("[data-param-multi]").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        const name = cb.dataset.paramMulti;
-        state.dirtyParams.add(name);
-        const checked = [...mount.querySelectorAll(`[data-param-multi="${CSS.escape(name)}"]:checked`)].map((x) => x.value);
-        state.paramValues[name] = checked;
-        clearStalePreflight();
-        updateActiveParamTabDot();
-      });
-    });
-
-    // Bind bitmask inputs & checkboxes
-    mount.querySelectorAll("[data-param-bitmask]").forEach((inp) => {
-      inp.addEventListener("input", () => {
-        const name = inp.dataset.paramBitmask;
-        const val = Math.max(0, parseInt(inp.value, 10) || 0);
-        state.dirtyParams.add(name);
-        if (name === "BITMASK_INVALID") state.landBitClearedByLandMode = false;
-        state.paramValues[name] = val;
-        const hexEl = mount.querySelector(`[data-bitmask-hex="${CSS.escape(name)}"]`);
-        if (hexEl) hexEl.textContent = `0x${val.toString(16).toUpperCase()}`;
-        mount.querySelectorAll(`[data-bitmask-flag="${CSS.escape(name)}"]`).forEach((cb) => {
-          const bit = Number(cb.dataset.bit);
-          cb.checked = (val & bit) !== 0;
-        });
-        clearStalePreflight();
-        updateActiveParamTabDot();
-      });
-    });
-
-    mount.querySelectorAll("[data-bitmask-flag]").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        const name = cb.dataset.bitmaskFlag;
-        const bit = Number(cb.dataset.bit);
-        let cur = Number(state.paramValues[name]) || 0;
-        if (cb.checked) cur |= bit;
-        else cur &= ~bit;
-        state.dirtyParams.add(name);
-        if (name === "BITMASK_INVALID") state.landBitClearedByLandMode = false;
-        state.paramValues[name] = cur;
-        const numInp = mount.querySelector(`[data-param-bitmask="${CSS.escape(name)}"]`);
-        if (numInp) numInp.value = String(cur);
-        const hexEl = mount.querySelector(`[data-bitmask-hex="${CSS.escape(name)}"]`);
-        if (hexEl) hexEl.textContent = `0x${cur.toString(16).toUpperCase()}`;
-        clearStalePreflight();
-        updateActiveParamTabDot();
-      });
+      }
+      return String(v);
     });
   }
 
-  function renderCropGroup() {
-    const mount = document.getElementById("crop-group-mount");
-    if (!mount || !state.schema) return;
-    const cropGrp = state.schema.PARAM_GROUPS.find((g) => g.id === "crop");
-    if (!cropGrp) {
-      mount.innerHTML = "";
-      return;
+  function esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function inlineMd(escaped) {
+    const tokens = [];
+    let s = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+      const idx = tokens.length;
+      tokens.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+      return `\u0000LINK${idx}\u0000`;
+    });
+    s = s.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
+      const clean = url.replace(/[.,;!?)]+$/, "");
+      const trail = url.slice(clean.length);
+      const idx = tokens.length;
+      tokens.push(`<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>`);
+      return `\u0000LINK${idx}\u0000${trail}`;
+    });
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+    s = s.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => tokens[Number(idx)]);
+    return s;
+  }
+
+  function md(text) {
+    const lines = esc(text || "").split("\n");
+    const html = [];
+    let listType = null;
+    let para = [];
+    const flushPara = () => {
+      if (para.length) {
+        html.push(`<p>${para.map(inlineMd).join("<br>")}</p>`);
+        para = [];
+      }
+    };
+    const closeList = () => {
+      if (listType) {
+        html.push(listType === "ol" ? "</ol>" : "</ul>");
+        listType = null;
+      }
+    };
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        flushPara();
+        closeList();
+        continue;
+      }
+      const ol = trimmed.match(/^(\d+)\.\s+(.*)$/);
+      const ul = trimmed.match(/^[-*]\s+(.*)$/);
+      if (ol || ul) {
+        flushPara();
+        const want = ol ? "ol" : "ul";
+        if (listType !== want) {
+          closeList();
+          html.push(`<${want}>`);
+          listType = want;
+        }
+        html.push(`<li>${inlineMd(ol ? ol[2] : ul[1])}</li>`);
+      } else {
+        closeList();
+        para.push(trimmed);
+      }
     }
-    mount.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">${escapeHtml(t("phase.2_5"))}</h3>
-        </div>
-        <div class="form-grid">
-          ${cropGrp.params.map(renderParamField).join("")}
-        </div>
+    flushPara();
+    closeList();
+    return html.join("");
+  }
+
+  // ============================================================ formatting
+  function fmtDuration(sec) {
+    const total = Math.max(0, Math.round(Number(sec) || 0));
+    if (total < 60) return `${total}s`;
+    if (total < 3600) return `${Math.floor(total / 60)}m ${total % 60}s`;
+    return `${Math.floor(total / 3600)}h ${Math.floor((total % 3600) / 60)}m`;
+  }
+
+  function fmtSizeMb(mb) {
+    const n = Number(mb) || 0;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} GB`;
+    if (n >= 10) return `${Math.round(n)} MB`;
+    return `${n.toFixed(1)} MB`;
+  }
+
+  function fmtWhen(iso) {
+    if (!iso) return "";
+    return String(iso).replace("T", " ").slice(0, 16);
+  }
+
+  function baseName(p) {
+    return String(p || "").replace(/\\/g, "/").split("/").pop();
+  }
+
+  function optionLabel(paramName, opt) {
+    const prefix = PARAM_PREFIX[paramName];
+    return prefix ? t(`${prefix}${String(opt)}`) : String(opt);
+  }
+
+  function landmaskLabel(code) {
+    return ["mask", "process", "gsw"].includes(code) ? t(`landmask.${code}`) : code;
+  }
+
+  function apiLabel(code) {
+    return ["auto", "v4", "v5"].includes(code) ? t(`api.${code}`) : code;
+  }
+
+  function fmtLabel(code) {
+    return ["hdf4", "netcdf4"].includes(code) ? t(`fmt.${code}`) : code;
+  }
+
+  function presetLabel(code) {
+    return ["none", "v3_5", "minabs2_OLCI", "minabs2_MSI"].includes(code) ? t(`preset.${code}`) : code;
+  }
+
+  function ancillaryLabel(code) {
+    return ["NASA", "ERA5", "ECMWFT", "none", "auto"].includes(code) ? t(`ancillary.${code}`) : code;
+  }
+
+  function phaseLabel(phase) {
+    const map = {
+      reading: "run.phase_reading",
+      meteo: "run.phase_meteo",
+      starting: "run.phase_starting",
+      processing: "run.phase_processing",
+    };
+    return t(map[phase] || "run.phase_download");
+  }
+
+  function serverDetail(detail) {
+    if (!detail) return "";
+    const known = [
+      "folders.invalid.chars",
+      "folders.invalid.relative",
+      "folders.invalid.root",
+      "folders.invalid.system",
+      "folders.invalid.parent",
+      "config.cred_invalid_chars",
+      "config.nasa_need_both",
+      "config.cds_need_key",
+    ];
+    return known.includes(detail) ? t(detail) : String(detail);
+  }
+
+  // ============================================================ icons
+  const ICONS = {
+    overview: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+    setup: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+    run: '<path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.9 4.9l2.8 2.8"/><path d="M16.3 16.3l2.8 2.8"/><path d="M2 12h4"/><path d="M18 12h4"/><circle cx="12" cy="12" r="4"/>',
+    activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+    results: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+    guide: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/>',
+    power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+    auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+    alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+    menu: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
+    refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+    right: '<polyline points="9 18 15 12 9 6"/>',
+    left: '<polyline points="15 18 9 12 15 6"/>',
+    play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+    save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    reset: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    cloud: '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>',
+    map: '<polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/>',
+    square: '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/>',
+    bits: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>',
+    sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    list: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
+    key: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
+    database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+    tool: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+  };
+
+  // Flags are inline SVG (flag emoji are not drawn on Windows).
+  const FLAGS = {
+    en: '<rect width="60" height="40" fill="#012169"/><path d="M0 0L60 40M60 0L0 40" stroke="#fff" stroke-width="8"/><path d="M0 0L60 40M60 0L0 40" stroke="#C8102E" stroke-width="3"/><path d="M30 0v40M0 20h60" stroke="#fff" stroke-width="12"/><path d="M30 0v40M0 20h60" stroke="#C8102E" stroke-width="7"/>',
+    it: '<rect width="20" height="40" fill="#009246"/><rect x="20" width="20" height="40" fill="#fff"/><rect x="40" width="20" height="40" fill="#CE2B37"/>',
+  };
+
+  function flag(code) {
+    const body = FLAGS[code];
+    return body
+      ? `<svg class="flag" viewBox="0 0 60 40" width="21" height="14" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${body}</svg>`
+      : "";
+  }
+
+  function langSwitch() {
+    return `
+      <div class="lang-switch" role="group" aria-label="${esc(t("sidebar.language"))}">
+        ${Object.entries(state.languages).map(([code, label]) => `
+          <button type="button" class="lang-btn${code === state.lang ? " active" : ""}" data-action="lang" data-lang="${esc(code)}"
+            lang="${esc(code)}" aria-pressed="${code === state.lang}">${flag(code)}<span>${esc(label)}</span></button>`).join("")}
       </div>
     `;
-    bindParamControls(mount);
   }
 
-  function getVisibleGroupParams(grp) {
-    return grp.params.filter((p) => {
-      if (grp.id === "atmosphere" && MASK_MANAGED_ATMOS.has(p.name)) return false;
-      if (grp.id === "optimization" && MASK_MANAGED_OPT.has(p.name)) return false;
-      return true;
+  function icon(name, size = 16) {
+    return `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+  }
+
+  const LOGO = `<svg class="logo" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+      <rect x="1" y="1" width="30" height="30" rx="8" class="logo-bg"/>
+      <path d="M5 19c3.2 0 3.2-3 6.4-3s3.2 3 6.4 3 3.2-3 6.4-3 3.2 3 3.8 3" class="logo-wave"/>
+      <path d="M5 24c3.2 0 3.2-3 6.4-3s3.2 3 6.4 3 3.2-3 6.4-3 3.2 3 3.8 3" class="logo-wave logo-wave-2"/>
+      <circle cx="21.5" cy="9.5" r="3.2" class="logo-sun"/>
+    </svg>`;
+
+  // ============================================================ HTTP
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+      ...opts,
     });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = null;
+    }
+    if (!res.ok) {
+      const err = new Error((data && data.detail) || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.detail = data && data.detail;
+      throw err;
+    }
+    return data;
+  }
+
+  // Async Clipboard API first; execCommand fallback for non-secure contexts / denied permission.
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const done = document.execCommand("copy");
+      ta.remove();
+      return done;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function errText(err) {
+    return serverDetail((err && (err.detail || err.message)) || String(err));
+  }
+
+  // ============================================================ schema helpers
+  function allParams() {
+    const out = [];
+    for (const g of (state.schema && state.schema.PARAM_GROUPS) || []) out.push(...g.params);
+    return out;
+  }
+
+  function findParamDef(name) {
+    return allParams().find((p) => p.name === name) || { name, type: "text", default: null };
+  }
+
+  function paramDefault(p) {
+    if (p.type === "multiselect") return Array.isArray(p.default) ? [...p.default] : [];
+    if (p.type === "json") return p.default ? JSON.stringify(p.default) : "";
+    return p.default;
+  }
+
+  function initParamDefaults() {
+    const f = state.f;
+    for (const p of allParams()) {
+      if (!(p.name in f.paramValues)) f.paramValues[p.name] = paramDefault(p);
+    }
+    if (f.maxWorkers < 2) f.maxWorkers = 2;
+  }
+
+  function applyPreset(code) {
+    const f = state.f;
+    for (const p of allParams()) {
+      if (!f.dirtyParams.has(p.name)) f.paramValues[p.name] = paramDefault(p);
+    }
+    const vals = PRESET_VALUES[code];
+    if (vals) {
+      for (const [k, v] of Object.entries(vals)) {
+        if (!f.dirtyParams.has(k)) f.paramValues[k] = v;
+      }
+    }
+    if (!f.dirtyParams.has("BITMASK_INVALID") && (f.landmask === "process" || f.processLandExtra)) {
+      f.paramValues.BITMASK_INVALID = Number(f.paramValues.BITMASK_INVALID ?? 551) & ~1;
+      f.landBitClearedByLandMode = true;
+    }
   }
 
   function isParamModified(p) {
-    if (state.dirtyParams.has(p.name)) return true;
-    const val = state.paramValues[p.name];
+    const f = state.f;
+    if (f.dirtyParams.has(p.name)) return true;
+    const val = f.paramValues[p.name];
     if (p.type === "json") {
       const defStr = p.default != null ? JSON.stringify(p.default) : "";
       return String(val ?? "").trim() !== defStr;
@@ -3364,292 +566,158 @@
     return val !== p.default;
   }
 
-  function isGroupActiveOrDirty(grp, effApi) {
-    const visible = getVisibleGroupParams(grp);
-    const hasDirty = visible.some(isParamModified)
-      || (grp.id === "bands" && Boolean((state.advancedText || "").trim()));
-    const isV5Active = grp.id === "v5" && effApi === "v5";
-    return hasDirty || isV5Active;
+  function productMap() {
+    return new Map((state.inputs.products || []).map((p) => [p.name, p]));
   }
 
-  function updateActiveParamTabDot() {
-    if (!state.schema || !state.activeParamGroup) return;
-    const grp = state.schema.PARAM_GROUPS.find((g) => g.id === state.activeParamGroup);
-    const btn = document.querySelector(`[data-param-tab="${CSS.escape(state.activeParamGroup)}"]`);
-    if (!grp || !btn) return;
-    const wantDot = isGroupActiveOrDirty(grp, effectiveApiForBatch());
-    const curDot = btn.querySelector(".param-tab-dot");
-    if (wantDot && !curDot) {
-      const dot = document.createElement("span");
-      dot.className = "param-tab-dot";
-      dot.setAttribute("aria-hidden", "true");
-      btn.appendChild(dot);
-    } else if (!wantDot && curDot) {
-      curDot.remove();
-    }
+  function v5OnlySet() {
+    return new Set((state.schema && state.schema.V5_ONLY_SENSORS) || []);
   }
 
-  function renderParamGroups() {
-    const mount = document.getElementById("param-groups-mount");
-    if (!mount || !state.schema) return;
-    const effApi = effectiveApiForBatch();
-    const groups = state.schema.PARAM_GROUPS.filter((grp) => grp.id !== "crop");
-    if (!groups.length) {
-      mount.innerHTML = "";
-      return;
-    }
-
-    if (!state.activeParamGroup || !groups.some((g) => g.id === state.activeParamGroup)) {
-      state.activeParamGroup = (effApi === "v5" && groups.some((g) => g.id === "v5")) ? "v5" : groups[0].id;
-    }
-    const activeGrp = groups.find((g) => g.id === state.activeParamGroup) || groups[0];
-    const visibleParams = getVisibleGroupParams(activeGrp);
-    const advExtra = activeGrp.id === "bands"
-      ? `
-        <div class="field field-full" style="margin-top:12px;">
-          <label for="opt-advanced-text">${escapeHtml(t("process.advanced"))}</label>
-          <textarea id="opt-advanced-text">${escapeHtml(state.advancedText)}</textarea>
-          <div class="field-help markdown-block">${renderMarkdown(t("process.advanced_help"))}</div>
-        </div>
-      `
-      : "";
-
-    const tabsHtml = groups.map((grp) => {
-      const showDot = isGroupActiveOrDirty(grp, effApi);
-      return `
-        <button type="button" class="param-tab-btn${grp.id === activeGrp.id ? " active" : ""}" data-param-tab="${escapeHtml(grp.id)}">
-          ${escapeHtml(t(`group.${grp.id}`))}${showDot ? '<span class="param-tab-dot" aria-hidden="true"></span>' : ""}
-        </button>
-      `;
-    }).join("");
-
-    mount.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">${escapeHtml(t("phase.2_6"))}</h3>
-        </div>
-        <div class="param-tabs-bar" role="tablist">
-          ${tabsHtml}
-        </div>
-        <div class="form-grid">
-          ${visibleParams.map(renderParamField).join("")}
-        </div>
-        ${advExtra}
-      </div>
-    `;
-
-    mount.querySelectorAll("[data-param-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.activeParamGroup = btn.dataset.paramTab;
-        renderParamGroups();
-      });
-    });
-
-    bindParamControls(mount);
-
-    const advEl = document.getElementById("opt-advanced-text");
-    if (advEl) {
-      advEl.addEventListener("input", () => {
-        state.advancedText = advEl.value;
-        clearStalePreflight();
-        updateActiveParamTabDot();
-      });
-    }
+  function effectiveSensorForBatch() {
+    const f = state.f;
+    if (f.sensor && f.sensor !== "auto") return f.sensor;
+    const picked = state.inputs.products.filter((p) => f.selectedProducts.includes(p.name));
+    const detected = new Set(picked.map((p) => p.detected_sensor).filter(Boolean));
+    if (detected.size === 1) return [...detected][0];
+    return "auto";
   }
 
-  function findParamDef(name) {
-    for (const g of state.schema.PARAM_GROUPS) {
-      for (const p of g.params) {
-        if (p.name === name) return p;
+  function hasAnySelectedSensor(target) {
+    const f = state.f;
+    if (f.sensor === target) return true;
+    const prodMap = productMap();
+    return f.selectedProducts.some((name) => {
+      const ov = f.overrides[name] || {};
+      const eff = ov.sensor || f.sensor;
+      if (eff === target) return true;
+      if (eff === "auto") {
+        const p = prodMap.get(name);
+        return Boolean(p && p.detected_sensor === target);
       }
-    }
-    return { name, type: "text", default: null };
-  }
-
-  function renderOverridesPanel() {
-    const mount = document.getElementById("overrides-mount");
-    if (!mount || !state.schema) return;
-    if (state.selectedProducts.length < 2) {
-      mount.innerHTML = "";
-      return;
-    }
-
-    const sc = state.schema;
-    const rowsHtml = state.selectedProducts.map((prod) => {
-      const ov = state.overrides[prod] || {};
-      return `
-        <tr>
-          <td class="mono">${escapeHtml(prod)}</td>
-          <td>
-            <select data-ov-prod="${escapeHtml(prod)}" data-ov-field="sensor">
-              <option value="">${escapeHtml(t("override.inherit"))}</option>
-              ${sc.SENSORS.map((s) => `<option value="${escapeHtml(s)}"${ov.sensor === s ? " selected" : ""}>${escapeHtml(s)}</option>`).join("")}
-            </select>
-          </td>
-          <td>
-            <select data-ov-prod="${escapeHtml(prod)}" data-ov-field="api">
-              <option value="">${escapeHtml(t("override.inherit"))}</option>
-              ${sc.APIS.map((a) => `<option value="${escapeHtml(a)}"${ov.api === a ? " selected" : ""}>${escapeHtml(formatApiOption(a))}</option>`).join("")}
-            </select>
-          </td>
-          <td>
-            <select data-ov-prod="${escapeHtml(prod)}" data-ov-field="ancillary">
-              <option value="">${escapeHtml(t("override.inherit"))}</option>
-              ${sc.ANCILLARY_SOURCES.map((a) => `<option value="${escapeHtml(a)}"${ov.ancillary === a ? " selected" : ""}>${escapeHtml(formatAncillaryOption(a))}</option>`).join("")}
-            </select>
-          </td>
-          <td>
-            <select data-ov-prod="${escapeHtml(prod)}" data-ov-field="landmask">
-              <option value="">${escapeHtml(t("override.inherit"))}</option>
-              ${sc.LANDMASK_MODES.map((m) => `<option value="${escapeHtml(m)}"${ov.landmask === m ? " selected" : ""}>${escapeHtml(formatLandmaskOption(m))}</option>`).join("")}
-            </select>
-          </td>
-          <td>
-            <input type="text" data-ov-prod="${escapeHtml(prod)}" data-ov-field="output_name" value="${escapeHtml(ov.output_name || "")}" placeholder="${escapeHtml(t("override.inherit"))}">
-          </td>
-          <td>
-            <input type="text" class="mono" data-ov-prod="${escapeHtml(prod)}" data-ov-field="custom_params" value="${escapeHtml(ov.custom_params || "")}" placeholder="max_iter=50">
-          </td>
-        </tr>
-      `;
-    }).join("");
-
-    mount.innerHTML = `
-      <details class="panel" id="overrides-details" ${state.overridesOpen ? "open" : ""}>
-        <summary>${escapeHtml(t("phase.2_7"))}</summary>
-        <div class="panel-body">
-          <div class="card-header">
-            <span class="section-sub" style="margin:0;">${escapeHtml(t("override.hint"))}</span>
-            <button type="button" class="btn btn-sm" id="ov-reset-btn">${escapeHtml(t("override.reset"))}</button>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table override-table">
-              <thead>
-                <tr>
-                  <th>${escapeHtml(t("override.product"))}</th>
-                  <th>${escapeHtml(t("process.sensor"))}</th>
-                  <th>${escapeHtml(t("process.api"))}</th>
-                  <th>${escapeHtml(t("process.ancillary"))}</th>
-                  <th>${escapeHtml(t("process.landmask"))}</th>
-                  <th>${escapeHtml(t("process.output_name"))}</th>
-                  <th>${escapeHtml(t("override.custom_params"))}</th>
-                </tr>
-              </thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
-          </div>
-        </div>
-      </details>
-    `;
-
-    const ovDet = document.getElementById("overrides-details");
-    if (ovDet) {
-      ovDet.addEventListener("toggle", () => { state.overridesOpen = ovDet.open; });
-    }
-    mount.querySelectorAll("[data-ov-prod]").forEach((el) => {
-      const evt = el.tagName === "SELECT" ? "change" : "input";
-      el.addEventListener(evt, () => {
-        const prod = el.dataset.ovProd;
-        const field = el.dataset.ovField;
-        if (!state.overrides[prod]) state.overrides[prod] = {};
-        state.overrides[prod][field] = el.value;
-        clearStalePreflight();
-        if (field === "sensor" || field === "api") {
-          renderCoreOptions();
-          renderMasksManager();
-          renderParamGroups();
-        }
-      });
-    });
-
-    document.getElementById("ov-reset-btn").addEventListener("click", () => {
-      state.overrides = {};
-      state.preflightResult = null;
-      renderCoreOptions();
-      renderMasksManager();
-      renderParamGroups();
-      renderOverridesPanel();
-      renderRunPanel();
+      return false;
     });
   }
 
-  function exportFormProfile() {
+  function effectiveApiForBatch() {
+    const f = state.f;
+    if (f.api === "v4" || f.api === "v5") return f.api;
+    const v5Only = v5OnlySet();
+    if (v5Only.has(effectiveSensorForBatch())) return "v5";
+    const anyV5Only = f.sensor === "auto" && state.inputs.products.some(
+      (p) => f.selectedProducts.includes(p.name) && v5Only.has(p.detected_sensor)
+    );
+    return anyV5Only ? "v5" : "v4";
+  }
+
+  function jobInfo(prodName) {
+    const f = state.f;
+    const p = productMap().get(prodName);
+    const ov = f.overrides[prodName] || {};
+    const rawSensor = ov.sensor || f.sensor;
+    const sensor = rawSensor && rawSensor !== "auto" ? rawSensor : (p && p.detected_sensor) || "auto";
+    const rawApi = ov.api || f.api;
+    const effApi = rawApi === "v4" || rawApi === "v5" ? rawApi : (v5OnlySet().has(sensor) ? "v5" : "v4");
     return {
-      execMode: state.execMode,
-      maxWorkers: state.maxWorkers,
-      balanceCores: state.balanceCores,
-      sensor: state.sensor,
-      api: state.api,
-      fmt: state.fmt,
-      resolution: state.resolution,
-      preset: state.preset,
-      ancillary: state.ancillary,
-      landmask: state.landmask,
-      gswThreshold: state.gswThreshold,
-      gswAgg: state.gswAgg,
-      processLandExtra: state.processLandExtra,
-      cloudmaskEnabled: state.cloudmaskEnabled,
-      externalMaskPath: state.externalMaskPath,
-      externalMaskVar: state.externalMaskVar,
-      invertExternalMask: state.invertExternalMask,
-      customMaskMode: state.customMaskMode,
-      customMaskRegions: state.customMaskRegions,
-      paramValues: state.paramValues,
-      dirtyParams: [...state.dirtyParams],
-      advancedText: state.advancedText,
+      product: p,
+      sensor,
+      api: effApi,
+      ancillary: ov.ancillary || f.ancillary,
+      landmask: ov.landmask || f.landmask,
+      output: f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || ""),
+      fmt: effApi === "v5" ? "netcdf4" : f.fmt,
     };
   }
 
+  function canProcess() {
+    const s = state.setup || {};
+    return Boolean(s.modules_ok && s.auxdata_ok);
+  }
+
+  function meteoReady() {
+    const s = state.setup || {};
+    const c = s.credentials || {};
+    return Boolean(c.earthdata || c.cds || s.skip_creds);
+  }
+
+  // ============================================================ form <-> profile
+  function exportFormProfile() {
+    const f = state.f;
+    return {
+      execMode: f.execMode,
+      maxWorkers: f.maxWorkers,
+      balanceCores: f.balanceCores,
+      sensor: f.sensor,
+      api: f.api,
+      fmt: f.fmt,
+      resolution: f.resolution,
+      preset: f.preset,
+      ancillary: f.ancillary,
+      landmask: f.landmask,
+      gswThreshold: f.gswThreshold,
+      gswAgg: f.gswAgg,
+      processLandExtra: f.processLandExtra,
+      cloudmaskEnabled: f.cloudmaskEnabled,
+      externalMaskPath: f.externalMaskPath,
+      externalMaskVar: f.externalMaskVar,
+      invertExternalMask: f.invertExternalMask,
+      customMaskMode: f.customMaskMode,
+      customMaskRegions: f.customMaskRegions,
+      paramValues: f.paramValues,
+      dirtyParams: [...f.dirtyParams],
+      advancedText: f.advancedText,
+    };
+  }
+
+  // Apply either a saved profile (isHistoryCfg = false) or a backend job cfg.json
+  // from History (isHistoryCfg = true) to the form.
   function applyFormConfig(d, isHistoryCfg = false) {
     if (!d || typeof d !== "object") return;
+    const f = state.f;
     if (isHistoryCfg) {
-      // Map backend cfg.json schema back into UI state
-      state.sensor = d.sensor || "auto";
-      state.api = d.api || "auto";
-      state.fmt = d.fmt || "hdf4";
-      state.resolution = String(d.resolution || "60");
-      state.preset = d.preset || "none";
+      f.sensor = d.sensor || "auto";
+      f.api = d.api || "auto";
+      f.fmt = d.fmt || "hdf4";
+      f.resolution = String(d.resolution || "60");
+      f.preset = d.preset || "none";
       const ancAllow = new Set((state.schema && state.schema.ANCILLARY_SOURCES) || ["NASA", "ERA5", "none"]);
-      state.ancillary = ancAllow.has(d.ancillary) ? d.ancillary : "";
-      state.landmask = d.landmask || "mask";
-      state.gswThreshold = Number(d.gsw_threshold ?? 50);
-      state.gswAgg = Number(d.gsw_agg ?? 1);
-      state.processLandExtra = Boolean(d.process_land);
-      state.cloudmaskEnabled = d.cloudmask_enabled !== false;
-      state.externalMaskPath = d.external_mask_path || "";
-      state.externalMaskVar = d.external_mask_var || "";
-      state.invertExternalMask = Boolean(d.invert_external_mask);
-      state.customMaskMode = d.custom_mask_mode || "exclude";
-      state.customMaskRegions = Array.isArray(d.custom_mask_regions) ? d.custom_mask_regions.map((r) => ({ ...r })) : [];
-      state.balanceCores = d.balance_cores !== false;
-      state.outputName = d.output_name || "";
-      state.advancedText = "";
-      state.dirtyParams = new Set();
-      state.paramValues = {};
+      f.ancillary = ancAllow.has(d.ancillary) ? d.ancillary : "";
+      f.landmask = d.landmask || "mask";
+      f.gswThreshold = Number(d.gsw_threshold ?? 50);
+      f.gswAgg = Number(d.gsw_agg ?? 1);
+      f.processLandExtra = Boolean(d.process_land);
+      f.cloudmaskEnabled = d.cloudmask_enabled !== false;
+      f.externalMaskPath = d.external_mask_path || "";
+      f.externalMaskVar = d.external_mask_var || "";
+      f.invertExternalMask = Boolean(d.invert_external_mask);
+      f.customMaskMode = d.custom_mask_mode || "exclude";
+      f.customMaskRegions = Array.isArray(d.custom_mask_regions) ? d.custom_mask_regions.map((r) => ({ ...r })) : [];
+      f.balanceCores = d.balance_cores !== false;
+      f.outputName = d.output_name || "";
+      f.advancedText = "";
+      f.dirtyParams = new Set();
+      f.paramValues = {};
       initParamDefaults();
       const allKw = { ...(d.l1_kwargs || {}), ...(d.polymer_kwargs || {}), ...(d.v5_kwargs || {}) };
-      if (d._balanced_from_mp !== undefined) {
-        allKw.multiprocessing = d._balanced_from_mp;
-      }
+      if (d._balanced_from_mp !== undefined) allKw.multiprocessing = d._balanced_from_mp;
+      const known = new Set(allParams().map((p) => p.name));
       for (const [k, v] of Object.entries(allKw)) {
         if (v === undefined) continue;
         const def = findParamDef(k);
         if (k === "calib" && v === null) {
-          state.paramValues[k] = "";
-          state.advancedText += (state.advancedText ? "\n" : "") + "calib = null";
+          f.paramValues[k] = "";
+          f.advancedText += (f.advancedText ? "\n" : "") + "calib = null";
         } else if (def.type === "json") {
-          state.paramValues[k] = v != null ? JSON.stringify(v) : "";
-          state.dirtyParams.add(k);
+          f.paramValues[k] = v != null ? JSON.stringify(v) : "";
+          f.dirtyParams.add(k);
         } else if (def.type === "multiselect") {
-          state.paramValues[k] = Array.isArray(v) ? [...v] : [];
-          state.dirtyParams.add(k);
-        } else if (def.name === k && state.schema && state.schema.PARAM_GROUPS.some((g) => g.params.some((p) => p.name === k))) {
-          state.paramValues[k] = v;
-          if (!(k === "multiprocessing" && v === def.default)) {
-            state.dirtyParams.add(k);
-          }
+          f.paramValues[k] = Array.isArray(v) ? [...v] : [];
+          f.dirtyParams.add(k);
+        } else if (known.has(k)) {
+          f.paramValues[k] = v;
+          if (!(k === "multiprocessing" && v === def.default)) f.dirtyParams.add(k);
         } else {
-          state.advancedText += (state.advancedText ? "\n" : "") + `${k} = ${JSON.stringify(v)}`;
+          f.advancedText += (f.advancedText ? "\n" : "") + `${k} = ${JSON.stringify(v)}`;
         }
       }
       const normIn = String(d.input || "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -3657,253 +725,87 @@
       const products = state.inputs.products || [];
       let match = null;
       if (normIn) {
-        const suffixMatches = products
+        const suffix = products
           .filter((p) => normIn === p.name || normIn.endsWith(`/${p.name}`))
           .sort((a, b) => b.name.length - a.name.length);
-        match = suffixMatches[0] || products.find((p) => p.name === inBase || p.name.endsWith(`/${inBase}`)) || null;
+        match = suffix[0] || products.find((p) => p.name === inBase || p.name.endsWith(`/${inBase}`)) || null;
       }
-      state.selectedProducts = match ? [match.name] : [];
+      f.selectedProducts = match ? [match.name] : [];
     } else {
-      state.execMode = d.execMode || "serial";
-      state.maxWorkers = Number(d.maxWorkers || 2);
-      state.balanceCores = d.balanceCores !== false;
-      state.sensor = d.sensor || "auto";
-      state.api = d.api || "auto";
-      state.fmt = d.fmt || "hdf4";
-      state.resolution = String(d.resolution || "60");
-      state.preset = d.preset || "none";
-      state.ancillary = d.ancillary ?? "";
-      state.landmask = d.landmask || "mask";
-      state.gswThreshold = Number(d.gswThreshold ?? 50);
-      state.gswAgg = Number(d.gswAgg ?? 1);
-      state.processLandExtra = Boolean(d.processLandExtra);
-      state.cloudmaskEnabled = d.cloudmaskEnabled !== false;
-      state.externalMaskPath = d.externalMaskPath || "";
-      state.externalMaskVar = d.externalMaskVar || "";
-      state.invertExternalMask = Boolean(d.invertExternalMask);
-      state.customMaskMode = d.customMaskMode || "exclude";
-      state.customMaskRegions = Array.isArray(d.customMaskRegions) ? d.customMaskRegions.map((r) => ({ ...r })) : [];
-      state.outputName = d.outputName || "";
-      state.dirtyParams = new Set(Array.isArray(d.dirtyParams) ? d.dirtyParams : []);
-      state.paramValues = { ...(d.paramValues || {}) };
+      f.execMode = d.execMode === "parallel" ? "parallel" : "serial";
+      f.maxWorkers = Number(d.maxWorkers || 2);
+      f.balanceCores = d.balanceCores !== false;
+      f.sensor = d.sensor || "auto";
+      f.api = d.api || "auto";
+      f.fmt = d.fmt || "hdf4";
+      f.resolution = String(d.resolution || "60");
+      f.preset = d.preset || "none";
+      f.ancillary = d.ancillary ?? "";
+      f.landmask = d.landmask || "mask";
+      f.gswThreshold = Number(d.gswThreshold ?? 50);
+      f.gswAgg = Number(d.gswAgg ?? 1);
+      f.processLandExtra = Boolean(d.processLandExtra);
+      f.cloudmaskEnabled = d.cloudmaskEnabled !== false;
+      f.externalMaskPath = d.externalMaskPath || "";
+      f.externalMaskVar = d.externalMaskVar || "";
+      f.invertExternalMask = Boolean(d.invertExternalMask);
+      f.customMaskMode = d.customMaskMode || "exclude";
+      f.customMaskRegions = Array.isArray(d.customMaskRegions) ? d.customMaskRegions.map((r) => ({ ...r })) : [];
+      f.outputName = d.outputName || "";
+      f.dirtyParams = new Set(Array.isArray(d.dirtyParams) ? d.dirtyParams : []);
+      f.paramValues = { ...(d.paramValues || {}) };
       initParamDefaults();
-      state.advancedText = d.advancedText || "";
+      f.advancedText = d.advancedText || "";
     }
-    const hasManualBitmask = state.dirtyParams.has("BITMASK_INVALID");
-    if (!hasManualBitmask && (state.landmask === "process" || state.processLandExtra)) {
-      state.paramValues.BITMASK_INVALID = Number(state.paramValues.BITMASK_INVALID ?? 551) & ~1;
-      state.landBitClearedByLandMode = true;
+    if (!f.dirtyParams.has("BITMASK_INVALID") && (f.landmask === "process" || f.processLandExtra)) {
+      f.paramValues.BITMASK_INVALID = Number(f.paramValues.BITMASK_INVALID ?? 551) & ~1;
+      f.landBitClearedByLandMode = true;
     } else {
-      state.landBitClearedByLandMode = false;
+      f.landBitClearedByLandMode = false;
     }
-    state.overrides = {};
-    state.processErrors = [];
-    state.preflightResult = null;
+    f.overrides = {};
+    state.launchErrors = [];
+    invalidatePreflight();
   }
 
-  function renderProfilesBar() {
-    const mount = document.getElementById("profiles-bar-mount");
-    if (!mount) return;
-    const profiles = state.profiles || [];
-    const noticeHtml = state.profileNotice
-      ? `<div class="banner banner-${state.profileNotice.kind}" style="margin-top:10px;margin-bottom:0;">${escapeHtml(state.profileNotice.text)}</div>`
-      : "";
-
-    mount.innerHTML = `
-      <details class="panel" id="profiles-details"${(state.profilesOpen || state.profileNotice) ? " open" : ""}>
-        <summary>${escapeHtml(t("profiles.title"))}</summary>
-        <div class="panel-body">
-          <p class="section-sub" style="margin-top:0;">${escapeHtml(t("profiles.hint"))}</p>
-          <div class="form-grid" style="align-items:end;">
-            <div class="field">
-              <label for="profile-select">${escapeHtml(t("profiles.pick"))}</label>
-              <div class="input-with-btn">
-                <select id="profile-select">
-                  <option value="">${escapeHtml(t("profiles.none"))}</option>
-                  ${profiles.map((p) => `<option value="${escapeHtml(p.name)}"${state.selectedProfile === p.name ? " selected" : ""}>${escapeHtml(p.name)} (${escapeHtml(p.sensor || "auto")} · ${escapeHtml(p.landmask || "mask")})</option>`).join("")}
-                </select>
-                <button type="button" class="btn btn-sm" id="profile-load-btn" ${state.selectedProfile ? "" : "disabled"}>${escapeHtml(t("profiles.load"))}</button>
-                <button type="button" class="btn btn-danger btn-sm" id="profile-delete-btn" ${state.selectedProfile ? "" : "disabled"}>${escapeHtml(t("profiles.delete"))}</button>
-              </div>
-            </div>
-            <div class="field">
-              <label for="profile-name-input">${escapeHtml(t("profiles.save"))}</label>
-              <div class="input-with-btn">
-                <input type="text" id="profile-name-input" value="${escapeHtml(state.profileNameDraft)}" placeholder="${escapeHtml(t("profiles.name_ph"))}">
-                <button type="button" class="btn btn-primary btn-sm" id="profile-save-btn">${escapeHtml(t("profiles.save"))}</button>
-              </div>
-            </div>
-          </div>
-          ${noticeHtml}
-        </div>
-      </details>
-    `;
-
-    const profDet = document.getElementById("profiles-details");
-    if (profDet) {
-      profDet.addEventListener("toggle", () => { state.profilesOpen = profDet.open; });
-    }
-    document.getElementById("profile-select").addEventListener("change", (e) => {
-      state.selectedProfile = e.target.value;
-      renderProfilesBar();
-    });
-    document.getElementById("profile-name-input").addEventListener("input", (e) => {
-      state.profileNameDraft = e.target.value;
-    });
-    document.getElementById("profile-load-btn").addEventListener("click", async () => {
-      if (!state.selectedProfile) return;
-      try {
-        const res = await apiJson(`/api/profiles/${encodeURIComponent(state.selectedProfile)}`);
-        applyFormConfig(res.data, false);
-        state.processNotice = "";
-        state.profileNotice = { kind: "ok", text: t("profiles.loaded", { name: res.name }) };
-        renderMainContent();
-      } catch (err) {
-        state.profileNotice = { kind: "err", text: err.detail || err.message };
-        renderProfilesBar();
-      }
-    });
-    document.getElementById("profile-save-btn").addEventListener("click", async () => {
-      const name = (state.profileNameDraft || state.selectedProfile || "").trim();
-      if (!name) return;
-      try {
-        const res = await apiJson("/api/profiles", {
-          method: "POST",
-          body: JSON.stringify({ name, data: exportFormProfile() }),
-        });
-        state.profiles = res.profiles || [];
-        state.selectedProfile = res.name || name;
-        state.profileNameDraft = "";
-        state.profileNotice = { kind: "ok", text: t("profiles.saved", { name: state.selectedProfile }) };
-        renderProfilesBar();
-      } catch (err) {
-        state.profileNotice = { kind: "err", text: err.detail || err.message };
-        renderProfilesBar();
-      }
-    });
-    document.getElementById("profile-delete-btn").addEventListener("click", async () => {
-      if (!state.selectedProfile) return;
-      const target = state.selectedProfile;
-      try {
-        const res = await apiJson(`/api/profiles/${encodeURIComponent(target)}`, { method: "DELETE" });
-        state.profiles = res.profiles || [];
-        state.selectedProfile = "";
-        state.profileNotice = { kind: "info", text: t("profiles.deleted", { name: target }) };
-        renderProfilesBar();
-      } catch (err) {
-        state.profileNotice = { kind: "err", text: err.detail || err.message };
-        renderProfilesBar();
-      }
-    });
+  // ---------------------------------------------------------------- draft persistence
+  function scheduleDraftSave() {
+    if (state.draftTimer) clearTimeout(state.draftTimer);
+    state.draftTimer = setTimeout(() => {
+      state.draftTimer = null;
+      const f = state.f;
+      const payload = {
+        form: { ...exportFormProfile(), outputName: f.outputName },
+        selectedProducts: f.selectedProducts,
+        overrides: f.overrides,
+      };
+      lsSet(STORE.draft, JSON.stringify(payload));
+    }, 300);
   }
 
-  function renderRunPanel() {
-    const mount = document.getElementById("run-panel-mount");
-    if (!mount) return;
-    const errsHtml = state.processErrors.length
-      ? `<div class="banner banner-err" style="margin-bottom:8px;">
-          <div class="run-banner-head">
-            <div style="min-width:0;flex:1;">
-              ${state.processErrors.map((e) => `<div class="markdown-block" style="margin-bottom:4px;">${renderMarkdown(e)}</div>`).join("")}
-            </div>
-            <button type="button" class="banner-close-btn" id="run-dismiss-errors" aria-label="${escapeHtml(t("preflight.dismiss"))}" title="${escapeHtml(t("preflight.dismiss"))}">×</button>
-          </div>
-        </div>`
-      : "";
-    const noticeHtml = state.processNotice
-      ? `<div class="banner banner-info" style="margin-bottom:8px;">
-          <div class="run-banner-head">
-            <span>${escapeHtml(state.processNotice)}</span>
-            <button type="button" class="banner-close-btn" id="run-dismiss-notice" aria-label="${escapeHtml(t("preflight.dismiss"))}" title="${escapeHtml(t("preflight.dismiss"))}">×</button>
-          </div>
-        </div>`
-      : "";
-
-    let preflightHtml = "";
-    if (state.preflightResult) {
-      const pf = state.preflightResult;
-      const hasErr = !pf.ok || pf.results.some((r) => !r.ok);
-      const hasWarn = pf.low_disk || pf.results.some((r) => (r.warnings || []).length > 0);
-      const kind = hasErr ? "err" : (hasWarn ? "warn" : "ok");
-      const headline = hasErr
-        ? t("preflight.has_errors")
-        : (hasWarn ? t("preflight.has_warnings") : t("preflight.ok_all", { n: pf.results.length }));
-      const sysNotes = [];
-      if (pf.auxdata_ok === false) {
-        const probs = (pf.auxdata_problems || []).join(", ") || "unknown";
-        sysNotes.push(`<div style="color:var(--err);font-size:12.5px;margin-top:6px;">× ${escapeHtml(t("preflight.auxdata_bad", { problems: probs }))}</div>`);
-      }
-      if (pf.low_disk) {
-        sysNotes.push(`<div style="color:var(--warn);font-size:12.5px;margin-top:6px;">! ${escapeHtml(t("process.low_disk", { mb: pf.free_space_mb ?? 0 }))}</div>`);
-      }
-      const itemsHtml = pf.results.map((r) => {
-        const errs = (r.errors || []).map((e) => `<div style="color:var(--err);">× ${escapeHtml(e)}</div>`).join("");
-        const warns = (r.warnings || []).map((w) => `<div style="color:var(--warn);">! ${escapeHtml(w)}</div>`).join("");
-        const infos = (r.info || []).map((inf) => `<div style="color:var(--text-muted);">✓ ${escapeHtml(inf)}</div>`).join("");
-        return `
-          <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(0,0,0,0.08);">
-            <strong class="mono">${escapeHtml(r.input_name || r.input)}</strong>
-            <div style="font-size:12.5px;margin-top:4px;">${infos}${warns}${errs}</div>
-          </div>
-        `;
-      }).join("");
-      preflightHtml = `
-        <div class="banner banner-${kind}" style="margin-bottom:10px;">
-          <div class="run-banner-head">
-            <strong>${escapeHtml(headline)}</strong>
-            <button type="button" class="banner-close-btn" id="run-dismiss-preflight" aria-label="${escapeHtml(t("preflight.dismiss"))}" title="${escapeHtml(t("preflight.dismiss"))}">×</button>
-          </div>
-          ${sysNotes.join("")}
-          ${itemsHtml}
-        </div>
-      `;
+  function restoreDraft() {
+    const raw = lsGet(STORE.draft, "");
+    if (!raw) {
+      initParamDefaults();
+      return;
     }
-
-    const execSummary = state.execMode === "parallel"
-      ? `${t("exec.parallel")} (${state.maxWorkers})`
-      : t("exec.serial");
-    const pfBadge = state.preflightResult
-      ? (state.preflightResult.ok && !state.preflightResult.results.some((r) => !r.ok)
-          ? `<span class="badge badge-ok">${escapeHtml(t("preflight.badge_ok"))}</span>`
-          : `<span class="badge badge-err">${escapeHtml(t("preflight.badge_err"))}</span>`)
-      : "";
-
-    mount.innerHTML = `
-      <div class="run-bar-inner">
-        <div class="run-bar-notices">
-          ${errsHtml}
-          ${noticeHtml}
-          ${preflightHtml}
-        </div>
-        <div class="run-bar-row">
-          <div class="run-bar-summary">
-            <strong>${escapeHtml(t("process.selected_count", { n: state.selectedProducts.length }))}</strong>
-            <span>·</span>
-            <span>${escapeHtml(execSummary)}</span>
-            ${pfBadge}
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn" id="preflight-check-btn" ${state.selectedProducts.length === 0 || state.preflightBusy ? "disabled" : ""}>
-              ${escapeHtml(state.preflightBusy ? t("preflight.checking") : t("preflight.btn"))}
-            </button>
-            <button type="button" class="btn btn-primary btn-lg" id="run-polymer-btn" ${state.selectedProducts.length === 0 ? "disabled" : ""}>
-              ${escapeHtml(t("process.run"))}
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const dismissErr = document.getElementById("run-dismiss-errors");
-    if (dismissErr) dismissErr.addEventListener("click", () => { state.processErrors = []; renderRunPanel(); });
-    const dismissNotice = document.getElementById("run-dismiss-notice");
-    if (dismissNotice) dismissNotice.addEventListener("click", () => { state.processNotice = ""; renderRunPanel(); });
-    const dismissPf = document.getElementById("run-dismiss-preflight");
-    if (dismissPf) dismissPf.addEventListener("click", () => { state.preflightResult = null; renderRunPanel(); });
-    document.getElementById("run-polymer-btn").addEventListener("click", submitEnqueue);
-    document.getElementById("preflight-check-btn").addEventListener("click", runPreflightCheck);
+    try {
+      const d = JSON.parse(raw);
+      applyFormConfig(d.form || {}, false);
+      const valid = new Set((state.inputs.products || []).map((p) => p.name));
+      state.f.selectedProducts = (d.selectedProducts || []).filter((n) => valid.has(n));
+      const ov = {};
+      for (const [k, v] of Object.entries(d.overrides || {})) {
+        if (valid.has(k) && v && typeof v === "object") ov[k] = { ...v };
+      }
+      state.f.overrides = ov;
+    } catch (_) {
+      state.f = defaultForm();
+      initParamDefaults();
+    }
   }
 
+  // ============================================================ payload building
   function parseJsonOrThrow(name, raw) {
     const trimmed = String(raw || "").trim();
     if (!trimmed || trimmed === "null") return null;
@@ -3928,20 +830,18 @@
     let start = 0;
     let depth = 0;
     let inStr = false;
-    let esc = false;
+    let escNext = false;
     for (let i = 0; i < txt.length; i++) {
       const ch = txt[i];
       if (inStr) {
-        if (esc) esc = false;
-        else if (ch === "\\") esc = true;
+        if (escNext) escNext = false;
+        else if (ch === "\\") escNext = true;
         else if (ch === "\"") inStr = false;
         continue;
       }
-      if (ch === "\"") {
-        inStr = true;
-      } else if (ch === "{" || ch === "[") {
-        depth++;
-      } else if (ch === "}" || ch === "]") {
+      if (ch === "\"") inStr = true;
+      else if (ch === "{" || ch === "[") depth++;
+      else if (ch === "}" || ch === "]") {
         if (depth > 0) depth--;
       } else if (depth === 0) {
         if (ch === "\n" || ch === ";") {
@@ -3954,7 +854,6 @@
       }
     }
     parts.push(txt.slice(start));
-
     const out = {};
     for (const part of parts) {
       const s = part.trim();
@@ -3972,61 +871,43 @@
     return out;
   }
 
-  function buildJobsRequestPayload({ requireAncillary = true } = {}) {
+  function buildJobsPayload({ requireAncillary = true } = {}) {
+    const f = state.f;
     const errs = [];
-
-    if (!state.selectedProducts.length) {
-      errs.push(t("process.no_products"));
-    }
-    if (requireAncillary && !state.ancillary) {
-      errs.push(t("process.ancillary_need_choice"));
-    }
+    if (!f.selectedProducts.length) errs.push(t("ui.issue.no_scenes"));
+    if (requireAncillary && !f.ancillary) errs.push(t("process.ancillary_need_choice"));
 
     const freeMb = (state.inputs && state.inputs.free_space_mb) ?? (state.setup && state.setup.free_space_mb) ?? 0;
-    if (requireAncillary && freeMb < 500) {
-      errs.push(t("process.low_disk", { mb: freeMb }));
-    }
+    if (requireAncillary && freeMb < 500) errs.push(t("process.low_disk", { mb: freeMb }));
 
     const creds = (state.setup && state.setup.credentials) || {};
-    const prodMap = new Map((state.inputs.products || []).map((p) => [p.name, p]));
+    const prodMap = productMap();
 
-    for (const prodName of state.selectedProducts) {
+    for (const prodName of f.selectedProducts) {
       const p = prodMap.get(prodName);
-      const ov = state.overrides[prodName] || {};
-      const effAnc = ov.ancillary || state.ancillary;
-      if (requireAncillary) {
-        if (effAnc === "NASA" && !creds.earthdata) {
-          errs.push(t("process.ancillary_missing_creds", { source: "NASA" }));
-        }
-        if (effAnc === "ERA5" && !creds.cds) {
-          errs.push(t("process.ancillary_missing_creds", { source: "ERA5" }));
-        }
-        if (p && p.missing_companion) {
-          errs.push(t("process.prisma_needs_pair", { product: p.name, companion: p.missing_companion }));
-        }
-        const effSensor = ov.sensor || state.sensor;
-        const isPrisma = effSensor === "PRISMA" || (effSensor === "auto" && p && p.detected_sensor === "PRISMA");
-        if (isPrisma && !creds.earthdata && !creds.cds) {
-          errs.push(t("process.prisma_needs_creds"));
-        }
-        if (isPrisma && effAnc === "none") {
-          errs.push(t("process.prisma_no_climatology"));
-        }
+      const ov = f.overrides[prodName] || {};
+      const effAnc = ov.ancillary || f.ancillary;
+      if (!requireAncillary) continue;
+      if (effAnc === "NASA" && !creds.earthdata) errs.push(t("process.ancillary_missing_creds", { source: "NASA" }));
+      if (effAnc === "ERA5" && !creds.cds) errs.push(t("process.ancillary_missing_creds", { source: "ERA5" }));
+      if (p && p.missing_companion) {
+        errs.push(t("process.prisma_needs_pair", { product: p.name, companion: p.missing_companion }));
       }
+      const effSensor = ov.sensor || f.sensor;
+      const isPrisma = effSensor === "PRISMA" || (effSensor === "auto" && p && p.detected_sensor === "PRISMA");
+      if (isPrisma && !creds.earthdata && !creds.cds) errs.push(t("process.prisma_needs_creds"));
+      if (isPrisma && effAnc === "none") errs.push(t("process.prisma_no_climatology"));
     }
 
-    // Build shared l1_kwargs, polymer_kwargs, v5_kwargs
     const l1_kwargs = {};
-    const polymer_kwargs = {
-      multiprocessing: Number(state.paramValues.multiprocessing ?? -1),
-    };
+    const polymer_kwargs = { multiprocessing: Number(f.paramValues.multiprocessing ?? -1) };
     const v5_kwargs = {};
 
     try {
       for (const grp of state.schema.PARAM_GROUPS) {
         for (const p of grp.params) {
           if (p.name === "multiprocessing") continue;
-          const val = state.paramValues[p.name];
+          const val = f.paramValues[p.name];
           if (grp.id === "crop") {
             const num = Number(val);
             if (val !== p.default && val !== "" && val !== null && val !== undefined && Number.isFinite(num)) {
@@ -4040,22 +921,14 @@
               if (parsed !== null) v5_kwargs[p.name] = parsed;
             } else if (p.type === "multiselect") {
               const cur = Array.isArray(val) ? val : [];
-              if (JSON.stringify(cur) !== JSON.stringify(p.default) || state.dirtyParams.has(p.name)) {
-                v5_kwargs[p.name] = cur;
-              }
-            } else if (val !== p.default || state.dirtyParams.has(p.name)) {
+              if (JSON.stringify(cur) !== JSON.stringify(p.default) || f.dirtyParams.has(p.name)) v5_kwargs[p.name] = cur;
+            } else if (val !== p.default || f.dirtyParams.has(p.name)) {
               v5_kwargs[p.name] = val;
             }
             continue;
           }
-          if (!state.cloudmaskEnabled && MASK_MANAGED_ATMOS.has(p.name)) {
-            continue;
-          }
-          if (
-            p.name === "BITMASK_INVALID" &&
-            !state.dirtyParams.has("BITMASK_INVALID") &&
-            (Number(val) | 1) === p.default
-          ) {
+          if (!f.cloudmaskEnabled && MASK_MANAGED_ATMOS.has(p.name)) continue;
+          if (p.name === "BITMASK_INVALID" && !f.dirtyParams.has("BITMASK_INVALID") && (Number(val) | 1) === p.default) {
             continue;
           }
           if (p.type === "json") {
@@ -4063,13 +936,9 @@
             if (parsed !== null) polymer_kwargs[p.name] = parsed;
           } else if (p.type === "multiselect") {
             const cur = Array.isArray(val) ? val : [];
-            if (JSON.stringify(cur) !== JSON.stringify(p.default) || state.dirtyParams.has(p.name)) {
-              polymer_kwargs[p.name] = cur;
-            }
-          } else if (val !== p.default || state.dirtyParams.has(p.name)) {
-            if (val !== null && val !== "" && !Number.isNaN(val)) {
-              polymer_kwargs[p.name] = val;
-            }
+            if (JSON.stringify(cur) !== JSON.stringify(p.default) || f.dirtyParams.has(p.name)) polymer_kwargs[p.name] = cur;
+          } else if (val !== p.default || f.dirtyParams.has(p.name)) {
+            if (val !== null && val !== "" && !Number.isNaN(val)) polymer_kwargs[p.name] = val;
           }
         }
       }
@@ -4077,315 +946,2147 @@
       errs.push(jsonErr.message);
     }
 
-    let jobsPayload = [];
-    const v5OnlySet = new Set((state.schema && state.schema.V5_ONLY_SENSORS) || []);
+    let jobs = [];
+    const v5Only = v5OnlySet();
     try {
       const optNum = (v, fallback) => {
         if (v === null || v === undefined || v === "") return fallback;
         const n = Number(v);
         return Number.isFinite(n) ? n : fallback;
       };
-      const cleanRegions = (state.customMaskRegions || []).map((r) => ({
+      const cleanRegions = (f.customMaskRegions || []).map((r) => ({
         sline: optNum(r.sline, 0),
         eline: optNum(r.eline, -1),
         scol: optNum(r.scol, 0),
         ecol: optNum(r.ecol, -1),
       }));
-      const globalProcessLand = state.landmask === "process" || state.processLandExtra;
-      jobsPayload = state.selectedProducts.map((prodName) => {
+      const globalProcessLand = f.landmask === "process" || f.processLandExtra;
+      jobs = f.selectedProducts.map((prodName) => {
         const prodMeta = prodMap.get(prodName);
-        const ov = state.overrides[prodName] || {};
+        const ov = f.overrides[prodName] || {};
         const ovPk = ov.custom_params ? parseOverrideParams(ov.custom_params) : {};
-        const effLandmask = ov.landmask || state.landmask;
-        const effProcessLand = effLandmask === "process" || (!ov.landmask && state.processLandExtra);
+        const effLandmask = ov.landmask || f.landmask;
+        const effProcessLand = effLandmask === "process" || (!ov.landmask && f.processLandExtra);
         const jobPk = { ...polymer_kwargs };
         if ("BITMASK_INVALID" in jobPk && !("BITMASK_INVALID" in ovPk)) {
           const bm = Number(jobPk.BITMASK_INVALID);
-          if (effProcessLand && !globalProcessLand) {
-            jobPk.BITMASK_INVALID = bm & ~1;
-          } else if (!effProcessLand && globalProcessLand) {
-            jobPk.BITMASK_INVALID = bm | 1;
-          }
+          if (effProcessLand && !globalProcessLand) jobPk.BITMASK_INVALID = bm & ~1;
+          else if (!effProcessLand && globalProcessLand) jobPk.BITMASK_INVALID = bm | 1;
         }
         const effJobSensor = (ov.sensor && ov.sensor !== "auto")
           ? ov.sensor
-          : (state.sensor && state.sensor !== "auto" ? state.sensor : (prodMeta && prodMeta.detected_sensor) || "auto");
-        const rawJobApi = ov.api || state.api;
-        const effJobApi = (rawJobApi === "v4" || rawJobApi === "v5")
-          ? rawJobApi
-          : (v5OnlySet.has(effJobSensor) ? "v5" : "v4");
+          : (f.sensor && f.sensor !== "auto" ? f.sensor : (prodMeta && prodMeta.detected_sensor) || "auto");
+        const rawJobApi = ov.api || f.api;
+        const effJobApi = (rawJobApi === "v4" || rawJobApi === "v5") ? rawJobApi : (v5Only.has(effJobSensor) ? "v5" : "v4");
         if (
           effJobApi === "v5" &&
           v5_kwargs.outputs === "named" &&
-          (
-            !Array.isArray(v5_kwargs.outputs_names) ||
+          (!Array.isArray(v5_kwargs.outputs_names) ||
             !v5_kwargs.outputs_names.length ||
-            v5_kwargs.outputs_names.some((n) => typeof n !== "string" || !n.trim())
-          )
+            v5_kwargs.outputs_names.some((n) => typeof n !== "string" || !n.trim()))
         ) {
           errs.push(t("process.v5_outputs_named_missing"));
         }
-        const rawOutName = state.selectedProducts.length === 1
-          ? state.outputName
-          : (ov.output_name || "");
         return {
           input: prodName,
-          sensor: ov.sensor || state.sensor,
-          api: ov.api || state.api,
-          fmt: state.fmt,
-          resolution: state.resolution,
-          ancillary: ov.ancillary || state.ancillary || (requireAncillary ? "none" : "auto"),
+          sensor: ov.sensor || f.sensor,
+          api: ov.api || f.api,
+          fmt: f.fmt,
+          resolution: f.resolution,
+          ancillary: ov.ancillary || f.ancillary || (requireAncillary ? "none" : "auto"),
           landmask: effLandmask,
           process_land: effProcessLand,
-          cloudmask_enabled: state.cloudmaskEnabled,
-          gsw_threshold: state.gswThreshold,
-          gsw_agg: state.gswAgg,
-          external_mask_path: state.externalMaskPath,
-          external_mask_var: state.externalMaskVar,
-          invert_external_mask: state.invertExternalMask,
-          custom_mask_mode: state.customMaskMode,
+          cloudmask_enabled: f.cloudmaskEnabled,
+          gsw_threshold: f.gswThreshold,
+          gsw_agg: f.gswAgg,
+          external_mask_path: f.externalMaskPath,
+          external_mask_var: f.externalMaskVar,
+          invert_external_mask: f.invertExternalMask,
+          custom_mask_mode: f.customMaskMode,
           custom_mask_regions: cleanRegions,
-          preset: state.preset,
-          balance_cores: state.balanceCores,
-          output_name: rawOutName,
+          preset: f.preset,
+          balance_cores: f.balanceCores,
+          output_name: f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || ""),
           l1_kwargs,
           polymer_kwargs: jobPk,
           override_kwargs: ovPk,
           v5_kwargs,
-          advanced_text: state.advancedText,
+          advanced_text: f.advancedText,
         };
       });
     } catch (ovErr) {
       errs.push(ovErr.message);
     }
-    return { errs, jobsPayload };
+    return { errs: [...new Set(errs)], jobs };
   }
 
-  async function runPreflightCheck() {
-    state.processErrors = [];
-    state.processNotice = "";
-    const { errs, jobsPayload } = buildJobsRequestPayload({ requireAncillary: false });
-    if (errs.length) {
-      state.processErrors = [...new Set(errs)];
-      renderRunPanel();
+  // ============================================================ data loading
+  async function loadAll() {
+    const boot = await api("/api/bootstrap");
+    state.lang = boot.lang;
+    state.languages = boot.languages;
+    state.strings = boot.strings;
+    state.schema = boot.schema;
+    state.setup = boot.setup;
+    state.jobs = boot.jobs;
+    state.profiles = boot.profiles || [];
+    document.documentElement.lang = state.lang;
+    initParamDefaults();
+
+    if (state.setup.licence_accepted) {
+      const [inputsRes, outputsRes, historyRes] = await Promise.all([
+        api("/api/inputs").catch(() => ({ products: [], mask_candidates: [], masks: [], free_space_mb: 0 })),
+        api("/api/outputs").catch(() => ({ files: [] })),
+        api("/api/history").catch(() => ({ rows: [] })),
+      ]);
+      state.inputs = inputsRes;
+      state.masks = inputsRes.masks || [];
+      state.outputs = outputsRes.files || [];
+      state.history = historyRes.rows || [];
+      if (!state.selectedOutput && state.outputs.length) state.selectedOutput = state.outputs[0].name;
+      restoreDraft();
+      if (state.lastBatchId) {
+        state.batchRows = state.history.filter((r) => r.batch_id === state.lastBatchId).reverse();
+        state.chimePlayed.add(state.lastBatchId);
+      }
+    } else {
+      const lic = await api("/api/licence").catch(() => ({ text: "" }));
+      state.licenceText = lic.text || "";
+    }
+    syncPrevRunning();
+  }
+
+  function syncPrevRunning() {
+    const active = (state.jobs && state.jobs.active) || [];
+    state.prevRunningIds = new Set(active.map((j) => j.run_id));
+    state.prevAuxRunning = Boolean(state.setup && state.setup.aux_job && state.setup.aux_job.running);
+  }
+
+  async function refreshInputs() {
+    try {
+      state.inputs = await api("/api/inputs");
+      state.masks = state.inputs.masks || [];
+      const valid = new Set(state.inputs.products.map((p) => p.name));
+      state.f.selectedProducts = state.f.selectedProducts.filter((n) => valid.has(n));
+      scheduleDraftSave();
+    } catch (err) {
+      toast("err", errText(err));
+    }
+    renderPage();
+    renderNavBadges();
+  }
+
+  async function refreshOutputs() {
+    try {
+      const res = await api("/api/outputs");
+      state.outputs = res.files || [];
+    } catch (_) {
       return;
     }
-    state.preflightBusy = true;
-    renderRunPanel();
+    if (!state.outputs.some((o) => o.name === state.selectedOutput)) {
+      clearPreview();
+      state.selectedOutput = state.outputs.length ? state.outputs[0].name : "";
+      state.outputVars = [];
+      if (state.selectedOutput && state.route.view === "results") loadOutputVars(state.selectedOutput);
+    }
+    renderNavBadges();
+    if (state.route.view === "results" || state.route.view === "overview") renderPage();
+  }
+
+  async function refreshHistory() {
     try {
-      const pf = await apiJson("/api/jobs/preflight", {
-        method: "POST",
-        body: JSON.stringify({ jobs: jobsPayload }),
+      const res = await api("/api/history");
+      state.history = res.rows || [];
+    } catch (_) {
+      return;
+    }
+    if (state.route.view === "activity" && state.route.tab === "history") renderHistoryRows();
+  }
+
+  async function refreshStatus() {
+    try {
+      state.setup = await api("/api/status");
+    } catch (_) {
+      return;
+    }
+    renderNavBadges();
+    renderTelemetry();
+    if (["overview", "setup", "run"].includes(state.route.view)) renderPage();
+  }
+
+  async function loadOutputVars(filename) {
+    if (!filename) {
+      state.outputVars = [];
+      return;
+    }
+    try {
+      const res = await api(`/api/outputs/${encodeURIComponent(filename)}/vars`);
+      state.outputVars = res.vars || [];
+    } catch (_) {
+      state.outputVars = [];
+    }
+    if (state.route.view === "results") renderPage();
+  }
+
+  async function refreshStorage() {
+    try {
+      state.storage = await api("/api/storage/summary");
+    } catch (_) {
+      state.storage = null;
+    }
+    if (state.route.view === "setup") renderPage();
+  }
+
+  // ============================================================ SSE live feed
+  function connectSSE() {
+    const wanted = state.lastBatchId || "";
+    if (state.sse && state.sseBatchId === wanted) return;
+    if (state.sse) {
+      state.sse.close();
+      state.sse = null;
+    }
+    if (state.sseRetryTimer) {
+      clearTimeout(state.sseRetryTimer);
+      state.sseRetryTimer = null;
+    }
+    if (!state.setup || !state.setup.licence_accepted || state.shutdownDone) return;
+    state.sseBatchId = wanted;
+    const url = wanted ? `/api/jobs/stream?batch_id=${encodeURIComponent(wanted)}` : "/api/jobs/stream";
+    const es = new EventSource(url);
+    state.sse = es;
+    es.onmessage = (evt) => {
+      try {
+        onStream(JSON.parse(evt.data));
+      } catch (_) {}
+    };
+    es.onerror = () => {
+      es.close();
+      if (state.sse === es) state.sse = null;
+      if (!state.sseRetryTimer && !state.shutdownDone) {
+        state.sseRetryTimer = setTimeout(() => {
+          state.sseRetryTimer = null;
+          connectSSE();
+        }, 2500);
+      }
+    };
+  }
+
+  function onStream(msg) {
+    if (msg.jobs) {
+      const prev = state.prevRunningIds;
+      const next = new Set((msg.jobs.active || []).map((j) => j.run_id));
+      state.jobs = msg.jobs;
+      const finishedAny = [...prev].some((id) => !next.has(id));
+      state.prevRunningIds = next;
+      if (msg.batch_rows !== undefined) {
+        state.batchRows = msg.batch_rows || [];
+        state.batchFailedCount = msg.batch_failed_count || 0;
+      }
+      if (finishedAny) {
+        refreshOutputs();
+        refreshHistory();
+        refreshStatus();
+      }
+      for (const rid of state.openJobLogs) {
+        if (next.has(rid)) fetchJobLog(rid);
+      }
+      maybeChime();
+      renderNavBadges();
+      renderTelemetry();
+      renderJobsChip();
+      renderLiveRegions();
+    }
+    if (msg.aux_job && state.setup) {
+      const was = state.prevAuxRunning;
+      const isRunning = Boolean(msg.aux_job.running);
+      state.setup.aux_job = msg.aux_job;
+      state.prevAuxRunning = isRunning;
+      if (was && !isRunning) refreshStatus();
+      else if (isRunning && state.route.view === "setup") renderAuxRegion();
+    }
+  }
+
+  async function fetchJobLog(runId) {
+    try {
+      const res = await api(`/api/jobs/${encodeURIComponent(runId)}/log?tail=300`);
+      state.jobLogCache[runId] = res.log || "";
+      const el = document.querySelector(`[data-job-log="${CSS.escape(runId)}"]`);
+      if (el) {
+        const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+        el.textContent = state.jobLogCache[runId];
+        if (atBottom) el.scrollTop = el.scrollHeight;
+      }
+    } catch (_) {}
+  }
+
+  function batchStillRunning() {
+    if (!state.lastBatchId) return false;
+    const active = (state.jobs && state.jobs.active) || [];
+    const queue = (state.jobs && state.jobs.queue) || [];
+    return [...active, ...queue].some((j) => j.batch_id === state.lastBatchId);
+  }
+
+  function maybeChime() {
+    if (!state.lastBatchId || !state.batchRows.length || batchStillRunning()) return;
+    if (state.chimePlayed.has(state.lastBatchId)) return;
+    state.chimePlayed.add(state.lastBatchId);
+    const ok = state.batchRows.filter((r) => r.result === "ok").length;
+    const fail = state.batchRows.length - ok;
+    if (ok > 0) {
+      try {
+        new Audio("/api/chime.wav").play().catch(() => {});
+      } catch (_) {}
+    }
+    toast(fail ? (ok ? "warn" : "err") : "ok", fail
+      ? (ok ? t("done.partial", { ok, fail }) : t("done.failed", { n: fail }))
+      : t("done.title", { n: ok }));
+  }
+
+  // ============================================================ routing
+  function parseHash() {
+    const h = (location.hash || "").replace(/^#\/?/, "");
+    const [view, sub] = h.split("/");
+    const r = { ...state.route };
+    r.view = VIEWS.includes(view) ? view : "overview";
+    if (r.view === "run" && STEPS.includes(sub)) r.step = sub;
+    if (r.view === "activity" && (sub === "live" || sub === "history")) r.tab = sub;
+    return r;
+  }
+
+  function go(view, sub) {
+    const hash = sub ? `#/${view}/${sub}` : `#/${view}`;
+    if (location.hash === hash) onRoute();
+    else location.hash = hash;
+  }
+
+  function onRoute() {
+    const prev = state.route;
+    state.route = parseHash();
+    state.navOpen = false;
+    if (!state.setup || !state.setup.licence_accepted) return;
+    renderNav();
+    renderTopbar();
+    renderPage();
+    if (prev.view !== state.route.view || prev.step !== state.route.step || prev.tab !== state.route.tab) {
+      window.scrollTo({ top: 0 });
+    }
+    if (state.route.view === "run" && state.route.step === "review") autoPreflight();
+    if (state.route.view === "results" && state.selectedOutput && !state.outputVars.length) loadOutputVars(state.selectedOutput);
+    if (state.route.view === "setup" && !state.storage) refreshStorage();
+  }
+
+  // ============================================================ theme
+  function applyTheme() {
+    const th = ["light", "dark"].includes(state.theme) ? state.theme : "auto";
+    document.documentElement.dataset.theme = th;
+  }
+
+  // ============================================================ toasts & modals
+  function toast(kind, text) {
+    const root = document.getElementById("toast-root");
+    if (!root) return;
+    const el = document.createElement("div");
+    el.className = `toast toast-${kind}`;
+    el.setAttribute("role", kind === "err" ? "alert" : "status");
+    el.innerHTML = `
+      <span class="toast-ico">${icon(kind === "ok" ? "check" : kind === "info" ? "globe" : "alert", 16)}</span>
+      <div class="toast-text">${inlineMd(esc(text))}</div>
+      <button type="button" class="icon-btn toast-close" aria-label="${esc(t("preflight.dismiss"))}">${icon("x", 14)}</button>
+    `;
+    const close = () => {
+      el.classList.add("leaving");
+      setTimeout(() => el.remove(), 200);
+    };
+    el.querySelector(".toast-close").addEventListener("click", close);
+    root.appendChild(el);
+    setTimeout(close, kind === "err" ? 9000 : 5500);
+  }
+
+  function confirmDialog({ title, body, confirm, danger = false }) {
+    return new Promise((resolve) => {
+      if (pendingConfirm) pendingConfirm(false);
+      pendingConfirm = resolve;
+      state.modal = { kind: "confirm", title, body, confirm, danger };
+      renderModal();
+    });
+  }
+
+  function closeModal(result = false) {
+    if (state.modal && state.modal.kind === "confirm" && pendingConfirm) {
+      const fn = pendingConfirm;
+      pendingConfirm = null;
+      fn(result);
+    }
+    if (state.modal && state.modal.kind === "shutdown" && state.shutdownBusy) return;
+    state.modal = null;
+    renderModal();
+  }
+
+  // ============================================================ rendering: shell
+  function renderAll() {
+    const root = document.getElementById("app-root");
+    if (state.shutdownDone) {
+      root.innerHTML = renderShutdownScreen();
+      document.getElementById("modal-root").innerHTML = "";
+      return;
+    }
+    if (!state.setup) return;
+    if (!state.setup.licence_accepted) {
+      root.innerHTML = renderLicenceGate();
+      return;
+    }
+    root.innerHTML = `
+      <div class="shell${state.navOpen ? " nav-open" : ""}">
+        <aside class="nav" id="nav-mount" aria-label="${esc(t("ui.nav.label"))}"></aside>
+        <div class="nav-scrim" data-action="nav-close"></div>
+        <div class="workspace">
+          <header class="topbar" id="topbar-mount"></header>
+          <main class="page" id="page-mount" tabindex="-1"></main>
+        </div>
+      </div>
+    `;
+    renderNav();
+    renderTopbar();
+    renderPage();
+    renderModal();
+  }
+
+  function navItems() {
+    const s = state.setup || {};
+    const setupReady = Boolean(s.modules_ok && s.auxdata_ok && meteoReady());
+    const counts = (state.jobs && state.jobs.counts) || {};
+    const busy = (counts.running || 0) + (counts.queued || 0);
+    return [
+      { id: "overview", label: t("ui.nav.overview"), icon: "overview" },
+      { id: "setup", label: t("ui.nav.setup"), icon: "setup", badge: setupReady ? "" : "!", badgeKind: "warn" },
+      { id: "run", label: t("ui.nav.run"), icon: "run", disabled: !canProcess() },
+      { id: "activity", label: t("ui.nav.activity"), icon: "activity", badge: busy ? String(busy) : "", badgeKind: "live" },
+      { id: "results", label: t("ui.nav.results"), icon: "results", badge: state.outputs.length ? String(state.outputs.length) : "", badgeKind: "muted" },
+      { id: "guide", label: t("ui.nav.guide"), icon: "guide" },
+    ];
+  }
+
+  function renderNav() {
+    const mount = document.getElementById("nav-mount");
+    if (!mount) return;
+    mount.innerHTML = `
+      <div class="nav-brand">
+        ${LOGO}
+        <div class="nav-brand-text">
+          <div class="nav-title">Polymer</div>
+          <div class="nav-sub">${esc(t("app.caption"))} · ${esc(t("sidebar.version", { v: state.setup.version || "dev" }))}</div>
+        </div>
+      </div>
+      <nav class="nav-list">
+        ${navItems().map((it) => `
+          <a href="#/${it.id}" class="nav-item${state.route.view === it.id ? " active" : ""}${it.disabled ? " is-disabled" : ""}"
+             ${state.route.view === it.id ? 'aria-current="page"' : ""}>
+            ${icon(it.icon, 18)}
+            <span class="nav-label">${esc(it.label)}</span>
+            <span class="nav-badge nav-badge-${it.badgeKind || "muted"}" data-nav-badge="${it.id}"${it.badge ? "" : " hidden"}>${esc(it.badge || "")}</span>
+          </a>
+        `).join("")}
+      </nav>
+      <div class="nav-foot">
+        <div class="nav-tools">${langSwitch()}</div>
+        <button type="button" class="nav-link nav-quit" data-action="shutdown-open">${icon("power", 15)}<span>${esc(t("shutdown.btn"))}</span></button>
+        <div class="nav-credits">${md(t("ui.nav.credits"))}</div>
+      </div>
+    `;
+  }
+
+  function renderNavBadges() {
+    for (const it of navItems()) {
+      const el = document.querySelector(`[data-nav-badge="${it.id}"]`);
+      if (!el) continue;
+      el.textContent = it.badge || "";
+      el.hidden = !it.badge;
+      const link = el.closest(".nav-item");
+      if (link) link.classList.toggle("is-disabled", Boolean(it.disabled));
+    }
+  }
+
+  const PAGE_META = {
+    overview: ["ui.nav.overview", "ui.page.overview_sub"],
+    setup: ["ui.nav.setup", "ui.page.setup_sub"],
+    run: ["ui.nav.run", "ui.page.run_sub"],
+    activity: ["ui.nav.activity", "ui.page.activity_sub"],
+    results: ["ui.nav.results", "ui.page.results_sub"],
+    guide: ["ui.nav.guide", "ui.page.guide_sub"],
+  };
+
+  function renderTopbar() {
+    const mount = document.getElementById("topbar-mount");
+    if (!mount) return;
+    const [titleKey, subKey] = PAGE_META[state.route.view] || PAGE_META.overview;
+    mount.innerHTML = `
+      <button type="button" class="icon-btn nav-toggle" data-action="nav-toggle" aria-label="${esc(t("sidebar.expand"))}">${icon("menu", 20)}</button>
+      <div class="topbar-title">
+        <h1>${esc(t(titleKey))}</h1>
+        <p>${esc(t(subKey))}</p>
+      </div>
+      <div class="topbar-right">
+        <span id="jobs-chip-mount"></span>
+        <span class="telemetry" id="telemetry-mount"></span>
+        <span id="theme-mount">${themeButton()}</span>
+      </div>
+    `;
+    renderJobsChip();
+    renderTelemetry();
+  }
+
+  function themeButton() {
+    const mode = state.theme === "dark" || state.theme === "light" ? state.theme : "auto";
+    const iconName = mode === "dark" ? "moon" : mode === "light" ? "sun" : "auto";
+    const label = t(`ui.theme.${mode}`);
+    return `<button type="button" class="icon-btn" data-action="theme" title="${esc(label)}" aria-label="${esc(label)}">${icon(iconName, 17)}</button>`;
+  }
+
+  function renderTelemetry() {
+    const mount = document.getElementById("telemetry-mount");
+    if (!mount) return;
+    const res = (state.jobs && state.jobs.resources) || {};
+    const cpus = res.cpu_count || "–";
+    const avail = res.mem_available_mb != null ? (res.mem_available_mb / 1024).toFixed(1) : "–";
+    const total = res.mem_total_mb != null ? (res.mem_total_mb / 1024).toFixed(1) : "–";
+    const freeMb = (state.setup && state.setup.free_space_mb) || 0;
+    mount.innerHTML = `
+      <span title="${esc(t("sidebar.resources"))}">${icon("cpu", 14)} ${esc(String(cpus))} CPU</span>
+      <span>RAM ${esc(avail)}/${esc(total)} GB</span>
+      <span class="${freeMb < 1500 ? "tele-warn" : ""}">${esc(t("sidebar.disk"))} ${esc(fmtSizeMb(freeMb))}</span>
+    `;
+  }
+
+  function renderJobsChip() {
+    const mount = document.getElementById("jobs-chip-mount");
+    if (!mount) return;
+    const active = (state.jobs && state.jobs.active) || [];
+    const queue = (state.jobs && state.jobs.queue) || [];
+    if (!active.length && !queue.length) {
+      mount.innerHTML = "";
+      return;
+    }
+    const bp = (state.jobs && state.jobs.batch_progress) || {};
+    const pct = Math.round(Math.min(100, Math.max(0, Number(bp.overall_pct) || 0)));
+    const label = queue.length
+      ? t("topbar.jobs_active_queued", { n: active.length, q: queue.length, pct })
+      : t("topbar.jobs_active", { n: active.length, pct });
+    mount.innerHTML = `
+      <a href="#/activity/live" class="jobs-chip">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span>${esc(label)}</span>
+        <span class="chip-bar"><span style="width:${pct}%"></span></span>
+      </a>
+    `;
+  }
+
+  function renderPage() {
+    const mount = document.getElementById("page-mount");
+    if (!mount) return;
+    const activeId = document.activeElement && document.activeElement.id;
+    const view = state.route.view;
+    let html = "";
+    if (view === "setup") html = renderSetup();
+    else if (view === "run") html = renderRun();
+    else if (view === "activity") html = renderActivity();
+    else if (view === "results") html = renderResults();
+    else if (view === "guide") html = renderGuide();
+    else html = renderOverview();
+    mount.innerHTML = `<div class="page-inner page-${view}">${html}</div>`;
+    if (view === "run") {
+      const stepper = mount.querySelector(".stepper");
+      const cur = stepper && stepper.querySelector("li.current");
+      if (cur && stepper.scrollWidth > stepper.clientWidth) stepper.scrollLeft += cur.getBoundingClientRect().left - stepper.getBoundingClientRect().left - 16;
+    }
+        if (view === "activity" && state.route.tab === "live") {
+      restoreLogs();
+      const lm = document.getElementById("live-mount");
+      if (lm) lm.dataset.sig = liveSignature();
+    }
+    if (activeId) {
+      const el = document.getElementById(activeId);
+      if (el && el !== document.activeElement) {
+        try {
+          el.focus({ preventScroll: true });
+        } catch (_) {}
+      }
+    }
+  }
+
+  function renderLiveRegions() {
+    const ovMount = document.getElementById("ov-activity-mount");
+    if (ovMount) ovMount.innerHTML = renderOverviewActivity();
+    const liveMount = document.getElementById("live-mount");
+    if (liveMount && liveMount.dataset.sig === liveSignature()) {
+      patchLiveContent();
+    } else if (liveMount) {
+      const scrolls = saveLogScroll();
+      const focused = document.activeElement && document.activeElement.id === "live-workers";
+      const focusedVal = focused ? document.activeElement.value : null;
+      liveMount.innerHTML = renderLiveContent();
+      liveMount.dataset.sig = liveSignature();
+      restoreLogs(scrolls);
+      if (focused) {
+        const inp = document.getElementById("live-workers");
+        if (inp) {
+          inp.value = focusedVal;
+          inp.focus();
+        }
+      }
+    }
+  }
+
+  // Structural fingerprint of the live view: when it is unchanged only the
+  // numbers are patched, so buttons and open logs are never re-created mid-click.
+  function liveSignature() {
+    const jobs = state.jobs || {};
+    const ids = (arr) => (arr || []).map((j) => j.run_id).join(",");
+    const outcome = state.lastBatchId && state.batchRows.length && !batchStillRunning();
+    return [ids(jobs.active), ids(jobs.queue), outcome ? `${state.lastBatchId}:${state.batchRows.length}:${state.batchFailedCount}` : "", jobs.max_workers || 1].join("|");
+  }
+
+  function patchLiveContent() {
+    const jobs = state.jobs || {};
+    const dyn = document.querySelector("[data-live-dyn]");
+    if (dyn) dyn.innerHTML = renderLiveDyn();
+    for (const job of jobs.active || []) {
+      const el = document.querySelector(`[data-job-dyn="${CSS.escape(job.run_id)}"]`);
+      if (el) el.innerHTML = renderJobDyn(job);
+    }
+  }
+
+  // ============================================================ shared UI pieces
+  function badge(text, kind = "") {
+    return `<span class="badge${kind ? ` badge-${kind}` : ""}">${esc(text)}</span>`;
+  }
+
+  function callout(kind, html, extraClass = "") {
+    const ico = kind === "ok" ? "check" : kind === "info" ? "globe" : "alert";
+    return `<div class="callout callout-${kind} ${extraClass}"><span class="callout-ico">${icon(ico, 16)}</span><div class="callout-body">${html}</div></div>`;
+  }
+
+  function sectionHead(iconName, title, sub, right = "") {
+    return `
+      <div class="card-head">
+        <div class="card-head-main">
+          ${iconName ? `<span class="card-ico">${icon(iconName, 18)}</span>` : ""}
+          <div>
+            <h3>${esc(title)}</h3>
+            ${sub ? `<div class="card-sub">${sub}</div>` : ""}
+          </div>
+        </div>
+        ${right ? `<div class="card-head-right">${right}</div>` : ""}
+      </div>
+    `;
+  }
+
+  function progressBar(pct, indeterminate = false) {
+    const v = Math.min(100, Math.max(0, Number(pct) || 0));
+    return `<div class="progress${indeterminate ? " indeterminate" : ""}"><span style="${indeterminate ? "" : `width:${v}%`}"></span></div>`;
+  }
+
+  function emptyState(iconName, title, body, action = "") {
+    return `
+      <div class="empty">
+        <div class="empty-ico">${icon(iconName, 26)}</div>
+        <h4>${esc(title)}</h4>
+        ${body ? `<div class="empty-body">${body}</div>` : ""}
+        ${action}
+      </div>
+    `;
+  }
+
+  // ============================================================ licence gate & shutdown screen
+  function renderLicenceGate() {
+    return `
+      <div class="gate">
+        <div class="gate-head">
+          <div class="gate-brand">${LOGO}<div><div class="nav-title">Polymer</div><div class="nav-sub">${esc(t("app.caption"))}</div></div></div>
+          ${langSwitch()}
+        </div>
+        <div class="card gate-card">
+          <h2>${esc(t("licence.title"))}</h2>
+          ${callout("warn", md(t("licence.warning")))}
+          <div class="gate-steps">${md(t("ui.licence.steps"))}</div>
+          <pre class="licence-box">${esc(state.licenceText)}</pre>
+          <label class="check">
+            <input type="checkbox" id="licence-agree" data-ui="licence"${state.licenceChecked ? " checked" : ""}>
+            <span>${esc(t("licence.checkbox"))}</span>
+          </label>
+          <div class="gate-actions">
+            <span></span>
+            <button type="button" class="btn btn-primary btn-lg" id="licence-continue" data-action="licence-accept"${state.licenceChecked ? "" : " disabled"}>${esc(t("licence.continue"))}</button>
+          </div>
+        </div>
+        <div class="gate-foot">${md(t("app.footer"))}</div>
+      </div>
+    `;
+  }
+
+  function renderShutdownScreen() {
+    const descKey = state.shutdownQuitDesktop ? "shutdown.done_desc_desktop" : "shutdown.done_desc";
+    return `
+      <div class="gate">
+        <div class="card gate-card shutdown-card">
+          <div class="shutdown-ico">${icon("power", 30)}</div>
+          <h2>${esc(t("shutdown.done_title"))}</h2>
+          <p>${esc(t(descKey))}</p>
+          <button type="button" class="btn btn-primary" data-action="close-tab">${esc(t("shutdown.close_tab"))}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // ============================================================ OVERVIEW
+  function renderOverview() {
+    const s = state.setup;
+    const products = state.inputs.products || [];
+    const setupReady = Boolean(s.modules_ok && s.auxdata_ok && meteoReady());
+    const ready = canProcess();
+    const nSel = state.f.selectedProducts.length;
+
+    const flow = [
+      {
+        n: 1,
+        icon: "setup",
+        title: t("ui.flow.setup_title"),
+        desc: t("ui.flow.setup_desc"),
+        status: setupReady ? badge(t("ui.status.ready"), "ok") : badge(t("ui.status.todo"), "warn"),
+        action: `<a class="btn ${setupReady ? "btn-ghost" : "btn-primary"}" href="#/setup">${esc(setupReady ? t("ui.flow.setup_review") : t("ui.flow.setup_go"))}</a>`,
+      },
+      {
+        n: 2,
+        icon: "run",
+        title: t("ui.flow.run_title"),
+        desc: t("ui.flow.run_desc"),
+        status: ready
+          ? badge(t("ui.ov.inputs_found", { n: products.length }), products.length ? "ok" : "muted")
+          : badge(t("ui.status.locked"), "muted"),
+        action: ready
+          ? `<a class="btn ${setupReady ? "btn-primary" : "btn-ghost"}" href="#/run/${nSel ? "review" : "scenes"}">${esc(nSel ? t("ui.flow.run_resume", { n: nSel }) : t("ui.flow.run_go"))}</a>`
+          : `<button type="button" class="btn btn-ghost" disabled>${esc(t("ui.flow.run_go"))}</button>`,
+      },
+      {
+        n: 3,
+        icon: "results",
+        title: t("ui.flow.results_title"),
+        desc: t("ui.flow.results_desc"),
+        status: badge(t("ui.ov.outputs_found", { n: state.outputs.length }), state.outputs.length ? "ok" : "muted"),
+        action: `<a class="btn btn-ghost" href="#/results">${esc(t("ui.flow.results_go"))}</a>`,
+      },
+    ];
+
+    const checks = [
+      { ok: s.modules_ok, label: t("status.modules"), hint: "" },
+      { ok: s.auxdata_ok, label: t("status.auxdata", { size: s.auxdata_size_mb || 0 }), hint: s.auxdata_ok ? "" : t("ui.check.aux_hint") },
+      {
+        ok: meteoReady(),
+        label: t("ui.check.meteo"),
+        hint: meteoSummary(),
+      },
+      { ok: products.length > 0, label: t("ui.check.inputs", { n: products.length }), hint: products.length ? "" : t("ui.check.inputs_hint"), soft: true },
+    ];
+
+    const recent = state.outputs.slice(0, 5);
+
+    return `
+      <section class="hero">
+        <div class="hero-text">
+          <h2>${esc(t("ui.ov.title"))}</h2>
+          <p>${esc(t("ui.ov.lead"))}</p>
+        </div>
+        <div class="hero-wave" aria-hidden="true">
+          <svg viewBox="0 0 400 120" preserveAspectRatio="none"><path d="M0 70 C 60 40, 120 100, 200 70 S 340 40, 400 70 L400 120 L0 120 Z"/><path d="M0 90 C 70 65, 130 115, 210 90 S 340 65, 400 90 L400 120 L0 120 Z"/></svg>
+        </div>
+      </section>
+
+      <div class="flow">
+        ${flow.map((st) => `
+          <div class="flow-card">
+            <div class="flow-top">
+              <span class="flow-num">${st.n}</span>
+              <span class="flow-ico">${icon(st.icon, 20)}</span>
+              ${st.status}
+            </div>
+            <h3>${esc(st.title)}</h3>
+            <p>${esc(st.desc)}</p>
+            <div class="flow-action">${st.action}</div>
+          </div>
+        `).join(`<div class="flow-arrow" aria-hidden="true">${icon("right", 20)}</div>`)}
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          ${sectionHead("check", t("ui.ov.readiness"), esc(t("ui.ov.readiness_sub")))}
+          <ul class="checklist">
+            ${checks.map((c) => `
+              <li class="${c.ok ? "is-ok" : c.soft ? "is-soft" : "is-todo"}">
+                <span class="check-mark">${c.ok ? icon("check", 14) : c.soft ? "–" : "!"}</span>
+                <div><div>${esc(c.label)}</div>${c.hint ? `<div class="muted small">${esc(c.hint)}</div>` : ""}</div>
+              </li>
+            `).join("")}
+          </ul>
+          ${setupReady ? "" : `<a class="btn btn-ghost btn-sm" href="#/setup">${esc(t("ui.flow.setup_go"))} ${icon("right", 14)}</a>`}
+        </div>
+        <div class="card" id="ov-activity-mount">${renderOverviewActivity()}</div>
+      </div>
+
+      <div class="card">
+        ${sectionHead("results", t("ui.ov.recent"), "", state.outputs.length ? `<a class="btn btn-ghost btn-sm" href="#/results">${esc(t("ui.ov.all_results"))}</a>` : "")}
+        ${recent.length
+          ? `<div class="file-rows">${recent.map((o) => `
+              <div class="file-row">
+                <span class="file-ico">${icon("layers", 16)}</span>
+                <button type="button" class="link-btn mono" data-action="open-output" data-name="${esc(o.name)}">${esc(o.name)}</button>
+                <span class="muted small">${esc(fmtSizeMb(o.size_mb))} · ${esc(fmtWhen(o.mtime))}</span>
+                <a class="icon-btn" href="/api/outputs/${encodeURIComponent(o.name)}/download" download title="${esc(t("done.download"))}" aria-label="${esc(t("done.download"))}">${icon("download", 16)}</a>
+              </div>`).join("")}</div>`
+          : `<p class="muted">${esc(t("ui.ov.no_results"))}</p>`}
+      </div>
+    `;
+  }
+
+  function meteoSummary() {
+    const s = state.setup || {};
+    const c = s.credentials || {};
+    const parts = [];
+    if (c.earthdata) parts.push(`${t("status.earthdata")} ✓`);
+    if (c.cds) parts.push(`${t("status.cds")} ✓`);
+    if (parts.length) return parts.join(" · ");
+    if (s.skip_creds) return t("ui.check.meteo_skipped");
+    return t("ui.check.meteo_hint");
+  }
+
+  function renderOverviewActivity() {
+    const active = (state.jobs && state.jobs.active) || [];
+    const queue = (state.jobs && state.jobs.queue) || [];
+    const head = sectionHead("activity", t("ui.ov.activity"), "", `<a class="btn btn-ghost btn-sm" href="#/activity/live">${esc(t("ui.ov.open_activity"))}</a>`);
+    if (active.length || queue.length) {
+      const bp = state.jobs.batch_progress || {};
+      const pct = Number(bp.overall_pct) || 0;
+      return `${head}
+        <div class="mini-live">
+          <div class="mini-live-row"><span class="pulse-dot"></span><strong>${esc(t("exec.active_title", { n: active.length }))}</strong><span class="muted">· ${esc(t("exec.queue_title", { n: queue.length }))}</span></div>
+          ${progressBar(pct)}
+          <div class="muted small">${esc(bp.batch_eta_s != null ? t("batch.eta_total", { t: fmtDuration(bp.batch_eta_s) }) : t("batch.eta_calculating"))}</div>
+          ${active.slice(0, 3).map((j) => `<div class="mini-job"><span class="mono ellipsis">${esc(j.input_name || baseName(j.input))}</span><span class="muted small">${esc(phaseLabel(j.phase || "reading"))}</span></div>`).join("")}
+        </div>`;
+    }
+    if (state.lastBatchId && state.batchRows.length) {
+      return `${head}${renderBatchOutcome(true)}`;
+    }
+    return `${head}<p class="muted">${esc(t("exec.no_jobs"))}</p>`;
+  }
+
+  // ============================================================ SETUP
+  function renderSetup() {
+    const s = state.setup;
+    const c = s.credentials || {};
+    const steps = [
+      { ok: s.auxdata_ok, label: t("ui.setup.step_aux") },
+      { ok: meteoReady(), label: t("ui.setup.step_meteo") },
+      { ok: true, label: t("ui.setup.step_folders") },
+    ];
+    return `
+      ${!s.modules_ok ? callout("err", md(t("process.incomplete"))) : ""}
+      <div class="setup-progress">
+        ${steps.map((st, i) => `
+          <a class="setup-pill${st.ok ? " is-ok" : ""}" href="#setup-sec-${i + 1}">
+            <span class="setup-pill-n">${st.ok ? icon("check", 13) : i + 1}</span>${esc(st.label)}
+          </a>`).join("")}
+      </div>
+
+      <section class="card" id="setup-sec-1">
+        ${sectionHead("database", `1 · ${t("ui.setup.step_aux")}`, esc(t("ui.setup.aux_sub")),
+          s.auxdata_ok ? badge(`✓ ${t("config.aux_present", { size: s.auxdata_size_mb || 0 })}`, "ok") : badge(t("ui.status.required"), "warn"))}
+        <div id="aux-region">${renderAuxRegion(true)}</div>
+      </section>
+
+      <section class="card" id="setup-sec-2">
+        ${sectionHead("key", `2 · ${t("ui.setup.step_meteo")}`, md(t("config.cred_text")))}
+        <div class="muted small md">${md(t("config.cred_persist"))}</div>
+        <div class="grid-2 creds-grid">
+          <div class="subcard">
+            <div class="subcard-head">
+              <strong>${esc(t("status.earthdata"))}</strong>
+              ${c.earthdata ? badge(`✓ ${t("config.saved_as", { who: c.earthdata_login || t("check.saved_short") })}`, "ok") : badge(t("config.not_saved"), "muted")}
+            </div>
+            <div class="field"><label for="nasa-user">${esc(t("config.nasa_user"))}</label>
+              <input type="text" id="nasa-user" autocomplete="username" data-ui="cred" data-key="nasaUser" value="${esc(state.credDraft.nasaUser ?? (c.earthdata_login || ""))}"></div>
+            <div class="field"><label for="nasa-pass">${esc(t("config.nasa_pass"))}</label>
+              <input type="password" id="nasa-pass" autocomplete="current-password" data-ui="cred" data-key="nasaPass" value="${esc(state.credDraft.nasaPass)}"></div>
+            <div class="muted small md">${md(t("config.nasa_hint"))}</div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" data-action="nasa-save">${esc(t("config.nasa_save"))}</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="nasa-test">${esc(t("config.cred_test"))}</button>
+              ${c.earthdata ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-action="nasa-remove">${esc(t("config.remove"))}</button>` : ""}
+            </div>
+            ${credResult(state.nasaTest)}
+          </div>
+          <div class="subcard">
+            <div class="subcard-head">
+              <strong>${esc(t("status.cds"))}</strong>
+              ${c.cds ? badge(`✓ ${t("config.saved_as", { who: t("check.saved_short") })}`, "ok") : badge(t("config.not_saved"), "muted")}
+            </div>
+            <div class="field"><label for="cds-key">${esc(t("config.cds_key"))}</label>
+              <input type="password" id="cds-key" autocomplete="off" data-ui="cred" data-key="cdsKey" value="${esc(state.credDraft.cdsKey)}" placeholder="${c.cds ? esc(t("config.cds_key_keep")) : ""}">
+              <span class="help">${esc(t("config.cds_key_help"))}</span></div>
+            <div class="muted small md">${md(t("config.cds_hint"))}</div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" data-action="cds-save">${esc(t("config.cds_save"))}</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="cds-test">${esc(t("config.cred_test"))}</button>
+              ${c.cds ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-action="cds-remove">${esc(t("config.remove"))}</button>` : ""}
+            </div>
+            ${credResult(state.cdsTest)}
+          </div>
+        </div>
+        ${!c.earthdata && !c.cds
+          ? (s.skip_creds
+              ? callout("info", esc(t("ui.setup.skipped_note")))
+              : `<div class="skip-row"><span class="muted small">${esc(t("firstrun.skip_creds_note"))}</span>
+                  <button type="button" class="btn btn-ghost btn-sm" data-action="skip-creds">${esc(t("firstrun.skip_creds"))}</button></div>`)
+          : ""}
+      </section>
+
+      <section class="card" id="setup-sec-3">
+        ${sectionHead("folder", `3 · ${t("ui.setup.step_folders")}`, esc(t("folders.open_hint")))}
+        ${renderWorkdirs()}
+      </section>
+
+      <section class="card" id="setup-sec-4">
+        ${sectionHead("tool", t("maint.title"), esc(t("maint.hint")),
+          `<button type="button" class="icon-btn" data-action="storage-refresh" title="${esc(t("process.refresh"))}" aria-label="${esc(t("process.refresh"))}">${icon("refresh", 16)}</button>`)}
+        ${renderMaintenance()}
+      </section>
+    `;
+  }
+
+  function renderAuxRegion(returnHtml = false) {
+    const s = state.setup;
+    const aux = s.aux_job || {};
+    const running = Boolean(aux.running);
+    const lowDisk = (s.free_space_mb || 0) < 1500 && !s.auxdata_ok;
+    let status = "";
+    if (running) {
+      status = `<div class="aux-running">${esc(t("config.aux_running", { s: aux.elapsed_s || 0 }))}${progressBar(0, true)}</div>`;
+    } else if (aux.rc === 0) {
+      status = callout("ok", `${esc(t("config.aux_ok"))} <button type="button" class="link-btn" data-action="aux-dismiss">${esc(t("config.aux_dismiss"))}</button>`);
+    } else if (aux.rc === 130 || aux.error === "cancelled") {
+      status = callout("warn", `${esc(t("config.aux_cancelled"))} <button type="button" class="link-btn" data-action="aux-dismiss">${esc(t("config.aux_dismiss"))}</button>`);
+    } else if (aux.rc != null && aux.rc !== 0) {
+      status = callout("err", `${esc(t("config.aux_fail", { rc: aux.rc }))} <button type="button" class="link-btn" data-action="aux-dismiss">${esc(t("config.aux_dismiss"))}</button>`);
+      if (aux.error === "dns") status += callout("warn", md(t("config.aux_dns")));
+      if ((aux.tail || "").includes("Timeout on Lockfile")) status += callout("info", esc(t("config.aux_retry_hint")));
+    }
+    const html = `
+      <div class="md">${md(t("config.aux_text"))}</div>
+      <div class="muted small md">${md(t("config.aux_always_required"))}</div>
+      ${lowDisk ? callout("warn", md(t("config.low_disk", { mb: s.free_space_mb || 0 }))) : ""}
+      ${status}
+      <div class="btn-row">
+        ${running
+          ? `<button type="button" class="btn btn-danger" data-action="aux-cancel">${esc(t("config.aux_cancel"))}</button>`
+          : `<button type="button" class="btn ${s.auxdata_ok ? "btn-ghost" : "btn-primary"}" data-action="aux-start">${icon("download", 15)} ${esc(aux.rc != null && aux.rc !== 0 && aux.rc !== 130 ? t("config.aux_retry") : t("config.aux_button"))}</button>`}
+      </div>
+      ${aux.tail ? `<details class="disclosure" data-ui="aux-log"${running || state.auxLogOpen ? " open" : ""}><summary>${esc(t("config.aux_log"))}</summary><pre class="log">${esc(aux.tail)}</pre></details>` : ""}
+    `;
+    if (returnHtml) return html;
+    const mount = document.getElementById("aux-region");
+    if (mount) mount.innerHTML = html;
+    return "";
+  }
+
+  function credResult(res) {
+    if (!res) return "";
+    if (res.verdict === "ok") return callout("ok", esc(t("config.cred_test_ok")));
+    if (res.verdict === "bad") return callout("err", esc(t("config.cred_test_bad", { msg: res.message || "" })));
+    return callout("warn", esc(t("config.cred_test_skip", { msg: res.message || "" })));
+  }
+
+  function renderWorkdirs() {
+    const wd = (state.setup && state.setup.workdirs) || {};
+    const hasHost = Boolean(wd.input || wd.output || wd.config);
+    const rows = [
+      { key: "input", label: t("folders.input"), host: wd.input, fallback: "/data/input" },
+      { key: "output", label: t("folders.output"), host: wd.output, fallback: "/data/output" },
+      { key: "config", label: t("folders.config"), host: wd.config, fallback: "/data/config" },
+    ];
+    return `
+      ${wd.custom ? callout("info", esc(t("folders.custom_active"))) : ""}
+      <div class="folder-rows">
+        ${rows.map((r) => {
+          const val = r.host || r.fallback;
+          const copied = state.copiedKey === r.key;
+          return `
+            <div class="folder-row">
+              <span class="file-ico">${icon("folder", 16)}</span>
+              <div class="folder-main">
+                <div class="small strong">${esc(r.label)}</div>
+                <div class="folder-path"><code class="ellipsis">${esc(val)}</code>${r.host ? "" : badge(t("folders.in_container"), "muted")}</div>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="copy-path" data-key="${r.key}" data-path="${esc(val)}">${icon(copied ? "check" : "copy", 14)} ${esc(copied ? t("folders.copied") : t("folders.copy"))}</button>
+              ${r.key !== "config" ? `<button type="button" class="btn btn-ghost btn-sm" data-action="folders-open" data-root="${r.key}">${esc(r.key === "input" ? t("folders.select_input") : t("folders.select_output"))}</button>` : ""}
+            </div>`;
+        }).join("")}
+      </div>
+      ${!hasHost ? `<div class="muted small md">${md(t("folders.container_note"))}</div>` : ""}
+    `;
+  }
+
+  function renderMaintenance() {
+    const sum = state.storage;
+    const rows = [
+      ["ancillary", t("maint.ancillary")],
+      ["gsw_cache", t("maint.gsw_cache")],
+      ["run_logs", t("maint.run_logs")],
+    ];
+    const anyPicked = Object.values(state.cleanup).some(Boolean);
+    return `
+      <div class="maint-grid">
+        ${rows.map(([key, label]) => {
+          const info = (sum && sum[key]) || { size_mb: 0, files: 0 };
+          return `
+            <label class="tile-check">
+              <input type="checkbox" data-ui="cleanup" data-key="${key}"${state.cleanup[key] ? " checked" : ""}>
+              <span><strong>${esc(label)}</strong><br><span class="muted small">${esc(sum ? t("maint.files_mb", { mb: info.size_mb, n: info.files }) : "…")}</span></span>
+            </label>`;
+        }).join("")}
+      </div>
+      <div class="btn-row spread">
+        <button type="button" class="btn btn-danger-ghost btn-sm" data-action="cleanup"${!anyPicked || state.cleanupBusy ? " disabled" : ""}>${icon("trash", 14)} ${esc(t("maint.cleanup_btn"))}</button>
+        <a class="btn btn-ghost btn-sm" href="/api/diagnostics/bundle" download>${icon("download", 14)} ${esc(t("maint.diag_btn"))}</a>
+      </div>
+      <p class="muted small">${esc(t("maint.diag_hint"))}</p>
+    `;
+  }
+
+  // ============================================================ RUN wizard
+  function stepState(step) {
+    const f = state.f;
+    if (step === "scenes") return f.selectedProducts.length ? "done" : "todo";
+    if (step === "essentials") return f.ancillary ? "done" : (f.selectedProducts.length ? "attention" : "todo");
+    if (step === "review") return state.preflight && state.preflight.ok && !state.preflight.results.some((r) => !r.ok) ? "done" : "todo";
+    return "optional";
+  }
+
+  function renderRun() {
+    if (!canProcess()) {
+      return `<div class="card">${emptyState("setup", t("ui.run.locked_title"), md(t("process.incomplete")), `<a class="btn btn-primary" href="#/setup">${esc(t("ui.flow.setup_go"))}</a>`)}</div>`;
+    }
+    const step = state.route.step;
+    const idx = STEPS.indexOf(step);
+    let content = "";
+    if (step === "scenes") content = renderStepScenes();
+    else if (step === "essentials") content = renderStepEssentials();
+    else if (step === "masks") content = renderStepMasks();
+    else if (step === "tuning") content = renderStepTuning();
+    else content = renderStepReview();
+
+    const prevStep = idx > 0 ? STEPS[idx - 1] : null;
+    const nextStep = idx < STEPS.length - 1 ? STEPS[idx + 1] : null;
+
+    return `
+      <div class="wizard-bar">
+        <ol class="stepper">
+          ${STEPS.map((st, i) => {
+            const ss = stepState(st);
+            const cls = [st === step ? "current" : "", ss === "done" ? "done" : "", ss === "attention" ? "attention" : "", ss === "optional" ? "optional" : ""].join(" ");
+            return `
+              <li class="${cls}">
+                <a href="#/run/${st}" ${st === step ? 'aria-current="step"' : ""}>
+                  <span class="step-n">${ss === "done" && st !== step ? icon("check", 13) : i + 1}</span>
+                  <span class="step-text">
+                    <span class="step-label">${esc(t(`ui.step.${st}`))}</span>
+                    <span class="step-hint">${esc(t(ss === "optional" ? "ui.step.optional" : `ui.step.${st}_hint`))}</span>
+                  </span>
+                </a>
+              </li>`;
+          }).join("")}
+        </ol>
+        <div class="wizard-tools">
+          <button type="button" class="btn btn-ghost btn-sm" data-action="profiles-open">${icon("save", 14)} ${esc(t("ui.profiles.button"))}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="form-reset">${icon("reset", 14)} ${esc(t("ui.run.reset"))}</button>
+        </div>
+      </div>
+      <div class="wizard">
+        <div class="wizard-main">
+          ${content}
+          <div class="wizard-nav">
+            ${prevStep ? `<a class="btn btn-ghost" href="#/run/${prevStep}">${icon("left", 15)} ${esc(t(`ui.step.${prevStep}`))}</a>` : "<span></span>"}
+            ${nextStep
+              ? `<a class="btn btn-primary" href="#/run/${nextStep}">${esc(t("ui.run.next", { step: t(`ui.step.${nextStep}`) }))} ${icon("right", 15)}</a>`
+              : `<button type="button" class="btn btn-primary btn-lg" data-action="launch"${state.launchBusy || !state.f.selectedProducts.length ? " disabled" : ""}>${icon("play", 15)} ${esc(t("ui.run.launch", { n: state.f.selectedProducts.length }))}</button>`}
+          </div>
+        </div>
+        <aside class="wizard-aside" id="summary-mount">${renderSummary()}</aside>
+      </div>
+    `;
+  }
+
+  function renderSummary() {
+    const f = state.f;
+    const nSel = f.selectedProducts.length;
+    const effApi = effectiveApiForBatch();
+    const effSensor = effectiveSensorForBatch();
+    const modified = allParams().filter((p) => !MASK_MANAGED_OPT.has(p.name) && !MASK_MANAGED_ATMOS.has(p.name) && isParamModified(p)).length;
+    const { errs } = buildJobsPayload({ requireAncillary: true });
+    const rows = [
+      [t("ui.sum.scenes"), nSel ? t("process.selected_count", { n: nSel }) : "–", "scenes"],
+      [t("process.sensor"), f.sensor === "auto" ? `${t("ui.sum.auto")}${effSensor !== "auto" ? ` → ${effSensor}` : ""}` : f.sensor, "essentials"],
+      [t("process.api"), f.api === "auto" ? `${t("ui.sum.auto")} → ${effApi}` : f.api, "essentials"],
+      [t("ui.sum.meteo"), f.ancillary ? f.ancillary : t("ui.sum.not_chosen"), "essentials"],
+      [t("process.fmt"), effApi === "v5" ? "NetCDF" : (f.fmt === "hdf4" ? "HDF" : "NetCDF"), "essentials"],
+      [t("process.preset"), f.preset === "none" ? "–" : f.preset, "essentials"],
+      [t("ui.sum.land"), landmaskLabel(f.landmask), "masks"],
+      [t("ui.sum.clouds"), f.cloudmaskEnabled ? t("ui.sum.on") : t("ui.sum.off"), "masks"],
+      [t("ui.sum.ext_mask"), f.externalMaskPath ? baseName(f.externalMaskPath) : "–", "masks"],
+      [t("ui.sum.regions"), f.customMaskRegions.length ? String(f.customMaskRegions.length) : "–", "masks"],
+      [t("ui.sum.params"), modified ? t("ui.sum.modified", { n: modified }) : t("ui.sum.defaults"), "tuning"],
+      [t("exec.mode"), f.execMode === "parallel" ? `${t("ui.sum.parallel")} × ${f.maxWorkers}` : t("ui.sum.serial"), "review"],
+    ];
+    return `
+      <div class="summary">
+        <div class="summary-head">
+          <h3>${esc(t("ui.sum.title"))}</h3>
+          ${errs.length ? badge(t("ui.sum.issues", { n: errs.length }), "warn") : badge(t("ui.sum.ready"), "ok")}
+        </div>
+        <dl class="summary-list">
+          ${rows.map(([k, v, st]) => `<div><dt>${esc(k)}</dt><dd><a href="#/run/${st}">${esc(v)}</a></dd></div>`).join("")}
+        </dl>
+        ${errs.length ? `<ul class="issue-list">${errs.slice(0, 5).map((e) => `<li>${inlineMd(esc(e))}</li>`).join("")}${errs.length > 5 ? `<li class="muted">+${errs.length - 5}</li>` : ""}</ul>` : ""}
+      </div>
+    `;
+  }
+
+  function renderSummaryOnly() {
+    const mount = document.getElementById("summary-mount");
+    if (mount) mount.innerHTML = renderSummary();
+    const stepper = document.querySelector(".stepper");
+    if (stepper) {
+      STEPS.forEach((st, i) => {
+        const li = stepper.children[i];
+        if (!li) return;
+        const ss = stepState(st);
+        li.classList.toggle("done", ss === "done");
+        li.classList.toggle("attention", ss === "attention");
       });
+    }
+  }
+
+  // ---------------------------------------------------------------- step 1: scenes
+  function renderStepScenes() {
+    const f = state.f;
+    const products = state.inputs.products || [];
+    const sel = new Set(f.selectedProducts);
+    const showFilter = products.length > 1;
+    const uploadOpen = !products.length || state.uploadFiles.length || state.uploadProgress !== null || state.uploadMessages.length;
+
+    let detection = "";
+    if (f.selectedProducts.length === 1) {
+      const p = products.find((x) => x.name === f.selectedProducts[0]);
+      if (p && p.detected_sensor) detection = callout("info", md(t("process.detected", { sensor: p.detected_sensor })));
+      else if (p && f.sensor === "auto") detection = callout("warn", esc(t("process.detect_fail")));
+    }
+    const needsExplicit = new Set((state.schema && state.schema.NEEDS_EXPLICIT_SENSOR) || []);
+    const eff = effectiveSensorForBatch();
+    const explicit = f.sensor === "auto" && needsExplicit.has(eff)
+      ? callout("warn", `${esc(t("process.explicit_sensor", { sensor: eff }))} <a href="#/run/essentials">${esc(t("ui.step.essentials"))}</a>`)
+      : "";
+
+    return `
+      <section class="card">
+        ${sectionHead("layers", t("ui.scenes.title"), esc(t("ui.scenes.sub")),
+          `<button type="button" class="icon-btn" data-action="inputs-refresh" title="${esc(t("process.refresh"))}" aria-label="${esc(t("process.refresh"))}">${icon("refresh", 16)}</button>`)}
+        ${products.length ? `
+          <div class="list-tools">
+            ${showFilter ? `<label class="search">${icon("search", 15)}<input type="search" id="product-filter" data-ui="productFilter" value="${esc(state.productFilter)}" placeholder="${esc(t("ui.scenes.filter_ph"))}"></label>` : "<span></span>"}
+            <div class="btn-row">
+              <span class="muted small">${esc(t("process.selected_count", { n: f.selectedProducts.length }))}</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="select-all">${esc(t("process.select_all"))}</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="select-none"${f.selectedProducts.length ? "" : " disabled"}>${esc(t("process.select_none"))}</button>
+            </div>
+          </div>
+          <div class="scene-list" id="product-list">${renderProductRows(products, sel)}</div>
+        ` : emptyState("folder", t("ui.scenes.empty_title"), md(t("process.no_products")))}
+        ${detection}
+        ${explicit}
+      </section>
+
+      <details class="card disclosure-card" data-ui="uploader"${uploadOpen ? " open" : ""}>
+        <summary>${icon("upload", 16)} ${esc(t("upload.header"))}</summary>
+        ${renderUploader()}
+      </details>
+    `;
+  }
+
+  function renderProductRows(products, sel) {
+    const q = state.productFilter.trim().toLowerCase();
+    const shown = q ? products.filter((p) => p.name.toLowerCase().includes(q) || String(p.detected_sensor || "").toLowerCase().includes(q)) : products;
+    if (!shown.length) return `<p class="muted small pad">${esc(t("ui.scenes.no_match"))}</p>`;
+    return shown.map((p) => `
+      <label class="scene${sel.has(p.name) ? " selected" : ""}">
+        <input type="checkbox" data-product="${esc(p.name)}"${sel.has(p.name) ? " checked" : ""}>
+        <span class="scene-name mono">${esc(p.name)}</span>
+        ${p.detected_sensor ? badge(p.detected_sensor, "accent") : badge(t("ui.scenes.unknown"), "muted")}
+        ${p.missing_companion ? `<span class="scene-warn md">${md(t("process.prisma_needs_pair", { product: baseName(p.name), companion: p.missing_companion }))}</span>` : ""}
+      </label>
+    `).join("");
+  }
+
+  function renderUploader() {
+    const files = state.uploadFiles;
+    return `
+      <div class="dropzone" id="dropzone" data-action="pick-upload">
+        <input type="file" id="upload-input" multiple hidden>
+        <div class="dz-ico">${icon("upload", 24)}</div>
+        <div>${esc(t("upload.label"))}</div>
+        ${files.length ? `<div class="mono small muted dz-files">${files.map((fl) => esc(fl.name)).join(", ")}</div>` : ""}
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary btn-sm" data-action="upload-start"${files.length && state.uploadProgress === null ? "" : " disabled"}>${esc(t("upload.save"))}${files.length ? ` (${files.length})` : ""}</button>
+      </div>
+      ${state.uploadProgress !== null ? `<div class="upload-prog">${progressBar(state.uploadProgress)}<span class="small muted">${state.uploadProgress}%</span></div>` : ""}
+      ${state.uploadMessages.length ? callout("info", state.uploadMessages.map((m) => `<div class="mono small">${esc(m)}</div>`).join("")) : ""}
+    `;
+  }
+
+  // ---------------------------------------------------------------- step 2: essentials
+  function renderStepEssentials() {
+    const f = state.f;
+    const sc = state.schema;
+    const effApi = effectiveApiForBatch();
+    const showMsi = hasAnySelectedSensor("MSI");
+    const creds = (state.setup && state.setup.credentials) || {};
+    const ancNeeds = { NASA: creds.earthdata, ERA5: creds.cds };
+    const ancIcon = { NASA: "globe", ERA5: "cloud", ECMWFT: "database", none: "layers" };
+
+    return `
+      <section class="card">
+        ${sectionHead("cpu", t("ui.ess.chain_title"), esc(t("ui.ess.chain_sub")))}
+        <div class="form-grid">
+          <div class="field">
+            <label for="f-sensor">${esc(t("process.sensor"))}</label>
+            <select id="f-sensor" data-bind="sensor">
+              ${sc.SENSORS.map((s) => `<option value="${esc(s)}"${f.sensor === s ? " selected" : ""}>${esc(s === "auto" ? t("ui.ess.sensor_auto") : s)}</option>`).join("")}
+            </select>
+            <span class="help">${esc(f.sensor === "auto" ? t("ui.ess.sensor_auto_help", { sensor: effectiveSensorForBatch() }) : t("ui.ess.sensor_fixed_help"))}</span>
+          </div>
+          <div class="field">
+            <label for="f-api">${esc(t("process.api"))}</label>
+            <select id="f-api" data-bind="api">
+              ${sc.APIS.map((a) => `<option value="${esc(a)}"${f.api === a ? " selected" : ""}>${esc(apiLabel(a))}</option>`).join("")}
+            </select>
+            <span class="help">${esc(t("process.api_help"))}</span>
+            ${effApi === "v5" ? `<span class="help help-accent">${esc(t("process.v5_hint"))}</span>` : ""}
+          </div>
+          <div class="field">
+            <label for="f-fmt">${esc(t("process.fmt"))}</label>
+            <select id="f-fmt" data-bind="fmt"${effApi === "v5" ? " disabled" : ""}>
+              ${sc.OUTPUT_FORMATS.map((x) => `<option value="${esc(x)}"${(effApi === "v5" ? x === "netcdf4" : f.fmt === x) ? " selected" : ""}>${esc(fmtLabel(x))}</option>`).join("")}
+            </select>
+            <span class="help">${esc(t("process.fmt_help"))}</span>
+          </div>
+          ${showMsi ? `
+            <div class="field">
+              <label for="f-res">${esc(t("process.msi_res"))}</label>
+              <select id="f-res" data-bind="resolution">
+                ${["10", "20", "60"].map((r) => `<option value="${r}"${f.resolution === r ? " selected" : ""}>${r} m</option>`).join("")}
+              </select>
+            </div>` : ""}
+        </div>
+      </section>
+
+      <section class="card">
+        ${sectionHead("cloud", t("process.ancillary"), esc(t("process.ancillary_help")))}
+        <div class="tiles" role="radiogroup" aria-label="${esc(t("process.ancillary"))}">
+          ${sc.ANCILLARY_SOURCES.map((a) => {
+            const needsAccount = a === "NASA" || a === "ERA5";
+            const hasAccount = Boolean(ancNeeds[a]);
+            return `
+              <label class="tile${f.ancillary === a ? " selected" : ""}">
+                <input type="radio" name="f-anc" value="${esc(a)}" data-bind="ancillary"${f.ancillary === a ? " checked" : ""}>
+                <span class="tile-ico">${icon(ancIcon[a] || "cloud", 18)}</span>
+                <span class="tile-body">
+                  <strong>${esc(ancillaryLabel(a))}</strong>
+                  <span class="small ${needsAccount && !hasAccount ? "text-warn" : "muted"}">${esc(
+                    needsAccount ? (hasAccount ? t("ui.ess.account_ok") : t("ui.ess.account_missing")) : t(`ui.ess.anc_${a}`)
+                  )}</span>
+                </span>
+              </label>`;
+          }).join("")}
+        </div>
+        ${!f.ancillary ? callout("info", esc(t("process.ancillary_need_choice"))) : ""}
+        ${(f.ancillary === "NASA" && !creds.earthdata) || (f.ancillary === "ERA5" && !creds.cds)
+          ? callout("warn", `${esc(t("process.ancillary_missing_creds", { source: f.ancillary }))} <a href="#/setup">${esc(t("ui.nav.setup"))}</a>`)
+          : ""}
+      </section>
+
+      <section class="card">
+        ${sectionHead("sliders", t("ui.ess.output_title"), esc(t("ui.ess.output_sub")))}
+        <div class="form-grid">
+          <div class="field">
+            <label for="f-preset">${esc(t("process.preset"))}</label>
+            <select id="f-preset" data-bind="preset">
+              ${sc.PRESETS.map((p) => `<option value="${esc(p)}"${f.preset === p ? " selected" : ""}>${esc(presetLabel(p))}</option>`).join("")}
+            </select>
+            <span class="help">${esc(t("process.preset_help"))}</span>
+          </div>
+          ${f.selectedProducts.length === 1 ? `
+            <div class="field">
+              <label for="f-outname">${esc(t("process.output_name"))}</label>
+              <input type="text" id="f-outname" data-bind="outputName" value="${esc(f.outputName)}" placeholder="${esc(t("ui.ess.outname_ph"))}">
+              <span class="help">${esc(t("process.output_name_help"))}</span>
+            </div>` : `
+            <div class="field">
+              <span class="label">${esc(t("process.output_name"))}</span>
+              <span class="help">${esc(t("ui.ess.outname_batch"))}</span>
+            </div>`}
+        </div>
+      </section>
+    `;
+  }
+
+  // ---------------------------------------------------------------- step 3: masks
+  function renderStepMasks() {
+    const f = state.f;
+    const sc = state.schema;
+    const isV5 = effectiveApiForBatch() === "v5";
+    const masks = state.masks && state.masks.length
+      ? state.masks
+      : (state.inputs.mask_candidates || []).map((p) => ({ name: baseName(p), path: p, source: String(p).includes("auxdata/masks") ? "auxdata/masks" : "input", size_kb: null, deletable: false }));
+    const cloudParams = ["thres_Rcloud", "thres_Rcloud_std", "band_cloudmask"].map(findParamDef).filter((p) => p.type !== "text");
+    const landIcons = { mask: "map", process: "layers", gsw: "globe" };
+    const bitInvalid = findParamDef("BITMASK_INVALID");
+    const bitReject = findParamDef("BITMASK_REJECT");
+    const bmModified = isParamModified(bitInvalid) || isParamModified(bitReject);
+
+    return `
+      <section class="card">
+        ${sectionHead("map", t("mask.land_title"), esc(t("process.landmask_help")))}
+        <div class="tiles tiles-3" role="radiogroup" aria-label="${esc(t("process.landmask"))}">
+          ${sc.LANDMASK_MODES.map((m) => `
+            <label class="tile${f.landmask === m ? " selected" : ""}">
+              <input type="radio" name="f-land" value="${esc(m)}" data-bind="landmask"${f.landmask === m ? " checked" : ""}>
+              <span class="tile-ico">${icon(landIcons[m] || "map", 18)}</span>
+              <span class="tile-body"><strong>${esc(landmaskLabel(m))}</strong><span class="small muted">${esc(t(`ui.mask.land_${m}`))}</span></span>
+            </label>`).join("")}
+        </div>
+        ${f.landmask === "process" ? callout("info", esc(t("process.landmask_process_note"))) : ""}
+        ${f.landmask === "gsw" ? `
+          <div class="form-grid">
+            <div class="field">
+              <label for="f-gsw-thr">${esc(t("process.gsw_threshold"))}</label>
+              <input type="number" id="f-gsw-thr" min="0" max="100" step="1" data-bind="gswThreshold" value="${esc(f.gswThreshold)}"${isV5 ? " disabled" : ""}>
+              <span class="help">${esc(isV5 ? t("mask.v5_gsw_thr_note") : t("process.gsw_threshold_help"))}</span>
+            </div>
+            <div class="field">
+              <label for="f-gsw-agg">${esc(t("process.gsw_agg"))}</label>
+              <select id="f-gsw-agg" data-bind="gswAgg">
+                ${sc.GSW_AGG_VALUES.map((v) => `<option value="${v}"${Number(f.gswAgg) === Number(v) ? " selected" : ""}>${v}</option>`).join("")}
+              </select>
+              <span class="help">${esc(t("process.gsw_agg_help"))}</span>
+            </div>
+          </div>` : ""}
+        ${f.landmask !== "process" ? `
+          <label class="check">
+            <input type="checkbox" id="f-ple" data-bind="processLandExtra"${f.processLandExtra ? " checked" : ""}>
+            <span>${esc(t("process.process_land_extra"))}</span>
+          </label>` : ""}
+      </section>
+
+      <section class="card">
+        ${sectionHead("cloud", t("mask.cloud_title"), "", `
+          <label class="switch">
+            <input type="checkbox" id="f-cloud" data-bind="cloudmaskEnabled"${f.cloudmaskEnabled ? " checked" : ""}>
+            <span class="switch-track"></span><span>${esc(t("mask.cloud_enabled"))}</span>
+          </label>`)}
+        ${isV5 ? callout("info", esc(t("mask.v5_cloud_note"))) : ""}
+        ${f.cloudmaskEnabled
+          ? `<div class="form-grid">${cloudParams.map(paramField).join("")}</div>`
+          : callout("info", esc(t("mask.cloud_disabled_note")))}
+      </section>
+
+      <section class="card">
+        ${sectionHead("square", t("mask.external_title"), esc(t("mask.upload_hint")), `
+          <input type="file" id="mask-input" multiple accept=".nc,.hdf,.h5,.tif,.tiff,.npy" hidden>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="mask-pick">${icon("upload", 14)} ${esc(t("mask.upload_btn"))}</button>`)}
+        ${isV5 ? callout("warn", esc(t("mask.v5_external_note"))) : ""}
+        ${state.maskUploadMessages.length ? callout("info", state.maskUploadMessages.map((m) => `<div class="mono small">${esc(m)}</div>`).join("")) : ""}
+        <div class="form-grid">
+          <div class="field">
+            <label for="f-extmask">${esc(t("process.external_mask"))}</label>
+            <select id="f-extmask" data-bind="externalMaskPath">
+              <option value="">${esc(t("process.external_mask_none"))}</option>
+              ${masks.map((m) => `<option value="${esc(m.path)}"${f.externalMaskPath === m.path ? " selected" : ""}>${esc(m.name)}${m.source ? ` (${esc(m.source)})` : ""}</option>`).join("")}
+              ${f.externalMaskPath && !masks.some((m) => m.path === f.externalMaskPath) ? `<option value="${esc(f.externalMaskPath)}" selected>${esc(baseName(f.externalMaskPath))} (!)</option>` : ""}
+            </select>
+            <span class="help">${esc(t("process.external_mask_help"))}</span>
+          </div>
+          ${f.externalMaskPath ? `
+            <div class="field">
+              <label for="f-extmask-var">${esc(t("mask.var_name"))}</label>
+              <input type="text" id="f-extmask-var" data-bind="externalMaskVar" value="${esc(f.externalMaskVar)}" placeholder="${esc(t("mask.var_name_ph"))}">
+            </div>
+            <label class="check field-full">
+              <input type="checkbox" id="f-extmask-inv" data-bind="invertExternalMask"${f.invertExternalMask ? " checked" : ""}>
+              <span>${esc(t("mask.invert"))}</span>
+            </label>` : ""}
+        </div>
+        ${masks.some((m) => m.deletable) ? `
+          <details class="disclosure">
+            <summary>${esc(t("ui.mask.manage_files", { n: masks.filter((m) => m.deletable).length }))}</summary>
+            <div class="file-rows">
+              ${masks.filter((m) => m.deletable).map((m) => `
+                <div class="file-row">
+                  <span class="file-ico">${icon("square", 15)}</span>
+                  <span class="mono ellipsis">${esc(m.name)}</span>
+                  <span class="muted small">${m.size_kb != null ? `${esc(String(m.size_kb))} KB` : ""}</span>
+                  <button type="button" class="icon-btn danger" data-action="mask-delete" data-name="${esc(m.name)}" title="${esc(t("mask.delete_btn"))}" aria-label="${esc(t("mask.delete_btn"))}">${icon("trash", 15)}</button>
+                </div>`).join("")}
+            </div>
+          </details>` : ""}
+      </section>
+
+      <section class="card">
+        ${sectionHead("square", t("mask.regions_title"), esc(t("mask.regions_hint")),
+          `<button type="button" class="btn btn-ghost btn-sm" data-action="region-add">${esc(t("mask.region_add"))}</button>`)}
+        ${isV5 ? callout("warn", esc(t("mask.v5_external_note"))) : ""}
+        ${f.customMaskRegions.length ? `
+          <div class="field narrow">
+            <label for="f-region-mode">${esc(t("mask.region_mode"))}</label>
+            <select id="f-region-mode" data-bind="customMaskMode">
+              <option value="exclude"${f.customMaskMode === "exclude" ? " selected" : ""}>${esc(t("mask.mode_exclude"))}</option>
+              <option value="include"${f.customMaskMode === "include" ? " selected" : ""}>${esc(t("mask.mode_include"))}</option>
+            </select>
+          </div>
+          <div class="regions">
+            ${f.customMaskRegions.map((reg, idx) => `
+              <div class="region">
+                <span class="region-n">#${idx + 1}</span>
+                ${["sline", "eline", "scol", "ecol"].map((k) => `
+                  <div class="field">
+                    <label for="reg-${k}-${idx}">${esc(t(`param.${k}.label`))}</label>
+                    <input type="number" id="reg-${k}-${idx}" min="${k === "eline" || k === "ecol" ? -1 : 0}" data-region="${idx}" data-region-key="${k}" value="${esc(String(reg[k] ?? (k === "eline" || k === "ecol" ? -1 : 0)))}">
+                  </div>`).join("")}
+                <button type="button" class="icon-btn danger" data-action="region-remove" data-idx="${idx}" title="${esc(t("mask.region_remove"))}" aria-label="${esc(t("mask.region_remove"))}">${icon("trash", 15)}</button>
+              </div>`).join("")}
+          </div>` : `<p class="muted small">${esc(t("ui.mask.no_regions"))}</p>`}
+      </section>
+
+      <details class="card disclosure-card" data-ui="bitmask"${!state.closedGroups.has("bitmask") && (bmModified || state.openGroups.has("bitmask")) ? " open" : ""}>
+        <summary>${icon("bits", 16)} ${esc(t("mask.bitmask_title"))} ${bmModified ? badge(t("ui.sum.custom"), "accent") : `<span class="muted small">${esc(t("ui.step.optional"))}</span>`}</summary>
+        <p class="muted small">${esc(t("ui.mask.bitmask_sub"))}</p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-ghost btn-sm" data-action="bitmask-preset" data-value="551">${esc(t("mask.preset_default"))}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="bitmask-preset" data-value="550">${esc(t("mask.preset_no_land"))}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="bitmask-preset" data-value="549">${esc(t("mask.preset_no_cloud"))}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="bitmask-preset" data-value="0">${esc(t("mask.preset_none"))}</button>
+        </div>
+        <div class="form-grid">${paramField(bitInvalid)}${paramField(bitReject)}</div>
+      </details>
+    `;
+  }
+
+  // ---------------------------------------------------------------- step 4: fine tuning
+  function renderStepTuning() {
+    const f = state.f;
+    const effApi = effectiveApiForBatch();
+    const groups = (state.schema.PARAM_GROUPS || []);
+    const crop = groups.find((g) => g.id === "crop");
+    const rest = groups.filter((g) => g.id !== "crop");
+
+    const groupHtml = rest.map((grp) => {
+      const visible = grp.params.filter((p) => !(grp.id === "atmosphere" && MASK_MANAGED_ATMOS.has(p.name)) && !(grp.id === "optimization" && MASK_MANAGED_OPT.has(p.name)));
+      const nMod = visible.filter(isParamModified).length + (grp.id === "bands" && f.advancedText.trim() ? 1 : 0);
+      const apiTag = grp.api === "v4" || grp.api === "v5"
+        ? badge(grp.api === effApi ? t("ui.tune.applies", { api: grp.api }) : t("ui.tune.not_applies", { api: grp.api }), grp.api === effApi ? "accent" : "muted")
+        : "";
+      const open = !state.closedGroups.has(grp.id) && (state.openGroups.has(grp.id) || nMod > 0);
+      return `
+        <details class="group" data-ui="group" data-group="${esc(grp.id)}"${open ? " open" : ""}>
+          <summary>
+            <span class="group-title">${esc(t(`group.${grp.id}`))}</span>
+            ${apiTag}
+            ${nMod ? badge(t("ui.sum.modified", { n: nMod }), "warn") : ""}
+          </summary>
+          <div class="form-grid">${visible.map(paramField).join("")}</div>
+          ${grp.id === "bands" ? `
+            <div class="field field-full">
+              <label for="f-advanced">${esc(t("process.advanced"))}</label>
+              <textarea id="f-advanced" class="mono" rows="4" data-bind="advancedText" spellcheck="false">${esc(f.advancedText)}</textarea>
+              <div class="help md">${md(t("process.advanced_help"))}</div>
+            </div>` : ""}
+        </details>`;
+    }).join("");
+
+    return `
+      ${callout("info", esc(t("ui.tune.intro")))}
+      <section class="card">
+        ${sectionHead("cpu", t("group.crop"), esc(t("ui.tune.crop_sub")))}
+        <div class="form-grid">${crop ? crop.params.map(paramField).join("") : ""}</div>
+      </section>
+      <section class="card">
+        ${sectionHead("sliders", t("ui.tune.groups_title"), esc(t("ui.tune.groups_sub")))}
+        <div class="groups">${groupHtml}</div>
+      </section>
+      ${f.selectedProducts.length >= 2 ? renderOverrides() : ""}
+    `;
+  }
+
+  function renderOverrides() {
+    const f = state.f;
+    const sc = state.schema;
+    const sel = (field, opts, labelFn, prod, ov) => `
+      <select data-ov-prod="${esc(prod)}" data-ov-field="${field}" aria-label="${esc(field)}">
+        <option value="">${esc(t("ui.ov_inherit"))}</option>
+        ${opts.map((o) => `<option value="${esc(o)}"${ov[field] === o ? " selected" : ""}>${esc(labelFn(o))}</option>`).join("")}
+      </select>`;
+    const anyOv = Object.values(f.overrides).some((o) => o && Object.values(o).some((v) => v));
+    return `
+      <details class="card disclosure-card" data-ui="overrides"${!state.closedGroups.has("overrides") && (anyOv || state.openGroups.has("overrides")) ? " open" : ""}>
+        <summary>${icon("list", 16)} ${esc(t("override.toggle"))} ${anyOv ? badge(t("ui.sum.custom"), "accent") : `<span class="muted small">${esc(t("ui.step.optional"))}</span>`}</summary>
+        <div class="row-between">
+          <p class="muted small">${esc(t("override.hint"))}</p>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="overrides-reset"${anyOv ? "" : " disabled"}>${esc(t("override.reset"))}</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table table-compact">
+            <thead><tr>
+              <th>${esc(t("override.product"))}</th><th>${esc(t("process.sensor"))}</th><th>${esc(t("process.api"))}</th>
+              <th>${esc(t("process.ancillary"))}</th><th>${esc(t("process.landmask"))}</th><th>${esc(t("process.output_name"))}</th><th>${esc(t("override.custom_params"))}</th>
+            </tr></thead>
+            <tbody>
+              ${f.selectedProducts.map((prod) => {
+                const ov = f.overrides[prod] || {};
+                return `<tr>
+                  <td class="mono ellipsis" title="${esc(prod)}">${esc(baseName(prod))}</td>
+                  <td>${sel("sensor", sc.SENSORS, (s) => s, prod, ov)}</td>
+                  <td>${sel("api", sc.APIS, apiLabel, prod, ov)}</td>
+                  <td>${sel("ancillary", sc.ANCILLARY_SOURCES, (a) => a, prod, ov)}</td>
+                  <td>${sel("landmask", sc.LANDMASK_MODES, landmaskLabel, prod, ov)}</td>
+                  <td><input type="text" data-ov-prod="${esc(prod)}" data-ov-field="output_name" value="${esc(ov.output_name || "")}" placeholder="${esc(t("ui.ov_inherit"))}"></td>
+                  <td><input type="text" class="mono" data-ov-prod="${esc(prod)}" data-ov-field="custom_params" value="${esc(ov.custom_params || "")}" placeholder="max_iter=50"></td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    `;
+  }
+
+  // ---------------------------------------------------------------- parameter fields
+  function paramField(p) {
+    const f = state.f;
+    const val = f.paramValues[p.name];
+    const label = t(`param.${p.name}.label`);
+    const help = t(`param.${p.name}.help`);
+    const id = `p-${p.name}`;
+    const modified = isParamModified(p);
+    const resetBtn = modified
+      ? `<button type="button" class="reset-btn" data-action="param-reset" data-name="${esc(p.name)}" title="${esc(t("ui.tune.reset_param"))}" aria-label="${esc(t("ui.tune.reset_param"))}">${icon("reset", 12)}</button>`
+      : "";
+    const labelRow = (forId) => `<div class="label-row"><label for="${forId}">${esc(label)}</label>${modified ? '<span class="mod-dot" aria-hidden="true"></span>' : ""}${resetBtn}<code class="pname">${esc(p.name)}</code></div>`;
+
+    if (p.type === "bool") {
+      return `
+        <div class="field${modified ? " is-mod" : ""}">
+          <div class="label-row"><label class="check">
+            <input type="checkbox" id="${id}" data-param="${esc(p.name)}"${val ? " checked" : ""}>
+            <span>${esc(label)}</span></label>${modified ? '<span class="mod-dot" aria-hidden="true"></span>' : ""}${resetBtn}<code class="pname">${esc(p.name)}</code></div>
+          <span class="help">${esc(help)}</span>
+        </div>`;
+    }
+    if (p.type === "select") {
+      return `
+        <div class="field${modified ? " is-mod" : ""}">
+          ${labelRow(id)}
+          <select id="${id}" data-param="${esc(p.name)}">
+            ${p.options.map((opt) => `<option value="${esc(String(opt))}"${String(val) === String(opt) ? " selected" : ""}>${esc(optionLabel(p.name, opt))}</option>`).join("")}
+          </select>
+          <span class="help">${esc(help)}</span>
+        </div>`;
+    }
+    if (p.type === "multiselect") {
+      const arr = Array.isArray(val) ? val : [];
+      return `
+        <div class="field field-full${modified ? " is-mod" : ""}">
+          <div class="label-row"><span class="label">${esc(label)}</span>${modified ? '<span class="mod-dot" aria-hidden="true"></span>' : ""}${resetBtn}<code class="pname">${esc(p.name)}</code></div>
+          <div class="chips">
+            ${p.options.map((opt) => `
+              <label class="chip"><input type="checkbox" data-param-multi="${esc(p.name)}" value="${esc(opt)}"${arr.includes(opt) ? " checked" : ""}><span>${esc(optionLabel(p.name, opt))}</span></label>`).join("")}
+          </div>
+          <span class="help">${esc(help)}</span>
+        </div>`;
+    }
+    if (p.type === "bitmask") {
+      const num = Number(val) || 0;
+      const flags = (state.schema && state.schema.L2_FLAGS) || {};
+      return `
+        <div class="field field-full${modified ? " is-mod" : ""}">
+          ${labelRow(id)}
+          <div class="bitmask">
+            <div class="bitmask-head">
+              <input type="number" id="${id}" min="0" data-param-bitmask="${esc(p.name)}" value="${num}">
+              <code data-bitmask-hex="${esc(p.name)}">0x${num.toString(16).toUpperCase()}</code>
+            </div>
+            <div class="bitmask-flags">
+              ${Object.entries(flags).map(([fname, bit]) => `
+                <label class="chip"><input type="checkbox" data-bitmask-flag="${esc(p.name)}" data-bit="${bit}"${(num & bit) !== 0 ? " checked" : ""}><span>${esc(fname)} <span class="muted">${bit}</span></span></label>`).join("")}
+            </div>
+          </div>
+          <span class="help">${esc(help)}</span>
+        </div>`;
+    }
+    if (p.type === "json") {
+      return `
+        <div class="field${modified ? " is-mod" : ""}">
+          ${labelRow(id)}
+          <input type="text" class="mono" id="${id}" data-param="${esc(p.name)}" value="${esc(val || "")}" placeholder="null" spellcheck="false">
+          <span class="help">${esc(help)}</span>
+        </div>`;
+    }
+    const attrs = [
+      p.min !== undefined ? `min="${p.min}"` : "",
+      p.max !== undefined ? `max="${p.max}"` : "",
+      p.step !== undefined ? `step="${p.step}"` : `step="${p.type === "float" ? "any" : "1"}"`,
+    ].filter(Boolean).join(" ");
+    return `
+      <div class="field${modified ? " is-mod" : ""}">
+        ${labelRow(id)}
+        <input type="number" id="${id}" data-param="${esc(p.name)}" ${attrs} value="${esc(String(val ?? ""))}">
+        <span class="help">${esc(help)}</span>
+      </div>`;
+  }
+
+  // ---------------------------------------------------------------- step 5: review & launch
+  function renderStepReview() {
+    const f = state.f;
+    const res = (state.jobs && state.jobs.resources) || {};
+    const cpus = res.cpu_count || 2;
+    const maxW = Math.max(2, cpus);
+    if (f.maxWorkers > maxW) f.maxWorkers = maxW;
+    if (f.maxWorkers < 2) f.maxWorkers = 2;
+    const availMb = res.mem_available_mb;
+    const availGb = availMb != null ? (availMb / 1024).toFixed(1) : "–";
+    const totalGb = res.mem_total_mb != null ? (res.mem_total_mb / 1024).toFixed(1) : "–";
+    const ramWarn = f.execMode === "parallel" && availMb != null && f.maxWorkers * 2048 > availMb;
+    const { errs } = buildJobsPayload({ requireAncillary: true });
+    const multi = f.selectedProducts.length > 1;
+
+    return `
+      <section class="card">
+        ${sectionHead("list", t("ui.review.jobs_title"), esc(t("ui.review.jobs_sub", { n: f.selectedProducts.length })))}
+        ${f.selectedProducts.length ? `
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr>
+                <th>${esc(t("override.product"))}</th><th>${esc(t("process.sensor"))}</th><th>${esc(t("process.api"))}</th>
+                <th>${esc(t("ui.sum.meteo"))}</th><th>${esc(t("ui.sum.land"))}</th><th>${esc(t("process.fmt"))}</th>
+              </tr></thead>
+              <tbody>
+                ${f.selectedProducts.map((name) => {
+                  const ji = jobInfo(name);
+                  return `<tr>
+                    <td class="mono ellipsis td-name" title="${esc(name)}">${esc(baseName(name))}${ji.output ? `<div class="muted small">→ ${esc(ji.output)}</div>` : ""}</td>
+                    <td>${esc(ji.sensor)}</td>
+                    <td>${badge(ji.api, ji.api === "v5" ? "accent" : "")}</td>
+                    <td>${ji.ancillary ? esc(ji.ancillary) : `<span class="text-warn">${esc(t("ui.sum.not_chosen"))}</span>`}</td>
+                    <td>${esc(ji.landmask)}</td>
+                    <td>${esc(ji.fmt === "netcdf4" ? "NetCDF" : "HDF")}</td>
+                  </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>` : emptyState("layers", t("ui.issue.no_scenes"), "", `<a class="btn btn-primary" href="#/run/scenes">${esc(t("ui.step.scenes"))}</a>`)}
+      </section>
+
+      <section class="card">
+        ${sectionHead("cpu", t("exec.mode"), esc(t("exec.ram_hint", { avail: availGb, total: totalGb })))}
+        <div class="tiles tiles-2" role="radiogroup" aria-label="${esc(t("exec.mode"))}">
+          <label class="tile${f.execMode === "serial" ? " selected" : ""}">
+            <input type="radio" name="f-exec" value="serial" data-bind="execMode"${f.execMode === "serial" ? " checked" : ""}>
+            <span class="tile-body"><strong>${esc(t("exec.serial"))}</strong><span class="small muted">${esc(t("exec.serial_help"))}</span></span>
+          </label>
+          <label class="tile${f.execMode === "parallel" ? " selected" : ""}${multi ? "" : " is-dim"}">
+            <input type="radio" name="f-exec" value="parallel" data-bind="execMode"${f.execMode === "parallel" ? " checked" : ""}>
+            <span class="tile-body"><strong>${esc(t("exec.parallel"))}</strong><span class="small muted">${esc(t("exec.parallel_help"))}</span></span>
+          </label>
+        </div>
+        ${f.execMode === "parallel" ? `
+          <div class="form-grid">
+            <div class="field">
+              <label for="f-workers">${esc(t("exec.workers"))}: <strong>${f.maxWorkers}</strong></label>
+              <input type="range" id="f-workers" min="2" max="${maxW}" value="${f.maxWorkers}" data-bind="maxWorkers">
+              <span class="help">${esc(t("exec.workers_help"))}</span>
+            </div>
+            <label class="check">
+              <input type="checkbox" id="f-balance" data-bind="balanceCores"${f.balanceCores ? " checked" : ""}>
+              <span><strong>${esc(t("exec.balance_cores"))}</strong><br><span class="help">${esc(t("exec.balance_cores_help"))}</span></span>
+            </label>
+          </div>
+          ${ramWarn ? callout("warn", esc(t("exec.ram_warn", { n: f.maxWorkers }))) : ""}` : ""}
+      </section>
+
+      <section class="card">
+        ${sectionHead("check", t("ui.review.check_title"), esc(t("ui.review.check_sub")),
+          `<button type="button" class="btn btn-ghost btn-sm" data-action="preflight"${state.preflightBusy || !f.selectedProducts.length ? " disabled" : ""}>${icon("refresh", 14)} ${esc(state.preflightBusy ? t("preflight.checking") : t("ui.review.recheck"))}</button>`)}
+        ${renderPreflight()}
+      </section>
+
+      ${errs.length ? callout("err", `<strong>${esc(t("ui.review.blockers"))}</strong><ul>${errs.map((e) => `<li>${inlineMd(esc(e))}</li>`).join("")}</ul>`) : ""}
+      ${state.launchErrors.length ? callout("err", state.launchErrors.map((e) => `<div>${inlineMd(esc(e))}</div>`).join("")) : ""}
+    `;
+  }
+
+  function renderPreflight() {
+    if (state.preflightBusy) return `<div class="muted">${esc(t("preflight.checking"))}</div>${progressBar(0, true)}`;
+    const pf = state.preflight;
+    if (!pf) return `<p class="muted small">${esc(t("ui.review.not_checked"))}</p>`;
+    if (pf.error) return callout("err", esc(pf.error));
+    const hasErr = !pf.ok || pf.results.some((r) => !r.ok);
+    const hasWarn = pf.low_disk || pf.results.some((r) => (r.warnings || []).length > 0);
+    const kind = hasErr ? "err" : hasWarn ? "warn" : "ok";
+    const headline = hasErr ? t("preflight.has_errors") : hasWarn ? t("preflight.has_warnings") : t("preflight.ok_all", { n: pf.results.length });
+    const sys = [];
+    if (pf.auxdata_ok === false) sys.push(`<li class="pf-err">${esc(t("preflight.auxdata_bad", { problems: (pf.auxdata_problems || []).join(", ") || "?" }))}</li>`);
+    if (pf.low_disk) sys.push(`<li class="pf-warn">${esc(t("process.low_disk", { mb: pf.free_space_mb ?? 0 }))}</li>`);
+    return `
+      ${callout(kind, `<strong>${esc(headline)}</strong>`)}
+      ${sys.length ? `<ul class="pf-list">${sys.join("")}</ul>` : ""}
+      <div class="pf-items">
+        ${pf.results.map((r) => `
+          <details class="pf-item"${(r.errors || []).length || (r.warnings || []).length ? " open" : ""}>
+            <summary>
+              <span class="pf-state pf-${!r.ok ? "err" : (r.warnings || []).length ? "warn" : "ok"}">${icon(!r.ok ? "x" : (r.warnings || []).length ? "alert" : "check", 13)}</span>
+              <span class="mono ellipsis">${esc(r.input_name || baseName(r.input))}</span>
+            </summary>
+            <ul class="pf-list">
+              ${(r.errors || []).map((e) => `<li class="pf-err">${esc(e)}</li>`).join("")}
+              ${(r.warnings || []).map((w) => `<li class="pf-warn">${esc(w)}</li>`).join("")}
+              ${(r.info || []).map((i) => `<li class="pf-info">${esc(i)}</li>`).join("")}
+            </ul>
+          </details>`).join("")}
+      </div>
+    `;
+  }
+
+  function autoPreflight() {
+    if (!canProcess() || state.preflightBusy || state.preflight || !state.f.selectedProducts.length) return;
+    runPreflight();
+  }
+
+  async function runPreflight() {
+    const { errs, jobs } = buildJobsPayload({ requireAncillary: false });
+    if (errs.length || !jobs.length) {
+      state.preflight = null;
+      if (state.route.view === "run") renderPage();
+      return;
+    }
+    const gen = state.preflightGen;
+    state.preflightBusy = true;
+    if (state.route.view === "run") renderPage();
+    let result;
+    try {
+      const pf = await api("/api/jobs/preflight", { method: "POST", body: JSON.stringify({ jobs }) });
       if (pf && Array.isArray(pf.results)) {
         pf.results.forEach((r, idx) => {
-          const sent = jobsPayload[idx];
-          const prodName = sent && sent.input;
-          const ov = (prodName && state.overrides[prodName]) || {};
-          if (!ov.ancillary && !state.ancillary) {
-            r.warnings = [...(r.warnings || []), t("process.ancillary_need_choice")];
-          }
+          // "auto" is what buildJobsPayload sends when no meteo source was chosen.
+          if (jobs[idx] && jobs[idx].ancillary === "auto") r.warnings = [...(r.warnings || []), t("process.ancillary_need_choice")];
         });
       }
-      state.preflightResult = pf;
+      result = pf;
     } catch (err) {
-      state.processErrors = [err.detail || err.message];
-    } finally {
-      state.preflightBusy = false;
-      renderRunPanel();
+      result = { error: errText(err), results: [] };
+    }
+    state.preflightBusy = false;
+    // The form changed while the check was running: drop the stale reply.
+    if (gen === state.preflightGen) state.preflight = result;
+    if (state.route.view === "run") {
+      renderPage();
+      if (gen !== state.preflightGen && state.route.step === "review") autoPreflight();
     }
   }
 
-  async function submitEnqueue() {
-    state.processErrors = [];
-    state.processNotice = "";
-    const { errs, jobsPayload } = buildJobsRequestPayload({ requireAncillary: true });
-
+  async function launch() {
+    state.launchErrors = [];
+    const { errs, jobs } = buildJobsPayload({ requireAncillary: true });
     if (errs.length) {
-      state.processErrors = [...new Set(errs)];
-      renderRunPanel();
+      state.launchErrors = errs;
+      if (state.route.step !== "review") go("run", "review");
+      else renderPage();
       return;
     }
-
+    state.launchBusy = true;
+    renderPage();
     try {
-      const res = await apiJson("/api/jobs/enqueue", {
+      const f = state.f;
+      const res = await api("/api/jobs/enqueue", {
         method: "POST",
-        body: JSON.stringify({
-          mode: state.execMode,
-          max_workers: state.execMode === "serial" ? 1 : state.maxWorkers,
-          jobs: jobsPayload,
-        }),
+        body: JSON.stringify({ mode: f.execMode, max_workers: f.execMode === "serial" ? 1 : f.maxWorkers, jobs }),
       });
       state.lastBatchId = res.batch_id;
+      lsSet(STORE.batch, res.batch_id);
       state.batchRows = [];
       state.batchFailedCount = 0;
       state.jobs = res.state;
-      state.jobsDrawerOpen = true;
       syncPrevRunning();
       connectSSE();
-      renderJobsPanel();
-      renderBatchBanner();
-      renderRunPanel();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      toast("ok", t("ui.run.launched", { n: res.count || jobs.length }));
+      state.launchBusy = false;
+      go("activity", "live");
     } catch (err) {
-      state.processErrors = [err.detail || err.message];
-      renderRunPanel();
+      state.launchErrors = [errText(err)];
+      state.launchBusy = false;
+      renderPage();
     }
   }
 
-  // ------------------------------------------------------------------ Results Tab
-  function renderResultsTab(mount) {
+  // ============================================================ ACTIVITY
+  function renderActivity() {
+    const tab = state.route.tab;
+    return `
+      <div class="segmented" role="tablist">
+        <a href="#/activity/live" role="tab" class="${tab === "live" ? "active" : ""}" aria-selected="${tab === "live"}">${icon("activity", 15)} ${esc(t("ui.act.live"))}</a>
+        <a href="#/activity/history" role="tab" class="${tab === "history" ? "active" : ""}" aria-selected="${tab === "history"}">${icon("list", 15)} ${esc(t("tab.history"))}</a>
+      </div>
+      ${tab === "history" ? renderHistory() : `<div id="live-mount">${renderLiveContent()}</div>`}
+    `;
+  }
+
+  function renderLiveContent() {
+    const jobs = state.jobs || {};
+    const active = jobs.active || [];
+    const queue = jobs.queue || [];
+    let html = "";
+    if (state.lastBatchId && state.batchRows.length && !batchStillRunning()) {
+      html += `<section class="card">${renderBatchOutcome(false)}</section>`;
+    }
+    if (!active.length && !queue.length) {
+      html += `<section class="card">${emptyState("activity", t("exec.no_jobs"), esc(t("ui.act.idle_body")),
+        canProcess() ? `<a class="btn btn-primary" href="#/run/scenes">${esc(t("ui.flow.run_go"))}</a>` : "")}</section>`;
+      return html;
+    }
+    const cpus = (jobs.resources && jobs.resources.cpu_count) || 4;
+    html += `
+      <section class="card card-live">
+        <div data-live-dyn>${renderLiveDyn()}</div>
+        <div class="live-meta">
+          <span class="live-controls">
+            <label for="live-workers" class="small">${esc(t("exec.live_workers"))}</label>
+            <input type="number" id="live-workers" min="1" max="${Math.max(4, cpus)}" value="${esc(jobs.max_workers || 1)}" data-ui="live-workers">
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-action="cancel-all">${esc(t("exec.cancel_all"))}</button>
+          </span>
+        </div>
+      </section>
+      ${active.map(renderJobCard).join("")}
+      ${queue.length ? `
+        <section class="card">
+          ${sectionHead("list", t("exec.queue_title", { n: queue.length }), "")}
+          <div class="queue">
+            ${queue.map((q, i) => `
+              <div class="queue-row">
+                <span class="queue-n">${i + 1}</span>
+                <span class="mono ellipsis">${esc(q.input_name || baseName(q.input))}</span>
+                ${badge(`${q.sensor || "auto"} · ${q.api || "auto"}`)}
+                <button type="button" class="btn btn-ghost btn-sm" data-action="cancel-run" data-run="${esc(q.run_id)}">${esc(t("exec.remove_queued"))}</button>
+              </div>`).join("")}
+          </div>
+        </section>` : ""}
+    `;
+    return html;
+  }
+
+  function renderLiveDyn() {
+    const jobs = state.jobs || {};
+    const active = jobs.active || [];
+    const queue = jobs.queue || [];
+    const bp = jobs.batch_progress || { total_tasks: active.length + queue.length, completed_tasks: 0, overall_pct: 0, batch_eta_s: null };
+    const pct = Math.min(100, Math.max(0, Number(bp.overall_pct) || 0));
+    return `
+      <div class="live-head">
+        <div>
+          <h3>${esc(t("run.title"))}</h3>
+          <p class="muted small">${esc(t("batch.progress_counts", { done: bp.completed_tasks ?? 0, total: bp.total_tasks ?? 0, active: bp.active_tasks ?? active.length, queued: bp.queued_tasks ?? queue.length }))}</p>
+        </div>
+        <div class="live-big">${Math.round(pct)}<span>%</span></div>
+      </div>
+      ${progressBar(pct)}
+      <div class="live-eta muted small">${esc(bp.batch_eta_s != null ? t("batch.eta_total", { t: fmtDuration(bp.batch_eta_s) }) : t("batch.eta_calculating"))}</div>
+    `;
+  }
+
+  function renderJobDyn(job) {
+    const hasPct = job.progress_pct !== null && job.progress_pct !== undefined;
+    const pct = hasPct ? Math.min(100, Math.max(0, Number(job.progress_pct) || 0)) : 0;
+    const blocks = job.blocks_total != null && job.blocks_total > 0
+      ? t("run.blocks", { d: job.blocks_done || 0, n: job.blocks_total })
+      : t("run.blocks_nototal", { d: job.blocks_done || 0 });
+    const eta = job.eta_s != null
+      ? t(job.eta_estimated ? "run.eta_task_est" : "run.eta_task", { t: fmtDuration(job.eta_s) })
+      : t("batch.eta_calculating");
+    return `
+      <div class="job-phase">${esc(phaseLabel(job.phase || "reading"))}</div>
+      <div class="job-bar">${progressBar(pct, !hasPct)}${hasPct ? `<span class="small strong">${Math.round(pct)}%</span>` : ""}</div>
+      <div class="job-meta">
+        <span>${esc(t("run.batch_pos", { i: job.index || 1, n: job.total_in_batch || 1, q: ((state.jobs && state.jobs.queue) || []).length }))}</span>
+        <span>${esc(blocks)}</span>
+        <span>${esc(t("run.elapsed_fmt", { t: fmtDuration(job.elapsed_s || 0) }))}</span>
+        <span>${esc(eta)}</span>
+      </div>
+    `;
+  }
+
+  function renderJobCard(job) {
+    const open = state.openJobLogs.has(job.run_id);
+    return `
+      <section class="card job">
+        <div class="job-head">
+          <span class="pulse-dot"></span>
+          <span class="mono job-name ellipsis">${esc(job.input_name || baseName(job.input))}</span>
+          ${badge(`${job.sensor || "auto"} · ${job.api || "auto"}`, "accent")}
+          <button type="button" class="btn btn-danger-ghost btn-sm" data-action="cancel-run" data-run="${esc(job.run_id)}">${esc(t("exec.cancel_one"))}</button>
+        </div>
+        <div class="job-dyn" data-job-dyn="${esc(job.run_id)}">${renderJobDyn(job)}</div>
+        <details class="disclosure" data-ui="job-log" data-run="${esc(job.run_id)}"${open ? " open" : ""}>
+          <summary>${esc(t("run.log"))}</summary>
+          <pre class="log" data-job-log="${esc(job.run_id)}">${esc(state.jobLogCache[job.run_id] || "")}</pre>
+        </details>
+      </section>
+    `;
+  }
+
+  function saveLogScroll() {
+    const out = {};
+    document.querySelectorAll("[data-job-log]").forEach((el) => {
+      out[el.dataset.jobLog] = { top: el.scrollTop, atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 30 };
+    });
+    return out;
+  }
+
+  function restoreLogs(scrolls = {}) {
+    document.querySelectorAll("[data-job-log]").forEach((el) => {
+      const s = scrolls[el.dataset.jobLog];
+      if (!s || s.atBottom) el.scrollTop = el.scrollHeight;
+      else el.scrollTop = s.top;
+    });
+  }
+
+  function renderBatchOutcome(compact) {
+    const rows = state.batchRows;
+    const ok = rows.filter((r) => r.result === "ok");
+    const fail = rows.filter((r) => r.result !== "ok");
+    const kind = !fail.length ? "ok" : !ok.length ? "err" : "warn";
+    let headline = t("done.title", { n: ok.length });
+    if (ok.length && fail.length) headline = t("done.partial", { ok: ok.length, fail: fail.length });
+    else if (!ok.length) headline = t("done.failed", { n: fail.length });
+    const outNames = new Set(state.outputs.map((o) => o.name));
+    return `
+      <div class="outcome outcome-${kind}">
+        <div class="outcome-head">
+          <span class="outcome-ico">${icon(kind === "ok" ? "check" : "alert", 18)}</span>
+          <div>
+            <div class="small muted">${esc(t("batch.title"))}</div>
+            <strong>${esc(headline)}</strong>
+          </div>
+        </div>
+        ${compact ? "" : `
+          <div class="file-rows">
+            ${ok.filter((r) => r.output).map((r) => {
+              const b = baseName(r.output);
+              return `<div class="file-row">
+                <span class="file-ico ok">${icon("check", 14)}</span>
+                <span class="mono ellipsis">${esc(b)}</span>
+                ${outNames.has(b) ? `<button type="button" class="btn btn-ghost btn-sm" data-action="open-output" data-name="${esc(b)}">${esc(t("ui.act.preview"))}</button>
+                <a class="icon-btn" href="/api/outputs/${encodeURIComponent(b)}/download" download aria-label="${esc(t("done.download"))}" title="${esc(t("done.download"))}">${icon("download", 16)}</a>` : ""}
+              </div>`;
+            }).join("")}
+            ${fail.map((r) => `<div class="file-row">
+                <span class="file-ico err">${icon("x", 14)}</span>
+                <span class="mono ellipsis">${esc(baseName(r.input))}</span>
+                <span class="small text-err ellipsis" title="${esc(r.error || r.result)}">${esc(r.error || r.result)}</span>
+                ${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm" data-action="history-load" data-run="${esc(r.run_id)}">${esc(t("history.load_cfg"))}</button>` : ""}
+              </div>`).join("")}
+          </div>`}
+        <div class="btn-row">
+          ${ok.length ? `<a class="btn btn-ghost btn-sm" href="#/results">${esc(t("ui.act.open_results"))}</a>` : ""}
+          ${!compact && state.batchFailedCount > 0 ? `<button type="button" class="btn btn-primary btn-sm" data-action="rerun-failed">${esc(t("batch.rerun_failed", { n: state.batchFailedCount }))}</button>` : ""}
+          ${!compact ? `<button type="button" class="btn btn-ghost btn-sm" data-action="batch-dismiss">${esc(t("batch.dismiss"))}</button>` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------------------------------------------------------------- history
+  function renderHistory() {
+    return `
+      <section class="card">
+        <div class="list-tools">
+          <label class="search">${icon("search", 15)}<input type="search" id="hist-filter" data-ui="historyFilter" value="${esc(state.historyFilter)}" placeholder="${esc(t("history.search_ph"))}"></label>
+          <button type="button" class="icon-btn" data-action="history-refresh" title="${esc(t("process.refresh"))}" aria-label="${esc(t("process.refresh"))}">${icon("refresh", 16)}</button>
+        </div>
+        <div id="hist-rows">${renderHistoryTable()}</div>
+      </section>
+    `;
+  }
+
+  function renderHistoryRows() {
+    const mount = document.getElementById("hist-rows");
+    if (mount) mount.innerHTML = renderHistoryTable();
+  }
+
+  function renderHistoryTable() {
+    const q = state.historyFilter.trim().toLowerCase();
+    const rows = (state.history || []).filter((r) => !q || [r.input, r.sensor, r.api, r.result, r.output, r.error]
+      .some((v) => String(v || "").toLowerCase().includes(q)));
+    if (!rows.length) return `<p class="muted pad">${esc(t("history.empty"))}</p>`;
+    const key = state.historySortKey;
+    const dir = state.historySortAsc ? 1 : -1;
+    rows.sort((a, b) => {
+      const va = a[key] ?? "";
+      const vb = b[key] ?? "";
+      if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+      return String(va).localeCompare(String(vb)) * dir;
+    });
+    const cols = ["when", "input", "sensor", "duration_s", "result", "output"];
+    const outNames = new Set(state.outputs.map((o) => o.name));
+    return `
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr>
+            ${cols.map((c) => `<th><button type="button" class="th-sort" data-action="history-sort" data-key="${c}">${esc(t(`history.col.${c}`))}${key === c ? (state.historySortAsc ? " ↑" : " ↓") : ""}</button></th>`).join("")}
+            <th></th>
+          </tr></thead>
+          <tbody>
+            ${rows.map((r) => {
+              const isOk = r.result === "ok";
+              const rc = String(r.result || "").match(/\((\d+)\)/);
+              const outBase = r.output ? baseName(r.output) : "";
+              const outCell = outBase
+                ? (outNames.has(outBase)
+                    ? `<button type="button" class="link-btn mono" data-action="open-output" data-name="${esc(outBase)}">${esc(outBase)}</button>`
+                    : `<span class="mono muted">${esc(outBase)}</span>`)
+                : (r.error ? `<span class="text-err small">${esc(r.error)}</span>` : "–");
+              return `<tr>
+                <td class="nowrap">${esc(fmtWhen(r.when))}</td>
+                <td class="mono ellipsis td-name" title="${esc(r.input || "")}">${esc(baseName(r.input))}</td>
+                <td class="nowrap">${esc(r.sensor || "")}${r.api ? ` ${badge(r.api)}` : ""}<div class="muted small">${esc([r.format, r.version ? `v${r.version}` : ""].filter(Boolean).join(" · "))}</div></td>
+                <td class="nowrap">${esc(r.duration_s != null ? fmtDuration(r.duration_s) : "")}</td>
+                <td>${badge(isOk ? t("history.result.ok") : t("history.result.error", { rc: rc ? rc[1] : 1 }), isOk ? "ok" : "err")}</td>
+                <td class="ellipsis td-name">${outCell}</td>
+                <td>${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm nowrap" data-action="history-load" data-run="${esc(r.run_id)}">${esc(t("history.load_cfg"))}</button>` : ""}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // ============================================================ RESULTS
+  function renderResults() {
     const files = state.outputs || [];
     if (!files.length) {
-      mount.innerHTML = `
-        <h2 class="card-title" style="margin-bottom:12px;">${escapeHtml(t("phase.3_4"))}</h2>
-        <div class="banner banner-info markdown-block">${renderMarkdown(t("results.none"))}</div>
-        <div id="workdirs-panel-mount"></div>
-      `;
-      renderWorkdirsPanel();
-      return;
+      return `<section class="card">${emptyState("results", t("ui.res.empty_title"), md(t("results.none")),
+        canProcess() ? `<a class="btn btn-primary" href="#/run/scenes">${esc(t("ui.flow.run_go"))}</a>` : "")}</section>`;
     }
-
-    const current = files.find((f) => f.name === state.selectedOutput) || files[0];
+    const current = files.find((x) => x.name === state.selectedOutput) || files[0];
     state.selectedOutput = current.name;
     const flagNames = Object.keys((state.schema && state.schema.L2_FLAGS) || {});
     const geotiffHref = `/api/outputs/${encodeURIComponent(current.name)}/geotiff` +
-      (state.previewMode === "var" && state.selectedPreviewVar ? `?var=${encodeURIComponent(state.selectedPreviewVar)}` : "");
-    const pngName = `${current.name}${state.previewMode === "flags" ? "_flags" : (state.selectedPreviewVar ? `_${state.selectedPreviewVar}` : "_preview")}.png`;
+      (state.previewMode === "var" && state.previewVar ? `?var=${encodeURIComponent(state.previewVar)}` : "");
+    const pngName = `${current.name}${state.previewMode === "flags" ? "_flags" : (state.previewVar ? `_${state.previewVar}` : "_preview")}.png`;
 
-    mount.innerHTML = `
-      <div class="results-split">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">${escapeHtml(t("phase.3_4"))}</h2>
-            <button type="button" class="btn btn-sm" id="res-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
+    return `
+      <div class="results">
+        <section class="card results-list">
+          <div class="list-tools">
+            <label class="search">${icon("search", 15)}<input type="search" id="out-filter" data-ui="outputFilter" value="${esc(state.outputFilter)}" placeholder="${esc(t("ui.res.filter_ph"))}"></label>
+            <button type="button" class="icon-btn" data-action="outputs-refresh" title="${esc(t("process.refresh"))}" aria-label="${esc(t("process.refresh"))}">${icon("refresh", 16)}</button>
           </div>
-          <div class="output-list" role="listbox" aria-label="${escapeHtml(t("results.pick"))}">
-            ${files.map((f) => `
-              <button type="button" class="output-row${f.name === current.name ? " selected" : ""}" data-output-name="${escapeHtml(f.name)}">
-                <div class="output-row-name">${escapeHtml(f.name)}</div>
-                <div class="output-row-meta">${escapeHtml(String(f.size_mb))} MB · ${escapeHtml(f.mtime || "")}</div>
-              </button>
-            `).join("")}
-          </div>
-          <div class="btn-row" style="flex-direction:column;align-items:stretch;">
-            <a class="btn btn-primary" href="/api/outputs/${encodeURIComponent(current.name)}/download" download>
-              ${escapeHtml(t("results.download"))}
-            </a>
-            <a class="btn" href="${geotiffHref}" download>
-              ${escapeHtml(t("results.export_geotiff"))}
-            </a>
-          </div>
-          ${current.size_mb > 500 ? `<div class="banner banner-warn markdown-block" style="margin-top:10px;margin-bottom:0;">${renderMarkdown(t("results.too_big", { size: current.size_mb }))}</div>` : ""}
-        </div>
+          <div class="out-list" id="out-list" role="listbox" aria-label="${esc(t("results.pick"))}">${renderOutputRows(files, current.name)}</div>
+        </section>
 
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h3 class="card-title">${escapeHtml(t("results.preview_header"))}</h3>
-              <p class="section-sub" style="margin:2px 0 0;">${escapeHtml(t("results.preview_hint"))}</p>
+        <section class="card results-view">
+          <div class="res-head">
+            <div class="res-title">
+              <span class="mono ellipsis strong">${esc(current.name)}</span>
+              <span class="muted small">${esc(fmtSizeMb(current.size_mb))} · ${esc(fmtWhen(current.mtime))}</span>
+            </div>
+            <div class="btn-row">
+              <a class="btn btn-primary btn-sm" href="/api/outputs/${encodeURIComponent(current.name)}/download" download>${icon("download", 14)} ${esc(t("results.download"))}</a>
+              <a class="btn btn-ghost btn-sm" href="${geotiffHref}" download>${icon("map", 14)} ${esc(t("results.export_geotiff"))}${state.previewMode === "var" && state.previewVar ? ` (${esc(state.previewVar)})` : ""}</a>
             </div>
           </div>
-          <div class="form-grid" style="align-items:end;">
-            <div class="field">
-              <label for="res-mode-select">${escapeHtml(t("results.preview_mode"))}</label>
-              <select id="res-mode-select">
-                <option value="var"${state.previewMode === "var" ? " selected" : ""}>${escapeHtml(t("results.mode_var"))}</option>
-                <option value="flags"${state.previewMode === "flags" ? " selected" : ""}>${escapeHtml(t("results.mode_flags"))}</option>
-              </select>
+          ${current.size_mb > 500 ? callout("warn", md(t("results.too_big", { size: current.size_mb }))) : ""}
+
+          <div class="viewer-tools">
+            <div class="segmented segmented-sm" role="tablist">
+              <button type="button" class="${state.previewMode === "var" ? "active" : ""}" data-action="preview-mode" data-mode="var">${esc(t("results.mode_var"))}</button>
+              <button type="button" class="${state.previewMode === "flags" ? "active" : ""}" data-action="preview-mode" data-mode="flags">${esc(t("results.mode_flags"))}</button>
             </div>
             ${state.previewMode === "var" ? `
-              <div class="field">
-                <label for="res-var-select">${escapeHtml(t("results.variable"))}</label>
-                <select id="res-var-select">
-                  <option value=""${state.selectedPreviewVar === "" ? " selected" : ""}>${escapeHtml(t("results.auto"))}</option>
-                  ${state.outputVars.map((v) => `<option value="${escapeHtml(v)}"${state.selectedPreviewVar === v ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}
-                </select>
-              </div>
-            ` : `
-              <div class="field">
-                <label for="res-flag-select">${escapeHtml(t("results.flag_label"))}</label>
-                <select id="res-flag-select">
-                  <option value=""${state.selectedPreviewFlag === "" ? " selected" : ""}>${escapeHtml(t("results.flag_summary"))}</option>
-                  ${flagNames.map((fn) => `<option value="${escapeHtml(fn)}"${state.selectedPreviewFlag === fn ? " selected" : ""}>${escapeHtml(fn)}</option>`).join("")}
-                </select>
-              </div>
-            `}
-            <div class="btn-row">
-              <button type="button" class="btn btn-primary" id="res-preview-btn" ${state.previewLoading ? "disabled" : ""}>
-                ${escapeHtml(state.previewLoading ? t("results.generating") : t("results.preview_make"))}
-              </button>
-              ${state.previewUrl ? `<a class="btn" href="${state.previewUrl}" download="${escapeHtml(pngName)}">${escapeHtml(t("results.download_png"))}</a>` : ""}
-            </div>
+              <select id="res-var" data-ui="previewVar" aria-label="${esc(t("results.variable"))}">
+                <option value=""${state.previewVar === "" ? " selected" : ""}>${esc(t("results.auto"))}</option>
+                ${previewableVars().map((v) => `<option value="${esc(v)}"${state.previewVar === v ? " selected" : ""}>${esc(v)}</option>`).join("")}
+              </select>` : `
+              <select id="res-flag" data-ui="previewFlag" aria-label="${esc(t("results.flag_label"))}">
+                <option value=""${state.previewFlag === "" ? " selected" : ""}>${esc(t("results.flag_summary"))}</option>
+                ${flagNames.map((fn) => `<option value="${esc(fn)}"${state.previewFlag === fn ? " selected" : ""}>${esc(fn)}</option>`).join("")}
+              </select>`}
+            <button type="button" class="btn btn-primary btn-sm" data-action="preview"${state.previewLoading ? " disabled" : ""}>${esc(state.previewLoading ? t("results.generating") : t("results.preview_make"))}</button>
+            ${state.previewUrl ? `<a class="btn btn-ghost btn-sm" href="${state.previewUrl}" download="${esc(pngName)}">${esc(t("results.download_png"))}</a>` : ""}
           </div>
-          ${state.previewError ? `<div class="banner banner-warn" style="margin-top:12px;margin-bottom:0;">${escapeHtml(t("process.preview_unavailable", { exc: state.previewError }))}</div>` : ""}
-          ${state.previewUrl ? `
-            <div class="preview-frame">
-              <img src="${state.previewUrl}" alt="${escapeHtml(state.previewCaption || current.name)}">
-              ${state.previewCaption ? `<div class="preview-caption">${escapeHtml(state.previewCaption)}</div>` : ""}
-            </div>
-          ` : ""}
-        </div>
+
+          <div class="viewer${state.previewUrl ? " has-img" : ""}">
+            ${state.previewLoading ? `<div class="viewer-empty"><div class="spinner"></div><span>${esc(t("results.generating"))}</span></div>` : ""}
+            ${!state.previewLoading && state.previewUrl ? `<img src="${state.previewUrl}" alt="${esc(state.previewCaption || current.name)}">` : ""}
+            ${!state.previewLoading && !state.previewUrl ? `<div class="viewer-empty">${icon("results", 30)}<span>${esc(t("results.preview_hint"))}</span></div>` : ""}
+          </div>
+          ${state.previewCaption && state.previewUrl ? `<div class="caption">${esc(state.previewCaption)}</div>` : ""}
+          ${state.previewError ? callout("warn", esc(t("process.preview_unavailable", { exc: state.previewError }))) : ""}
+        </section>
       </div>
-
-      <div id="workdirs-panel-mount"></div>
     `;
-
-    renderWorkdirsPanel();
-
-    mount.querySelectorAll("[data-output-name]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.selectedOutput = btn.dataset.outputName;
-        state.selectedPreviewVar = "";
-        state.previewCaption = "";
-        state.previewError = "";
-        if (state.previewUrl) {
-          URL.revokeObjectURL(state.previewUrl);
-          state.previewUrl = "";
-        }
-        loadOutputVars(state.selectedOutput);
-      });
-    });
-    document.getElementById("res-refresh-btn").addEventListener("click", refreshOutputs);
-    document.getElementById("res-mode-select").addEventListener("change", (e) => {
-      state.previewMode = e.target.value;
-      state.previewCaption = "";
-      state.previewError = "";
-      if (state.previewUrl) {
-        URL.revokeObjectURL(state.previewUrl);
-        state.previewUrl = "";
-      }
-      renderMainContent();
-    });
-    const varSel = document.getElementById("res-var-select");
-    if (varSel) {
-      varSel.addEventListener("change", (e) => {
-        state.selectedPreviewVar = e.target.value;
-        renderMainContent();
-      });
-    }
-    const flagSel = document.getElementById("res-flag-select");
-    if (flagSel) {
-      flagSel.addEventListener("change", (e) => {
-        state.selectedPreviewFlag = e.target.value;
-      });
-    }
-    document.getElementById("res-preview-btn").addEventListener("click", generateQuicklook);
   }
 
-  async function generateQuicklook() {
+  // Geolocation grids are 2D too, but a map of them is not a useful preview.
+  const GEO_VARS = new Set(["latitude", "longitude", "lat", "lon"]);
+
+  function previewableVars() {
+    return state.outputVars.filter((v) => !GEO_VARS.has(String(v).toLowerCase()));
+  }
+
+  function renderOutputRows(files, currentName) {
+    const q = state.outputFilter.trim().toLowerCase();
+    const shown = q ? files.filter((x) => x.name.toLowerCase().includes(q)) : files;
+    if (!shown.length) return `<p class="muted small pad">${esc(t("ui.scenes.no_match"))}</p>`;
+    return shown.map((x) => `
+      <button type="button" class="out-row${x.name === currentName ? " selected" : ""}" data-action="select-output" data-name="${esc(x.name)}" role="option" aria-selected="${x.name === currentName}">
+        <span class="mono ellipsis">${esc(x.name)}</span>
+        <span class="muted small">${esc(fmtSizeMb(x.size_mb))} · ${esc(fmtWhen(x.mtime))}</span>
+      </button>`).join("");
+  }
+
+  function clearPreview() {
+    if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+    state.previewUrl = "";
+    state.previewCaption = "";
+    state.previewError = "";
+  }
+
+  async function generatePreview() {
     if (!state.selectedOutput) return;
     state.previewLoading = true;
     state.previewError = "";
-    renderMainContent();
-
+    renderPage();
     try {
-      let endpoint = `/api/outputs/${encodeURIComponent(state.selectedOutput)}/preview`;
+      const base = `/api/outputs/${encodeURIComponent(state.selectedOutput)}`;
+      let endpoint = `${base}/preview`;
       if (state.previewMode === "flags") {
-        const qs = state.selectedPreviewFlag ? `?flag=${encodeURIComponent(state.selectedPreviewFlag)}` : "";
-        endpoint = `/api/outputs/${encodeURIComponent(state.selectedOutput)}/flags-preview${qs}`;
-      } else if (state.selectedPreviewVar) {
-        endpoint += `?var=${encodeURIComponent(state.selectedPreviewVar)}`;
+        endpoint = `${base}/flags-preview${state.previewFlag ? `?flag=${encodeURIComponent(state.previewFlag)}` : ""}`;
+      } else if (state.previewVar) {
+        endpoint += `?var=${encodeURIComponent(state.previewVar)}`;
       }
       const res = await fetch(endpoint);
       if (!res.ok) {
@@ -4396,293 +3097,1333 @@
         } catch (_) {}
         throw new Error(msg);
       }
-      const rawCaption = res.headers.get("X-Preview-Caption") || "";
-      let caption = rawCaption;
-      try { caption = decodeURIComponent(rawCaption); } catch (_) {}
+      const raw = res.headers.get("X-Preview-Caption") || "";
+      let caption = raw;
+      try {
+        caption = decodeURIComponent(raw);
+      } catch (_) {}
       const blob = await res.blob();
-      if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+      clearPreview();
       state.previewUrl = URL.createObjectURL(blob);
       state.previewCaption = caption;
     } catch (err) {
       state.previewError = err.message;
     } finally {
       state.previewLoading = false;
-      if (state.activeTab === "results") renderMainContent();
+      if (state.route.view === "results") renderPage();
     }
   }
 
-  // ------------------------------------------------------------------ Setup Tab & Maintenance
-  async function refreshStorageSummary() {
-    try {
-      state.storageSummary = await apiJson("/api/storage/summary");
-      renderMaintenancePanel();
-    } catch (_) {}
+  // ============================================================ GUIDE
+  function renderGuide() {
+    const steps = ["setup", "scenes", "essentials", "masks", "tuning", "review", "activity", "results"];
+    return `
+      <section class="card">
+        ${sectionHead("guide", t("ui.guide.flow_title"), esc(t("ui.guide.flow_sub")))}
+        <ol class="guide-steps">
+          ${steps.map((s) => `<li><strong>${esc(t(`ui.guide.${s}_title`))}</strong><span>${esc(t(`ui.guide.${s}_body`))}</span></li>`).join("")}
+        </ol>
+      </section>
+      <section class="card md">${md(t("guide.intro"))}</section>
+      <section class="card">
+        <h3>${esc(t("guide.first_header"))}</h3>
+        <div class="md">${md(t("guide.first_body"))}</div>
+      </section>
+      <section class="card">
+        <h3>${esc(t("guide.update_header"))}</h3>
+        <div class="md">${md(t("guide.update_body"))}</div>
+      </section>
+      <section class="card">
+        <h3>${esc(t("guide.about_header"))}</h3>
+        <div class="md">${md(t("guide.about_body"))}</div>
+        <div class="md muted small">${md(t("app.fork_note"))}</div>
+        <div class="md muted small">${md(t("app.author"))}</div>
+      </section>
+    `;
   }
 
-  function renderMaintenancePanel() {
-    const mount = document.getElementById("maintenance-panel-mount");
+  // ============================================================ MODALS
+  function renderModal() {
+    const mount = document.getElementById("modal-root");
     if (!mount) return;
-    const sum = state.storageSummary;
-    const anc = (sum && sum.ancillary) || { size_mb: 0, files: 0 };
-    const gsw = (sum && sum.gsw_cache) || { size_mb: 0, files: 0 };
-    const logs = (sum && sum.run_logs) || { size_mb: 0, files: 0 };
-    const anyPicked = state.cleanupTargets.ancillary || state.cleanupTargets.gsw_cache || state.cleanupTargets.run_logs;
-    const noticeHtml = state.cleanupNotice
-      ? `<div class="banner banner-${state.cleanupNotice.kind}" style="margin-bottom:10px;">${escapeHtml(state.cleanupNotice.text)}</div>`
-      : "";
-
+    const m = state.modal;
+    if (!m) {
+      mount.innerHTML = "";
+      document.body.classList.remove("modal-open");
+      return;
+    }
+    document.body.classList.add("modal-open");
+    let inner = "";
+    if (m.kind === "confirm") inner = renderConfirmModal(m);
+    else if (m.kind === "shutdown") inner = renderShutdownModal();
+    else if (m.kind === "folders") inner = renderFoldersModal();
+    else if (m.kind === "profiles") inner = renderProfilesModal();
     mount.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">${escapeHtml(t("maint.title"))}</h3>
-          <button type="button" class="btn btn-sm" id="maint-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
+      <div class="modal-backdrop" data-action="modal-backdrop">
+        <div class="modal${m.kind === "folders" || m.kind === "profiles" ? " modal-wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          ${inner}
         </div>
-        <p class="section-sub">${escapeHtml(t("maint.hint"))}</p>
-        ${noticeHtml}
-        <div class="form-grid" style="margin-bottom:12px;">
-          <label class="check-row">
-            <input type="checkbox" data-cleanup-target="ancillary" ${state.cleanupTargets.ancillary ? "checked" : ""}>
-            <span><strong>${escapeHtml(t("maint.ancillary"))}</strong><br><span class="field-help">${escapeHtml(t("maint.files_mb", { mb: anc.size_mb, n: anc.files }))}</span></span>
-          </label>
-          <label class="check-row">
-            <input type="checkbox" data-cleanup-target="gsw_cache" ${state.cleanupTargets.gsw_cache ? "checked" : ""}>
-            <span><strong>${escapeHtml(t("maint.gsw_cache"))}</strong><br><span class="field-help">${escapeHtml(t("maint.files_mb", { mb: gsw.size_mb, n: gsw.files }))}</span></span>
-          </label>
-          <label class="check-row">
-            <input type="checkbox" data-cleanup-target="run_logs" ${state.cleanupTargets.run_logs ? "checked" : ""}>
-            <span><strong>${escapeHtml(t("maint.run_logs"))}</strong><br><span class="field-help">${escapeHtml(t("maint.files_mb", { mb: logs.size_mb, n: logs.files }))}</span></span>
-          </label>
-        </div>
-        <div class="btn-row" style="justify-content:space-between;">
-          <button type="button" class="btn btn-danger btn-sm" id="maint-clean-btn" ${!anyPicked || state.cleanupBusy ? "disabled" : ""}>
-            ${escapeHtml(t("maint.cleanup_btn"))}
-          </button>
-          <a class="btn btn-sm" href="/api/diagnostics/bundle" download>
-            ${escapeHtml(t("maint.diag_btn"))}
-          </a>
-        </div>
-        <p class="field-help" style="margin:8px 0 0;">${escapeHtml(t("maint.diag_hint"))}</p>
       </div>
     `;
-
-    document.getElementById("maint-refresh-btn").addEventListener("click", refreshStorageSummary);
-    mount.querySelectorAll("[data-cleanup-target]").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        state.cleanupTargets[cb.dataset.cleanupTarget] = cb.checked;
-        renderMaintenancePanel();
-      });
-    });
-    document.getElementById("maint-clean-btn").addEventListener("click", async () => {
-      const targets = Object.entries(state.cleanupTargets).filter(([, v]) => v).map(([k]) => k);
-      if (!targets.length) return;
-      state.cleanupBusy = true;
-      state.cleanupNotice = null;
-      renderMaintenancePanel();
+    const first = mount.querySelector("[autofocus]") || mount.querySelector("button, input, select");
+    if (first) {
       try {
-        const res = await apiJson("/api/storage/cleanup", {
-          method: "POST",
-          body: JSON.stringify({ targets }),
-        });
-        state.storageSummary = res.summary || state.storageSummary;
-        state.cleanupTargets = { ancillary: false, gsw_cache: false, run_logs: false };
-        state.cleanupNotice = {
-          kind: "ok",
-          text: t("maint.cleaned", { n: res.deleted_files || 0, mb: res.freed_mb || 0 }),
-        };
-        if (state.setup && res.summary && res.summary.free_space_mb != null) {
-          state.setup.free_space_mb = res.summary.free_space_mb;
-          renderSidebarResources();
-        }
-      } catch (err) {
-        state.cleanupNotice = { kind: "err", text: err.detail || err.message };
-      } finally {
-        state.cleanupBusy = false;
-        renderMaintenancePanel();
-      }
-    });
-  }
-
-  function renderSetupTab(mount) {
-    mount.innerHTML = `
-      <div class="banner banner-info markdown-block">${renderMarkdown(t("config.intro"))}</div>
-      <div id="aux-panel-mount"></div>
-      <div id="creds-panel-mount"></div>
-      <div id="workdirs-panel-mount"></div>
-      <div id="maintenance-panel-mount"></div>
-    `;
-    renderAuxPanel();
-    renderCredsPanel();
-    renderWorkdirsPanel();
-    renderMaintenancePanel();
-    if (!state.storageSummary) refreshStorageSummary();
-  }
-
-  // ------------------------------------------------------------------ History Tab
-  async function loadHistoryRunConfig(runId) {
-    state.historyNotice = null;
-    try {
-      const res = await apiJson(`/api/jobs/${encodeURIComponent(runId)}/config`);
-      applyFormConfig(res.cfg, true);
-      state.profileNotice = null;
-      state.processNotice = t("history.loaded_notice", { id: runId });
-      state.activeTab = "process";
-      renderSidebar();
-      renderMainArea();
-    } catch (_) {
-      state.historyNotice = { kind: "warn", text: t("history.load_missing") };
-      renderMainContent();
+        first.focus({ preventScroll: true });
+      } catch (_) {}
     }
   }
 
-  function renderHistoryTab(mount) {
-    const qFilter = (state.historyFilter || "").trim().toLowerCase();
-    const rows = [...(state.history || [])].filter((r) => {
-      if (!qFilter) return true;
-      return [r.input, r.sensor, r.api, r.result, r.output, r.error]
-        .some((v) => String(v || "").toLowerCase().includes(qFilter));
-    });
-    const key = state.historySortKey;
-    const dir = state.historySortAsc ? 1 : -1;
+  function modalHead(title) {
+    return `<div class="modal-head"><h3 id="modal-title">${esc(title)}</h3><button type="button" class="icon-btn" data-action="modal-close" aria-label="${esc(t("preflight.dismiss"))}">${icon("x", 18)}</button></div>`;
+  }
 
-    rows.sort((a, b) => {
-      const va = a[key] ?? "";
-      const vb = b[key] ?? "";
-      if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
-      return String(va).localeCompare(String(vb)) * dir;
-    });
+  function renderConfirmModal(m) {
+    return `
+      ${modalHead(m.title)}
+      <div class="modal-body md">${m.body || ""}</div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-action="modal-close">${esc(t("shutdown.cancel"))}</button>
+        <button type="button" class="btn ${m.danger ? "btn-danger" : "btn-primary"}" data-action="confirm-ok" autofocus>${esc(m.confirm || t("licence.continue"))}</button>
+      </div>
+    `;
+  }
 
-    const cols = [
-      { key: "when", label: t("history.col.when") },
-      { key: "input", label: t("history.col.input") },
-      { key: "sensor", label: t("history.col.sensor") },
-      { key: "format", label: t("history.col.format") },
-      { key: "duration_s", label: t("history.col.duration_s") },
-      { key: "result", label: t("history.col.result") },
-      { key: "output", label: t("history.col.output") },
-      { key: "version", label: t("history.col.version") },
-    ];
+  function renderShutdownModal() {
+    const counts = (state.jobs && state.jobs.counts) || {};
+    const activeJobs = (counts.running || 0) + (counts.queued || 0);
+    return `
+      ${modalHead(t("shutdown.title"))}
+      <div class="modal-body">
+        <p>${esc(t("shutdown.desc"))}</p>
+        ${activeJobs > 0 ? callout("warn", esc(t("shutdown.active_jobs_warn", { n: activeJobs }))) : ""}
+        ${state.shutdownError ? callout("err", esc(state.shutdownError)) : ""}
+        <label class="tile-check">
+          <input type="checkbox" data-ui="shutdown-desktop"${state.shutdownQuitDesktop ? " checked" : ""}${state.shutdownBusy ? " disabled" : ""}>
+          <span><strong>${esc(t("shutdown.ask_docker_desktop"))}</strong><br><span class="muted small">${esc(t("shutdown.ask_docker_desktop_hint"))}</span></span>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-action="modal-close"${state.shutdownBusy ? " disabled" : ""}>${esc(t("shutdown.cancel"))}</button>
+        <button type="button" class="btn btn-danger" data-action="shutdown-confirm"${state.shutdownBusy ? " disabled" : ""}>${icon("power", 15)} ${esc(state.shutdownBusy ? t("shutdown.working") : t("shutdown.confirm"))}</button>
+      </div>
+    `;
+  }
 
-    const outNames = new Set((state.outputs || []).map((f) => f.name));
-    const activeEl = document.activeElement;
-    const focusedFilter = activeEl && activeEl.id === "hist-filter-input";
-    const filterSelStart = focusedFilter ? activeEl.selectionStart : null;
-    const filterSelEnd = focusedFilter ? activeEl.selectionEnd : null;
-
-    mount.innerHTML = `
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">${escapeHtml(t("tab.history"))}</h2>
-          <div class="btn-row">
-            <input type="text" id="hist-filter-input" value="${escapeHtml(state.historyFilter)}" placeholder="${escapeHtml(t("history.search_ph"))}" style="width:220px;">
-            <button type="button" class="btn btn-sm" id="hist-refresh-btn">${escapeHtml(t("process.refresh"))}</button>
+  function renderFoldersModal() {
+    const fb = state.folderBrowser;
+    const root = state.workdirRoot === "output" ? "output" : "input";
+    const display = fb.host_path || fb.container_path || (root === "input" ? "/data/input" : "/data/output");
+    return `
+      ${modalHead(t("folders.change_title"))}
+      <div class="modal-body">
+        <div class="md muted small">${md(t("folders.change_hint"))}</div>
+        ${callout("info", esc(t("folders.mac_finder_tip")))}
+        ${state.modal.error ? callout("err", esc(state.modal.error)) : ""}
+        ${["input", "output"].map((r) => `
+          <div class="field">
+            <label for="wd-${r}">${esc(r === "input" ? t("folders.input") : t("folders.output"))}</label>
+            <div class="input-group">
+              <input type="text" id="wd-${r}" data-ui="wd" data-key="${r}_dir" value="${esc(state.workdirDraft[`${r}_dir`])}" placeholder="/path/to/${r}">
+              <button type="button" class="btn btn-ghost btn-sm" data-action="wd-paste" data-key="${r}_dir">${esc(t("folders.paste"))}</button>
+              <button type="button" class="btn btn-sm ${root === r ? "btn-primary" : "btn-ghost"}" data-action="wd-browse" data-root="${r}">${esc(t("folders.browse_sub"))}</button>
+            </div>
+          </div>`).join("")}
+        <div class="browser">
+          <div class="browser-head">
+            <strong class="small">${esc(t("folders.browse_sub"))} — ${esc(root === "input" ? t("folders.input") : t("folders.output"))}</strong>
+            <div class="btn-row">
+              ${fb.sub ? `<button type="button" class="btn btn-ghost btn-sm" data-action="wd-up">${icon("left", 14)} ${esc(t("folders.up_dir"))}</button>` : ""}
+              <button type="button" class="btn btn-primary btn-sm" data-action="wd-use"${fb.host_path ? "" : " disabled"}>${esc(t("folders.use_this"))}</button>
+            </div>
+          </div>
+          <code class="browser-path">${esc(display)}</code>
+          ${fb.error ? callout("err", esc(fb.error)) : ""}
+          <div class="browser-list">
+            ${fb.loading ? `<div class="pad muted small">…</div>` : (fb.subdirs.length
+              ? fb.subdirs.map((d) => `<button type="button" class="browser-item" data-action="wd-open" data-sub="${esc(d)}">${icon("folder", 15)}<span>${esc(d)}</span>${icon("right", 14)}</button>`).join("")
+              : `<div class="pad muted small">${esc(t("folders.no_subfolders"))}</div>`)}
+          </div>
+          <div class="input-group">
+            <input type="text" id="wd-newfolder" data-ui="newFolderName" value="${esc(state.newFolderName)}" placeholder="${esc(t("folders.new_folder_ph"))}">
+            <button type="button" class="btn btn-ghost btn-sm" data-action="wd-create">${esc(t("folders.create_folder"))}</button>
           </div>
         </div>
-        ${state.historyNotice ? `<div class="banner banner-${state.historyNotice.kind}" style="margin-bottom:10px;">${escapeHtml(state.historyNotice.text)}</div>` : ""}
-        ${!rows.length
-          ? `<p class="section-sub" style="margin:0;">${escapeHtml(t("history.empty"))}</p>`
-          : `<div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    ${cols.map((c) => `
-                      <th class="sortable" data-sort="${escapeHtml(c.key)}">
-                        ${escapeHtml(c.label)}${key === c.key ? (state.historySortAsc ? " ↑" : " ↓") : ""}
-                      </th>
-                    `).join("")}
-                    <th>${escapeHtml(t("history.col.actions"))}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${rows.map((r) => {
-                    const isOk = r.result === "ok";
-                    const rcMatch = String(r.result || "").match(/\((\d+)\)/);
-                    const resText = isOk ? t("history.result.ok") : t("history.result.error", { rc: rcMatch ? rcMatch[1] : 1 });
-                    const inName = String(r.input || "").split("/").pop();
-                    const outBase = r.output ? String(r.output).split("/").pop() : "";
-                    const outCell = outBase
-                      ? (outNames.has(outBase)
-                          ? `<a href="/api/outputs/${encodeURIComponent(outBase)}/download" download class="mono">${escapeHtml(outBase)}</a>`
-                          : `<span class="mono">${escapeHtml(outBase)}</span>`)
-                      : (r.error ? `<span style="color:var(--err);">${escapeHtml(r.error)}</span>` : "–");
-
-                    return `
-                      <tr>
-                        <td style="white-space:nowrap;">${escapeHtml(r.when || "")}</td>
-                        <td class="mono">${escapeHtml(inName)}</td>
-                        <td>${escapeHtml(r.sensor || "")}${r.api ? ` <span class="badge">${escapeHtml(r.api)}</span>` : ""}</td>
-                        <td>${escapeHtml(r.format || "")}</td>
-                        <td>${escapeHtml(String(r.duration_s ?? ""))}</td>
-                        <td><span class="badge ${isOk ? "badge-ok" : "badge-err"}">${escapeHtml(resText)}</span></td>
-                        <td>${outCell}</td>
-                        <td class="mono">${escapeHtml(r.version || "")}</td>
-                        <td>${r.run_id ? `<button type="button" class="btn btn-sm" data-load-cfg="${escapeHtml(r.run_id)}">${escapeHtml(t("history.load_cfg"))}</button>` : "–"}</td>
-                      </tr>
-                    `;
-                  }).join("")}
-                </tbody>
-              </table>
-            </div>`
-        }
       </div>
-    `;
-
-    const filterInp = document.getElementById("hist-filter-input");
-    if (filterInp) {
-      if (focusedFilter) {
-        filterInp.focus();
-        const sPos = filterSelStart != null ? filterSelStart : filterInp.value.length;
-        const ePos = filterSelEnd != null ? filterSelEnd : sPos;
-        filterInp.setSelectionRange(sPos, ePos);
-      }
-      filterInp.addEventListener("input", () => {
-        state.historyFilter = filterInp.value;
-        renderHistoryTab(mount);
-      });
-    }
-    document.getElementById("hist-refresh-btn").addEventListener("click", refreshHistory);
-    mount.querySelectorAll("[data-sort]").forEach((th) => {
-      th.addEventListener("click", () => {
-        const k = th.dataset.sort;
-        if (state.historySortKey === k) state.historySortAsc = !state.historySortAsc;
-        else {
-          state.historySortKey = k;
-          state.historySortAsc = false;
-        }
-        renderMainContent();
-      });
-    });
-    mount.querySelectorAll("[data-load-cfg]").forEach((btn) => {
-      btn.addEventListener("click", () => loadHistoryRunConfig(btn.dataset.loadCfg));
-    });
-  }
-
-  // ------------------------------------------------------------------ Guide Tab
-  function renderGuideTab(mount) {
-    mount.innerHTML = `
-      <div class="card">
-        <div class="markdown-block" style="margin-bottom:14px;">${renderMarkdown(t("guide.intro"))}</div>
-        <h3 class="card-title" style="margin-bottom:8px;">${escapeHtml(t("guide.first_header"))}</h3>
-        <div class="markdown-block" style="margin-bottom:18px;">${renderMarkdown(t("guide.first_body"))}</div>
-        <h3 class="card-title" style="margin-bottom:8px;">${escapeHtml(t("guide.update_header"))}</h3>
-        <div class="markdown-block" style="margin-bottom:18px;">${renderMarkdown(t("guide.update_body"))}</div>
-        <h3 class="card-title" style="margin-bottom:8px;">${escapeHtml(t("guide.about_header"))}</h3>
-        <div class="markdown-block">${renderMarkdown(t("guide.about_body"))}</div>
-      </div>
-    `;
-  }
-
-  // ------------------------------------------------------------------ Boot
-  window.addEventListener("DOMContentLoaded", async () => {
-    try {
-      await loadAllData();
-      render();
-      connectSSE();
-    } catch (err) {
-      document.getElementById("app-root").innerHTML = `
-        <div class="gate-wrap">
-          <div class="banner banner-err">${escapeHtml(err.message)}</div>
+      <div class="modal-actions spread">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="wd-reset">${esc(t("folders.reset"))}</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn-ghost" data-action="modal-close">${esc(t("shutdown.cancel"))}</button>
+          <button type="button" class="btn btn-primary" data-action="wd-save">${esc(t("folders.save"))}</button>
         </div>
-      `;
+      </div>
+    `;
+  }
+
+  function renderProfilesModal() {
+    const profiles = state.profiles || [];
+    return `
+      ${modalHead(t("profiles.title"))}
+      <div class="modal-body">
+        <p class="muted small">${esc(t("ui.profiles.hint"))}</p>
+        <div class="field">
+          <label for="profile-name">${esc(t("profiles.save"))}</label>
+          <div class="input-group">
+            <input type="text" id="profile-name" data-ui="profileName" value="${esc(state.profileNameDraft)}" placeholder="${esc(t("profiles.name_ph"))}" maxlength="80">
+            <button type="button" class="btn btn-primary btn-sm" data-action="profile-save"${state.profileNameDraft.trim() ? "" : " disabled"}>${icon("save", 14)} ${esc(t("profiles.save"))}</button>
+          </div>
+        </div>
+        <div class="profile-list">
+          ${profiles.length ? profiles.map((p) => `
+            <div class="profile-row">
+              <div class="profile-main">
+                <strong>${esc(p.name)}</strong>
+                <span class="muted small">${esc(p.sensor || "auto")} · ${esc(p.api || "auto")} · ${esc(landmaskLabel(p.landmask || "mask"))} · ${esc(fmtWhen(p.updated_at))}</span>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-action="profile-load" data-name="${esc(p.name)}">${esc(t("profiles.load"))}</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="profile-overwrite" data-name="${esc(p.name)}" title="${esc(t("ui.profiles.overwrite"))}">${icon("save", 14)}</button>
+              <button type="button" class="icon-btn danger" data-action="profile-delete" data-name="${esc(p.name)}" aria-label="${esc(t("profiles.delete"))}" title="${esc(t("profiles.delete"))}">${icon("trash", 15)}</button>
+            </div>`).join("") : `<p class="muted small pad">${esc(t("ui.profiles.empty"))}</p>`}
+        </div>
+      </div>
+    `;
+  }
+
+  async function loadFolderBrowser(root, sub) {
+    state.folderBrowser = { ...state.folderBrowser, root, sub: sub || "", loading: true, error: "" };
+    renderModal();
+    try {
+      const res = await api(`/api/folders/browse?root=${encodeURIComponent(root)}&sub=${encodeURIComponent(sub || "")}`);
+      state.folderBrowser = {
+        root: res.root || root,
+        sub: res.sub || "",
+        host_path: res.host_path || "",
+        container_path: res.container_path || "",
+        subdirs: res.subdirs || [],
+        loading: false,
+        error: "",
+      };
+    } catch (err) {
+      state.folderBrowser = { ...state.folderBrowser, loading: false, error: errText(err) };
+    }
+    renderModal();
+  }
+
+  // ============================================================ field handling
+  function landBitOn() {
+    const f = state.f;
+    const cur = Number(f.paramValues.BITMASK_INVALID ?? 551);
+    if ((cur & 1) !== 0) {
+      f.paramValues.BITMASK_INVALID = cur & ~1;
+      f.landBitClearedByLandMode = true;
+    }
+  }
+
+  function landBitRestore() {
+    const f = state.f;
+    const cur = Number(f.paramValues.BITMASK_INVALID ?? 551);
+    if (f.landBitClearedByLandMode || !f.dirtyParams.has("BITMASK_INVALID")) {
+      f.paramValues.BITMASK_INVALID = cur | 1;
+    }
+    f.landBitClearedByLandMode = false;
+  }
+
+  // Returns true when the current page must be re-rendered.
+  function setField(name, raw) {
+    const f = state.f;
+    switch (name) {
+      case "sensor":
+      case "api":
+      case "ancillary":
+      case "execMode":
+        f[name] = raw;
+        return true;
+      case "preset":
+        f.preset = raw;
+        applyPreset(raw);
+        return true;
+      case "landmask": {
+        const prev = f.landmask;
+        f.landmask = raw;
+        if (raw === "process") landBitOn();
+        else if (prev === "process" && !f.processLandExtra) landBitRestore();
+        return true;
+      }
+      case "processLandExtra":
+        f.processLandExtra = Boolean(raw);
+        if (f.processLandExtra) landBitOn();
+        else if (f.landmask !== "process") landBitRestore();
+        return true;
+      case "cloudmaskEnabled":
+        f.cloudmaskEnabled = Boolean(raw);
+        return true;
+      case "externalMaskPath":
+        f.externalMaskPath = raw;
+        return true;
+      case "gswThreshold":
+        f.gswThreshold = raw === "" ? 50 : Number(raw);
+        return false;
+      case "gswAgg":
+        f.gswAgg = Number(raw);
+        return false;
+      case "maxWorkers":
+        f.maxWorkers = Math.max(2, parseInt(raw, 10) || 2);
+        return true;
+      case "invertExternalMask":
+      case "balanceCores":
+        f[name] = Boolean(raw);
+        return false;
+      default:
+        if (name in f) f[name] = raw;
+        return false;
+    }
+  }
+
+  function invalidatePreflight() {
+    state.preflight = null;
+    state.preflightGen += 1; // any in-flight preflight reply is now stale
+  }
+
+  function afterFormChange(name, rerender) {
+    if (!NON_PREFLIGHT_FIELDS.has(name)) invalidatePreflight();
+    state.launchErrors = [];
+    scheduleDraftSave();
+    if (rerender) renderPage();
+    else renderSummaryOnly();
+  }
+
+  function onFieldEvent(ev) {
+    const el = ev.target;
+    if (!(el instanceof HTMLElement)) return;
+    const isChange = ev.type === "change";
+    const tag = el.tagName;
+    const isToggle = tag === "SELECT" || el.type === "checkbox" || el.type === "radio";
+    const isRange = el.type === "range";
+    // Select / checkbox / radio fire both input and change: act on change only.
+    if (isToggle && !isChange) return;
+    // Text-like fields act on input; range and the live-workers box act on change.
+    const changeOnly = isRange || (el.dataset && el.dataset.ui === "live-workers");
+    if (!isToggle && !changeOnly && isChange) return;
+    if (el.dataset && el.dataset.ui === "live-workers" && !isChange) return;
+
+    if (isRange && !isChange) {
+      const lbl = el.closest(".field") && el.closest(".field").querySelector("label strong");
+      if (lbl) lbl.textContent = el.value;
+      return;
+    }
+
+    if (el.dataset.bind) {
+      const name = el.dataset.bind;
+      let val;
+      if (el.type === "checkbox") val = el.checked;
+      else if (el.type === "radio") {
+        if (!el.checked) return;
+        val = el.value;
+      } else val = el.value;
+      const rerender = setField(name, val);
+      afterFormChange(name, rerender);
+      return;
+    }
+
+    if (el.dataset.product !== undefined && el.type === "checkbox") {
+      const name = el.dataset.product;
+      const f = state.f;
+      if (el.checked && !f.selectedProducts.includes(name)) f.selectedProducts.push(name);
+      else if (!el.checked) f.selectedProducts = f.selectedProducts.filter((n) => n !== name);
+      el.closest(".scene") && el.closest(".scene").classList.toggle("selected", el.checked);
+      afterFormChange("selectedProducts", false);
+      const count = document.querySelector(".list-tools .btn-row .muted");
+      if (count) count.textContent = t("process.selected_count", { n: f.selectedProducts.length });
+      const noneBtn = document.querySelector('[data-action="select-none"]');
+      if (noneBtn) noneBtn.disabled = !f.selectedProducts.length;
+      return;
+    }
+
+    if (el.dataset.param) {
+      const name = el.dataset.param;
+      const def = findParamDef(name);
+      const f = state.f;
+      f.dirtyParams.add(name);
+      if (def.type === "bool") f.paramValues[name] = el.checked;
+      else if (def.type === "int") f.paramValues[name] = el.value === "" ? def.default : parseInt(el.value, 10);
+      else if (def.type === "float") f.paramValues[name] = el.value === "" ? def.default : parseFloat(el.value);
+      else if (def.type === "select") f.paramValues[name] = typeof def.default === "number" ? Number(el.value) : el.value;
+      else f.paramValues[name] = el.value;
+      markFieldModified(el);
+      afterFormChange(name, false);
+      return;
+    }
+
+    if (el.dataset.paramMulti) {
+      const name = el.dataset.paramMulti;
+      state.f.dirtyParams.add(name);
+      state.f.paramValues[name] = [...document.querySelectorAll(`[data-param-multi="${CSS.escape(name)}"]:checked`)].map((x) => x.value);
+      markFieldModified(el);
+      afterFormChange(name, false);
+      return;
+    }
+
+    if (el.dataset.paramBitmask) {
+      const name = el.dataset.paramBitmask;
+      const val = Math.max(0, parseInt(el.value, 10) || 0);
+      setBitmask(name, val, el);
+      return;
+    }
+
+    if (el.dataset.bitmaskFlag) {
+      const name = el.dataset.bitmaskFlag;
+      const bit = Number(el.dataset.bit);
+      let cur = Number(state.f.paramValues[name]) || 0;
+      cur = el.checked ? cur | bit : cur & ~bit;
+      setBitmask(name, cur, el);
+      return;
+    }
+
+    if (el.dataset.region !== undefined) {
+      const idx = Number(el.dataset.region);
+      const key = el.dataset.regionKey;
+      const reg = state.f.customMaskRegions[idx];
+      if (reg) {
+        const fallback = key === "eline" || key === "ecol" ? -1 : 0;
+        const parsed = parseInt(el.value, 10);
+        reg[key] = el.value === "" || Number.isNaN(parsed) ? fallback : parsed;
+        afterFormChange("customMaskRegions", false);
+      }
+      return;
+    }
+
+    if (el.dataset.ovProd) {
+      const prod = el.dataset.ovProd;
+      const field = el.dataset.ovField;
+      if (!state.f.overrides[prod]) state.f.overrides[prod] = {};
+      state.f.overrides[prod][field] = el.value;
+      afterFormChange("overrides", false);
+      return;
+    }
+
+    if (el.dataset.ui) onUiField(el);
+  }
+
+  function markFieldModified(el) {
+    const field = el.closest(".field");
+    if (field && !field.classList.contains("is-mod")) {
+      field.classList.add("is-mod");
+      const row = field.querySelector(".label-row");
+      if (row && !row.querySelector(".mod-dot")) {
+        const dot = document.createElement("span");
+        dot.className = "mod-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const pname = row.querySelector(".pname");
+        row.insertBefore(dot, pname);
+        const name = (el.dataset.param || el.dataset.paramMulti || el.dataset.paramBitmask || el.dataset.bitmaskFlag || "");
+        if (name && !row.querySelector(".reset-btn")) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "reset-btn";
+          btn.dataset.action = "param-reset";
+          btn.dataset.name = name;
+          btn.title = t("ui.tune.reset_param");
+          btn.setAttribute("aria-label", t("ui.tune.reset_param"));
+          btn.innerHTML = icon("reset", 12);
+          row.insertBefore(btn, pname);
+        }
+      }
+    }
+  }
+
+  function setBitmask(name, val, srcEl) {
+    const f = state.f;
+    f.dirtyParams.add(name);
+    if (name === "BITMASK_INVALID") f.landBitClearedByLandMode = false;
+    f.paramValues[name] = val;
+    const num = document.querySelector(`[data-param-bitmask="${CSS.escape(name)}"]`);
+    if (num && num !== srcEl) num.value = String(val);
+    const hex = document.querySelector(`[data-bitmask-hex="${CSS.escape(name)}"]`);
+    if (hex) hex.textContent = `0x${val.toString(16).toUpperCase()}`;
+    document.querySelectorAll(`[data-bitmask-flag="${CSS.escape(name)}"]`).forEach((cb) => {
+      cb.checked = (val & Number(cb.dataset.bit)) !== 0;
+    });
+    markFieldModified(srcEl);
+    afterFormChange(name, false);
+  }
+
+  function onUiField(el) {
+    const ui = el.dataset.ui;
+    switch (ui) {
+      case "licence": {
+        state.licenceChecked = el.checked;
+        const btn = document.getElementById("licence-continue");
+        if (btn) btn.disabled = !el.checked;
+        break;
+      }
+      case "productFilter": {
+        state.productFilter = el.value;
+        const list = document.getElementById("product-list");
+        if (list) list.innerHTML = renderProductRows(state.inputs.products || [], new Set(state.f.selectedProducts));
+        break;
+      }
+      case "outputFilter": {
+        state.outputFilter = el.value;
+        const list = document.getElementById("out-list");
+        if (list) list.innerHTML = renderOutputRows(state.outputs, state.selectedOutput);
+        break;
+      }
+      case "historyFilter":
+        state.historyFilter = el.value;
+        renderHistoryRows();
+        break;
+      case "previewVar":
+        state.previewVar = el.value;
+        renderPage();
+        break;
+      case "previewFlag":
+        state.previewFlag = el.value;
+        break;
+      case "cleanup":
+        state.cleanup[el.dataset.key] = el.checked;
+        renderPage();
+        break;
+      case "cred":
+        state.credDraft[el.dataset.key] = el.value;
+        break;
+      case "shutdown-desktop":
+        state.shutdownQuitDesktop = el.checked;
+        break;
+      case "wd":
+        state.workdirDraft[el.dataset.key] = el.value;
+        break;
+      case "newFolderName":
+        state.newFolderName = el.value;
+        break;
+      case "profileName": {
+        state.profileNameDraft = el.value;
+        const btn = document.querySelector('[data-action="profile-save"]');
+        if (btn) btn.disabled = !el.value.trim();
+        break;
+      }
+      case "live-workers":
+        updateLiveWorkers(el.value);
+        break;
+      default:
+        break;
+    }
+  }
+
+  // <details> toggles do not bubble: listen in the capture phase.
+  function onToggle(ev) {
+    const el = ev.target;
+    if (!(el instanceof HTMLElement) || !el.dataset || !el.dataset.ui) return;
+    const ui = el.dataset.ui;
+    const groupKey = ui === "group" ? el.dataset.group : (ui === "bitmask" || ui === "overrides") ? ui : null;
+    if (groupKey) {
+      if (el.open) {
+        state.openGroups.add(groupKey);
+        state.closedGroups.delete(groupKey);
+      } else {
+        state.openGroups.delete(groupKey);
+        state.closedGroups.add(groupKey);
+      }
+    } else if (ui === "aux-log") {
+      state.auxLogOpen = el.open;
+    } else if (ui === "job-log") {
+      const rid = el.dataset.run;
+      if (el.open) {
+        state.openJobLogs.add(rid);
+        fetchJobLog(rid);
+      } else {
+        state.openJobLogs.delete(rid);
+      }
+    }
+  }
+
+  async function updateLiveWorkers(raw) {
+    const val = Math.max(1, Math.min(32, parseInt(raw, 10) || 1));
+    try {
+      const res = await api("/api/jobs/settings", { method: "POST", body: JSON.stringify({ max_workers: val }) });
+      state.jobs = res.state;
+      renderLiveRegions();
+    } catch (err) {
+      toast("err", errText(err));
+    }
+  }
+
+  // ============================================================ actions
+  async function changeLanguage(lang) {
+    if (!lang || lang === state.lang) return;
+    try {
+      const res = await api("/api/lang", { method: "POST", body: JSON.stringify({ lang }) });
+      state.lang = res.lang;
+      state.strings = res.strings;
+      document.documentElement.lang = state.lang;
+      renderAll();
+    } catch (err) {
+      toast("err", errText(err));
+    }
+  }
+
+  function uploadFiles() {
+    if (!state.uploadFiles.length) return;
+    const fd = new FormData();
+    for (const fl of state.uploadFiles) fd.append("files", fl);
+    state.uploadProgress = 0;
+    state.uploadMessages = [];
+    renderPage();
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/inputs/upload");
+    let lastPct = -1;
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable) return;
+      const pct = Math.round((e.loaded / e.total) * 100);
+      if (pct === lastPct) return;
+      lastPct = pct;
+      state.uploadProgress = pct;
+      const bar = document.querySelector(".upload-prog .progress span");
+      const lbl = document.querySelector(".upload-prog .small");
+      if (bar) bar.style.width = `${pct}%`;
+      if (lbl) lbl.textContent = `${pct}%`;
+    };
+    xhr.onload = () => {
+      state.uploadProgress = null;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const data = JSON.parse(xhr.responseText);
+          state.uploadMessages = data.messages || [];
+          if (data.inputs) {
+            state.inputs = data.inputs;
+            state.masks = data.inputs.masks || state.masks;
+          }
+          state.uploadFiles = [];
+        } catch (_) {
+          state.uploadMessages = [`HTTP ${xhr.status}`];
+        }
+      } else {
+        state.uploadMessages = [`HTTP ${xhr.status}`];
+      }
+      renderPage();
+    };
+    xhr.onerror = () => {
+      state.uploadProgress = null;
+      state.uploadMessages = [t("ui.err.network")];
+      renderPage();
+    };
+    xhr.send(fd);
+  }
+
+  async function uploadMasks(files) {
+    if (!files.length) return;
+    const fd = new FormData();
+    for (const fl of files) fd.append("files", fl);
+    state.maskUploadMessages = [];
+    try {
+      const res = await fetch("/api/masks/upload", { method: "POST", body: fd });
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (_) {}
+      if (!res.ok) throw new Error((data && data.detail) || `HTTP ${res.status}`);
+      state.maskUploadMessages = (data && data.messages) || [];
+      state.masks = (data && data.masks) || [];
+      state.inputs.masks = state.masks;
+      state.inputs.mask_candidates = state.masks.map((m) => m.path);
+      const saved = state.maskUploadMessages.filter((m) => m.startsWith("saved: ")).map((m) => m.slice(7));
+      if (saved.length && (saved.length === 1 || !state.f.externalMaskPath)) {
+        const up = state.masks.find((m) => m.name === saved[0] && m.source === "auxdata/masks");
+        if (up) {
+          state.f.externalMaskPath = up.path;
+          afterFormChange("externalMaskPath", false);
+        }
+      }
+    } catch (err) {
+      state.maskUploadMessages = [err.message || t("ui.err.network")];
+    }
+    renderPage();
+  }
+
+  async function saveProfile(name) {
+    const clean = (name || "").trim();
+    if (!clean) return;
+    try {
+      const res = await api("/api/profiles", { method: "POST", body: JSON.stringify({ name: clean, data: exportFormProfile() }) });
+      state.profiles = res.profiles || [];
+      state.profileNameDraft = "";
+      toast("ok", t("profiles.saved", { name: res.name || clean }));
+      renderModal();
+    } catch (err) {
+      toast("err", errText(err));
+    }
+  }
+
+  const ACTIONS = {
+    "nav-toggle": () => {
+      state.navOpen = !state.navOpen;
+      document.querySelector(".shell") && document.querySelector(".shell").classList.toggle("nav-open", state.navOpen);
+    },
+    "nav-close": () => {
+      state.navOpen = false;
+      document.querySelector(".shell") && document.querySelector(".shell").classList.remove("nav-open");
+    },
+    theme: () => {
+      const order = ["auto", "light", "dark"];
+      state.theme = order[(order.indexOf(state.theme) + 1) % order.length];
+      lsSet(STORE.theme, state.theme);
+      applyTheme();
+      const mount = document.getElementById("theme-mount");
+      if (mount) mount.innerHTML = themeButton();
+    },
+    lang: (el) => changeLanguage(el.dataset.lang),
+    "licence-accept": async (el) => {
+      el.disabled = true;
+      try {
+        await api("/api/licence/accept", { method: "POST" });
+        await loadAll();
+        state.route = parseHash();
+        renderAll();
+        connectSSE();
+      } catch (err) {
+        el.disabled = false;
+        toast("err", errText(err));
+      }
+    },
+    "close-tab": () => {
+      try {
+        window.open("", "_self");
+        window.close();
+      } catch (_) {}
+    },
+    "open-output": (el) => {
+      clearPreview();
+      state.selectedOutput = el.dataset.name;
+      state.previewVar = "";
+      state.outputVars = [];
+      go("results");
+    },
+
+    // -- setup
+    "aux-start": async () => {
+      try {
+        const res = await api("/api/auxdata/start", { method: "POST" });
+        state.setup.aux_job = res.status;
+        state.prevAuxRunning = Boolean(res.status.running);
+      } catch (err) {
+        toast("err", errText(err));
+      }
+      renderAuxRegion();
+    },
+    "aux-cancel": async () => {
+      const ok = await confirmDialog({ title: t("config.aux_cancel"), body: esc(t("ui.confirm.aux_cancel")), confirm: t("config.aux_cancel"), danger: true });
+      if (!ok) return;
+      const res = await api("/api/auxdata/cancel", { method: "POST" }).catch(() => null);
+      if (res) state.setup.aux_job = res.status;
+      state.prevAuxRunning = false;
+      await refreshStatus();
+    },
+    "aux-dismiss": async () => {
+      const res = await api("/api/auxdata/clear", { method: "POST" }).catch(() => null);
+      if (res) state.setup.aux_job = res.status;
+      renderAuxRegion();
+    },
+    "nasa-save": async () => {
+      const login = document.getElementById("nasa-user").value;
+      const password = document.getElementById("nasa-pass").value;
+      state.nasaTest = null;
+      try {
+        const res = await api("/api/credentials/nasa", { method: "POST", body: JSON.stringify({ login, password }) });
+        state.setup = res.setup;
+        state.credDraft.nasaUser = null;
+        state.credDraft.nasaPass = "";
+        toast("ok", t("config.nasa_saved"));
+        renderNavBadges();
+        renderPage();
+      } catch (err) {
+        toast("err", errText(err));
+      }
+    },
+    "nasa-test": async (el) => {
+      const login = document.getElementById("nasa-user").value;
+      const password = document.getElementById("nasa-pass").value;
+      el.disabled = true;
+      try {
+        state.nasaTest = await api("/api/credentials/nasa/test", { method: "POST", body: JSON.stringify({ login, password }) });
+      } catch (err) {
+        toast("err", errText(err));
+      }
+      renderPage();
+    },
+    "nasa-remove": async () => {
+      const ok = await confirmDialog({ title: t("config.remove"), body: esc(t("ui.confirm.remove_creds", { name: t("status.earthdata") })), confirm: t("config.remove"), danger: true });
+      if (!ok) return;
+      try {
+        const res = await api("/api/credentials/nasa", { method: "DELETE" });
+        state.setup = res.setup;
+        state.nasaTest = null;
+        toast("ok", t("config.nasa_removed"));
+      } catch (err) {
+        toast("err", errText(err));
+      }
+      renderNavBadges();
+      renderPage();
+    },
+    "cds-save": async () => {
+      const key = document.getElementById("cds-key").value;
+      state.cdsTest = null;
+      try {
+        const res = await api("/api/credentials/cds", { method: "POST", body: JSON.stringify({ key }) });
+        state.setup = res.setup;
+        state.credDraft.cdsKey = "";
+        toast("ok", t("config.cds_saved"));
+        renderNavBadges();
+        renderPage();
+      } catch (err) {
+        toast("err", errText(err));
+      }
+    },
+    "cds-test": async (el) => {
+      const key = document.getElementById("cds-key").value;
+      el.disabled = true;
+      try {
+        state.cdsTest = await api("/api/credentials/cds/test", { method: "POST", body: JSON.stringify({ key }) });
+      } catch (err) {
+        toast("err", errText(err));
+      }
+      renderPage();
+    },
+    "cds-remove": async () => {
+      const ok = await confirmDialog({ title: t("config.remove"), body: esc(t("ui.confirm.remove_creds", { name: t("status.cds") })), confirm: t("config.remove"), danger: true });
+      if (!ok) return;
+      try {
+        const res = await api("/api/credentials/cds", { method: "DELETE" });
+        state.setup = res.setup;
+        state.cdsTest = null;
+        toast("ok", t("config.cds_removed"));
+      } catch (err) {
+        toast("err", errText(err));
+      }
+      renderNavBadges();
+      renderPage();
+    },
+    "skip-creds": async () => {
+      try {
+        const res = await api("/api/setup/skip-creds", { method: "POST" });
+        state.setup = res.setup;
+        renderNavBadges();
+        renderPage();
+      } catch (err) {
+        toast("err", errText(err));
+      }
+    },
+    "copy-path": async (el) => {
+      const path = el.dataset.path;
+      if (!(await copyText(path))) {
+        toast("warn", t("ui.err.copy", { path }));
+        return;
+      }
+      state.copiedKey = el.dataset.key;
+      const label = (key) => {
+        const btn = document.querySelector(`[data-action="copy-path"][data-key="${CSS.escape(key)}"]`);
+        if (btn) btn.innerHTML = `${icon(state.copiedKey === key ? "check" : "copy", 14)} ${esc(state.copiedKey === key ? t("folders.copied") : t("folders.copy"))}`;
+      };
+      label(el.dataset.key);
+      setTimeout(() => {
+        const key = state.copiedKey;
+        state.copiedKey = null;
+        if (key) label(key);
+      }, 1600);
+    },
+    "folders-open": (el) => {
+      const wd = (state.setup && state.setup.workdirs) || {};
+      state.workdirDraft = { input_dir: wd.input || "", output_dir: wd.output || "" };
+      state.workdirRoot = el.dataset.root === "output" ? "output" : "input";
+      state.newFolderName = "";
+      state.modal = { kind: "folders", error: "" };
+      renderModal();
+      loadFolderBrowser(state.workdirRoot, "");
+    },
+    "wd-paste": async (el) => {
+      const key = el.dataset.key;
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          const txt = (await navigator.clipboard.readText() || "").trim();
+          if (txt) {
+            state.workdirDraft[key] = txt;
+            renderModal();
+            return;
+          }
+        }
+      } catch (_) {}
+      const inp = document.getElementById(`wd-${key.replace("_dir", "")}`);
+      if (inp) inp.focus();
+    },
+    "wd-browse": (el) => {
+      state.workdirRoot = el.dataset.root;
+      loadFolderBrowser(state.workdirRoot, "");
+    },
+    "wd-up": () => {
+      const parts = String(state.folderBrowser.sub || "").split("/").filter(Boolean);
+      parts.pop();
+      loadFolderBrowser(state.workdirRoot, parts.join("/"));
+    },
+    "wd-open": (el) => {
+      const sub = state.folderBrowser.sub ? `${state.folderBrowser.sub}/${el.dataset.sub}` : el.dataset.sub;
+      loadFolderBrowser(state.workdirRoot, sub);
+    },
+    "wd-use": () => {
+      const chosen = state.folderBrowser.host_path || "";
+      if (!chosen) return;
+      state.workdirDraft[state.workdirRoot === "output" ? "output_dir" : "input_dir"] = chosen;
+      renderModal();
+    },
+    "wd-create": async () => {
+      const name = (state.newFolderName || "").trim();
+      if (!name) return;
+      try {
+        const res = await api("/api/folders/create", {
+          method: "POST",
+          body: JSON.stringify({ root: state.workdirRoot, sub: state.folderBrowser.sub || "", name }),
+        });
+        state.newFolderName = "";
+        state.folderBrowser = {
+          root: res.root || state.workdirRoot,
+          sub: res.sub || "",
+          host_path: res.host_path || "",
+          container_path: res.container_path || "",
+          subdirs: res.subdirs || [],
+          loading: false,
+          error: "",
+        };
+      } catch (err) {
+        state.folderBrowser = { ...state.folderBrowser, error: errText(err) };
+      }
+      renderModal();
+    },
+    "wd-save": async () => {
+      try {
+        const res = await api("/api/workdirs", { method: "POST", body: JSON.stringify(state.workdirDraft) });
+        state.setup.workdirs = res.workdirs;
+        state.modal = null;
+        renderModal();
+        toast("ok", t("folders.saved_restart"));
+        renderPage();
+      } catch (err) {
+        state.modal.error = errText(err);
+        renderModal();
+      }
+    },
+    "wd-reset": async () => {
+      try {
+        const res = await api("/api/workdirs", { method: "DELETE" });
+        state.setup.workdirs = res.workdirs;
+        state.modal = null;
+        renderModal();
+        toast("ok", t("folders.reset_done"));
+        renderPage();
+      } catch (err) {
+        toast("err", errText(err));
+      }
+    },
+    "storage-refresh": () => refreshStorage(),
+    cleanup: async () => {
+      const targets = Object.entries(state.cleanup).filter(([, v]) => v).map(([k]) => k);
+      if (!targets.length) return;
+      const ok = await confirmDialog({ title: t("maint.cleanup_btn"), body: esc(t("ui.confirm.cleanup")), confirm: t("maint.cleanup_btn"), danger: true });
+      if (!ok) return;
+      state.cleanupBusy = true;
+      renderPage();
+      try {
+        const res = await api("/api/storage/cleanup", { method: "POST", body: JSON.stringify({ targets }) });
+        state.storage = res.summary || state.storage;
+        state.cleanup = { ancillary: false, gsw_cache: false, run_logs: false };
+        toast("ok", t("maint.cleaned", { n: res.deleted_files || 0, mb: res.freed_mb || 0 }));
+        if (res.summary && res.summary.free_space_mb != null) {
+          state.setup.free_space_mb = res.summary.free_space_mb;
+          renderTelemetry();
+        }
+      } catch (err) {
+        toast("err", errText(err));
+      } finally {
+        state.cleanupBusy = false;
+        renderPage();
+      }
+    },
+
+    // -- wizard
+    "inputs-refresh": () => refreshInputs(),
+    "select-all": () => {
+      const q = state.productFilter.trim().toLowerCase();
+      const names = (state.inputs.products || [])
+        .filter((p) => !q || p.name.toLowerCase().includes(q) || String(p.detected_sensor || "").toLowerCase().includes(q))
+        .map((p) => p.name);
+      const set = new Set([...state.f.selectedProducts, ...names]);
+      state.f.selectedProducts = [...set];
+      afterFormChange("selectedProducts", true);
+    },
+    "select-none": () => {
+      state.f.selectedProducts = [];
+      afterFormChange("selectedProducts", true);
+    },
+    "pick-upload": (el, ev) => {
+      if (ev.target.closest("input")) return;
+      const inp = document.getElementById("upload-input");
+      if (inp) inp.click();
+    },
+    "upload-start": () => uploadFiles(),
+    "mask-pick": () => {
+      const inp = document.getElementById("mask-input");
+      if (inp) inp.click();
+    },
+    "mask-delete": async (el) => {
+      const name = el.dataset.name;
+      const ok = await confirmDialog({ title: t("mask.delete_btn"), body: esc(t("ui.confirm.delete_mask", { name })), confirm: t("mask.delete_btn"), danger: true });
+      if (!ok) return;
+      try {
+        const data = await api(`/api/masks/${encodeURIComponent(name)}`, { method: "DELETE" });
+        state.masks = data.masks || [];
+        state.inputs.masks = state.masks;
+        state.inputs.mask_candidates = state.masks.map((m) => m.path);
+        if (state.f.externalMaskPath && state.f.externalMaskPath.endsWith(`/${name}`)) {
+          state.f.externalMaskPath = "";
+          afterFormChange("externalMaskPath", false);
+        }
+      } catch (err) {
+        toast("err", errText(err));
+      }
+      renderPage();
+    },
+    "region-add": () => {
+      state.f.customMaskRegions.push({ sline: 0, eline: -1, scol: 0, ecol: -1 });
+      afterFormChange("customMaskRegions", true);
+    },
+    "region-remove": (el) => {
+      state.f.customMaskRegions.splice(Number(el.dataset.idx), 1);
+      afterFormChange("customMaskRegions", true);
+    },
+    "bitmask-preset": (el) => {
+      const f = state.f;
+      let val = Number(el.dataset.value);
+      if (val === 549 && (f.landmask === "process" || f.processLandExtra)) {
+        val &= ~1;
+        f.landBitClearedByLandMode = true;
+      } else {
+        f.landBitClearedByLandMode = false;
+      }
+      f.paramValues.BITMASK_INVALID = val;
+      f.dirtyParams.add("BITMASK_INVALID");
+      state.openGroups.add("bitmask");
+      state.closedGroups.delete("bitmask");
+      afterFormChange("BITMASK_INVALID", true);
+    },
+    "param-reset": (el) => {
+      const p = findParamDef(el.dataset.name);
+      const f = state.f;
+      f.dirtyParams.delete(p.name);
+      f.paramValues[p.name] = paramDefault(p);
+      const presetVals = PRESET_VALUES[f.preset];
+      if (presetVals && p.name in presetVals) f.paramValues[p.name] = presetVals[p.name];
+      if (p.name === "BITMASK_INVALID" && (f.landmask === "process" || f.processLandExtra)) {
+        f.paramValues.BITMASK_INVALID = Number(f.paramValues.BITMASK_INVALID) & ~1;
+        f.landBitClearedByLandMode = true;
+      }
+      afterFormChange(p.name, true);
+    },
+    "overrides-reset": () => {
+      state.f.overrides = {};
+      afterFormChange("overrides", true);
+    },
+    "form-reset": async () => {
+      const ok = await confirmDialog({ title: t("ui.run.reset"), body: esc(t("ui.confirm.reset_form")), confirm: t("ui.run.reset"), danger: true });
+      if (!ok) return;
+      state.f = defaultForm();
+      initParamDefaults();
+      invalidatePreflight();
+      state.launchErrors = [];
+      state.openGroups = new Set();
+      state.closedGroups = new Set();
+      lsSet(STORE.draft, null);
+      toast("info", t("ui.run.reset_done"));
+      go("run", "scenes");
+    },
+    preflight: () => {
+      invalidatePreflight();
+      runPreflight();
+    },
+    launch: () => launch(),
+
+    // -- profiles
+    "profiles-open": () => {
+      state.profileNameDraft = "";
+      state.modal = { kind: "profiles" };
+      renderModal();
+    },
+    "profile-save": () => saveProfile(state.profileNameDraft),
+    "profile-overwrite": async (el) => {
+      const ok = await confirmDialog({ title: t("ui.profiles.overwrite"), body: esc(t("ui.confirm.overwrite_profile", { name: el.dataset.name })), confirm: t("profiles.save") });
+      state.modal = { kind: "profiles" };
+      if (ok) await saveProfile(el.dataset.name);
+      else renderModal();
+    },
+    "profile-load": async (el) => {
+      try {
+        const res = await api(`/api/profiles/${encodeURIComponent(el.dataset.name)}`);
+        const keepSel = [...state.f.selectedProducts];
+        applyFormConfig(res.data, false);
+        state.f.selectedProducts = keepSel;
+        scheduleDraftSave();
+        state.modal = null;
+        renderModal();
+        toast("ok", t("profiles.loaded", { name: res.name }));
+        renderPage();
+      } catch (err) {
+        toast("err", errText(err));
+      }
+    },
+    "profile-delete": async (el) => {
+      const name = el.dataset.name;
+      const ok = await confirmDialog({ title: t("profiles.delete"), body: esc(t("ui.confirm.delete_profile", { name })), confirm: t("profiles.delete"), danger: true });
+      state.modal = { kind: "profiles" };
+      if (!ok) {
+        renderModal();
+        return;
+      }
+      try {
+        const res = await api(`/api/profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
+        state.profiles = res.profiles || [];
+        toast("info", t("profiles.deleted", { name }));
+      } catch (err) {
+        toast("err", errText(err));
+      }
+      renderModal();
+    },
+
+    // -- activity
+    "cancel-run": async (el) => {
+      try {
+        const res = await api("/api/jobs/cancel", { method: "POST", body: JSON.stringify({ run_id: el.dataset.run }) });
+        state.jobs = res.state;
+        renderLiveRegions();
+        renderJobsChip();
+        renderNavBadges();
+        refreshOutputs();
+        refreshHistory();
+      } catch (err) {
+        toast("err", errText(err));
+      }
+    },
+    "cancel-all": async () => {
+      const counts = (state.jobs && state.jobs.counts) || {};
+      const n = (counts.running || 0) + (counts.queued || 0);
+      const ok = await confirmDialog({ title: t("exec.cancel_all"), body: esc(t("ui.confirm.cancel_all", { n })), confirm: t("exec.cancel_all"), danger: true });
+      if (!ok) return;
+      try {
+        const res = await api("/api/jobs/cancel", { method: "POST", body: JSON.stringify({}) });
+        state.jobs = res.state;
+        renderLiveRegions();
+        renderJobsChip();
+        renderNavBadges();
+        refreshOutputs();
+        refreshHistory();
+      } catch (err) {
+        toast("err", errText(err));
+      }
+    },
+    "rerun-failed": async () => {
+      try {
+        const res = await api(`/api/jobs/rerun-failed/${encodeURIComponent(state.lastBatchId)}`, { method: "POST" });
+        state.lastBatchId = res.batch_id;
+        lsSet(STORE.batch, res.batch_id);
+        state.batchRows = [];
+        state.batchFailedCount = 0;
+        state.jobs = res.state;
+        syncPrevRunning();
+        connectSSE();
+        renderLiveRegions();
+        renderJobsChip();
+      } catch (err) {
+        toast("err", errText(err));
+      }
+    },
+    "batch-dismiss": () => {
+      state.lastBatchId = null;
+      lsSet(STORE.batch, null);
+      state.batchRows = [];
+      state.batchFailedCount = 0;
+      connectSSE();
+      renderLiveRegions();
+    },
+    "history-refresh": () => refreshHistory(),
+    "history-sort": (el) => {
+      const k = el.dataset.key;
+      if (state.historySortKey === k) state.historySortAsc = !state.historySortAsc;
+      else {
+        state.historySortKey = k;
+        state.historySortAsc = false;
+      }
+      renderHistoryRows();
+    },
+    "history-load": async (el) => {
+      try {
+        const res = await api(`/api/jobs/${encodeURIComponent(el.dataset.run)}/config`);
+        applyFormConfig(res.cfg, true);
+        scheduleDraftSave();
+        toast("ok", t("history.loaded_notice", { id: el.dataset.run }));
+        go("run", state.f.selectedProducts.length ? "review" : "scenes");
+      } catch (_) {
+        toast("warn", t("history.load_missing"));
+      }
+    },
+
+    // -- results
+    "outputs-refresh": () => refreshOutputs(),
+    "select-output": (el) => {
+      if (el.dataset.name === state.selectedOutput) return;
+      clearPreview();
+      state.selectedOutput = el.dataset.name;
+      state.previewVar = "";
+      state.outputVars = [];
+      renderPage();
+      loadOutputVars(state.selectedOutput);
+    },
+    "preview-mode": (el) => {
+      if (state.previewMode === el.dataset.mode) return;
+      state.previewMode = el.dataset.mode;
+      clearPreview();
+      renderPage();
+    },
+    preview: () => generatePreview(),
+
+    // -- modal plumbing
+    "modal-close": () => closeModal(false),
+    "modal-backdrop": (el, ev) => {
+      if (ev.target === el) closeModal(false);
+    },
+    "confirm-ok": () => closeModal(true),
+    "shutdown-open": () => {
+      state.shutdownError = "";
+      state.shutdownBusy = false;
+      state.modal = { kind: "shutdown" };
+      renderModal();
+    },
+    "shutdown-confirm": async () => {
+      if (state.shutdownBusy) return;
+      state.shutdownBusy = true;
+      state.shutdownError = "";
+      renderModal();
+      if (state.sse) {
+        try {
+          state.sse.close();
+        } catch (_) {}
+        state.sse = null;
+      }
+      if (state.sseRetryTimer) {
+        clearTimeout(state.sseRetryTimer);
+        state.sseRetryTimer = null;
+      }
+      try {
+        await api("/api/shutdown", { method: "POST", body: JSON.stringify({ quit_docker_desktop: state.shutdownQuitDesktop }) });
+        state.shutdownBusy = false;
+        state.shutdownDone = true;
+        state.modal = null;
+        document.body.classList.remove("modal-open");
+        renderAll();
+        try {
+          window.open("", "_self");
+          window.close();
+        } catch (_) {}
+      } catch (err) {
+        state.shutdownBusy = false;
+        state.shutdownError = t("shutdown.error", { err: errText(err) });
+        renderModal();
+        connectSSE();
+      }
+    },
+  };
+
+  // ============================================================ global listeners
+  function onClick(ev) {
+    const el = ev.target.closest("[data-action]");
+    if (!el) {
+      // Close the mobile nav when following a nav link.
+      if (ev.target.closest(".nav a") && state.navOpen) ACTIONS["nav-close"]();
+      return;
+    }
+    const fn = ACTIONS[el.dataset.action];
+    if (!fn) return;
+    if (el.tagName === "BUTTON" && el.disabled) return;
+    fn(el, ev);
+  }
+
+  function onFileChange(ev) {
+    const el = ev.target;
+    if (el.id === "upload-input") {
+      state.uploadFiles = [...(el.files || [])];
+      renderPage();
+      return true;
+    }
+    if (el.id === "mask-input") {
+      const files = [...(el.files || [])];
+      el.value = "";
+      uploadMasks(files);
+      return true;
+    }
+    return false;
+  }
+
+  function onKey(ev) {
+    if (ev.key === "Escape" && state.modal) {
+      ev.preventDefault();
+      closeModal(false);
+    } else if (ev.key === "Escape" && state.navOpen) {
+      ACTIONS["nav-close"]();
+    }
+  }
+
+  function onDrag(ev) {
+    const hasFiles = ev.dataTransfer && [...(ev.dataTransfer.types || [])].includes("Files");
+    const dz = ev.target.closest && ev.target.closest("#dropzone");
+    if (!dz) {
+      // A file dropped outside the dropzone must not navigate away from the app.
+      if (hasFiles && (ev.type === "dragover" || ev.type === "drop")) ev.preventDefault();
+      return;
+    }
+    ev.preventDefault();
+    if (ev.type === "dragover") dz.classList.add("dragover");
+    else if (ev.type === "dragleave") dz.classList.remove("dragover");
+    else if (ev.type === "drop") {
+      dz.classList.remove("dragover");
+      if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+        state.uploadFiles = [...ev.dataTransfer.files];
+        renderPage();
+      }
+    }
+  }
+
+  document.addEventListener("click", onClick);
+  document.addEventListener("input", onFieldEvent);
+  document.addEventListener("change", (ev) => {
+    if (ev.target && ev.target.type === "file") {
+      onFileChange(ev);
+      return;
+    }
+    onFieldEvent(ev);
+  });
+  document.addEventListener("toggle", onToggle, true);
+  document.addEventListener("keydown", onKey);
+  ["dragover", "dragleave", "drop"].forEach((evt) => document.addEventListener(evt, onDrag));
+  window.addEventListener("hashchange", onRoute);
+
+  // ============================================================ boot
+  window.addEventListener("DOMContentLoaded", async () => {
+    applyTheme();
+    try {
+      await loadAll();
+    } catch (err) {
+      document.getElementById("app-root").innerHTML = `<div class="gate"><div class="card gate-card">${callout("err", esc(err.message))}<a class="btn btn-ghost" href="/">${esc(BOOT_RELOAD_LABEL[(navigator.language || "en").slice(0, 2)] || BOOT_RELOAD_LABEL.en)}</a></div></div>`;
+      return;
+    }
+    state.route = parseHash();
+    renderAll();
+    connectSSE();
+    if (state.setup.licence_accepted) {
+      if (state.route.view === "run" && state.route.step === "review") autoPreflight();
+      if (state.route.view === "results" && state.selectedOutput) loadOutputVars(state.selectedOutput);
+      if (state.route.view === "setup") refreshStorage();
     }
   });
 })();

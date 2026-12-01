@@ -39,7 +39,22 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest numpy fastapi httpx python-multipart
+      # test_ui_e2e.py skips itself here (no Playwright): it runs in the e2e job.
       - run: pytest docker/tests -q
+
+  # Drives the real web UI in headless Chromium against the FastAPI app with
+  # fake Polymer jobs (no Docker image, no auxiliary data needed).
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest numpy fastapi httpx python-multipart uvicorn playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: pytest docker/tests/test_ui_e2e.py -v
 
   build:
     needs: test

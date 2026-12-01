@@ -34,13 +34,14 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
 `VERSION` is still `0.2.0` (the next release has not been cut yet).
 
 **Major post-`v0.2.0` evolution on `master`:**
-- **Light Editorial Workbench Web UI** (`docker/app/server.py`,
-  `docker/app/static/{index.html,app.js,style.css}`):
-  migrated from Streamlit to FastAPI + vanilla JS/CSS with a collapsible SVG left
-  navigation rail, top telemetry bar with toggleable queue drawer, tabbed parameter
-  inspector, 2-column Results quicklook view, sticky bottom Run/Preflight execution
-  bar, streaming uploads/downloads, SSE live updates, serial/parallel batch runner
-  with CPU core balancing and batch ETA, and a **Quit Polymer** shutdown modal.
+- **Workflow-first Web UI** (`docker/app/server.py`,
+  `docker/app/static/{index.html,app.js,style.css}`), FastAPI + vanilla JS/CSS
+  (replaced Streamlit, then a first tabbed UI): Overview → Setup → New
+  correction (5-step wizard with live summary, automatic preflight, profiles,
+  persistent draft) → Activity (SSE live queue, logs, cancel, re-run failed,
+  history with "load into form") → Results (quicklook, flags, GeoTIFF). Light/
+  dark theme, EN/IT with flag switch, streaming uploads/downloads, serial/parallel
+  batches with CPU balancing and batch ETA, **Quit Polymer** shutdown modal.
 - **Polymer API v4 + v5 support** (`polymer.main.run_atm_corr` and
   `polymer.main_v5.run_polymer`), supporting `PACE_OCI`, `HYPSO`, and `OLCI` on v5,
   plus v4 `Level1_NETCDF`, `Level1_ASCII` (`.csv`), `ECMWFT` ancillary for MSI,
@@ -71,10 +72,12 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
 
 **Verified working:**
 - CI `docker-build` workflow is green on `master`: runs `pytest docker/tests`,
+  the headless-browser UI suite (`e2e` job, added 2026-12-01, not yet seen on CI),
   native `linux/amd64` + `linux/arm64` image builds, and smoke tests importing
   Polymer v4+v5, `epr`, `netCDF4`, `osgeo.gdal`, `fastapi`, `uvicorn`.
-- Local unit test suite: `150 passed, 1 skipped` (`test_quicklook.py` is skipped
-  where `xarray`/`netCDF4` are absent outside the Docker image; runs in the image).
+- Local test suite: `164 passed, 2 skipped` without Playwright, `173 passed,
+  1 skipped` with it (`test_quicklook.py` is skipped where `xarray`/`netCDF4`
+  are absent outside the Docker image; `test_ui_e2e.py` skips without Playwright).
 - Full end-to-end PRISMA + Copernicus CDS/ERA5 run + Results preview verified
   earlier (`v0.2.0` era, arm64 and Windows/amd64).
 
@@ -127,19 +130,17 @@ docker/
                              SSE /api/jobs/stream, profiles, preflight, masks,
                              outputs, quicklook/flags/GeoTIFF, cleanup, diagnostics,
                              and /api/shutdown.
-    static/
-      index.html             Minimal shell mounting app.js and style.css
-      app.js                 Full client SPA (Setup, Processing, Results,
-                             History, Guide, Masks Manager, Profiles, Modals)
-      style.css              Light teal theme + collapsible sidebar + modals
-      beta/                  BETA interface served at /beta (classic stays at /):
-                             index.html (asset ?v= cache-bust injected by
-                             server.index_beta), app.js (hash router: overview,
-                             setup, run/{scenes,essentials,masks,tuning,review},
-                             activity/{live,history}, results, guide; same API,
-                             profile format shared with classic, form draft in
-                             localStorage), style.css (light/dark "ocean" theme).
-                             All strings are i18n keys "beta.*".
+    static/                  Single web UI served at / (old /beta URL -> 308 to /):
+      index.html             Shell; server.index injects ?v=<mtime> cache-bust on
+                             app.js/style.css and an early theme script.
+      app.js                 Vanilla-JS SPA with hash router: overview, setup,
+                             run/{scenes,essentials,masks,tuning,review},
+                             activity/{live,history}, results, guide. Delegated
+                             events (data-action / data-bind / data-ui), live
+                             SSE view patched in place, form draft + theme +
+                             last batch in localStorage, flag language switch.
+      style.css              Light/dark "ocean" theme (auto via prefers-color-
+                             scheme or forced with html[data-theme]).
     i18n.py                  t() + EN/IT string table (_STRINGS); saved in
                              /data/config/.polymer_lang
     sound.py                 chime_wav_bytes(): short success WAV in memory
@@ -171,8 +172,10 @@ docker/
     Start-Polymer-Windows.bat / Start-Polymer-macOS-Linux.command
   README_DOCKER.md / .it.md  Reference docs (EN/IT)
   HOWTO.md / .it.md          Click-by-click beginner guide (EN/IT)
-  tests/                     pytest suite (no Docker needed) — CI `test` job
-.github/workflows/docker-build.yml   test job → native amd64 + arm64 builds +
+  tests/                     pytest suite (no Docker needed) — CI `test` job;
+                             test_ui_e2e.py = Playwright/Chromium UI suite
+                             (real FastAPI app in a thread, fake jobs) — CI `e2e`
+.github/workflows/docker-build.yml   test + e2e jobs → native amd64 + arm64 builds +
                              smoke tests; NEVER pushes the image.
 .github/workflows/release.yml        manual workflow_dispatch tag + GH release
 VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VERSION)
@@ -216,12 +219,10 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
   - `upload_masks`, `_resolve_external_mask_path`, `_safe_existing_output`,
     `_safe_profile_path`, `_resolve_browse_dir`, and `validate_workdir` all
     enforce strict path containment.
-- **Two web UIs**: classic (`/`, `static/app.js`) and beta (`/beta`,
-  `static/beta/`). Launchers open the one stored in
-  `data/config/.polymer_ui` (`classic`|`beta`; TUI key `u`, command
-  `ui [classic|beta]`, one-shot `--beta`/`--classic`, env `POLYMER_UI`).
-  When changing backend payloads keep `buildJobsPayload` (beta) and
-  `buildJobsRequestPayload` (classic) in sync.
+- **Web UI**: a single interface at `/`; UI-only strings use i18n keys
+  `ui.*`, parameter labels `param.*`, options by prefix (see `PARAM_PREFIX` in
+  `app.js`). `buildJobsPayload()` in `app.js` must stay in sync with
+  `server._build_job_cfg()`. Profiles store `exportFormProfile()`.
 - **Persistent state** lives only in bind-mounted `data/`:
   `data/config/{.netrc,.cdsapirc,.polymer_licence_accepted,.polymer_lang,dirs.env,profiles/}`,
   `data/auxdata/{static,gsw,masks}`, `data/ancillary`, `data/output/{_jobs.log,_run/}`.
@@ -233,6 +234,8 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
   `_STRINGS` with BOTH `en` and `it`, identical `{placeholder}` names.
   `docker/tests/test_i18n.py` enforces this + that `docker/app/static/app.js`
   only uses defined keys.
+- Only exception: `BOOT_RELOAD_LABEL` in `static/app.js`, shown when
+  `/api/bootstrap` fails and no translation bundle is available.
 - **Code comments & docstrings in English.** No emoji in the UI (status uses `✓`
   / `×` / `–`).
 - Doc files come in `*.md` / `*.it.md` pairs, cross-linked.
@@ -247,6 +250,10 @@ docker compose -f docker/docker-compose.yml down
 # app unit tests locally (via uv offline cache) or inside container
 uv run --no-project --offline -p 3.12 --with pytest --with numpy --with fastapi --with httpx --with python-multipart pytest docker/tests -v
 node --check docker/app/static/app.js
+
+# browser end-to-end UI tests (needs network once for Playwright + Chromium)
+uv run --no-project -p 3.12 --with playwright python -m playwright install chromium
+uv run --no-project -p 3.12 --with pytest --with numpy --with fastapi --with httpx --with python-multipart --with uvicorn --with playwright pytest docker/tests/test_ui_e2e.py -v
 docker run --rm --entrypoint micromamba -v "$PWD:/src:ro" -w /src polymer-gui:local \
   run -n polymer python -m pytest docker/tests -q
 

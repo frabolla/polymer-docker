@@ -146,110 +146,108 @@ finestra; lascia l'app aperta.
 
 ## Parte 5 — Configurare Polymer (nella pagina web)
 
-Al **primo avvio** compare un'unica pagina dedicata, **"Configura Polymer — una
-volta sola"**, con una lista di 3 passaggi. Completala una volta; quando tutti i
-passaggi sono verdi la pagina lascia il posto all'interfaccia normale, dove
-**Elaborazione** è la scheda principale. (I passaggi qui sotto sono quella
-lista. Nelle sessioni successive gli stessi comandi sono nella scheda
-**Configurazione**.)
+### 5.1 Accettare i termini (e scegliere la lingua)
 
-### 5.1 Lingua
+La prima pagina mostra i **Termini d'uso** di Polymer. In **alto a destra** ci
+sono due pulsanti con le bandiere, **English** e **Italiano**: clicca quello che
+preferisci (la scelta viene ricordata). Leggi il testo, spunta **"Ho letto e
+accetto i Termini d'uso di Polymer"**, poi clicca **Continua**.
 
-In **alto a sinistra** nella pagina c'è un menu **Lingua**. L'inglese è
-predefinito; scegli **Italiano** se preferisci. La scelta viene ricordata.
+L'interfaccia si apre sulla pagina **Panoramica**. A sinistra c'è il menu —
+**Panoramica**, **Preparazione**, **Nuova correzione**, **Attività**,
+**Risultati**, **Guida** — e in fondo i pulsanti della lingua e **Chiudi
+Polymer**. Il pulsante rotondo in alto a destra cambia il tema (automatico /
+chiaro / scuro). La scheda **Stato di preparazione** della Panoramica dice cosa
+manca ancora.
 
-### 5.2 Accettare i termini
+### 5.2 Scaricare i dati ausiliari
 
-Leggi il testo, spunta la casella **"Ho letto e accetto i Termini d'uso di
-Polymer"**, poi clicca **Continua**.
+1. Clicca **Preparazione** nel menu a sinistra.
+2. In **1 · Dati di riferimento**, clicca **"Scarica / aggiorna dati ausiliari"**.
+3. Attendi il download di circa **1 GB** di tabelle di riferimento (compare una
+   barra di avanzamento; puoi aprire il log). Si fa **una volta sola**.
 
-### 5.3 Scaricare i dati ausiliari
+✅ La scheda mostra un'etichetta verde **"Dati ausiliari presenti"**.
 
-1. Clicca la scheda **Configurazione**.
-2. Clicca il pulsante **"Scarica / aggiorna dati ausiliari"**.
-3. Aspetta il download di circa **1 GB** di tabelle di riferimento. Il testo
-   scorre nella pagina per mostrare l'avanzamento. Si fa **solo una volta**.
+### 5.3 (Facoltativo) Account per i dati meteo
 
-✅ Nella barra laterale a sinistra, la riga **"Dati ausiliari statici"** diventa
-una spunta verde ✅.
+Polymer può scaricare in automatico ozono / vento / pressione se hai un account
+gratuito. Senza, funziona per la maggior parte dei sensori con dati interni — ma
+**PRISMA non parte** senza un account NASA Earthdata o Copernicus CDS.
 
-### 5.4 (Facoltativo) Account per i dati meteo
-
-Polymer può scaricare da solo ozono / vento / pressione se hai un account
-gratuito. Senza, funziona comunque per la maggior parte dei sensori usando dati
-interni — ma **PRISMA non parte** senza un account NASA Earthdata o Copernicus CDS.
-
-- Scheda **Configurazione** → **"Fonte dei dati meteo"** → scegli **NASA
-  Earthdata** oppure **Copernicus ERA5 / CDS**.
-- Scrivi nome utente e password (NASA) o la API key (CDS), poi clicca **Salva**.
-  I link per registrarsi sono mostrati subito sotto i campi.
+In **Preparazione → 2 · Account meteo**, inserisci utente e password NASA
+Earthdata e/o la tua API key Copernicus CDS, clicca **Verifica** per
+controllarli, poi **Salva** (NASA / CDS). I link per registrarsi sono sotto i campi. Se ora
+non vuoi un account, clicca **Salta le credenziali meteo per ora**.
 
 ---
 
 ## Parte 6 — Elaborare un prodotto satellitare
 
 1. Metti i tuoi prodotti **Level-1** nella cartella **`data/input`**. Questa
-   cartella è **dentro la cartella che hai decompresso nella Parte 3**
-   (`…/polymer-docker-main/data/input`). È comparsa da sola al primo avvio.
-   Trascina dentro le cartelle/file dei prodotti con il mouse.
+   cartella si trova **dentro la cartella scompattata nella Parte 3**
+   (`…/polymer-docker-main/data/input`) ed è comparsa da sola al primo avvio.
+   Trascinaci dentro con il mouse le cartelle/i file dei prodotti.
+   (**Preparazione → 3 · Cartelle** mostra il percorso esatto e ha il pulsante
+   **Copia percorso**.)
 
    Accettati: cartelle `.SEN3` (Sentinel-3 OLCI), cartelle `.SAFE`
    (Sentinel-2 MSI), file `.he5` (PRISMA), file `.N1` (MERIS), file `.L1C`
    (MODIS / VIIRS / SeaWiFS), file `.nc` (PACE OCI / HYPSO).
 
    **PRISMA richiede due file:** il Level-1 (`PRS_L1_STD_OFFL_….he5`) **e** il
-   suo file Level-2C (`PRS_L2C_STD_….he5`, stesso nome). Metti **entrambi** in
-   `data/input`; nell'interfaccia seleziona solo l'L1. PRISMA richiede **anche un
-   account NASA Earthdata (o Copernicus CDS)** per i dati meteo — inseriscilo
-   prima nella scheda Configurazione. Se manca qualcosa l'interfaccia te lo
-   segnala e non parte.
+   suo compagno Level-2C (`PRS_L2C_STD_….he5`, stesso nome). Mettili **entrambi**
+   in `data/input`; nell'interfaccia seleziona solo l'L1. PRISMA **richiede
+   anche un account NASA Earthdata (o Copernicus CDS)** per i dati meteo.
+   L'interfaccia ti avvisa se manca qualcosa e non avvia l'elaborazione.
 
-   In alternativa usa il pannello **Carica un prodotto** nella scheda
-   Elaborazione: trascina uno `.zip` per i prodotti a cartella, o un prodotto a
-   file singolo.
+2. Clicca **Nuova correzione** nel menu a sinistra. In alto compaiono cinque
+   passi; un **Riepilogo** a destra mostra cosa hai scelto e cosa resta da
+   sistemare. Passa da un passo all'altro con i pulsanti in basso (o cliccando
+   un passo).
+   1. **Scene** — spunta un prodotto (o più prodotti, per un lotto). Clicca
+      l'icona di aggiornamento se hai appena copiato nuovi file. Qui puoi anche
+      **Caricare un prodotto** (uno `.zip` per le cartelle `.SEN3` / `.SAFE`, o
+      un file singolo).
+   2. **Sensore e meteo** — lascia **Sensore** e **API Polymer** su automatico;
+      la pagina mostra il sensore rilevato (per **PRISMA** e **HICO** sceglilo
+      tu). Scegli il **formato di output** (`HDF`, predefinito, o `NetCDF`) e
+      clicca una fonte di **dati meteo**: **NASA Earthdata**, **Copernicus
+      ERA5**, **ECMWF integrato** (solo Sentinel-2) o **Nessuno** (climatologie
+      interne; non ammesso per PRISMA). Nulla è preselezionato.
+   3. **Maschere** — come trattare la terra (**Escludi la terra**, predefinito;
+      **Correggi anche i pixel di terra**; oppure **Usa la maschera GSW**),
+      l'interruttore e le soglie della maschera nuvole, un eventuale file
+      maschera esterno, regioni rettangolari e (chiuse) le bitmask di qualità.
+      I valori predefiniti vanno bene nella maggior parte dei casi.
+   4. **Regolazioni** — facoltative: core CPU, ritaglio della scena, tutti i
+      parametri di Polymer (un valore modificato ha un punto arancione e un
+      pulsante di ripristino) e, con più scene, le eccezioni per singola scena.
+   5. **Verifica e avvio** — una tabella mostra esattamente cosa verrà
+      eseguito. Scegli esecuzione **Sequenziale** o **Parallela**. Una
+      **verifica pre-avvio** parte da sola ed elenca eventuali problemi. Poi
+      clicca **Avvia correzione**.
 
-2. Torna al browser e **ricarica la pagina** (premi **F5**, o ⌘R su Mac).
-3. Clicca la scheda **Elaborazione**:
-   - **Prodotti Level-1 da elaborare** — clicca per sceglierne uno (o più, per
-     l'elaborazione in lotto).
-   - **Sensore** — lascia **auto**; la pagina mostra il sensore rilevato. Per
-     **PRISMA** e **HICO** scegli tu dall'elenco.
-   - **Formato di output** — `hdf4` (predefinito, formato nativo di Polymer) o
-     `netcdf4` (più portabile). I valori dei pixel sono identici.
-   - **Dati meteo ausiliari** — scegli la fonte di ozono / vento / pressione:
-     **NASA Earthdata**, **Copernicus ERA5** o **Nessuna** (climatologie
-     interne; non per PRISMA). Nulla è preselezionato — scegli a ogni
-     elaborazione.
-   - **Gestione della terra e maschere** — **Escludi la terra** (predefinito: i
-     pixel di terra non vengono corretti), **Correggi anche i pixel di terra**
-     (si elabora ogni pixel; nuvole e dati non validi restano esclusi) o **Usa
-     la maschera GSW** (con soglia acqua e aggregazione configurabili; scarica i
-     tile in `data/auxdata/gsw`). Puoi anche attivare/disattivare la maschera
-     nuvole, caricare una maschera esterna (ritagliata in automatico se usi il
-     ritaglio scena), definire regioni rettangolari oppure salvare/richiamare i
-     **profili di configurazione** in cima alla scheda.
-   - **Parametri comuni** — cambiali solo se serve (numero di core CPU,
-     esecuzione seriale o parallela, eventuale ritaglio della scena).
-4. Se vuoi, clicca **Verifica configurazione** per un controllo rapido pre-avvio,
-   poi clicca **Avvia Polymer**. Barre di avanzamento, stima dei tempi e log si
-   aggiornano durante l'elaborazione; **Annulla** interrompe il singolo job o
-   l'intero lotto. Continua anche se cambi scheda.
-5. Al termine il file risultato è nella cartella **`data/output`**. Se hai
-   elaborato più prodotti, una tabella riepilogo mostra quali sono riuscite e un
-   pulsante ripete solo i falliti.
-6. Apri la scheda **Risultati**: scegli il file di output e clicca **Scarica
-   questo file**, clicca **Esporta GeoTIFF** per ottenere un raster
-   georeferenziato per GIS, oppure usa il pannello *Cartelle di lavoro* per
-   aprire `data/output` sul tuo computer. L'anteprima rapida mostra una mappa
-   RGB/variabile (salvabile come PNG) oppure la vista **Flag qualità / maschere**.
-   A fine elaborazione senti anche un breve suono e vedi una conferma verde.
+   Suggerimento: il pulsante **Profili** (in alto a destra dei passi) salva
+   l'intera configurazione con un nome e la ricarica in seguito.
 
-La scheda **Cronologia** mostra le elaborazioni precedenti (con ricerca e il
-pulsante **Carica nel form** per riutilizzarne le impostazioni). Nella scheda
-**Configurazione**, **Manutenzione e diagnostica** permette di pulire in
-sicurezza le cache vecchie o scaricare un pacchetto diagnostico senza
-credenziali. Quando hai finito puoi cliccare **Chiudi Polymer** in fondo alla
-barra laterale sinistra per arrestare Docker in modo pulito.
+3. La pagina passa ad **Attività → In corso**: barre di avanzamento, tempo
+   residuo e log dettagliato si aggiornano durante l'elaborazione; **Annulla
+   elaborazione** / **Annulla tutto** la fermano. Prosegue anche se chiudi il
+   browser. Alla fine senti un breve suono e vedi quali scene sono riuscite;
+   **Ripeti i … falliti** rilancia solo quelle fallite.
+4. Apri **Risultati**: scegli il file di output a sinistra, clicca **Genera
+   anteprima** per vedere una mappa RGB/variabile o i **flag di qualità**, poi
+   **Scarica questo file**, **Esporta GeoTIFF** (raster georeferenziato per GIS)
+   o **Salva anteprima PNG**. Il file si trova anche nella cartella
+   **`data/output`**.
+
+**Attività → Cronologia** mostra le elaborazioni passate (con ricerca e il
+pulsante **Carica nel form** per riusare le impostazioni di un run). Nella
+pagina **Preparazione**, **Manutenzione e diagnostica** permette di pulire le
+vecchie cache in sicurezza o scaricare un pacchetto di diagnostica senza
+credenziali. Quando hai finito, clicca **Chiudi Polymer** in fondo al menu a
+sinistra per fermare Docker in modo pulito.
 
 ---
 

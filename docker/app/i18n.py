@@ -101,24 +101,10 @@ _STRINGS: dict[str, dict[str, str]] = {
               "Pacchetto Docker e UI di Francesco Tarini ([@frabolla](https://github.com/frabolla)). "
               "Polymer è © HYGEOS — vedi `LICENCE.TXT`.",
     },
-    "check.auxdata": {
-        "en": "Auxiliary data downloaded",
-        "it": "Dati ausiliari scaricati",
-    },
-    "check.creds": {
-        "en": "Meteorological-data credentials entered",
-        "it": "Credenziali dati meteo inserite",
-    },
     "check.saved_short": {"en": "saved", "it": "salvata"},
     "sidebar.language": {"en": "Language", "it": "Lingua"},
-    "sidebar.collapse": {"en": "Collapse sidebar", "it": "Comprimi barra laterale"},
     "sidebar.expand": {"en": "Show sidebar", "it": "Mostra barra laterale"},
     "sidebar.version": {"en": "Version {v}", "it": "Versione {v}"},
-    "sidebar.freespace": {"en": "Free space: {mb:.0f} MB", "it": "Spazio libero: {mb:.0f} MB"},
-    "tab.process": {"en": "Processing", "it": "Elaborazione"},
-    "tab.config": {"en": "Setup", "it": "Configurazione"},
-    "tab.guide": {"en": "Guide", "it": "Guida"},
-    "tab.results": {"en": "Results", "it": "Risultati"},
     "tab.history": {"en": "History", "it": "Cronologia"},
 
     # -- running job panel
@@ -127,13 +113,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Job {i} of {n} — {q} queued",
         "it": "Job {i} di {n} — {q} in coda",
     },
-    "run.processing": {"en": "Current product: {input}", "it": "Prodotto in corso: {input}"},
     "run.blocks": {"en": "{d} / {n} blocks", "it": "{d} / {n} blocchi"},
     "run.blocks_nototal": {"en": "{d} blocks processed", "it": "{d} blocchi elaborati"},
-    "run.elapsed": {"en": "Elapsed: {s} s", "it": "Trascorso: {s} s"},
-    "run.eta": {"en": "about {s} s left", "it": "circa {s} s rimanenti"},
-    "run.cancel": {"en": "Cancel", "it": "Annulla"},
-    "run.queued_only": {"en": "{q} job(s) queued.", "it": "{q} job in coda."},
     "run.log": {"en": "Show detailed log", "it": "Mostra log dettagliato"},
     "run.phase_reading": {
         "en": "Reading the input image…", "it": "Lettura dell'immagine di input…",
@@ -164,18 +145,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "The correction failed ({n} file(s)). See the message below.",
         "it": "La correzione è fallita ({n} file). Vedi il messaggio qui sotto.",
     },
-    "done.file": {"en": "Output: {name}", "it": "Output: {name}"},
     "done.download": {"en": "Download", "it": "Scarica"},
-    "done.results_tab": {
-        "en": "Open in the Results tab", "it": "Apri nella scheda Risultati",
-    },
 
     # -- batch summary
     "batch.title": {"en": "Last run", "it": "Ultima elaborazione"},
-    "batch.summary": {
-        "en": "{ok} succeeded, {fail} failed out of {n}.",
-        "it": "{ok} riuscite, {fail} fallite su {n}.",
-    },
     "batch.dismiss": {"en": "Clear", "it": "Nascondi"},
     "batch.rerun_failed": {"en": "Re-run the {n} failed", "it": "Ripeti i {n} falliti"},
 
@@ -196,16 +169,12 @@ _STRINGS: dict[str, dict[str, str]] = {
               "un'elaborazione.",
     },
     "results.pick": {"en": "Result file", "it": "File risultato"},
-    "results.info": {"en": "{name} — {size:.1f} MB — {when}", "it": "{name} — {size:.1f} MB — {when}"},
     "results.variable": {"en": "Variable to preview", "it": "Variabile da visualizzare"},
     "results.auto": {"en": "auto (RGB / chlorophyll)", "it": "auto (RGB / clorofilla)"},
     "results.download": {"en": "Download this file", "it": "Scarica questo file"},
     "results.too_big": {
         "en": "File is {size:.0f} MB — copy it from the `data/output` folder instead.",
         "it": "File di {size:.0f} MB — copialo dalla cartella `data/output`.",
-    },
-    "results.preview_header": {
-        "en": "Quick visual check (optional)", "it": "Controllo visivo rapido (facoltativo)",
     },
     "results.preview_hint": {
         "en": "A small RGB preview of the water reflectance, only to confirm the "
@@ -217,7 +186,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     "results.preview_make": {"en": "Generate preview", "it": "Genera anteprima"},
 
     # -- working folders panel
-    "folders.header": {"en": "Working folders on your computer", "it": "Cartelle di lavoro sul tuo computer"},
     "folders.open_hint": {
         "en": "Copy a path and paste it into Finder (macOS) or File Explorer "
               "(Windows) to open the folder.",
@@ -235,10 +203,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Il container è stato avviato manualmente, quindi i percorsi esatti "
               "sul computer non sono noti. Sono le cartelle `data/input`, "
               "`data/output` e `data/config` accanto al launcher.",
-    },
-    "folders.change_button": {
-        "en": "Change the input / output folders…",
-        "it": "Cambia le cartelle input / output…",
     },
     "folders.change_title": {
         "en": "Choose the input and output folders",
@@ -270,19 +234,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Sono impostate cartelle input/output personalizzate (attive dal "
               "prossimo avvio).",
     },
-    "firstrun.title": {
-        "en": "Set up Polymer — one time", "it": "Configura Polymer — una volta sola",
-    },
-    "firstrun.intro": {
-        "en": "Two quick steps before your first processing. Once both are done "
-              "this page is replaced by the working interface, and **Processing** "
-              "becomes the main tab. What you enter here is saved and reused on "
-              "every later start.",
-        "it": "Due passaggi rapidi prima della prima elaborazione. Completati "
-              "entrambi, questa pagina lascia il posto all'interfaccia di lavoro "
-              "e **Elaborazione** diventa la scheda principale. Ciò che inserisci "
-              "qui viene salvato e riutilizzato a ogni avvio successivo.",
-    },
 
     # -- in-app guide
     "guide.intro": {
@@ -295,33 +246,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "guide.first_header": {"en": "First time you start it", "it": "La prima volta che lo avvii"},
     "guide.first_body": {
-        "en": "1. **Accept the Terms of use** (done — this is the first page).\n"
-              "2. Open the **Setup** tab and click **Download / update auxiliary "
-              "data**. This fetches about 1 GB of reference tables and is needed "
-              "only once.\n"
-              "3. *(Optional)* In **Setup**, enter a **NASA Earthdata** or "
-              "**Copernicus CDS** account to let Polymer download weather data "
-              "automatically. Without it, built-in climatologies are used.\n"
-              "4. Put your **Level-1** products into the `data/input` folder next "
-              "to the project, then reload this page.\n"
-              "5. Open **Processing**, pick a product and a sensor (`auto` is "
-              "usually right), then click **Run Polymer**.\n"
-              "6. Results are written to the `data/output` folder; a preview is "
-              "shown here.",
-        "it": "1. **Accetta i Termini d'uso** (fatto — è questa prima pagina).\n"
-              "2. Apri la scheda **Configurazione** e clicca **Scarica / aggiorna "
-              "dati ausiliari**. Scarica circa 1 GB di tabelle di riferimento e "
-              "serve una sola volta.\n"
-              "3. *(Facoltativo)* In **Configurazione**, inserisci un account "
-              "**NASA Earthdata** o **Copernicus CDS** per far scaricare a Polymer "
-              "i dati meteo in automatico. Senza, si usano le climatologie "
-              "interne.\n"
-              "4. Metti i tuoi prodotti **Level-1** nella cartella `data/input` "
-              "accanto al progetto, poi ricarica questa pagina.\n"
-              "5. Apri **Elaborazione**, scegli un prodotto e un sensore (`auto` "
-              "di solito va bene), poi clicca **Avvia Polymer**.\n"
-              "6. I risultati vengono scritti nella cartella `data/output`; qui "
-              "compare un'anteprima.",
+        "en": "1. **Accept the Terms of use** (done — this is the first page).\n2. Open **Setup** and click **Download / update auxiliary data**. This fetches about 1 GB of reference tables and is needed only once.\n3. *(Optional)* Still in **Setup**, save a **NASA Earthdata** or **Copernicus CDS** account so Polymer can download weather data automatically. Without it, built-in climatologies are used (not for PRISMA).\n4. Put your **Level-1** products into the input folder (`data/input` by default), or upload them in step 1 of **New correction**.\n5. Open **New correction**: pick the scenes, check sensor and meteo source, adjust masks if needed, then **Check & launch**.\n6. Follow progress in **Activity**; corrected files appear in **Results** (and in `data/output`).",
+        "it": "1. **Accetta i Termini d'uso** (fatto — è questa prima pagina).\n2. Apri **Preparazione** e clicca **Scarica / aggiorna dati ausiliari**. Scarica circa 1 GB di tabelle di riferimento e serve una sola volta.\n3. *(Facoltativo)* Sempre in **Preparazione**, salva un account **NASA Earthdata** o **Copernicus CDS** perché Polymer scarichi i dati meteo in automatico. Senza, si usano le climatologie interne (non per PRISMA).\n4. Metti i tuoi prodotti **Level-1** nella cartella di input (`data/input` di default), oppure caricali al passo 1 di **Nuova correzione**.\n5. Apri **Nuova correzione**: scegli le scene, controlla sensore e fonte meteo, regola le maschere se serve, poi **Verifica e avvio**.\n6. Segui l'avanzamento in **Attività**; i file corretti compaiono in **Risultati** (e in `data/output`).",
     },
     "guide.update_header": {
         "en": "After an update (no full rebuild needed)",
@@ -397,32 +323,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Ho letto e accetto i Termini d'uso di Polymer",
     },
     "licence.continue": {"en": "Continue", "it": "Continua"},
-    "licence.steps_header": {
-        "en": "How to use this tool, in short",
-        "it": "Come si usa questo strumento, in breve",
-    },
-    "licence.steps_body": {
-        "en": "1. Accept the terms below.\n"
-              "2. **Setup** tab → download the auxiliary data (once, ~1 GB).\n"
-              "3. Put your Level-1 products in the `data/input` folder, reload.\n"
-              "4. **Processing** tab → choose the product, click *Run Polymer*.\n"
-              "5. Get the results from `data/output`.\n\n"
-              "The **Guide** tab has the full steps and what to do after an "
-              "update.",
-        "it": "1. Accetta i termini qui sotto.\n"
-              "2. Scheda **Configurazione** → scarica i dati ausiliari (una volta, "
-              "~1 GB).\n"
-              "3. Metti i tuoi prodotti Level-1 nella cartella `data/input`, "
-              "ricarica.\n"
-              "4. Scheda **Elaborazione** → scegli il prodotto, clicca *Avvia "
-              "Polymer*.\n"
-              "5. Prendi i risultati da `data/output`.\n\n"
-              "La scheda **Guida** ha i passaggi completi e cosa fare dopo un "
-              "aggiornamento.",
-    },
 
     # -- sidebar status
-    "status.header": {"en": "Setup status", "it": "Stato configurazione"},
     "status.modules": {"en": "Compute modules compiled", "it": "Moduli di calcolo compilati"},
     "status.auxdata": {
         "en": "Static auxiliary data ({size:.0f} MB)",
@@ -430,19 +332,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "status.earthdata": {"en": "NASA Earthdata", "it": "NASA Earthdata"},
     "status.cds": {"en": "Copernicus CDS / ERA5", "it": "Copernicus CDS / ERA5"},
-    "status.need_auxdata": {
-        "en": "Download the auxiliary data from the **Setup** tab.",
-        "it": "Scarica i dati ausiliari dalla scheda **Configurazione**.",
-    },
-    "status.folders": {
-        "en": "Folders on the host:\n\n`data/input` → Level-1 products\n\n"
-              "`data/output` → results\n\n`data/config` → credentials",
-        "it": "Cartelle sull'host:\n\n`data/input` → prodotti Level-1\n\n"
-              "`data/output` → risultati\n\n`data/config` → credenziali",
-    },
 
     # -- setup tab: auxiliary data
-    "config.aux_header": {"en": "Static auxiliary data", "it": "Dati ausiliari statici"},
     "config.aux_text": {
         "en": "Polymer needs some reference tables (about 1 GB, including `LUT.hdf`). "
               "They are downloaded **once** into the `data/auxdata` folder.",
@@ -509,23 +400,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
 
     # -- setup tab: credentials
-    "config.intro": {
-        "en": "Before your first run, set up two things here: **(1)** download the "
-              "auxiliary data once, and **(2)** enter the credentials for a "
-              "meteorological-data service. What you enter is saved on your "
-              "computer (in the `config` folder) and reused automatically every "
-              "time you start Polymer — you do not need to type it again.",
-        "it": "Prima della prima elaborazione, configura due cose qui: **(1)** "
-              "scarica una volta i dati ausiliari e **(2)** inserisci le "
-              "credenziali di un servizio di dati meteo. Quello che inserisci "
-              "viene salvato sul tuo computer (nella cartella `config`) e "
-              "riutilizzato automaticamente a ogni avvio di Polymer — non devi "
-              "reinserirlo.",
-    },
-    "config.cred_header": {
-        "en": "Meteorological data credentials",
-        "it": "Credenziali dati meteo",
-    },
     "config.cred_text": {
         "en": "Used to download ozone, wind and pressure **on the fly**. "
               "Sentinel-2/3 can fall back to built-in climatologies; **PRISMA "
@@ -542,7 +416,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "config.saved_as": {"en": "Currently saved: {who}", "it": "Attualmente salvata: {who}"},
     "config.not_saved": {"en": "Nothing saved yet.", "it": "Ancora nulla di salvato."},
-    "config.cred_source": {"en": "Meteorological data source", "it": "Fonte dei dati meteo"},
     "config.nasa_user": {"en": "Earthdata username", "it": "Nome utente Earthdata"},
     "config.nasa_pass": {"en": "Earthdata password", "it": "Password Earthdata"},
     "config.nasa_save": {"en": "Save NASA credentials", "it": "Salva credenziali NASA"},
@@ -578,10 +451,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Free registration: https://cds.climate.copernicus.eu/user/register",
         "it": "Registrazione gratuita: https://cds.climate.copernicus.eu/user/register",
     },
-    "config.cred_none": {
-        "en": "No credentials required for this choice.",
-        "it": "Nessuna credenziale richiesta per questa scelta.",
-    },
     "config.cred_test": {"en": "Verify", "it": "Verifica"},
     "config.cred_test_ok": {
         "en": "Credentials look valid.",
@@ -602,23 +471,8 @@ _STRINGS: dict[str, dict[str, str]] = {
 
     # -- processing tab
     "process.incomplete": {
-        "en": "Setup incomplete: compiled modules and auxiliary data are required. "
-              "Open the **Setup** tab.",
-        "it": "Configurazione incompleta: servono i moduli compilati e i dati "
-              "ausiliari. Apri la scheda **Configurazione**.",
-    },
-    "process.checklist_header": {
-        "en": "Before you can process: 3 steps", "it": "Prima di elaborare: 3 passaggi",
-    },
-    "process.checklist_intro": {
-        "en": "Do these once. Everything is set on the **Setup** tab and then "
-              "remembered for next time.",
-        "it": "Da fare una volta sola. Si configura tutto nella scheda "
-              "**Configurazione** e poi viene ricordato.",
-    },
-    "process.go_setup": {
-        "en": "Open the **Setup** tab to finish the missing steps.",
-        "it": "Apri la scheda **Configurazione** per completare i passaggi mancanti.",
+        "en": "Setup incomplete: compiled modules and auxiliary data are required. Open the **Setup** page.",
+        "it": "Preparazione incompleta: servono i moduli compilati e i dati ausiliari. Apri la pagina **Preparazione**.",
     },
     "process.fmt_help": {
         "en": "HDF is Polymer's native Level-2 format. NetCDF is more portable. "
@@ -632,17 +486,9 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Da dove Polymer prende ozono / vento / pressione. Scegli tu a ogni "
               "elaborazione. 'Nessuna' usa climatologie interne (non per PRISMA).",
     },
-    "process.ancillary_choose": {"en": "Choose a source…", "it": "Scegli una fonte…"},
     "process.ancillary_need_choice": {
         "en": "Choose the meteorological-data source above before running.",
         "it": "Scegli la fonte dei dati meteo qui sopra prima di elaborare.",
-    },
-    "process.ancillary_configured": {
-        "en": "Configured in Setup: {srcs}", "it": "Configurate in Configurazione: {srcs}",
-    },
-    "process.ancillary_none_configured": {
-        "en": "No meteo account configured yet — add one on the Setup tab.",
-        "it": "Nessun account meteo configurato — aggiungine uno nella scheda Configurazione.",
     },
     "process.landmask": {"en": "Land handling", "it": "Gestione della terra"},
     "process.landmask_help": {
@@ -674,11 +520,6 @@ _STRINGS: dict[str, dict[str, str]] = {
               "(cartelle `.SEN3`, `.SAFE`, file `.N1`, `.L1C`, `.he5` …) e ricarica "
               "la pagina.",
     },
-    "process.products": {"en": "Level-1 products to process", "it": "Prodotti Level-1 da elaborare"},
-    "process.products_help": {
-        "en": "Select more than one for batch processing.",
-        "it": "Selezionane più di uno per l'elaborazione in lotto.",
-    },
     "process.sensor": {"en": "Sensor", "it": "Sensore"},
     "process.fmt": {"en": "Output format", "it": "Formato di output"},
     "process.msi_res": {"en": "MSI resolution (m)", "it": "Risoluzione MSI (m)"},
@@ -708,13 +549,8 @@ _STRINGS: dict[str, dict[str, str]] = {
               "`{companion}` in `data/input/` e ricarica.",
     },
     "process.prisma_needs_creds": {
-        "en": "PRISMA also needs meteorological data (ozone / wind / pressure) that "
-              "Polymer downloads from NASA Earthdata. Add a **NASA Earthdata** "
-              "account (or a **Copernicus CDS** key) in the **Setup** tab first.",
-        "it": "PRISMA richiede anche dati meteo (ozono / vento / pressione) che "
-              "Polymer scarica da NASA Earthdata. Inserisci prima un account "
-              "**NASA Earthdata** (o una chiave **Copernicus CDS**) nella scheda "
-              "**Configurazione**.",
+        "en": "PRISMA also needs meteorological data (ozone / wind / pressure) that Polymer downloads from NASA Earthdata. Add a **NASA Earthdata** account (or a **Copernicus CDS** key) on the **Setup** page first.",
+        "it": "PRISMA richiede anche dati meteo (ozono / vento / pressione) che Polymer scarica da NASA Earthdata. Inserisci prima un account **NASA Earthdata** (o una chiave **Copernicus CDS**) nella pagina **Preparazione**.",
     },
     "process.prisma_no_climatology": {
         "en": "PRISMA cannot use built-in climatologies ('None'). Choose **NASA Earthdata** or **Copernicus ERA5** as the meteorological data source.",
@@ -725,10 +561,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "La modalità di output Polymer v5 'named' richiede una lista JSON non vuota in 'Nomi variabili di output'.",
     },
     "process.ancillary": {"en": "Auxiliary meteorological data", "it": "Dati meteo ausiliari"},
-    "process.common_params": {"en": "**Common parameters**", "it": "**Parametri comuni**"},
-    "process.water_model": {"en": "Water model", "it": "Modello dell'acqua"},
-    "process.normalize": {"en": "Normalization", "it": "Normalizzazione"},
-    "process.force_init": {"en": "force_initialization", "it": "force_initialization"},
     "process.advanced": {
         "en": "Advanced parameters (one « name = value » pair per line)",
         "it": "Parametri avanzati (una coppia « nome = valore » per riga)",
@@ -743,20 +575,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     "process.output_name_help": {
         "en": "Empty = automatic name based on the input product.",
         "it": "Vuoto = nome automatico basato sul prodotto di input.",
-    },
-    "process.run": {"en": "Run Polymer", "it": "Avvia Polymer"},
-    "process.processing_of": {"en": "**Processing:** `{input}`", "it": "**Elaborazione di:** `{input}`"},
-    "process.failed": {
-        "en": "Processing failed (code {rc}). See the log above.",
-        "it": "Elaborazione fallita (codice {rc}). Vedi il log qui sopra.",
-    },
-    "process.done": {
-        "en": "Done in {dt:.0f} s. Results in `data/output/`.",
-        "it": "Completato in {dt:.0f} s. Risultati in `data/output/`.",
-    },
-    "process.file_produced": {
-        "en": "**File produced:** `{name}` ({size:.1f} MB)",
-        "it": "**File prodotto:** `{name}` ({size:.1f} MB)",
     },
     "process.preview_unavailable": {
         "en": "(Preview unavailable: {exc})",
@@ -884,16 +702,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Una chiave è già salvata. Scrivine una nuova solo per sostituirla.",
     },
     "process.ancillary_missing_creds": {
-        "en": "{source} is selected as the meteorological source, but its account "
-              "is not saved. Add it in the **Setup** tab, or choose another source.",
-        "it": "Come fonte meteo è selezionato {source}, ma il suo account non è "
-              "salvato. Aggiungilo nella scheda **Configurazione** o scegli un'altra fonte.",
-    },
-    "process.output_name_sanitized": {
-        "en": "Only a file name is used; the file is written as '{name}' in the "
-              "output folder.",
-        "it": "Si usa solo il nome del file: verrà scritto come '{name}' nella "
-              "cartella di output.",
+        "en": "{source} is selected as the meteorological source, but its account is not saved. Add it on the **Setup** page, or choose another source.",
+        "it": "Come fonte meteo è selezionato {source}, ma il suo account non è salvato. Aggiungilo nella pagina **Preparazione** o scegli un'altra fonte.",
     },
 
     # -- quicklook captions
@@ -918,13 +728,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Generating quicklook preview…",
         "it": "Generazione dell'anteprima in corso…",
     },
-    "results.var_label": {"en": "Variable", "it": "Variabile"},
 
     # -- execution mode & queue
-    "exec.header": {
-        "en": "Execution mode & queue",
-        "it": "Modalità di esecuzione e coda",
-    },
     "exec.mode": {"en": "Execution mode", "it": "Modalità di esecuzione"},
     "exec.serial": {
         "en": "Serial (one product at a time)",
@@ -969,9 +774,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     "exec.cancel_all": {"en": "Cancel all", "it": "Annulla tutto"},
     "exec.remove_queued": {"en": "Remove from queue", "it": "Rimuovi dalla coda"},
     "exec.live_workers": {"en": "Live workers", "it": "Worker attivi"},
-    "exec.enqueue_more": {"en": "Enqueue more products", "it": "Accoda altri prodotti"},
-    "exec.status_running": {"en": "Running", "it": "In esecuzione"},
-    "exec.status_queued": {"en": "Queued", "it": "In coda"},
     "exec.no_jobs": {
         "en": "No active or queued jobs.",
         "it": "Nessuna elaborazione attiva o in coda.",
@@ -987,7 +789,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Sovrascrivi sensore, nome di output o parametri Polymer per i singoli prodotti selezionati.",
     },
     "override.product": {"en": "Product", "it": "Prodotto"},
-    "override.inherit": {"en": "Inherit global setting", "it": "Usa impostazione globale"},
     "override.custom_params": {
         "en": "Custom parameters (JSON or key=value)",
         "it": "Parametri personalizzati (JSON o chiave=valore)",
@@ -1062,11 +863,6 @@ _STRINGS: dict[str, dict[str, str]] = {
 
     # -- sidebar resources & first-run skip
     "sidebar.resources": {"en": "System resources", "it": "Risorse di sistema"},
-    "sidebar.cpus": {"en": "CPUs: {n}", "it": "CPU: {n}"},
-    "sidebar.ram": {
-        "en": "RAM: {avail} / {total} GB free",
-        "it": "RAM: {avail} / {total} GB liberi",
-    },
     "firstrun.skip_creds": {
         "en": "Skip meteorological credentials for now",
         "it": "Salta le credenziali meteo per ora",
@@ -1474,32 +1270,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     "v5_tag.debug": {"en": "Debug variables", "it": "Variabili di debug"},
 
     # -- workflow stepper & phases
-    "workflow.phase1": {"en": "1. Initial Setup", "it": "1. Configurazione iniziale"},
-    "workflow.phase2": {"en": "2. Parameters & Masks", "it": "2. Scelta parametri"},
-    "workflow.phase3": {"en": "3. Operations & Results", "it": "3. Fase operativa"},
-    "phase.1_1": {"en": "1.1 Static auxiliary data", "it": "1.1 Dati ausiliari statici"},
-    "phase.1_2": {"en": "1.2 Meteorological credentials", "it": "1.2 Credenziali dati meteo"},
-    "phase.1_3": {"en": "1.3 Working folders", "it": "1.3 Cartelle di lavoro"},
-    "phase.2_1": {"en": "2.1 Input satellite products", "it": "2.1 Selezione prodotti Level-1"},
-    "phase.2_2": {
-        "en": "2.2 Execution mode (serial / parallel)",
-        "it": "2.2 Modalita' di esecuzione (serie / parallelo)",
-    },
-    "phase.2_3": {"en": "2.3 Core correction settings", "it": "2.3 Impostazioni principali"},
-    "phase.2_4": {
-        "en": "2.4 Masks (land, clouds, external & bitmask)",
-        "it": "2.4 Maschere (terra, nuvole, esterna e bitmask)",
-    },
-    "phase.2_5": {"en": "2.5 Crop & CPU cores", "it": "2.5 Ritaglio e core CPU"},
-    "phase.2_6": {
-        "en": "2.6 Advanced atmospheric & water parameters",
-        "it": "2.6 Parametri avanzati di correzione",
-    },
-    "phase.2_7": {"en": "2.7 Per-image overrides", "it": "2.7 Personalizzazione per singola immagine"},
-    "phase.3_1": {"en": "3.1 Overall batch progress", "it": "3.1 Avanzamento globale dei task"},
-    "phase.3_2": {"en": "3.2 Running tasks", "it": "3.2 Task in esecuzione"},
-    "phase.3_3": {"en": "3.3 Queued tasks", "it": "3.3 Coda in attesa"},
-    "phase.3_4": {"en": "3.4 Output files & quick preview", "it": "3.4 Risultati e anteprima rapida"},
 
     # -- simplified folder selection buttons
     "folders.select_input": {"en": "Select Input folder", "it": "Seleziona cartella Input"},
@@ -1533,10 +1303,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Carica file maschera .nc, .hdf, .h5, .tif, .tiff o .npy in data/auxdata/masks.",
     },
     "mask.delete_btn": {"en": "Remove", "it": "Rimuovi"},
-    "mask.none_uploaded": {
-        "en": "No custom mask files uploaded yet.",
-        "it": "Nessun file maschera caricato finora.",
-    },
     "mask.var_name": {
         "en": "Mask dataset / band (optional)",
         "it": "Variabile / banda maschera (facoltativo)",
@@ -1691,7 +1457,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
 
     # -- results flags & export
-    "results.preview_mode": {"en": "Preview mode", "it": "Modalità anteprima"},
     "results.mode_var": {"en": "RGB / variable map", "it": "RGB / mappa variabile"},
     "results.mode_flags": {"en": "Quality flags / masks", "it": "Flag qualità / maschere"},
     "results.flag_label": {"en": "Quality flag", "it": "Flag di qualità"},
@@ -1701,12 +1466,6 @@ _STRINGS: dict[str, dict[str, str]] = {
 
     # -- processing profiles
     "profiles.title": {"en": "Saved configuration profiles", "it": "Profili di configurazione salvati"},
-    "profiles.hint": {
-        "en": "Save and reuse your sensor, mask, and parameter presets.",
-        "it": "Salva e riutilizza le tue impostazioni di sensore, maschere e parametri.",
-    },
-    "profiles.pick": {"en": "Saved profile", "it": "Profilo salvato"},
-    "profiles.none": {"en": "Select a profile...", "it": "Seleziona un profilo..."},
     "profiles.load": {"en": "Load", "it": "Carica"},
     "profiles.delete": {"en": "Delete", "it": "Elimina"},
     "profiles.name_ph": {"en": "New profile name (e.g. OLCI-coast)", "it": "Nome nuovo profilo (es. OLCI-costa)"},
@@ -1716,7 +1475,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     "profiles.deleted": {"en": "Deleted profile '{name}'.", "it": "Profilo '{name}' eliminato."},
 
     # -- interactive preflight
-    "preflight.btn": {"en": "Check configuration", "it": "Verifica configurazione"},
     "preflight.checking": {"en": "Checking...", "it": "Verifica in corso..."},
     "preflight.ok_all": {
         "en": "All {n} selected job(s) passed pre-run checks.",
@@ -1871,227 +1629,225 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "{n} active · {q} queued ({pct}%)",
         "it": "{n} attivi · {q} in coda ({pct}%)",
     },
-    "preflight.badge_ok": {"en": "Preflight OK", "it": "Verifica OK"},
-    "preflight.badge_err": {"en": "Preflight", "it": "Verifica"},
     "preflight.dismiss": {"en": "Dismiss", "it": "Chiudi"},
 
     # -- Beta web interface (static/beta/app.js, served at /beta)
-    "beta.nav.label": {"en": "Main navigation", "it": "Navigazione principale"},
-    "beta.nav.overview": {"en": "Overview", "it": "Panoramica"},
-    "beta.nav.setup": {"en": "Setup", "it": "Preparazione"},
-    "beta.nav.run": {"en": "New correction", "it": "Nuova correzione"},
-    "beta.nav.activity": {"en": "Activity", "it": "Attività"},
-    "beta.nav.results": {"en": "Results", "it": "Risultati"},
-    "beta.nav.guide": {"en": "Guide", "it": "Guida"},
-    "beta.nav.classic": {"en": "Switch to the classic interface", "it": "Passa all'interfaccia classica"},
-    "beta.nav.credits": {
+    "ui.nav.label": {"en": "Main navigation", "it": "Navigazione principale"},
+    "ui.nav.overview": {"en": "Overview", "it": "Panoramica"},
+    "ui.nav.setup": {"en": "Setup", "it": "Preparazione"},
+    "ui.nav.run": {"en": "New correction", "it": "Nuova correzione"},
+    "ui.nav.activity": {"en": "Activity", "it": "Attività"},
+    "ui.nav.results": {"en": "Results", "it": "Risultati"},
+    "ui.nav.guide": {"en": "Guide", "it": "Guida"},
+    "ui.nav.credits": {
         "en": "Fork of [Polymer](https://github.com/hygeos/polymer) by HYGEOS · Docker & UI by Francesco Tarini ([@frabolla](https://github.com/frabolla))",
         "it": "Fork di [Polymer](https://github.com/hygeos/polymer) di HYGEOS · Docker e UI di Francesco Tarini ([@frabolla](https://github.com/frabolla))",
     },
-    "beta.theme.auto": {"en": "Theme: automatic (click to change)", "it": "Tema: automatico (clic per cambiare)"},
-    "beta.theme.light": {"en": "Theme: light (click to change)", "it": "Tema: chiaro (clic per cambiare)"},
-    "beta.theme.dark": {"en": "Theme: dark (click to change)", "it": "Tema: scuro (clic per cambiare)"},
+    "ui.theme.auto": {"en": "Theme: automatic (click to change)", "it": "Tema: automatico (clic per cambiare)"},
+    "ui.theme.light": {"en": "Theme: light (click to change)", "it": "Tema: chiaro (clic per cambiare)"},
+    "ui.theme.dark": {"en": "Theme: dark (click to change)", "it": "Tema: scuro (clic per cambiare)"},
 
-    "beta.page.overview_sub": {"en": "Where you are and what to do next", "it": "Dove sei e cosa fare dopo"},
-    "beta.page.setup_sub": {"en": "One-time preparation: reference data, meteo accounts, folders", "it": "Preparazione una tantum: dati di riferimento, account meteo, cartelle"},
-    "beta.page.run_sub": {"en": "Configure and launch an atmospheric correction in five steps", "it": "Configura e avvia una correzione atmosferica in cinque passi"},
-    "beta.page.activity_sub": {"en": "Live progress of running jobs and the history of past runs", "it": "Avanzamento in tempo reale dei job e storico delle elaborazioni"},
-    "beta.page.results_sub": {"en": "Browse, preview and export the corrected Level-2 files", "it": "Sfoglia, visualizza ed esporta i file Level-2 corretti"},
-    "beta.page.guide_sub": {"en": "How the workflow fits together", "it": "Come funziona il flusso di lavoro"},
+    "ui.page.overview_sub": {"en": "Where you are and what to do next", "it": "Dove sei e cosa fare dopo"},
+    "ui.page.setup_sub": {"en": "One-time preparation: reference data, meteo accounts, folders", "it": "Preparazione una tantum: dati di riferimento, account meteo, cartelle"},
+    "ui.page.run_sub": {"en": "Configure and launch an atmospheric correction in five steps", "it": "Configura e avvia una correzione atmosferica in cinque passi"},
+    "ui.page.activity_sub": {"en": "Live progress of running jobs and the history of past runs", "it": "Avanzamento in tempo reale dei job e storico delle elaborazioni"},
+    "ui.page.results_sub": {"en": "Browse, preview and export the corrected Level-2 files", "it": "Sfoglia, visualizza ed esporta i file Level-2 corretti"},
+    "ui.page.guide_sub": {"en": "How the workflow fits together", "it": "Come funziona il flusso di lavoro"},
 
-    "beta.status.ready": {"en": "Ready", "it": "Pronto"},
-    "beta.status.todo": {"en": "To do", "it": "Da fare"},
-    "beta.status.locked": {"en": "Needs setup", "it": "Serve la preparazione"},
-    "beta.status.required": {"en": "Required", "it": "Obbligatorio"},
+    "ui.status.ready": {"en": "Ready", "it": "Pronto"},
+    "ui.status.todo": {"en": "To do", "it": "Da fare"},
+    "ui.status.locked": {"en": "Needs setup", "it": "Serve la preparazione"},
+    "ui.status.required": {"en": "Required", "it": "Obbligatorio"},
 
-    "beta.ov.title": {"en": "Atmospheric correction for water remote sensing", "it": "Correzione atmosferica per il telerilevamento delle acque"},
-    "beta.ov.lead": {
+    "ui.ov.title": {"en": "Atmospheric correction for water remote sensing", "it": "Correzione atmosferica per il telerilevamento delle acque"},
+    "ui.ov.lead": {
         "en": "Prepare once, configure a correction in five guided steps, then review and export the results. Everything runs locally in Docker.",
         "it": "Prepara una volta, configura una correzione in cinque passi guidati, poi controlla ed esporta i risultati. Tutto gira in locale in Docker.",
     },
-    "beta.ov.inputs_found": {"en": "{n} scene(s) available", "it": "{n} scene disponibili"},
-    "beta.ov.outputs_found": {"en": "{n} file(s)", "it": "{n} file"},
-    "beta.ov.readiness": {"en": "Readiness", "it": "Stato di preparazione"},
-    "beta.ov.readiness_sub": {"en": "What Polymer needs before it can process", "it": "Cosa serve a Polymer prima di poter elaborare"},
-    "beta.ov.activity": {"en": "Activity", "it": "Attività"},
-    "beta.ov.open_activity": {"en": "Open activity", "it": "Apri attività"},
-    "beta.ov.recent": {"en": "Latest results", "it": "Ultimi risultati"},
-    "beta.ov.all_results": {"en": "All results", "it": "Tutti i risultati"},
-    "beta.ov.no_results": {"en": "No corrected files yet.", "it": "Ancora nessun file corretto."},
+    "ui.ov.inputs_found": {"en": "{n} scene(s) available", "it": "{n} scene disponibili"},
+    "ui.ov.outputs_found": {"en": "{n} file(s)", "it": "{n} file"},
+    "ui.ov.readiness": {"en": "Readiness", "it": "Stato di preparazione"},
+    "ui.ov.readiness_sub": {"en": "What Polymer needs before it can process", "it": "Cosa serve a Polymer prima di poter elaborare"},
+    "ui.ov.activity": {"en": "Activity", "it": "Attività"},
+    "ui.ov.open_activity": {"en": "Open activity", "it": "Apri attività"},
+    "ui.ov.recent": {"en": "Latest results", "it": "Ultimi risultati"},
+    "ui.ov.all_results": {"en": "All results", "it": "Tutti i risultati"},
+    "ui.ov.no_results": {"en": "No corrected files yet.", "it": "Ancora nessun file corretto."},
 
-    "beta.flow.setup_title": {"en": "Prepare", "it": "Prepara"},
-    "beta.flow.setup_desc": {
+    "ui.flow.setup_title": {"en": "Prepare", "it": "Prepara"},
+    "ui.flow.setup_desc": {
         "en": "Download the reference tables, add a meteo account and check the folders. Done once.",
         "it": "Scarica le tabelle di riferimento, aggiungi un account meteo e controlla le cartelle. Si fa una volta.",
     },
-    "beta.flow.setup_go": {"en": "Complete setup", "it": "Completa la preparazione"},
-    "beta.flow.setup_review": {"en": "Review setup", "it": "Rivedi la preparazione"},
-    "beta.flow.run_title": {"en": "Correct", "it": "Correggi"},
-    "beta.flow.run_desc": {
+    "ui.flow.setup_go": {"en": "Complete setup", "it": "Completa la preparazione"},
+    "ui.flow.setup_review": {"en": "Review setup", "it": "Rivedi la preparazione"},
+    "ui.flow.run_title": {"en": "Correct", "it": "Correggi"},
+    "ui.flow.run_desc": {
         "en": "Pick the scenes, choose sensor and meteo data, adjust masks, then check and launch.",
         "it": "Scegli le scene, il sensore e i dati meteo, regola le maschere, poi verifica e avvia.",
     },
-    "beta.flow.run_go": {"en": "Start a new correction", "it": "Avvia una nuova correzione"},
-    "beta.flow.run_resume": {"en": "Resume ({n} selected)", "it": "Riprendi ({n} selezionate)"},
-    "beta.flow.results_title": {"en": "Review", "it": "Controlla"},
-    "beta.flow.results_desc": {
+    "ui.flow.run_go": {"en": "Start a new correction", "it": "Avvia una nuova correzione"},
+    "ui.flow.run_resume": {"en": "Resume ({n} selected)", "it": "Riprendi ({n} selezionate)"},
+    "ui.flow.results_title": {"en": "Review", "it": "Controlla"},
+    "ui.flow.results_desc": {
         "en": "Preview reflectance and quality flags, download NetCDF/HDF or export GeoTIFF.",
         "it": "Visualizza riflettanza e flag di qualità, scarica NetCDF/HDF o esporta in GeoTIFF.",
     },
-    "beta.flow.results_go": {"en": "Open results", "it": "Apri i risultati"},
+    "ui.flow.results_go": {"en": "Open results", "it": "Apri i risultati"},
 
-    "beta.check.aux_hint": {"en": "About 1 GB, downloaded once from the Setup page.", "it": "Circa 1 GB, da scaricare una volta dalla pagina Preparazione."},
-    "beta.check.meteo": {"en": "Meteorological data account", "it": "Account per i dati meteorologici"},
-    "beta.check.meteo_hint": {"en": "Add NASA Earthdata or Copernicus CDS, or continue with climatologies.", "it": "Aggiungi NASA Earthdata o Copernicus CDS, oppure prosegui con le climatologie."},
-    "beta.check.meteo_skipped": {"en": "Skipped: built-in climatologies will be used.", "it": "Saltato: verranno usate le climatologie incorporate."},
-    "beta.check.inputs": {"en": "Level-1 scenes in the input folder: {n}", "it": "Scene Level-1 nella cartella di input: {n}"},
-    "beta.check.inputs_hint": {"en": "Copy products into the input folder or upload them in step 1.", "it": "Copia i prodotti nella cartella di input o caricali al passo 1."},
+    "ui.check.aux_hint": {"en": "About 1 GB, downloaded once from the Setup page.", "it": "Circa 1 GB, da scaricare una volta dalla pagina Preparazione."},
+    "ui.check.meteo": {"en": "Meteorological data account", "it": "Account per i dati meteorologici"},
+    "ui.check.meteo_hint": {"en": "Add NASA Earthdata or Copernicus CDS, or continue with climatologies.", "it": "Aggiungi NASA Earthdata o Copernicus CDS, oppure prosegui con le climatologie."},
+    "ui.check.meteo_skipped": {"en": "Skipped: built-in climatologies will be used.", "it": "Saltato: verranno usate le climatologie incorporate."},
+    "ui.check.inputs": {"en": "Level-1 scenes in the input folder: {n}", "it": "Scene Level-1 nella cartella di input: {n}"},
+    "ui.check.inputs_hint": {"en": "Copy products into the input folder or upload them in step 1.", "it": "Copia i prodotti nella cartella di input o caricali al passo 1."},
 
-    "beta.setup.step_aux": {"en": "Reference data", "it": "Dati di riferimento"},
-    "beta.setup.step_meteo": {"en": "Meteo accounts", "it": "Account meteo"},
-    "beta.setup.step_folders": {"en": "Folders", "it": "Cartelle"},
-    "beta.setup.aux_sub": {"en": "Lookup tables used by every correction (about 1 GB).", "it": "Tabelle di lookup usate da ogni correzione (circa 1 GB)."},
-    "beta.setup.skipped_note": {
+    "ui.setup.step_aux": {"en": "Reference data", "it": "Dati di riferimento"},
+    "ui.setup.step_meteo": {"en": "Meteo accounts", "it": "Account meteo"},
+    "ui.setup.step_folders": {"en": "Folders", "it": "Cartelle"},
+    "ui.setup.aux_sub": {"en": "Lookup tables used by every correction (about 1 GB).", "it": "Tabelle di lookup usate da ogni correzione (circa 1 GB)."},
+    "ui.setup.skipped_note": {
         "en": "Meteo accounts skipped: corrections will use built-in climatologies unless you add an account here.",
         "it": "Account meteo saltati: le correzioni useranno le climatologie incorporate finché non aggiungi un account qui.",
     },
 
-    "beta.step.scenes": {"en": "Scenes", "it": "Scene"},
-    "beta.step.essentials": {"en": "Sensor & meteo", "it": "Sensore e meteo"},
-    "beta.step.masks": {"en": "Masks", "it": "Maschere"},
-    "beta.step.tuning": {"en": "Fine-tuning", "it": "Regolazioni"},
-    "beta.step.review": {"en": "Check & launch", "it": "Verifica e avvio"},
-    "beta.step.scenes_hint": {"en": "What to process", "it": "Cosa elaborare"},
-    "beta.step.essentials_hint": {"en": "How to process", "it": "Come elaborare"},
-    "beta.step.masks_hint": {"en": "Which pixels", "it": "Quali pixel"},
-    "beta.step.tuning_hint": {"en": "Expert parameters", "it": "Parametri esperti"},
-    "beta.step.review_hint": {"en": "Run it", "it": "Avvia"},
-    "beta.step.optional": {"en": "Optional", "it": "Facoltativo"},
+    "ui.step.scenes": {"en": "Scenes", "it": "Scene"},
+    "ui.step.essentials": {"en": "Sensor & meteo", "it": "Sensore e meteo"},
+    "ui.step.masks": {"en": "Masks", "it": "Maschere"},
+    "ui.step.tuning": {"en": "Fine-tuning", "it": "Regolazioni"},
+    "ui.step.review": {"en": "Check & launch", "it": "Verifica e avvio"},
+    "ui.step.scenes_hint": {"en": "What to process", "it": "Cosa elaborare"},
+    "ui.step.essentials_hint": {"en": "How to process", "it": "Come elaborare"},
+    "ui.step.masks_hint": {"en": "Which pixels", "it": "Quali pixel"},
+    "ui.step.tuning_hint": {"en": "Expert parameters", "it": "Parametri esperti"},
+    "ui.step.review_hint": {"en": "Run it", "it": "Avvia"},
+    "ui.step.optional": {"en": "Optional", "it": "Facoltativo"},
 
-    "beta.run.locked_title": {"en": "Finish the setup first", "it": "Completa prima la preparazione"},
-    "beta.run.next": {"en": "Next: {step}", "it": "Avanti: {step}"},
-    "beta.run.launch": {"en": "Launch correction ({n})", "it": "Avvia correzione ({n})"},
-    "beta.run.launched": {"en": "{n} job(s) added to the queue.", "it": "{n} job aggiunti alla coda."},
-    "beta.run.reset": {"en": "Reset form", "it": "Azzera modulo"},
-    "beta.run.reset_done": {"en": "Form reset to the default settings.", "it": "Modulo riportato alle impostazioni predefinite."},
+    "ui.run.locked_title": {"en": "Finish the setup first", "it": "Completa prima la preparazione"},
+    "ui.run.next": {"en": "Next: {step}", "it": "Avanti: {step}"},
+    "ui.run.launch": {"en": "Launch correction ({n})", "it": "Avvia correzione ({n})"},
+    "ui.run.launched": {"en": "{n} job(s) added to the queue.", "it": "{n} job aggiunti alla coda."},
+    "ui.run.reset": {"en": "Reset form", "it": "Azzera modulo"},
+    "ui.run.reset_done": {"en": "Form reset to the default settings.", "it": "Modulo riportato alle impostazioni predefinite."},
 
-    "beta.sum.title": {"en": "Summary", "it": "Riepilogo"},
-    "beta.sum.ready": {"en": "Ready", "it": "Pronto"},
-    "beta.sum.issues": {"en": "{n} to fix", "it": "{n} da sistemare"},
-    "beta.sum.scenes": {"en": "Scenes", "it": "Scene"},
-    "beta.sum.auto": {"en": "auto", "it": "auto"},
-    "beta.sum.meteo": {"en": "Meteo data", "it": "Dati meteo"},
-    "beta.sum.not_chosen": {"en": "not chosen", "it": "non scelto"},
-    "beta.sum.land": {"en": "Land", "it": "Terra"},
-    "beta.sum.clouds": {"en": "Cloud mask", "it": "Maschera nubi"},
-    "beta.sum.on": {"en": "on", "it": "attiva"},
-    "beta.sum.off": {"en": "off", "it": "disattiva"},
-    "beta.sum.ext_mask": {"en": "External mask", "it": "Maschera esterna"},
-    "beta.sum.regions": {"en": "Regions", "it": "Regioni"},
-    "beta.sum.params": {"en": "Parameters", "it": "Parametri"},
-    "beta.sum.defaults": {"en": "defaults", "it": "predefiniti"},
-    "beta.sum.modified": {"en": "{n} modified", "it": "{n} modificati"},
-    "beta.sum.custom": {"en": "custom", "it": "personalizzato"},
-    "beta.sum.serial": {"en": "serial", "it": "seriale"},
-    "beta.sum.parallel": {"en": "parallel", "it": "parallelo"},
+    "ui.sum.title": {"en": "Summary", "it": "Riepilogo"},
+    "ui.sum.ready": {"en": "Ready", "it": "Pronto"},
+    "ui.sum.issues": {"en": "{n} to fix", "it": "{n} da sistemare"},
+    "ui.sum.scenes": {"en": "Scenes", "it": "Scene"},
+    "ui.sum.auto": {"en": "auto", "it": "auto"},
+    "ui.sum.meteo": {"en": "Meteo data", "it": "Dati meteo"},
+    "ui.sum.not_chosen": {"en": "not chosen", "it": "non scelto"},
+    "ui.sum.land": {"en": "Land", "it": "Terra"},
+    "ui.sum.clouds": {"en": "Cloud mask", "it": "Maschera nubi"},
+    "ui.sum.on": {"en": "on", "it": "attiva"},
+    "ui.sum.off": {"en": "off", "it": "disattiva"},
+    "ui.sum.ext_mask": {"en": "External mask", "it": "Maschera esterna"},
+    "ui.sum.regions": {"en": "Regions", "it": "Regioni"},
+    "ui.sum.params": {"en": "Parameters", "it": "Parametri"},
+    "ui.sum.defaults": {"en": "defaults", "it": "predefiniti"},
+    "ui.sum.modified": {"en": "{n} modified", "it": "{n} modificati"},
+    "ui.sum.custom": {"en": "custom", "it": "personalizzato"},
+    "ui.sum.serial": {"en": "serial", "it": "seriale"},
+    "ui.sum.parallel": {"en": "parallel", "it": "parallelo"},
 
-    "beta.issue.no_scenes": {"en": "Select at least one scene to process.", "it": "Seleziona almeno una scena da elaborare."},
+    "ui.issue.no_scenes": {"en": "Select at least one scene to process.", "it": "Seleziona almeno una scena da elaborare."},
 
-    "beta.scenes.title": {"en": "Scenes in the input folder", "it": "Scene nella cartella di input"},
-    "beta.scenes.sub": {"en": "Tick one scene, or several for a batch. The sensor is detected from the file name.", "it": "Spunta una scena, o più scene per un batch. Il sensore viene riconosciuto dal nome del file."},
-    "beta.scenes.filter_ph": {"en": "Filter by name or sensor…", "it": "Filtra per nome o sensore…"},
-    "beta.scenes.no_match": {"en": "Nothing matches the filter.", "it": "Nessun elemento corrisponde al filtro."},
-    "beta.scenes.unknown": {"en": "sensor?", "it": "sensore?"},
-    "beta.scenes.empty_title": {"en": "The input folder is empty", "it": "La cartella di input è vuota"},
+    "ui.scenes.title": {"en": "Scenes in the input folder", "it": "Scene nella cartella di input"},
+    "ui.scenes.sub": {"en": "Tick one scene, or several for a batch. The sensor is detected from the file name.", "it": "Spunta una scena, o più scene per un batch. Il sensore viene riconosciuto dal nome del file."},
+    "ui.scenes.filter_ph": {"en": "Filter by name or sensor…", "it": "Filtra per nome o sensore…"},
+    "ui.scenes.no_match": {"en": "Nothing matches the filter.", "it": "Nessun elemento corrisponde al filtro."},
+    "ui.scenes.unknown": {"en": "sensor?", "it": "sensore?"},
+    "ui.scenes.empty_title": {"en": "The input folder is empty", "it": "La cartella di input è vuota"},
 
-    "beta.ess.chain_title": {"en": "Sensor & processing chain", "it": "Sensore e catena di elaborazione"},
-    "beta.ess.chain_sub": {"en": "Leave both on automatic unless the sensor is not detected.", "it": "Lascia entrambi su automatico a meno che il sensore non venga riconosciuto."},
-    "beta.ess.sensor_auto": {"en": "Automatic (from file name)", "it": "Automatico (dal nome del file)"},
-    "beta.ess.sensor_auto_help": {"en": "Detected for the current selection: {sensor}", "it": "Riconosciuto per la selezione attuale: {sensor}"},
-    "beta.ess.sensor_fixed_help": {"en": "Forced for every selected scene (per-scene overrides are in Fine-tuning).", "it": "Forzato per tutte le scene selezionate (le eccezioni per scena sono in Regolazioni)."},
-    "beta.ess.account_ok": {"en": "Account saved in Setup", "it": "Account salvato in Preparazione"},
-    "beta.ess.account_missing": {"en": "Needs an account — add it in Setup", "it": "Serve un account — aggiungilo in Preparazione"},
-    "beta.ess.anc_ECMWFT": {"en": "Sentinel-2 MSI only, read from the product metadata", "it": "Solo Sentinel-2 MSI, letto dai metadati del prodotto"},
-    "beta.ess.anc_none": {"en": "No download; not available for PRISMA", "it": "Nessun download; non disponibile per PRISMA"},
-    "beta.ess.output_title": {"en": "Algorithm preset & output name", "it": "Preset dell'algoritmo e nome dell'output"},
-    "beta.ess.output_sub": {"en": "Presets fill the expert parameters with curated values.", "it": "I preset compilano i parametri esperti con valori consigliati."},
-    "beta.ess.outname_ph": {"en": "automatic", "it": "automatico"},
-    "beta.ess.outname_batch": {"en": "Several scenes selected: names are automatic (set them per scene in Fine-tuning).", "it": "Più scene selezionate: i nomi sono automatici (impostali per scena in Regolazioni)."},
+    "ui.ess.chain_title": {"en": "Sensor & processing chain", "it": "Sensore e catena di elaborazione"},
+    "ui.ess.chain_sub": {"en": "Leave both on automatic unless the sensor is not detected.", "it": "Lascia entrambi su automatico a meno che il sensore non venga riconosciuto."},
+    "ui.ess.sensor_auto": {"en": "Automatic (from file name)", "it": "Automatico (dal nome del file)"},
+    "ui.ess.sensor_auto_help": {"en": "Detected for the current selection: {sensor}", "it": "Riconosciuto per la selezione attuale: {sensor}"},
+    "ui.ess.sensor_fixed_help": {"en": "Forced for every selected scene (per-scene overrides are in Fine-tuning).", "it": "Forzato per tutte le scene selezionate (le eccezioni per scena sono in Regolazioni)."},
+    "ui.ess.account_ok": {"en": "Account saved in Setup", "it": "Account salvato in Preparazione"},
+    "ui.ess.account_missing": {"en": "Needs an account — add it in Setup", "it": "Serve un account — aggiungilo in Preparazione"},
+    "ui.ess.anc_ECMWFT": {"en": "Sentinel-2 MSI only, read from the product metadata", "it": "Solo Sentinel-2 MSI, letto dai metadati del prodotto"},
+    "ui.ess.anc_none": {"en": "No download; not available for PRISMA", "it": "Nessun download; non disponibile per PRISMA"},
+    "ui.ess.output_title": {"en": "Algorithm preset & output name", "it": "Preset dell'algoritmo e nome dell'output"},
+    "ui.ess.output_sub": {"en": "Presets fill the expert parameters with curated values.", "it": "I preset compilano i parametri esperti con valori consigliati."},
+    "ui.ess.outname_ph": {"en": "automatic", "it": "automatico"},
+    "ui.ess.outname_batch": {"en": "Several scenes selected: names are automatic (set them per scene in Fine-tuning).", "it": "Più scene selezionate: i nomi sono automatici (impostali per scena in Regolazioni)."},
 
-    "beta.mask.land_mask": {"en": "Land is flagged and left uncorrected", "it": "La terra viene marcata e non corretta"},
-    "beta.mask.land_process": {"en": "Every pixel is corrected, land included", "it": "Ogni pixel viene corretto, terra inclusa"},
-    "beta.mask.land_gsw": {"en": "Water/land from the Global Surface Water dataset", "it": "Acqua/terra dal dataset Global Surface Water"},
-    "beta.mask.manage_files": {"en": "Manage uploaded mask files ({n})", "it": "Gestisci i file maschera caricati ({n})"},
-    "beta.mask.no_regions": {"en": "No regions: the whole scene is processed.", "it": "Nessuna regione: viene elaborata l'intera scena."},
-    "beta.mask.bitmask_sub": {"en": "Which Level-2 flags make a pixel invalid (skipped) or rejected. Defaults suit most cases.", "it": "Quali flag Level-2 rendono un pixel non valido (saltato) o scartato. I valori predefiniti vanno bene nella maggior parte dei casi."},
+    "ui.mask.land_mask": {"en": "Land is flagged and left uncorrected", "it": "La terra viene marcata e non corretta"},
+    "ui.mask.land_process": {"en": "Every pixel is corrected, land included", "it": "Ogni pixel viene corretto, terra inclusa"},
+    "ui.mask.land_gsw": {"en": "Water/land from the Global Surface Water dataset", "it": "Acqua/terra dal dataset Global Surface Water"},
+    "ui.mask.manage_files": {"en": "Manage uploaded mask files ({n})", "it": "Gestisci i file maschera caricati ({n})"},
+    "ui.mask.no_regions": {"en": "No regions: the whole scene is processed.", "it": "Nessuna regione: viene elaborata l'intera scena."},
+    "ui.mask.bitmask_sub": {"en": "Which Level-2 flags make a pixel invalid (skipped) or rejected. Defaults suit most cases.", "it": "Quali flag Level-2 rendono un pixel non valido (saltato) o scartato. I valori predefiniti vanno bene nella maggior parte dei casi."},
 
-    "beta.tune.intro": {"en": "Everything on this page is optional: Polymer's defaults are used unless you change something. Modified values are marked with a dot and can be reset one by one.", "it": "Tutto in questa pagina è facoltativo: Polymer usa i valori predefiniti finché non cambi qualcosa. I valori modificati sono segnati da un punto e si possono ripristinare uno per uno."},
-    "beta.tune.crop_sub": {"en": "CPU cores per job and an optional pixel window (rows / columns).", "it": "Core CPU per job e una finestra di pixel facoltativa (righe / colonne)."},
-    "beta.tune.groups_title": {"en": "Algorithm parameters", "it": "Parametri dell'algoritmo"},
-    "beta.tune.groups_sub": {"en": "Grouped as in polymer/params.py. Groups with changes open automatically.", "it": "Raggruppati come in polymer/params.py. I gruppi con modifiche si aprono da soli."},
-    "beta.tune.applies": {"en": "used with {api}", "it": "usato con {api}"},
-    "beta.tune.not_applies": {"en": "{api} only", "it": "solo {api}"},
-    "beta.tune.reset_param": {"en": "Reset to default", "it": "Ripristina il predefinito"},
-    "beta.ov_inherit": {"en": "same as above", "it": "come sopra"},
+    "ui.tune.intro": {"en": "Everything on this page is optional: Polymer's defaults are used unless you change something. Modified values are marked with a dot and can be reset one by one.", "it": "Tutto in questa pagina è facoltativo: Polymer usa i valori predefiniti finché non cambi qualcosa. I valori modificati sono segnati da un punto e si possono ripristinare uno per uno."},
+    "ui.tune.crop_sub": {"en": "CPU cores per job and an optional pixel window (rows / columns).", "it": "Core CPU per job e una finestra di pixel facoltativa (righe / colonne)."},
+    "ui.tune.groups_title": {"en": "Algorithm parameters", "it": "Parametri dell'algoritmo"},
+    "ui.tune.groups_sub": {"en": "Grouped as in polymer/params.py. Groups with changes open automatically.", "it": "Raggruppati come in polymer/params.py. I gruppi con modifiche si aprono da soli."},
+    "ui.tune.applies": {"en": "used with {api}", "it": "usato con {api}"},
+    "ui.tune.not_applies": {"en": "{api} only", "it": "solo {api}"},
+    "ui.tune.reset_param": {"en": "Reset to default", "it": "Ripristina il predefinito"},
+    "ui.ov_inherit": {"en": "same as above", "it": "come sopra"},
 
-    "beta.review.jobs_title": {"en": "What will run", "it": "Cosa verrà eseguito"},
-    "beta.review.jobs_sub": {"en": "{n} job(s), one per scene, with the effective settings.", "it": "{n} job, uno per scena, con le impostazioni effettive."},
-    "beta.review.check_title": {"en": "Pre-run check", "it": "Verifica prima dell'avvio"},
-    "beta.review.check_sub": {"en": "Opens each product and checks sensor, files, masks and disk space without processing.", "it": "Apre ogni prodotto e controlla sensore, file, maschere e spazio su disco senza elaborare."},
-    "beta.review.recheck": {"en": "Check again", "it": "Verifica di nuovo"},
-    "beta.review.not_checked": {"en": "Not checked yet.", "it": "Non ancora verificato."},
-    "beta.review.blockers": {"en": "Fix these before launching:", "it": "Sistema questi punti prima dell'avvio:"},
+    "ui.review.jobs_title": {"en": "What will run", "it": "Cosa verrà eseguito"},
+    "ui.review.jobs_sub": {"en": "{n} job(s), one per scene, with the effective settings.", "it": "{n} job, uno per scena, con le impostazioni effettive."},
+    "ui.review.check_title": {"en": "Pre-run check", "it": "Verifica prima dell'avvio"},
+    "ui.review.check_sub": {"en": "Opens each product and checks sensor, files, masks and disk space without processing.", "it": "Apre ogni prodotto e controlla sensore, file, maschere e spazio su disco senza elaborare."},
+    "ui.review.recheck": {"en": "Check again", "it": "Verifica di nuovo"},
+    "ui.review.not_checked": {"en": "Not checked yet.", "it": "Non ancora verificato."},
+    "ui.review.blockers": {"en": "Fix these before launching:", "it": "Sistema questi punti prima dell'avvio:"},
 
-    "beta.act.live": {"en": "Live", "it": "In corso"},
-    "beta.act.idle_body": {"en": "When you launch a correction its progress appears here. You can close the browser: jobs keep running in the container.", "it": "Quando avvii una correzione l'avanzamento compare qui. Puoi chiudere il browser: i job continuano nel container."},
-    "beta.act.open_results": {"en": "Open results", "it": "Apri i risultati"},
-    "beta.act.preview": {"en": "Preview", "it": "Anteprima"},
+    "ui.act.live": {"en": "Live", "it": "In corso"},
+    "ui.act.idle_body": {"en": "When you launch a correction its progress appears here. You can close the browser: jobs keep running in the container.", "it": "Quando avvii una correzione l'avanzamento compare qui. Puoi chiudere il browser: i job continuano nel container."},
+    "ui.act.open_results": {"en": "Open results", "it": "Apri i risultati"},
+    "ui.act.preview": {"en": "Preview", "it": "Anteprima"},
 
-    "beta.res.empty_title": {"en": "No results yet", "it": "Ancora nessun risultato"},
-    "beta.res.filter_ph": {"en": "Filter files…", "it": "Filtra i file…"},
+    "ui.res.empty_title": {"en": "No results yet", "it": "Ancora nessun risultato"},
+    "ui.res.filter_ph": {"en": "Filter files…", "it": "Filtra i file…"},
 
-    "beta.profiles.button": {"en": "Profiles", "it": "Profili"},
-    "beta.profiles.hint": {"en": "A profile stores sensor, meteo, masks and parameters (not the scene selection). Profiles are shared with the classic interface.", "it": "Un profilo memorizza sensore, meteo, maschere e parametri (non la selezione delle scene). I profili sono condivisi con l'interfaccia classica."},
-    "beta.profiles.empty": {"en": "No saved profiles yet.", "it": "Ancora nessun profilo salvato."},
-    "beta.profiles.overwrite": {"en": "Overwrite with the current settings", "it": "Sovrascrivi con le impostazioni attuali"},
-
-    "beta.confirm.aux_cancel": {"en": "Stop the auxiliary-data download? You can start it again later.", "it": "Interrompere il download dei dati ausiliari? Potrai riavviarlo più tardi."},
-    "beta.confirm.remove_creds": {"en": "Remove the saved {name} credentials from data/config?", "it": "Rimuovere le credenziali {name} salvate in data/config?"},
-    "beta.confirm.cleanup": {"en": "Delete the selected cache files? Credentials and running jobs are never touched.", "it": "Eliminare i file di cache selezionati? Credenziali e job in corso non vengono mai toccati."},
-    "beta.confirm.delete_mask": {"en": "Delete the mask file '{name}' from data/auxdata/masks?", "it": "Eliminare il file maschera '{name}' da data/auxdata/masks?"},
-    "beta.confirm.delete_profile": {"en": "Delete the profile '{name}'?", "it": "Eliminare il profilo '{name}'?"},
-    "beta.confirm.overwrite_profile": {"en": "Replace the profile '{name}' with the current settings?", "it": "Sostituire il profilo '{name}' con le impostazioni attuali?"},
-    "beta.confirm.reset_form": {"en": "Clear the scene selection and restore every setting to its default?", "it": "Svuotare la selezione delle scene e riportare ogni impostazione al valore predefinito?"},
-    "beta.confirm.cancel_all": {"en": "Stop all {n} running or queued job(s)?", "it": "Fermare tutti i {n} job in corso o in coda?"},
-
-    "beta.err.network": {"en": "Network error — is Polymer still running?", "it": "Errore di rete — Polymer è ancora in esecuzione?"},
-
-    "beta.guide.flow_title": {"en": "The workflow at a glance", "it": "Il flusso di lavoro in breve"},
-    "beta.guide.flow_sub": {"en": "The left menu follows the same order.", "it": "Il menu a sinistra segue lo stesso ordine."},
-    "beta.guide.setup_title": {"en": "Setup (once)", "it": "Preparazione (una volta)"},
-    "beta.guide.setup_body": {"en": "Download the reference data, save a NASA Earthdata or Copernicus CDS account, check the input/output folders.", "it": "Scarica i dati di riferimento, salva un account NASA Earthdata o Copernicus CDS, controlla le cartelle di input/output."},
-    "beta.guide.scenes_title": {"en": "Scenes", "it": "Scene"},
-    "beta.guide.scenes_body": {"en": "Select one or more Level-1 products found in the input folder, or upload them.", "it": "Seleziona uno o più prodotti Level-1 presenti nella cartella di input, o caricali."},
-    "beta.guide.essentials_title": {"en": "Sensor & meteo", "it": "Sensore e meteo"},
-    "beta.guide.essentials_body": {"en": "Confirm the sensor and processing chain, pick the meteorological data source and the output format.", "it": "Conferma sensore e catena di elaborazione, scegli la fonte dei dati meteorologici e il formato di output."},
-    "beta.guide.masks_title": {"en": "Masks", "it": "Maschere"},
-    "beta.guide.masks_body": {"en": "Decide how land and clouds are handled, optionally add an external mask or pixel regions.", "it": "Decidi come trattare terra e nubi, aggiungi se vuoi una maschera esterna o regioni di pixel."},
-    "beta.guide.tuning_title": {"en": "Fine-tuning (optional)", "it": "Regolazioni (facoltative)"},
-    "beta.guide.tuning_body": {"en": "CPU cores, cropping, expert Polymer parameters and per-scene overrides.", "it": "Core CPU, ritaglio, parametri esperti di Polymer ed eccezioni per singola scena."},
-    "beta.guide.review_title": {"en": "Check & launch", "it": "Verifica e avvio"},
-    "beta.guide.review_body": {"en": "See exactly what will run, let the pre-run check open each product, choose serial or parallel, launch.", "it": "Guarda esattamente cosa verrà eseguito, lascia che la verifica apra ogni prodotto, scegli seriale o parallelo, avvia."},
-    "beta.guide.activity_title": {"en": "Activity", "it": "Attività"},
-    "beta.guide.activity_body": {"en": "Follow progress and logs live, cancel jobs, re-run failures, reload any past configuration from History.", "it": "Segui avanzamento e log in tempo reale, annulla job, rilancia gli errori, ricarica qualsiasi configurazione passata dallo Storico."},
-    "beta.guide.results_title": {"en": "Results", "it": "Risultati"},
-    "beta.guide.results_body": {"en": "Preview reflectance or quality flags, download the Level-2 file or export a GeoTIFF.", "it": "Visualizza riflettanza o flag di qualità, scarica il file Level-2 o esporta un GeoTIFF."},
-    "beta.guide.beta_title": {"en": "About this beta interface", "it": "Informazioni su questa interfaccia beta"},
-    "beta.guide.beta_body": {
-        "en": "This is a **beta** redesign of the web interface. It uses the same engine, folders, queue, history and profiles as the classic interface, so you can switch back and forth at any time. Choose which one the launcher opens from its menu (**u** key) or with `start-polymer.command ui beta` / `ui classic`.",
-        "it": "Questa è una riprogettazione **beta** dell'interfaccia web. Usa lo stesso motore, cartelle, coda, storico e profili dell'interfaccia classica, quindi puoi passare dall'una all'altra in qualsiasi momento. Scegli quale apre il launcher dal suo menu (tasto **u**) o con `start-polymer.command ui beta` / `ui classic`.",
+    "ui.profiles.button": {"en": "Profiles", "it": "Profili"},
+    "ui.profiles.hint": {
+        "en": "A profile stores sensor, meteo, masks and parameters (not the scene selection).",
+        "it": "Un profilo memorizza sensore, meteo, maschere e parametri (non la selezione delle scene).",
     },
-    "beta.licence.steps": {
+    "ui.profiles.empty": {"en": "No saved profiles yet.", "it": "Ancora nessun profilo salvato."},
+    "ui.profiles.overwrite": {"en": "Overwrite with the current settings", "it": "Sovrascrivi con le impostazioni attuali"},
+
+    "ui.confirm.aux_cancel": {"en": "Stop the auxiliary-data download? You can start it again later.", "it": "Interrompere il download dei dati ausiliari? Potrai riavviarlo più tardi."},
+    "ui.confirm.remove_creds": {"en": "Remove the saved {name} credentials from data/config?", "it": "Rimuovere le credenziali {name} salvate in data/config?"},
+    "ui.confirm.cleanup": {"en": "Delete the selected cache files? Credentials and running jobs are never touched.", "it": "Eliminare i file di cache selezionati? Credenziali e job in corso non vengono mai toccati."},
+    "ui.confirm.delete_mask": {"en": "Delete the mask file '{name}' from data/auxdata/masks?", "it": "Eliminare il file maschera '{name}' da data/auxdata/masks?"},
+    "ui.confirm.delete_profile": {"en": "Delete the profile '{name}'?", "it": "Eliminare il profilo '{name}'?"},
+    "ui.confirm.overwrite_profile": {"en": "Replace the profile '{name}' with the current settings?", "it": "Sostituire il profilo '{name}' con le impostazioni attuali?"},
+    "ui.confirm.reset_form": {"en": "Clear the scene selection and restore every setting to its default?", "it": "Svuotare la selezione delle scene e riportare ogni impostazione al valore predefinito?"},
+    "ui.confirm.cancel_all": {"en": "Stop all {n} running or queued job(s)?", "it": "Fermare tutti i {n} job in corso o in coda?"},
+
+    "ui.err.copy": {"en": "Could not copy automatically. Select and copy this path: {path}", "it": "Copia automatica non riuscita. Seleziona e copia questo percorso: {path}"},
+    "ui.err.network": {"en": "Network error — is Polymer still running?", "it": "Errore di rete — Polymer è ancora in esecuzione?"},
+
+    "ui.guide.flow_title": {"en": "The workflow at a glance", "it": "Il flusso di lavoro in breve"},
+    "ui.guide.flow_sub": {"en": "The left menu follows the same order.", "it": "Il menu a sinistra segue lo stesso ordine."},
+    "ui.guide.setup_title": {"en": "Setup (once)", "it": "Preparazione (una volta)"},
+    "ui.guide.setup_body": {"en": "Download the reference data, save a NASA Earthdata or Copernicus CDS account, check the input/output folders.", "it": "Scarica i dati di riferimento, salva un account NASA Earthdata o Copernicus CDS, controlla le cartelle di input/output."},
+    "ui.guide.scenes_title": {"en": "Scenes", "it": "Scene"},
+    "ui.guide.scenes_body": {"en": "Select one or more Level-1 products found in the input folder, or upload them.", "it": "Seleziona uno o più prodotti Level-1 presenti nella cartella di input, o caricali."},
+    "ui.guide.essentials_title": {"en": "Sensor & meteo", "it": "Sensore e meteo"},
+    "ui.guide.essentials_body": {"en": "Confirm the sensor and processing chain, pick the meteorological data source and the output format.", "it": "Conferma sensore e catena di elaborazione, scegli la fonte dei dati meteorologici e il formato di output."},
+    "ui.guide.masks_title": {"en": "Masks", "it": "Maschere"},
+    "ui.guide.masks_body": {"en": "Decide how land and clouds are handled, optionally add an external mask or pixel regions.", "it": "Decidi come trattare terra e nubi, aggiungi se vuoi una maschera esterna o regioni di pixel."},
+    "ui.guide.tuning_title": {"en": "Fine-tuning (optional)", "it": "Regolazioni (facoltative)"},
+    "ui.guide.tuning_body": {"en": "CPU cores, cropping, expert Polymer parameters and per-scene overrides.", "it": "Core CPU, ritaglio, parametri esperti di Polymer ed eccezioni per singola scena."},
+    "ui.guide.review_title": {"en": "Check & launch", "it": "Verifica e avvio"},
+    "ui.guide.review_body": {"en": "See exactly what will run, let the pre-run check open each product, choose serial or parallel, launch.", "it": "Guarda esattamente cosa verrà eseguito, lascia che la verifica apra ogni prodotto, scegli seriale o parallelo, avvia."},
+    "ui.guide.activity_title": {"en": "Activity", "it": "Attività"},
+    "ui.guide.activity_body": {
+        "en": "Follow progress and logs live, cancel jobs, re-run failures, reload any past configuration from History.",
+        "it": "Segui avanzamento e log in tempo reale, annulla job, rilancia gli errori, ricarica qualsiasi configurazione passata dalla Cronologia.",
+    },
+    "ui.guide.results_title": {"en": "Results", "it": "Risultati"},
+    "ui.guide.results_body": {"en": "Preview reflectance or quality flags, download the Level-2 file or export a GeoTIFF.", "it": "Visualizza riflettanza o flag di qualità, scarica il file Level-2 o esporta un GeoTIFF."},
+    "ui.licence.steps": {
         "en": "1. Accept the terms below (once).\n2. **Setup**: download the reference data (~1 GB) and add a meteo account.\n3. **New correction**: pick the scenes, check the settings, launch.\n4. **Results**: preview and download the corrected files.",
         "it": "1. Accetta i termini qui sotto (una volta).\n2. **Preparazione**: scarica i dati di riferimento (~1 GB) e aggiungi un account meteo.\n3. **Nuova correzione**: scegli le scene, controlla le impostazioni, avvia.\n4. **Risultati**: visualizza e scarica i file corretti.",
     },
-    "beta.classic_link": {"en": "Try the new beta interface", "it": "Prova la nuova interfaccia beta"},
 }

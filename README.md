@@ -65,38 +65,41 @@ opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
    starts Docker Desktop when supported, builds/starts the container, and opens the Web UI).
    The first build takes **10–20 minutes** (it downloads ~4 GB of scientific
    libraries and compiles the modules). This happens only once.
-4. The browser opens at **<http://localhost:8501>**. The first launch shows a
-   one-time **"Set up Polymer"** page:
-   - accept the **Terms of use**;
-   - **Download auxiliary data** (~1 GB, once);
-   - enter a **NASA Earthdata** or **Copernicus CDS** account so Polymer can
-     fetch weather data (built-in climatologies cover most sensors, but **not
-     PRISMA**). It is saved and reused on every later start.
+4. The browser opens at **<http://localhost:8501>**. Accept the **Terms of
+   use** once; the interface then opens on the **Overview** page, which shows
+   the three-step flow (*Prepare → Correct → Review*) and what is still missing.
+   Language (**English** / **Italiano**, with flags) and the light/dark theme
+   can be changed at any time.
+5. **Setup** page (once): **Download auxiliary data** (~1 GB) and save a
+   **NASA Earthdata** or **Copernicus CDS** account so Polymer can fetch weather
+   data (built-in climatologies cover most sensors, but **not PRISMA**). The
+   page also shows the working folders and offers safe cache cleanup and a
+   credential-free **diagnostic bundle**.
+6. Put your **Level-1** products in the input folder (`data/input/` by default:
+   `.SEN3` for Sentinel-3 OLCI, `.SAFE` for Sentinel-2 MSI, `.he5` for PRISMA,
+   `.N1` for MERIS, `.L1C` for MODIS/VIIRS/SeaWiFS, `.nc` for PACE OCI / HYPSO)
+   — or upload them in the app. Then open **New correction**, a five-step
+   wizard with a live summary on the side:
+   1. **Scenes** — pick one or more products (batch);
+   2. **Sensor & meteo** — sensor and API (`auto` detects them), output format,
+      meteorological source (NASA / ERA5 / ECMWF / none — no climatologies for
+      PRISMA), algorithm preset, output name;
+   3. **Masks** — land handling (`mask` / `process` / `GSW` with threshold &
+      aggregation), cloud mask, external mask files (auto-cropped),
+      rectangular regions, quality bitmasks;
+   4. **Fine-tuning** (optional) — CPU cores, crop, every Polymer parameter
+      (modified values are marked and resettable), per-scene overrides;
+   5. **Check & launch** — what will run, serial or parallel execution with
+      CPU balancing, an automatic pre-run check, then **Launch**.
 
-   When the checklist is complete the page becomes the tabbed interface, with
-   **Processing** as the main tab.
-5. Put your **Level-1** products in the `data/input/` folder next to the project
-   (`.SEN3` folders for Sentinel-3 OLCI, `.SAFE` for Sentinel-2 MSI, `.he5` for
-   PRISMA, `.N1` for MERIS, `.L1C` for MODIS/VIIRS/SeaWiFS, `.nc` for PACE OCI
-   / HYPSO) — or use the in-app **Upload a product** panel. Reload the page.
-6. **Processing** tab → optionally load/save a **configuration profile**, pick
-   one or more products (serial or parallel execution with automatic CPU core
-   balancing), and pick a sensor (`auto` shows the detected one) and API (`auto`,
-   `v4`, or `v5`). Choose the **meteorological-data source** (nothing is
-   pre-selected — NASA / Copernicus ERA5 / none — climatologies are not allowed
-   for PRISMA) and configure the **Masks Manager** (land handling `mask` /
-   `process` / `GSW` with threshold & aggregation, cloud mask, external mask
-   files with auto-crop, rectangular regions, and pixel bitmask flags). Use
-   **Check configuration** for an instant pre-run validation, then **Run
-   Polymer** — progress bars, per-task & batch ETA, logs, and Cancel buttons
-   track the run; batches get a summary with a "re-run failed" button.
-7. **Results** tab → download the corrected output file (HDF by default in v4,
-   NetCDF in v5), export a georeferenced **GeoTIFF**, or open its folder from
-   the *Working folders* panel. A short chime and a green banner confirm each
-   run; the quick preview shows either an RGB/variable map (saveable as PNG) or
-   a **Quality flags / masks** overlay. **History** lets you filter past runs
-   and reload any saved configuration back into the form; **Setup** includes
-   safe cache cleanup and a credential-free **diagnostic bundle** download.
+   Settings can be saved as **profiles**; the form is kept as a draft if you
+   reload the page.
+7. **Activity** shows live progress, per-task & batch ETA, logs and Cancel
+   buttons; finished batches get a summary with **re-run failed**. **History**
+   lets you filter past runs and load any configuration back into the wizard.
+   **Results** lets you preview an RGB/variable map or the **quality flags**,
+   download the Level-2 file (HDF in v4, NetCDF in v5), export a georeferenced
+   **GeoTIFF**, or save the preview as PNG. A chime confirms finished runs.
 
 ## After an update (no full rebuild)
 
@@ -136,7 +139,7 @@ the app; restart with the launcher to apply.
   · 🇮🇹 [`docker/HOWTO.it.md`](docker/HOWTO.it.md)
 - **Reference:** [`docker/README_DOCKER.md`](docker/README_DOCKER.md)
   · 🇮🇹 [`docker/README_DOCKER.it.md`](docker/README_DOCKER.it.md)
-- The in-app **Guide** tab repeats the first-run and update steps.
+- The in-app **Guide** page repeats the workflow, the first-run and the update steps.
 
 ## Command line (optional)
 

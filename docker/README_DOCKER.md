@@ -8,7 +8,7 @@
 This folder contains everything needed to use **Polymer** without installing
 Python, without compiling anything and without the command line. Parameters are
 set from a web page that opens in your browser. The interface is in English by
-default; Italian can be selected from the sidebar.
+default; Italian can be selected from the left menu.
 
 > **Licence.** Polymer belongs to HYGEOS and **may not be redistributed** (see
 > `LICENCE.TXT`, Section 2). That is why only the *build recipe* is provided here:
@@ -74,74 +74,65 @@ When it is ready, the browser opens by itself at **<http://localhost:8501>**.
 >
 > **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` on Windows) to run `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
 
-### Classic or Beta web interface
-
-Two web interfaces run on the same engine, folders, queue, history and saved
-profiles, so you can switch between them at any time:
-
-- **Classic** (default) — <http://localhost:8501>
-- **Beta** — <http://localhost:8501/beta>: a redesigned, workflow-first
-  interface (*Overview → Setup → New correction in 5 guided steps → Activity →
-  Results*), with light/dark theme, a live summary of the run being configured,
-  automatic pre-run check, and a draft that survives a page reload.
-
-Choose which one the launcher opens: press **`u`** in the TUI, or run
-`./start-polymer.command ui beta` / `ui classic` (`start-polymer.bat ui beta` on
-Windows). The choice is saved in `data/config/.polymer_ui`. Add `--beta` or
-`--classic` to any command to override it once (e.g. `start --beta`). Each
-interface also has a link to the other one in its sidebar.
-
 ## 4. First-time setup (in the interface)
 
-The first launch opens a focused **"Set up Polymer — one time"** page. When the
-three steps below are done it is replaced by the working interface, where
-**Processing** is the main tab. Everything you enter is saved in `data/config/`
-and reused automatically on every later start.
+After accepting **Polymer's Terms of use**, the interface opens on the
+**Overview** page: it shows the flow *Prepare → Correct → Review* and a
+readiness checklist. Language (**English** / **Italiano**) and theme
+(automatic / light / dark) can be switched at any time from the left menu and
+the top bar. Everything you enter is saved in `data/config/` and reused on
+every later start.
 
-1. **Accept Polymer's Terms of use.**
-2. **Download auxiliary data** (about 1 GB, once).
-3. **Meteorological data credentials**: enter your
+On the **Setup** page (once):
+
+1. **Reference data** — **Download / update auxiliary data** (about 1 GB).
+2. **Meteo accounts** — your
    [NASA Earthdata](https://urs.earthdata.nasa.gov/users/new) username/password
-   or your [CDS API key](https://cds.climate.copernicus.eu/user/register).
-   Without credentials, Polymer still works for most sensors using built-in
-   climatologies — **except PRISMA**, which requires this download and will not
-   run without a NASA Earthdata (or Copernicus CDS) account.
+   and/or your [CDS API key](https://cds.climate.copernicus.eu/user/register)
+   (each can be verified before saving). Without credentials Polymer still works
+   for most sensors using built-in climatologies — **except PRISMA**.
+3. **Folders** — shows the input/output/config folders on your computer and lets
+   you choose other ones (active after a restart from the launcher).
+4. **Maintenance & diagnostics** — safe cache cleanup and a credential-free
+   diagnostic bundle.
 
 ## 5. Process a product
 
-1. Get your **Level-1** products into `data/input/`, either by copying them into
-   the folder that appeared next to the repository (`.SEN3` folders for
-   Sentinel-3 OLCI, `.SAFE` for Sentinel-2 MSI, `.he5` for PRISMA, `.N1` for
-   MERIS, `.L1C` for MODIS/VIIRS/SeaWiFS, `.nc` for PACE OCI / HYPSO…) **or**
-   with the **Upload a product** panel on the Processing tab (drop a `.zip` for
-   folder products, or a single-file product).
-   *To keep the data elsewhere (e.g. an external drive), use **Working folders →
-   Change the input / output folders** and restart with the launcher.*
-2. On the **Processing** tab: optionally save/load a **configuration profile**,
-   pick the product(s) and **Execution mode** (serial or parallel with
-   automatic CPU core balancing); with sensor `auto` the interface shows the
-   detected sensor (for **PRISMA** and **HICO** choose it manually) and selects
-   Polymer API `v4` or `v5` automatically. Set the meteorological source,
-   **Masks Manager** (land handling / GSW threshold & aggregation, cloud mask,
-   external masks with auto-crop, rectangular regions, bitmask flags), and any
-   advanced parameters.
-3. Optionally click **Check configuration** to validate inputs, credentials,
-   caches, and masks before queueing, then press **Run Polymer**. Progress bars,
-   ETA, and logs update while it runs; you can **Cancel** individual jobs or the
-   whole batch at any time. It keeps running if you switch tabs or close the tab.
-4. Select **several products at once** for batch processing — a summary table
-   shows which succeeded, and a button re-runs just the failed ones.
-5. On the **Results** tab: pick an output file and **Download** it, export a
-   georeferenced **GeoTIFF**, or copy the `data/output` path from the *Working
-   folders* panel to open it on your computer. The quick preview renders either
-   an RGB/variable map (saveable as PNG) or a **Quality flags / masks**
-   overlay. **History** lets you filter past runs and reload any saved
-   configuration into the form; **Setup** includes cache cleanup and a
-   credential-free **diagnostic bundle** download.
+1. Get your **Level-1** products into the input folder (`data/input/` by
+   default: `.SEN3` folders for Sentinel-3 OLCI, `.SAFE` for Sentinel-2 MSI,
+   `.he5` for PRISMA, `.N1` for MERIS, `.L1C` for MODIS/VIIRS/SeaWiFS, `.nc` for
+   PACE OCI / HYPSO…) **or** upload them in step 1 of **New correction** (drop a
+   `.zip` for folder products, or a single-file product).
+2. Open **New correction** and follow the five steps; a summary on the side
+   shows the effective settings and anything still to fix:
+   1. **Scenes** — select one product, or several for a batch.
+   2. **Sensor & meteo** — sensor and Polymer API (`auto` detects them; pick
+      **PRISMA** / **HICO** by hand), output format, meteorological source,
+      algorithm preset and output name.
+   3. **Masks** — land handling (mask / correct land too / GSW with threshold &
+      aggregation), cloud mask, external mask files (auto-cropped), rectangular
+      regions and quality bitmasks.
+   4. **Fine-tuning** (optional) — CPU cores, crop, all Polymer parameters
+      (changed values are marked and can be reset one by one) and per-scene
+      overrides.
+   5. **Check & launch** — the list of jobs that will run, serial or parallel
+      execution (with CPU balancing), an automatic pre-run check, then
+      **Launch correction**.
+
+   **Profiles** save and reload a whole configuration; the form is also kept as
+   a draft if you reload the page.
+3. **Activity → Live** shows progress bars, ETA and logs; **Cancel** stops a job
+   or the whole batch. Jobs keep running if you close the browser. A finished
+   batch shows which scenes succeeded and a button re-runs just the failed ones.
+   **Activity → History** lists past runs and can load any configuration back
+   into the wizard.
+4. **Results**: pick an output file, preview an RGB/variable map or the
+   **quality flags**, **Download** it, export a georeferenced **GeoTIFF**, or
+   save the preview as PNG.
 
 ## 6. Stop / update
 
-- Stop: click **Quit Polymer** at the bottom of the left sidebar (can also quit
+- Stop: click **Quit Polymer** at the bottom of the left menu (can also quit
   Docker Desktop and close the launcher), or run
   `docker compose -f docker/docker-compose.yml down`.
 - Update after a `git pull`: restart with the launcher (it rebuilds if needed) or

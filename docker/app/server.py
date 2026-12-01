@@ -24,7 +24,7 @@ from typing import Any
 from urllib.parse import quote as _url_quote
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -467,31 +467,30 @@ def health():
     return {"status": "ok"}
 
 
+def _index_html() -> str:
+    """index.html with ?v=<mtime> on the JS/CSS so a browser never mixes an old app.js with a new backend."""
+    html_path = STATIC_DIR / "index.html"
+    stamp = 0
+    for name in ("app.js", "style.css"):
+        try:
+            stamp = max(stamp, int((STATIC_DIR / name).stat().st_mtime))
+        except OSError:
+            pass
+    return html_path.read_text(encoding="utf-8").replace("__ASSET_V__", str(stamp))
+
+
 @app.get("/")
 def index():
-    html_path = STATIC_DIR / "index.html"
-    if not html_path.is_file():
+    if not (STATIC_DIR / "index.html").is_file():
         return Response("Polymer web frontend missing.", status_code=500)
-    return FileResponse(str(html_path), media_type="text/html")
+    return Response(_index_html(), media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/beta")
 @app.get("/beta/")
-def index_beta():
-    """Beta web interface: same API, redesigned workflow-first frontend."""
-    beta_dir = STATIC_DIR / "beta"
-    html_path = beta_dir / "index.html"
-    if not html_path.is_file():
-        return Response("Polymer beta web frontend missing.", status_code=500)
-    # Cache-bust the JS/CSS so a browser never mixes an old app.js with a new backend.
-    stamp = 0
-    for name in ("app.js", "style.css"):
-        try:
-            stamp = max(stamp, int((beta_dir / name).stat().st_mtime))
-        except OSError:
-            pass
-    html = html_path.read_text(encoding="utf-8").replace("__ASSET_V__", str(stamp))
-    return Response(html, media_type="text/html", headers={"Cache-Control": "no-cache"})
+def legacy_beta():
+    """The former /beta preview is now the default interface: keep old bookmarks working."""
+    return RedirectResponse(url="/", status_code=308)
 
 
 @app.get("/api/bootstrap")

@@ -142,42 +142,38 @@ leave the app open.
 
 ## Part 5 — Set up Polymer (in the web page)
 
-The **first launch** shows a single focused page, **"Set up Polymer — one
-time"**, with a 3-step checklist. Work through it once; when every step is
-green the page is replaced by the normal interface, where **Processing** is the
-main tab. (The steps below are that checklist. In later sessions the same
-controls live on the **Setup** tab.)
+### 5.1 Accept the terms (and pick your language)
 
-### 5.1 Language
+The first page shows Polymer's **Terms of use**. At the **top-right** there are
+two buttons with flags, **English** and **Italiano**: click the one you prefer
+(your choice is remembered). Read the text, tick **"I have read and accept
+Polymer's Terms of use"**, then click **Continue**.
 
-At the **top-left** of the page there is a **Language** menu. English is the
-default; pick **Italiano** if you prefer. Your choice is remembered.
+The interface then opens on the **Overview** page. On the left there is the
+menu — **Overview**, **Setup**, **New correction**, **Activity**, **Results**,
+**Guide** — and at its bottom the language buttons and **Quit Polymer**. The
+round button at the top-right switches the theme (automatic / light / dark).
+The **Readiness** card on the Overview tells you what is still missing.
 
-### 5.2 Accept the terms
+### 5.2 Download the auxiliary data
 
-Read the text, tick the box **"I have read and accept Polymer's Terms of use"**,
-then click **Continue**.
+1. Click **Setup** in the left menu.
+2. In **1 · Reference data**, click **"Download / update auxiliary data"**.
+3. Wait while it downloads about **1 GB** of reference tables (a progress bar is
+   shown; you can open the log). This is done **only once**.
 
-### 5.3 Download the auxiliary data
+✅ The card shows a green **"Auxiliary data present"** badge.
 
-1. Click the **Setup** tab.
-2. Click the **"Download / update auxiliary data"** button.
-3. Wait while it downloads about **1 GB** of reference tables. Text scrolls on
-   the page to show progress. This is done **only once**.
-
-✅ In the left sidebar, the line **"Static auxiliary data"** changes to a green
-check ✅.
-
-### 5.4 (Optional) Weather-data account
+### 5.3 (Optional) Weather-data account
 
 Polymer can fetch ozone / wind / pressure automatically if you have a free
 account. Without one it still works for most sensors using built-in data — but
 **PRISMA will not run** without a NASA Earthdata or Copernicus CDS account.
 
-- **Setup** tab → **"Meteorological data source"** → choose **NASA Earthdata**
-  or **Copernicus ERA5 / CDS**.
-- Type your username and password (NASA) or your API key (CDS), then click
-  **Save**. The sign-up links are shown right under the fields.
+In **Setup → 2 · Meteo accounts**, type your NASA Earthdata username and
+password and/or your Copernicus CDS API key, click **Verify** to check them,
+then **Save** (NASA / CDS). The sign-up links are shown under the fields. If you do not want
+an account now, click **Skip meteorological credentials for now**.
 
 ---
 
@@ -187,6 +183,7 @@ account. Without one it still works for most sensors using built-in data — but
    **inside the folder you unzipped in Part 3**
    (`…/polymer-docker-main/data/input`). It appeared automatically at first
    start. Just drag your product folders/files into it with the mouse.
+   (**Setup → 3 · Folders** shows the exact path and has a **Copy path** button.)
 
    Accepted: `.SEN3` folders (Sentinel-3 OLCI), `.SAFE` folders (Sentinel-2 MSI),
    `.he5` files (PRISMA), `.N1` files (MERIS), `.L1C` files
@@ -195,54 +192,51 @@ account. Without one it still works for most sensors using built-in data — but
    **PRISMA takes two files:** the Level-1 (`PRS_L1_STD_OFFL_….he5`) **and** its
    Level-2C companion (`PRS_L2C_STD_….he5`, same name). Put **both** in
    `data/input`; select only the L1 in the interface. PRISMA also **requires a
-   NASA Earthdata (or Copernicus CDS) account** for its weather data — add it in
-   the Setup tab first. The interface tells you if either is missing and does
-   not start.
+   NASA Earthdata (or Copernicus CDS) account** for its weather data. The
+   interface tells you if either is missing and does not start.
 
-   You can also use the **Upload a product** panel on the Processing tab: drop a
-   `.zip` for folder products (`.SEN3` / `.SAFE`), or a single-file product.
+2. Click **New correction** in the left menu. Five steps are shown at the top;
+   a **Summary** on the right shows what you chose and what is still to fix.
+   Move between steps with the buttons at the bottom (or click a step).
+   1. **Scenes** — tick one product (or several, for batch processing). Click
+      the refresh icon if you just copied new files. You can also **Upload a
+      product** here (a `.zip` for `.SEN3` / `.SAFE` folders, or a single file).
+   2. **Sensor & meteo** — leave **Sensor** and **Polymer API** on automatic;
+      the page shows the detected sensor (for **PRISMA** and **HICO** pick it
+      yourself). Choose the **output format** (`HDF`, default, or `NetCDF`) and
+      click one **meteorological data** source: **NASA Earthdata**,
+      **Copernicus ERA5**, **Embedded ECMWF** (Sentinel-2 only) or **None**
+      (built-in climatologies; not allowed for PRISMA). Nothing is pre-selected.
+   3. **Masks** — how land is handled (**Mask land out**, the default;
+      **Correct land pixels too**; or **Use the GSW land mask**), the cloud mask
+      switch and thresholds, an optional external mask file, rectangular
+      regions, and (folded) the pixel quality bitmasks. Defaults are fine for
+      most uses.
+   4. **Fine-tuning** — optional: CPU cores, a crop of the scene, every Polymer
+      parameter (a changed value gets an orange dot and a reset button) and, with
+      several scenes, per-scene overrides.
+   5. **Check & launch** — a table shows exactly what will run. Choose
+      **Serial** or **Parallel** execution. A **pre-run check** runs by itself
+      and lists any problem. Then click **Launch correction**.
 
-2. Go back to the browser and **reload the page** (press **F5**, or ⌘R on Mac).
-3. Click the **Processing** tab:
-   - **Level-1 products to process** — click to pick one (or several, for batch
-     processing).
-   - **Sensor** — leave **auto**; the page shows the detected sensor. For
-     **PRISMA** and **HICO** pick it from the list yourself.
-   - **Output format** — `hdf4` (default, Polymer's native format) or `netcdf4`
-     (more portable). Same pixel values either way.
-   - **Meteorological data** — pick the source for ozone / wind / pressure:
-     **NASA Earthdata**, **Copernicus ERA5**, or **None** (built-in
-     climatologies; not allowed for PRISMA). Nothing is pre-selected — choose
-     it every run.
-   - **Land handling & Masks Manager** — **Mask land out** (default: land pixels
-     are not corrected), **Correct land pixels too** (every pixel is processed;
-     clouds and invalid data are still skipped), or **Use the GSW land mask**
-     (configurable water threshold and aggregation; downloads GSW tiles into
-     `data/auxdata/gsw`). You can also toggle the cloud mask, upload/select an
-     external mask file (auto-cropped when scene cropping is active), draw
-     rectangular include/exclude regions, or save/load **configuration
-     profiles** at the top of the tab.
-   - **Common parameters** — change only if you need to (number of CPU cores,
-     serial vs parallel execution, an optional crop of the scene).
-4. Optionally click **Check configuration** to run a quick preflight check,
-   then click **Run Polymer**. Progress bars, ETA, and the log update while it
-   runs; **Cancel** stops a job or the whole batch. It keeps going if you switch
-   tabs.
-5. When it finishes, the result file is in the **`data/output`** folder. If you
-   ran several products, a summary table shows which succeeded and a button
-   re-runs just the failed ones.
-6. Open the **Results** tab: pick the output file and click **Download this
-   file**, click **Export GeoTIFF** for a georeferenced GIS raster, or use the
-   *Working folders* panel to open `data/output` on your computer. The quick
-   preview renders an RGB/variable map (saveable as PNG) or a **Quality flags /
-   masks** view. You also hear a short chime and see a green confirmation when a
-   run finishes.
+   Tip: the **Profiles** button (top-right of the steps) saves the whole
+   configuration under a name and reloads it later.
 
-The **History** tab shows your past runs (with search and a **Load into form**
-button to reuse any saved run's settings). On the **Setup** tab, **Maintenance &
-diagnostics** lets you clean old caches safely or download a credential-free
-diagnostic bundle. When you are done, you can click **Quit Polymer** at the
-bottom of the left sidebar to stop Docker cleanly.
+3. The page switches to **Activity → Live**: progress bars, remaining time and
+   the detailed log update while it runs; **Cancel job** / **Cancel all** stop
+   it. It keeps going if you close the browser. When it finishes you hear a
+   short chime and see which scenes succeeded; **Re-run the … failed** retries
+   only the failed ones.
+4. Open **Results**: pick the output file on the left, click **Generate
+   preview** to see an RGB/variable map or the **quality flags**, then
+   **Download this file**, **Export GeoTIFF** (a georeferenced GIS raster) or
+   **Save preview PNG**. The file is also in the **`data/output`** folder.
+
+**Activity → History** shows your past runs (with search and a **Load into
+form** button to reuse any run's settings). On the **Setup** page,
+**Maintenance & diagnostics** lets you clean old caches safely or download a
+credential-free diagnostic bundle. When you are done, click **Quit Polymer** at
+the bottom of the left menu to stop Docker cleanly.
 
 ---
 

@@ -8,7 +8,7 @@
 Questa cartella contiene tutto il necessario per usare **Polymer** senza installare
 Python, senza compilare nulla e senza usare la riga di comando. I parametri si
 impostano da una pagina web che si apre nel browser. L'interfaccia è in inglese di
-default; l'italiano si seleziona dalla barra laterale.
+default; l'italiano si seleziona dal menu a sinistra.
 
 > **Licenza.** Polymer è di HYGEOS e **non può essere ridistribuito** (vedi
 > `LICENCE.TXT`, Sezione 2). Per questo qui trovi solo le *istruzioni di
@@ -76,77 +76,65 @@ Quando è pronto, il browser si apre da solo su **<http://localhost:8501>**.
 >
 > **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` su Windows) per lanciare `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
 
-### Interfaccia web Classica o Beta
-
-Le due interfacce web usano lo stesso motore, le stesse cartelle, coda, storico
-e profili salvati, quindi puoi passare dall'una all'altra in qualsiasi momento:
-
-- **Classica** (predefinita) — <http://localhost:8501>
-- **Beta** — <http://localhost:8501/beta>: interfaccia riprogettata attorno al
-  flusso di lavoro (*Panoramica → Preparazione → Nuova correzione in 5 passi
-  guidati → Attività → Risultati*), con tema chiaro/scuro, riepilogo in tempo
-  reale della correzione che stai configurando, verifica pre-avvio automatica e
-  bozza che sopravvive al ricaricamento della pagina.
-
-Scegli quale apre il launcher: premi **`u`** nella TUI, oppure esegui
-`./start-polymer.command ui beta` / `ui classic` (`start-polymer.bat ui beta` su
-Windows). La scelta viene salvata in `data/config/.polymer_ui`. Aggiungi
-`--beta` o `--classic` a qualsiasi comando per forzarla una sola volta (es.
-`start --beta`). Ogni interfaccia ha anche un link all'altra nella barra laterale.
-
 ## 4. Prima configurazione (nell'interfaccia)
 
-Al primo avvio si apre una pagina dedicata **"Configura Polymer — una volta
-sola"**. Completati i tre passaggi qui sotto, lascia il posto all'interfaccia di
-lavoro, dove **Elaborazione** è la scheda principale. Tutto ciò che inserisci
-viene salvato in `data/config/` e riutilizzato a ogni avvio successivo.
+Dopo aver accettato i **Termini d'uso** di Polymer, l'interfaccia si apre sulla
+pagina **Panoramica**: mostra il flusso *Prepara → Correggi → Controlla* e una
+lista di controllo. Lingua (**English** / **Italiano**) e tema (automatico /
+chiaro / scuro) si cambiano in qualsiasi momento dal menu a sinistra e dalla
+barra in alto. Tutto ciò che inserisci viene salvato in `data/config/` e
+riutilizzato a ogni avvio successivo.
 
-1. **Accetta i Termini d'uso** di Polymer.
-2. **Scarica dati ausiliari** (circa 1 GB, una volta sola).
-3. **Credenziali dati meteo**: inserisci
-   l'utente/password di [NASA Earthdata](https://urs.earthdata.nasa.gov/users/new)
-   oppure la [CDS API key](https://cds.climate.copernicus.eu/user/register).
-   Senza credenziali, Polymer funziona per la maggior parte dei sensori usando
-   climatologie interne — **tranne PRISMA**, che richiede questo download e non
-   parte senza un account NASA Earthdata (o Copernicus CDS).
+Nella pagina **Preparazione** (una volta sola):
+
+1. **Dati di riferimento** — **Scarica / aggiorna dati ausiliari** (circa 1 GB).
+2. **Account meteo** — utente/password di
+   [NASA Earthdata](https://urs.earthdata.nasa.gov/users/new) e/o la
+   [CDS API key](https://cds.climate.copernicus.eu/user/register) (puoi
+   verificarli prima di salvarli). Senza credenziali Polymer funziona per la
+   maggior parte dei sensori con climatologie interne — **tranne PRISMA**.
+3. **Cartelle** — mostra le cartelle input/output/config sul tuo computer e
+   permette di sceglierne altre (attive dopo un riavvio dal launcher).
+4. **Manutenzione e diagnostica** — pulizia sicura delle cache e pacchetto di
+   diagnostica senza credenziali.
 
 ## 5. Elabora un prodotto
 
-1. Porta i tuoi prodotti **Level-1** in `data/input/`, copiandoli nella cartella
-   comparsa accanto al repository (cartelle `.SEN3` per Sentinel-3 OLCI, `.SAFE`
-   per Sentinel-2 MSI, `.he5` per PRISMA, `.N1` per MERIS, `.L1C` per
-   MODIS/VIIRS/SeaWiFS, `.nc` per PACE OCI / HYPSO…) **oppure** con il pannello
-   **Carica un prodotto** nella scheda Elaborazione (trascina uno `.zip` per i
-   prodotti a cartella, o un prodotto a file singolo).
-   *Per tenere i dati altrove (es. un disco esterno) usa **Cartelle di lavoro →
-   Cambia le cartelle input / output** e riavvia dal launcher.*
-2. Nella scheda **Elaborazione**: puoi salvare/caricare un **profilo di
-   configurazione**, scegliere uno o più prodotti e la **Modalità di
-   esecuzione** (seriale o parallela con bilanciamento automatico dei core CPU);
-   con sensore `auto` l'interfaccia mostra il sensore rilevato (per **PRISMA** e
-   **HICO** sceglilo a mano) e seleziona automaticamente l'API `v4` o `v5`.
-   Imposta dati meteo, **Gestione maschere** (terra / soglia e aggregazione GSW,
-   maschera nuvole, maschere esterne con ritaglio automatico, regioni
-   rettangolari, bitmask) e gli eventuali parametri avanzati.
-3. Puoi premere **Verifica configurazione** per controllare input, credenziali,
-   cache e maschere prima dell'avvio, poi **Avvia Polymer**. Barre di
-   avanzamento, stima tempi (ETA) e log si aggiornano in diretta; puoi
-   **Annullare** singoli job o l'intero lotto in qualsiasi momento. L'elaborazione
-   prosegue anche se cambi o chiudi la scheda.
-4. Seleziona **più prodotti insieme** per l'elaborazione in lotto — una tabella
-   riepilogo mostra quali sono riuscite e un pulsante ripete solo i falliti.
-5. Nella scheda **Risultati**: scegli un file di output e **Scaricalo**, esporta
-   un **GeoTIFF** georeferenziato oppure copia il percorso di `data/output` dal
-   pannello *Cartelle di lavoro* per aprirlo sul tuo computer. L'anteprima rapida
-   mostra una mappa RGB/variabile (salvabile in PNG) oppure l'ispezione dei
-   **Flag qualità / maschere**. In **Cronologia** puoi filtrare i run e
-   ricaricare nel form la configurazione di qualsiasi elaborazione salvata; in
-   **Configurazione** trovi la pulizia sicura delle cache e il download del
-   **pacchetto diagnostico** (senza credenziali).
+1. Porta i tuoi prodotti **Level-1** nella cartella di input (`data/input/` di
+   default: cartelle `.SEN3` per Sentinel-3 OLCI, `.SAFE` per Sentinel-2 MSI,
+   `.he5` per PRISMA, `.N1` per MERIS, `.L1C` per MODIS/VIIRS/SeaWiFS, `.nc` per
+   PACE OCI / HYPSO…) **oppure** caricali al passo 1 di **Nuova correzione**
+   (trascina uno `.zip` per i prodotti a cartella, o un prodotto a file singolo).
+2. Apri **Nuova correzione** e segui i cinque passi; un riepilogo laterale
+   mostra le impostazioni effettive e cosa resta da sistemare:
+   1. **Scene** — seleziona un prodotto, o più prodotti per un lotto.
+   2. **Sensore e meteo** — sensore e API di Polymer (`auto` li rileva; per
+      **PRISMA** / **HICO** sceglili a mano), formato di output, fonte dei dati
+      meteo, preset dell'algoritmo e nome dell'output.
+   3. **Maschere** — terra (escludi / correggi anche la terra / GSW con soglia e
+      aggregazione), maschera nuvole, file maschera esterni (ritagliati in
+      automatico), regioni rettangolari e bitmask di qualità.
+   4. **Regolazioni** (facoltative) — core CPU, ritaglio, tutti i parametri di
+      Polymer (i valori modificati sono segnati e ripristinabili uno per uno) ed
+      eccezioni per singola scena.
+   5. **Verifica e avvio** — l'elenco dei job, esecuzione seriale o parallela
+      (con bilanciamento dei core), verifica pre-avvio automatica, poi **Avvia
+      correzione**.
+
+   I **profili** salvano e ricaricano un'intera configurazione; il modulo resta
+   anche come bozza se ricarichi la pagina.
+3. **Attività → In corso** mostra barre di avanzamento, ETA e log; **Annulla**
+   ferma un job o l'intero lotto. I job proseguono anche se chiudi il browser.
+   Un lotto concluso mostra quali scene sono riuscite e un pulsante ripete solo
+   quelle fallite. **Attività → Cronologia** elenca le elaborazioni passate e
+   può ricaricarne la configurazione nel modulo.
+4. **Risultati**: scegli un file di output, visualizza una mappa RGB/variabile o
+   i **flag di qualità**, **Scaricalo**, esporta un **GeoTIFF** georeferenziato
+   o salva l'anteprima come PNG.
 
 ## 6. Fermare / aggiornare
 
-- Fermare: clicca **Chiudi Polymer** in fondo alla barra laterale sinistra (può
+- Fermare: clicca **Chiudi Polymer** in fondo al menu a sinistra sinistra (può
   chiudere anche Docker Desktop e il launcher), oppure esegui
   `docker compose -f docker/docker-compose.yml down`.
 - Aggiornare dopo un `git pull`: riavvia con il launcher (ricostruisce se serve) o

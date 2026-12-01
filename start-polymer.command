@@ -18,17 +18,14 @@
 #   ./start-polymer.command folders      Pick Input/Output folders
 #   ./start-polymer.command cli <cmd>    Run official Polymer CLI in container
 #   ./start-polymer.command about        Show fork notice, credits & licence info
-#   ./start-polymer.command ui [classic|beta]  Show / choose the web interface to open
 #   ./start-polymer.command help         Show help
-#
-# Options (any command): --beta / --classic open that web interface this time only.
+
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$REPO_ROOT"
 
 URL="http://localhost:8501"
-UI_PREF_FILE="data/config/.polymer_ui"
 CONTAINER="polymer-gui"
 SHUTDOWN_REQ_FILE="data/config/.polymer_shutdown_request"
 BASE_IMAGE="mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
@@ -112,55 +109,6 @@ msg() {
   fi
 }
 
-# ------------------------------------------------------------------ Web interface choice
-# "classic" (default, served at /) or "beta" (redesigned interface, served at /beta).
-# Persisted in data/config/.polymer_ui; POLYMER_UI or --beta/--classic override it.
-normalize_ui_mode() {
-  case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
-    beta|b|new|nuova) echo "beta" ;;
-    classic|c|old|classica) echo "classic" ;;
-    *) echo "" ;;
-  esac
-}
-
-load_ui_mode() {
-  local val=""
-  if [ -n "${POLYMER_UI:-}" ]; then
-    val="$(normalize_ui_mode "$POLYMER_UI")"
-  fi
-  if [ -z "$val" ] && [ -f "$UI_PREF_FILE" ]; then
-    val="$(normalize_ui_mode "$(head -n 1 "$UI_PREF_FILE" 2>/dev/null | tr -d '[:space:]')")"
-  fi
-  echo "${val:-classic}"
-}
-
-save_ui_mode() {
-  local mode
-  mode="$(normalize_ui_mode "$1")"
-  [ -n "$mode" ] || return 1
-  mkdir -p "$(dirname "$UI_PREF_FILE")" 2>/dev/null || true
-  printf '%s\n' "$mode" > "$UI_PREF_FILE" 2>/dev/null || return 1
-  UI_MODE="$mode"
-  return 0
-}
-
-ui_url() {
-  if [ "$UI_MODE" = "beta" ]; then
-    printf '%s/beta' "$URL"
-  else
-    printf '%s' "$URL"
-  fi
-}
-
-ui_label() {
-  if [ "$UI_MODE" = "beta" ]; then
-    msg "Beta" "Beta"
-  else
-    msg "Classic" "Classica"
-  fi
-}
-
-UI_MODE="$(load_ui_mode)"
 
 # ------------------------------------------------------------------ ANSI colors
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -276,12 +224,8 @@ ${C_BOLD}Comandi:${C_RESET}
   ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output
   ${C_TEAL}cli${C_RESET} <comando>      Esegue i comandi CLI ufficiali di Polymer (cli help)
   ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza
-  ${C_TEAL}ui${C_RESET} [classic|beta]  Mostra / sceglie l'interfaccia web da aprire (attuale: $(ui_label))
   ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito senza argomenti)
   ${C_TEAL}help${C_RESET}    | -h       Mostra questo aiuto
-
-${C_BOLD}Opzioni:${C_RESET}
-  ${C_TEAL}--beta${C_RESET} / ${C_TEAL}--classic${C_RESET}  Apre quell'interfaccia web solo per questa volta (es. start --beta)
 EOF
   else
     cat <<EOF
@@ -303,12 +247,8 @@ ${C_BOLD}Commands:${C_RESET}
   ${C_TEAL}folders${C_RESET}            Choose Input/Output folders
   ${C_TEAL}cli${C_RESET} <cmd>          Run official Polymer CLI in container (cli help for details)
   ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info
-  ${C_TEAL}ui${C_RESET} [classic|beta]  Show / choose the web interface to open (current: $(ui_label))
   ${C_TEAL}tui${C_RESET}                Open interactive TUI (default with no arguments)
   ${C_TEAL}help${C_RESET}    | -h       Show this help
-
-${C_BOLD}Options:${C_RESET}
-  ${C_TEAL}--beta${C_RESET} / ${C_TEAL}--classic${C_RESET}  Open that web interface this time only (e.g. start --beta)
 EOF
   fi
 }
@@ -676,27 +616,25 @@ prepull_base() {
 }
 
 open_browser() {
-  local target
-  target="$(ui_url)"
   case "$HOST_OS" in
     macos)
-      command -v open >/dev/null 2>&1 && open "$target"
+      command -v open >/dev/null 2>&1 && open "$URL"
       ;;
     linux)
       if command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "$target" >/dev/null 2>&1 &
+        xdg-open "$URL" >/dev/null 2>&1 &
       fi
       ;;
     wsl)
       if command -v wslview >/dev/null 2>&1; then
-        wslview "$target" >/dev/null 2>&1 &
+        wslview "$URL" >/dev/null 2>&1 &
       elif command -v cmd.exe >/dev/null 2>&1; then
-        cmd.exe /c start "" "$target" >/dev/null 2>&1 || true
+        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
       fi
       ;;
     windows)
       if command -v cmd.exe >/dev/null 2>&1; then
-        cmd.exe /c start "" "$target" >/dev/null 2>&1 || true
+        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
       fi
       ;;
   esac
@@ -847,7 +785,7 @@ do_restart() {
 do_status() {
   ensure_docker || return 1
   if container_running; then
-    echo "${C_GREEN}● $(msg "Polymer RUNNING" "Polymer ATTIVO")${C_RESET} — $(ui_url) ($(msg "web interface" "interfaccia web"): $(ui_label))"
+    echo "${C_GREEN}● $(msg "Polymer RUNNING" "Polymer ATTIVO")${C_RESET} — $URL"
     docker stats --no-stream --format "  RAM: {{.MemUsage}} ({{.MemPerc}})  |  CPU: {{.CPUPerc}}" "$CONTAINER" 2>/dev/null || true
   else
     echo "${C_DIM}○ $(msg "Polymer STOPPED" "Polymer FERMO")${C_RESET}"
@@ -1491,7 +1429,7 @@ tui_draw() {
       "$(_pad_right "$(msg "● RUNNING" "● IN ESECUZIONE")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
     buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
       "$C_TEAL" "$C_RESET" "$lbl_ui" "$C_BTEAL" \
-      "$(_pad_right "$(ui_url)  [$(ui_label)]" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+      "$(_pad_right "$URL" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
     if [ -n "$TUI_STATS" ]; then
       buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
         "$C_TEAL" "$C_RESET" "$lbl_res" "$C_DIM" \
@@ -1503,7 +1441,7 @@ tui_draw() {
       "$(_pad_right "$(msg "○ STOPPED" "○ FERMO")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
     buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
       "$C_TEAL" "$C_RESET" "$lbl_ui" "$C_DIM" \
-      "$(_pad_right "$(ui_url) (offline)  [$(ui_label)]" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+      "$(_pad_right "$URL (offline)" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
   fi
 
   local dirs_txt
@@ -1525,13 +1463,6 @@ tui_draw() {
     first_label="$(msg "Start Polymer and open browser" "Avvia Polymer e apri browser")"
   fi
 
-  local ui_item_label
-  if [ "$UI_MODE" = "beta" ]; then
-    ui_item_label="$(msg "Web interface: Beta -> switch to Classic" "Interfaccia web: Beta -> passa a Classica")"
-  else
-    ui_item_label="$(msg "Web interface: Classic -> switch to Beta" "Interfaccia web: Classica -> passa a Beta")"
-  fi
-
   # Language toggle label is ALWAYS written in English by design.
   local lang_label="Change language (English -> Italiano)"
   if [ "$UI_LANG" = "it" ]; then
@@ -1549,7 +1480,6 @@ tui_draw() {
     "8  $(msg "About, credits & original repo" "Informazioni, crediti e repo originale")"
     "9  $lang_label"
     "c  $(msg "Official Polymer CLI (terminal)" "Polymer CLI ufficiale (terminale)")"
-    "u  $ui_item_label"
     "q  $(msg "Quit" "Esci")"
   )
 
@@ -1576,7 +1506,7 @@ tui_draw() {
     buf+="$(printf "\033[K")"$'\n'
   fi
   buf+="$(printf "  %s%s%s\033[K" "$C_DIM" \
-    "$(msg "↑/↓ Move  •  Enter Run  •  1-9,c,u Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9,c,u Tasto rapido  •  q Esci")" \
+    "$(msg "↑/↓ Move  •  Enter Run  •  1-9,c Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9,c Tasto rapido  •  q Esci")" \
     "$C_RESET")"$'\n'
   buf+=$'\033[J\033[?2026l'
   printf '%s' "$buf"
@@ -2062,21 +1992,6 @@ do_cli_tui() {
 
 tui_run_action() {
   local idx="$1"
-  # Fast toggle of the web interface (classic <-> beta), persisted for next launches
-  if [ "$idx" -eq 10 ]; then
-    local next="beta"
-    [ "$UI_MODE" = "beta" ] && next="classic"
-    if save_ui_mode "$next"; then
-      TUI_MSG="✓ $(msg "Web interface set to" "Interfaccia web impostata su") $(ui_label) — $(ui_url)"
-      TUI_MSG_KIND="ok"
-    else
-      UI_MODE="$next"
-      TUI_MSG="! $(msg "Using" "Uso") $(ui_label) $(msg "for this session (could not save the choice)" "per questa sessione (impossibile salvare la scelta)")"
-      TUI_MSG_KIND="err"
-    fi
-    return
-  fi
-
   # Fast toggle language without clearing/exiting raw UI flow
   if [ "$idx" -eq 8 ]; then
     if [ "$UI_LANG" = "en" ]; then
@@ -2097,11 +2012,11 @@ tui_run_action() {
     0)
       if [ "$TUI_RUNNING" -eq 1 ]; then
         open_browser
-        TUI_MSG="✓ $(msg "Browser opened at" "Browser aperto su") $(ui_url)"
+        TUI_MSG="✓ $(msg "Browser opened at" "Browser aperto su") $URL"
         TUI_MSG_KIND="ok"
       else
         if do_start auto; then
-          TUI_MSG="✓ $(msg "Polymer started at" "Polymer avviato su") $(ui_url)"
+          TUI_MSG="✓ $(msg "Polymer started at" "Polymer avviato su") $URL"
           TUI_MSG_KIND="ok"
         else
           TUI_MSG="× $(msg "Startup failed" "Errore durante l'avvio")"
@@ -2170,7 +2085,7 @@ tui_run_action() {
       do_cli_tui
       TUI_MSG=""
       ;;
-    11)
+    10)
       exit 0
       ;;
   esac
@@ -2186,7 +2101,7 @@ do_tui() {
   fi
 
   local selected=0
-  local count=12
+  local count=11
   local need_draw=1
   printf '\033[?1049h' 2>/dev/null || true
   _tui_echo_off
@@ -2223,7 +2138,7 @@ do_tui() {
       DOWN|j|J) selected=$(( (selected + 1) % count )) ;;
       ENTER)
         tui_run_action "$selected"
-        [ "$selected" -ne 8 ] && [ "$selected" -ne 10 ] && tui_collect_status
+        [ "$selected" -ne 8 ] && tui_collect_status
         ;;
       1) selected=0; tui_run_action 0; tui_collect_status ;;
       2) selected=1; tui_run_action 1; tui_collect_status ;;
@@ -2235,36 +2150,15 @@ do_tui() {
       8) selected=7; tui_run_action 7; tui_collect_status ;;
       9) selected=8; tui_run_action 8 ;;
       c|C) selected=9; tui_run_action 9; tui_collect_status ;;
-      u|U) selected=10; tui_run_action 10 ;;
       q|Q) exit 0 ;;
       *) need_draw=0 ;;
     esac
   done
 }
 
-do_ui() {
-  local want="${1:-}"
-  if [ -z "$want" ]; then
-    echo "$(msg "Web interface opened by the launcher:" "Interfaccia web aperta dal launcher:") ${C_BOLD}$(ui_label)${C_RESET} — $(ui_url)"
-    echo "${C_DIM}$(msg "Change it with: ui classic | ui beta  (both are always reachable: / and /beta)" "Cambiala con: ui classic | ui beta  (entrambe sempre raggiungibili: / e /beta)")${C_RESET}"
-    return 0
-  fi
-  if [ -z "$(normalize_ui_mode "$want")" ]; then
-    echo "${C_RED}× $(msg "Unknown interface:" "Interfaccia sconosciuta:") $want ($(msg "use classic or beta" "usa classic o beta"))${C_RESET}"
-    return 1
-  fi
-  if save_ui_mode "$want"; then
-    echo "${C_GREEN}✓ $(msg "Web interface set to" "Interfaccia web impostata su") $(ui_label) — $(ui_url)${C_RESET}"
-    return 0
-  fi
-  echo "${C_RED}× $(msg "Could not save the choice in" "Impossibile salvare la scelta in") $UI_PREF_FILE${C_RESET}"
-  return 1
-}
-
 # ------------------------------------------------------------------ Dispatch
 CMD=""
 CLI_SUB_ARGS=()
-UI_ARG=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     cli|--cli)
@@ -2273,16 +2167,7 @@ while [ "$#" -gt 0 ]; do
       CLI_SUB_ARGS=("$@")
       break
       ;;
-    --beta|--classic)
-      # One-shot override of the web interface for this invocation.
-      UI_MODE="$(normalize_ui_mode "${1#--}")"
-      ;;
     *)
-      if { [ "$CMD" = "ui" ] || [ "$CMD" = "interfaccia" ]; } && [ -z "$UI_ARG" ]; then
-        UI_ARG="$1"
-        shift
-        continue
-      fi
       if [ -z "$CMD" ]; then
         CMD="$1"
       else
@@ -2306,7 +2191,6 @@ case "$CMD" in
   folders|--folders|cartelle)   do_pick_folders ;;
   cli|--cli)                    do_cli ${CLI_SUB_ARGS[@]+"${CLI_SUB_ARGS[@]}"} || exit 1 ;;
   about|--about|crediti)        do_about ;;
-  ui|interfaccia)               do_ui "$UI_ARG" || exit 1 ;;
   help|-h|--help)               print_help ;;
   *)
     echo "${C_RED}$(msg "Unknown command:" "Comando sconosciuto:")${C_RESET} $CMD"
