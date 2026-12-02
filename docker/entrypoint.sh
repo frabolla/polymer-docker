@@ -28,6 +28,62 @@ if ! micromamba run -n polymer python -c "import polymer.polymer_main" 2>/dev/nu
     exit 1
 fi
 
+# Use host/Docker default DNS when it works (required on public Wi-Fi and VPNs
+# that block direct UDP/53 to 8.8.8.8/1.1.1.1); fall back to public DNS only if
+# default resolution fails (e.g. broken WSL2 resolver), or honor POLYMER_DNS.
+configure_dns() {
+    local dns_list=""
+    if [ -n "${POLYMER_DNS:-}" ]; then
+        dns_list="$(printf '%s' "$POLYMER_DNS" | tr ',' ' ')"
+    else
+        dns_list="$(micromamba run -n polymer python -c '
+import socket, threading
+ok = []
+def probe():
+    try:
+        socket.getaddrinfo("cds.climate.copernicus.eu", 443)
+        ok.append(True)
+    except OSError:
+        pass
+t = threading.Thread(target=probe, daemon=True)
+t.start()
+t.join(3.0)
+if ok:
+    raise SystemExit(0)
+pkt = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x08download\x06hygeos\x03com\x00\x00\x01\x00\x01"
+found = []
+for ip in ("8.8.8.8", "1.1.1.1"):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(2.0)
+            s.sendto(pkt, (ip, 53))
+            if len(s.recvfrom(512)[0]) > 12:
+                found.append(ip)
+    except OSError:
+        pass
+if found:
+    print(" ".join(found))
+' 2>/dev/null || true)"
+    fi
+    if [ -n "$dns_list" ]; then
+        local tmp_resolv="" ip="" count=0
+        tmp_resolv="$(mktemp)"
+        for ip in $dns_list; do
+            case "$ip" in
+                *[!0-9a-fA-F.:]*) continue ;;
+            esac
+            printf 'nameserver %s\n' "$ip" >> "$tmp_resolv"
+            count=$((count + 1))
+        done
+        if [ "$count" -gt 0 ]; then
+            cat "$tmp_resolv" > /etc/resolv.conf 2>/dev/null || true
+            echo "==> Configured DNS resolvers: $dns_list"
+        fi
+        rm -f "$tmp_resolv"
+    fi
+}
+configure_dns || true
+
 # On Linux hosts the launcher passes the host user's ids (POLYMER_UID/GID): the
 # interface and the jobs then run as that user, so the files they create in
 # data/ belong to it (not root) and a compromised app cannot act as root.

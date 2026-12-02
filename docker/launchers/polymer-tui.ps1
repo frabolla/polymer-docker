@@ -31,6 +31,8 @@ Set-Location $RepoRoot
 $Url = "http://localhost:8501"
 $Container = "polymer-gui"
 $ShutdownReqFile = Join-Path $RepoRoot "data\config\.polymer_shutdown_request"
+$OpenFolderReqFile = Join-Path $RepoRoot "data\config\.polymer_open_folder_request"
+$OpenFolderAckFile = Join-Path $RepoRoot "data\config\.polymer_open_folder_ack"
 $BaseImage = "mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
 $UpstreamRepo = "https://github.com/hygeos/polymer"
 $ForkRepo = "https://github.com/frabolla/polymer-docker"
@@ -484,6 +486,8 @@ function Wait-Healthy {
 function Do-Start {
     param([string]$ForceBuild = "auto")
     if (Test-Path $ShutdownReqFile) { Remove-Item -Path $ShutdownReqFile -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $OpenFolderReqFile) { Remove-Item -Path $OpenFolderReqFile -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $OpenFolderAckFile) { Remove-Item -Path $OpenFolderAckFile -Force -ErrorAction SilentlyContinue }
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
     if (-not (Prepull-Base)) { return $false }
@@ -1600,6 +1604,13 @@ function Do-CliTui {
             Draw-CliTui $selected
             $needDraw = $false
         }
+        if (Test-Path $ShutdownReqFile) {
+            Invoke-WebShutdown
+            break
+        }
+        if (Test-Path $OpenFolderReqFile) {
+            Invoke-WebOpenFolder
+        }
         if (-not [Console]::KeyAvailable) {
             Start-Sleep -Milliseconds 200
             continue
@@ -1763,6 +1774,80 @@ function Invoke-WebShutdown {
     }
 }
 
+function Invoke-WebOpenFolder {
+    if (-not (Test-Path $OpenFolderReqFile)) { return }
+    $reqId = ""
+    $kind = ""
+    $sub = ""
+    try {
+        $raw = Get-Content -Path $OpenFolderReqFile -Raw -ErrorAction SilentlyContinue
+        if ($raw) {
+            $obj = $raw | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($obj) {
+                $reqId = [string]$obj.id
+                $kind = [string]$obj.kind
+                $sub = [string]$obj.sub
+            }
+        }
+    } catch {}
+    Remove-Item -Path $OpenFolderReqFile -Force -ErrorAction SilentlyContinue
+    if (-not $reqId -or $reqId -match '[^A-Za-z0-9_-]') { return }
+
+    $dirs = Resolve-HostDirs
+    $target = ""
+    if ($kind -eq "input") {
+        $target = $dirs.Input
+    } elseif ($kind -eq "output") {
+        $target = $dirs.Output
+    } elseif ($kind -eq "config") {
+        $target = (Join-Path $RepoRoot "data\config")
+        $sub = ""
+    } else {
+        $ackJson = @{ id = $reqId; ok = $false; error = "invalid_kind" } | ConvertTo-Json -Compress
+        [System.IO.File]::WriteAllText($OpenFolderAckFile, $ackJson + "`n", [System.Text.UTF8Encoding]::new($false))
+        return
+    }
+
+    $target = $target.Replace("/", "\").TrimEnd("\")
+    if ($sub) {
+        if ($sub -match '(^|[\\/])\.\.([\\/]|$)' -or $sub.StartsWith("/") -or $sub.StartsWith("\") -or $sub.Contains(":")) {
+            $ackJson = @{ id = $reqId; ok = $false; error = "invalid_sub" } | ConvertTo-Json -Compress
+            [System.IO.File]::WriteAllText($OpenFolderAckFile, $ackJson + "`n", [System.Text.UTF8Encoding]::new($false))
+            return
+        }
+        $target = Join-Path $target ($sub.Replace("/", "\").TrimStart("\"))
+    }
+
+    if (-not (Test-Path -LiteralPath $target -PathType Container)) {
+        $defaultDirs = @(
+            (Join-Path $RepoRoot "data\input"),
+            (Join-Path $RepoRoot "data\output"),
+            (Join-Path $RepoRoot "data\config")
+        )
+        if ($defaultDirs -contains $target) {
+            New-Item -ItemType Directory -Path $target -Force | Out-Null
+        }
+    }
+
+    $tmpAck = "$OpenFolderAckFile.tmp"
+    $ok = $false
+    $err = "not_found"
+    if (Test-Path -LiteralPath $target -PathType Container) {
+        try {
+            Invoke-Item -LiteralPath $target
+            $ok = $true
+            $err = ""
+        } catch {
+            $ok = $false
+            $err = "open_failed"
+        }
+    }
+    $ackObj = if ($ok) { @{ id = $reqId; ok = $true } } else { @{ id = $reqId; ok = $false; error = $err } }
+    $ackJson = $ackObj | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText($tmpAck, $ackJson + "`n", [System.Text.UTF8Encoding]::new($false))
+    Move-Item -Path $tmpAck -Destination $OpenFolderAckFile -Force -ErrorAction SilentlyContinue
+}
+
 function Do-Tui {
     if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
         $null = Do-Start "auto"
@@ -1785,6 +1870,9 @@ function Do-Tui {
             if (Test-Path $ShutdownReqFile) {
                 Invoke-WebShutdown
                 break
+            }
+            if (Test-Path $OpenFolderReqFile) {
+                Invoke-WebOpenFolder
             }
             if (-not [Console]::KeyAvailable) {
                 Start-Sleep -Milliseconds 300

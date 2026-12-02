@@ -77,6 +77,8 @@ async def _poll_loop() -> None:
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     _shutdown_flag_path().unlink(missing_ok=True)
+    _open_folder_req_path().unlink(missing_ok=True)
+    _open_folder_ack_path().unlink(missing_ok=True)
     i18n.set_lang(i18n.load_saved_lang())
     task = asyncio.create_task(_poll_loop())
     try:
@@ -365,6 +367,11 @@ class CreateFolderReq(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class OpenFolderReq(BaseModel):
+    kind: str = Field(pattern="^(input|output|config)$")
+    sub: str = ""
+
+
 class EnqueueReq(BaseModel):
     mode: str = Field(default="serial", pattern="^(serial|parallel)$")
     max_workers: int = Field(default=1, ge=1, le=32)
@@ -444,10 +451,36 @@ def _list_profiles() -> list[dict]:
 
 
 SHUTDOWN_FLAG_NAME = ".polymer_shutdown_request"
+OPEN_FOLDER_REQ_NAME = ".polymer_open_folder_request"
+OPEN_FOLDER_ACK_NAME = ".polymer_open_folder_ack"
+_open_folder_lock: asyncio.Lock | None = None
 
 
 def _shutdown_flag_path() -> Path:
     return CONFIG_DIR / SHUTDOWN_FLAG_NAME
+
+
+def _open_folder_req_path() -> Path:
+    return CONFIG_DIR / OPEN_FOLDER_REQ_NAME
+
+
+def _open_folder_ack_path() -> Path:
+    return CONFIG_DIR / OPEN_FOLDER_ACK_NAME
+
+
+def _open_folder_wait_seconds() -> float:
+    return 2.2
+
+
+def _open_folder_poll_interval() -> float:
+    return 0.1
+
+
+def _get_open_folder_lock() -> asyncio.Lock:
+    global _open_folder_lock
+    if _open_folder_lock is None:
+        _open_folder_lock = asyncio.Lock()
+    return _open_folder_lock
 
 
 async def _delayed_self_shutdown(delay: float = 2.5) -> None:
@@ -667,14 +700,7 @@ def browse_folders(
                 subdirs.append(p.name)
     except OSError:
         pass
-    wd = status.load_workdirs()
-    host_base = wd.get(root) or ""
-    if host_base:
-        sep = "\\" if "\\" in host_base and "/" not in host_base else "/"
-        rel_host = rel_clean.replace("/", sep) if rel_clean else ""
-        host_path = f"{host_base.rstrip('/\\')}{sep}{rel_host}" if rel_host else host_base
-    else:
-        host_path = ""
+    host_path = _format_host_folder_path(root, rel_clean)
     return {
         "root": root,
         "sub": rel_clean,
@@ -695,6 +721,74 @@ def create_folder(req: CreateFolderReq):
         raise HTTPException(status_code=400, detail="Invalid folder name")
     new_dir.mkdir(parents=True, exist_ok=True)
     return browse_folders(root=req.root, sub=req.sub)
+
+
+def _format_host_folder_path(kind: str, rel_clean: str) -> str:
+    wd = status.load_workdirs()
+    host_base = wd.get(kind) or ""
+    if not host_base:
+        return ""
+    if rel_clean:
+        sep = "\\" if "\\" in host_base and "/" not in host_base else "/"
+        rel_host = rel_clean.replace("/", sep)
+        return f"{host_base.rstrip('/\\')}{sep}{rel_host}"
+    return host_base
+
+
+@app.post("/api/folders/open")
+async def open_host_folder(req: OpenFolderReq):
+    """Ask the host launcher TUI to open a mounted Polymer folder in the OS file manager."""
+    rel_clean = ""
+    if req.sub.strip():
+        if req.kind == "config":
+            raise HTTPException(status_code=400, detail="Invalid folder path")
+        _, _, rel_clean = _resolve_browse_dir(req.kind, req.sub)
+
+    host_path = _format_host_folder_path(req.kind, rel_clean)
+    req_id = _uuid.uuid4().hex[:12]
+    req_path = _open_folder_req_path()
+    ack_path = _open_folder_ack_path()
+    payload = json.dumps(
+        {
+            "id": req_id,
+            "kind": req.kind,
+            "sub": rel_clean,
+            "requested_at": datetime.now().isoformat(),
+        }
+    )
+
+    async with _get_open_folder_lock():
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        ack_path.unlink(missing_ok=True)
+        tmp_path = req_path.with_name(req_path.name + ".tmp")
+        tmp_path.write_text(payload, encoding="utf-8")
+        tmp_path.replace(req_path)
+
+        deadline = asyncio.get_running_loop().time() + _open_folder_wait_seconds()
+        poll_s = _open_folder_poll_interval()
+        try:
+            while asyncio.get_running_loop().time() < deadline:
+                if ack_path.is_file():
+                    try:
+                        ack = json.loads(ack_path.read_text(encoding="utf-8"))
+                    except Exception:
+                        ack = None
+                    if isinstance(ack, dict) and ack.get("id") == req_id:
+                        ack_path.unlink(missing_ok=True)
+                        req_path.unlink(missing_ok=True)
+                        if ack.get("ok"):
+                            return {"ok": True, "opened": True, "host_path": host_path}
+                        return {
+                            "ok": False,
+                            "opened": False,
+                            "reason": str(ack.get("error") or "failed"),
+                            "host_path": host_path,
+                        }
+                await asyncio.sleep(poll_s)
+        finally:
+            req_path.unlink(missing_ok=True)
+
+    return {"ok": False, "opened": False, "reason": "no_launcher", "host_path": host_path}
 
 
 # -- masks manager (list, upload, delete)

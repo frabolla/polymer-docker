@@ -113,8 +113,8 @@ docker/
   docker-compose.yml         service "polymer"; 127.0.0.1:8501; binds
                              ../data/{auxdata,ancillary,config} plus
                              ${POLYMER_INPUT_DIR:-../data/input} and
-                             ${POLYMER_OUTPUT_DIR:-../data/output}. dns:
-                             [8.8.8.8, 1.1.1.1]; shm_size 2gb; healthcheck on
+                             ${POLYMER_OUTPUT_DIR:-../data/output}. Optional
+                             POLYMER_DNS override; shm_size 2gb; healthcheck on
                              /api/health.
   conda-linux-aarch64.lock   @EXPLICIT conda-forge lockfile for linux-aarch64.
   environment.arm64.yml      Input spec used to generate conda-linux-aarch64.lock;
@@ -122,7 +122,8 @@ docker/
   Dockerfile.dockerignore    Trims build context (excludes data/, Install/, tests/).
   entrypoint.sh              mkdir /data/* incl. /data/ancillary/{METEO,ERA5}
                              and /data/auxdata/{gsw,masks}; chmod 0700 /data/config,
-                             0600 credential files; drops privileges via setpriv
+                             0600 credential files; auto-fallback DNS check
+                             (configure_dns); drops privileges via setpriv
                              if POLYMER_UID/GID are set (Linux); launches
                              `uvicorn server:app --host 0.0.0.0 --port 8501`.
   app/

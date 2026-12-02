@@ -530,3 +530,58 @@ def test_root_serves_web_ui_with_cache_busted_assets(client):
 
     # The page is behind the same DNS-rebinding guard as the API.
     assert client.get("/", headers={"Host": "evil.example.com"}).status_code == 403
+
+
+def test_open_folder_endpoint_acks_timeout_and_traversal(client, monkeypatch):
+    import json as _json
+    import threading as _threading
+    import time as _time
+
+    monkeypatch.setenv("POLYMER_HOST_DIR", "/host/data")
+    monkeypatch.setattr(server, "_open_folder_poll_interval", lambda: 0.02)
+
+    # 1. Timeout when no launcher responds; request file must be cleaned up.
+    monkeypatch.setattr(server, "_open_folder_wait_seconds", lambda: 0.08)
+    r_none = client.post("/api/folders/open", json={"kind": "input"})
+    assert r_none.status_code == 200
+    assert r_none.json() == {
+        "ok": False,
+        "opened": False,
+        "reason": "no_launcher",
+        "host_path": "/host/data/input",
+    }
+    assert not server._open_folder_req_path().exists()
+
+    # 2. Launcher acknowledges a valid subfolder open request.
+    (server.OUTPUT_DIR / "campaign_b").mkdir(exist_ok=True)
+    monkeypatch.setattr(server, "_open_folder_wait_seconds", lambda: 1.5)
+    seen_req = {}
+
+    def fake_launcher():
+        req_p = server._open_folder_req_path()
+        ack_p = server._open_folder_ack_path()
+        for _ in range(100):
+            if req_p.is_file():
+                payload = _json.loads(req_p.read_text(encoding="utf-8"))
+                seen_req.update(payload)
+                req_p.unlink(missing_ok=True)
+                ack_p.write_text(_json.dumps({"id": payload["id"], "ok": True}), encoding="utf-8")
+                return
+            _time.sleep(0.01)
+
+    th = _threading.Thread(target=fake_launcher, daemon=True)
+    th.start()
+    r_ok = client.post("/api/folders/open", json={"kind": "output", "sub": "campaign_b"})
+    th.join(timeout=2)
+    assert r_ok.status_code == 200
+    assert r_ok.json() == {
+        "ok": True,
+        "opened": True,
+        "host_path": "/host/data/output/campaign_b",
+    }
+    assert seen_req["kind"] == "output" and seen_req["sub"] == "campaign_b"
+
+    # 3. Traversal and invalid inputs are rejected.
+    assert client.post("/api/folders/open", json={"kind": "input", "sub": "../config"}).status_code == 400
+    assert client.post("/api/folders/open", json={"kind": "config", "sub": "profiles"}).status_code == 400
+    assert client.post("/api/folders/open", json={"kind": "etc"}).status_code == 422

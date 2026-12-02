@@ -28,6 +28,8 @@ cd "$REPO_ROOT"
 URL="http://localhost:8501"
 CONTAINER="polymer-gui"
 SHUTDOWN_REQ_FILE="data/config/.polymer_shutdown_request"
+OPEN_FOLDER_REQ_FILE="data/config/.polymer_open_folder_request"
+OPEN_FOLDER_ACK_FILE="data/config/.polymer_open_folder_ack"
 BASE_IMAGE="mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
 UPSTREAM_REPO="https://github.com/hygeos/polymer"
 FORK_REPO="https://github.com/frabolla/polymer-docker"
@@ -675,7 +677,7 @@ wait_healthy() {
 # ------------------------------------------------------------------ Actions
 do_start() {
   local force_build="${1:-auto}"
-  rm -f "$SHUTDOWN_REQ_FILE"
+  rm -f "$SHUTDOWN_REQ_FILE" "$OPEN_FOLDER_REQ_FILE" "$OPEN_FOLDER_ACK_FILE"
   ensure_docker || return 1
   setup_compose_env
   prepull_base || return 1
@@ -767,6 +769,117 @@ handle_web_shutdown() {
     echo "${C_GREEN}✓ $(msg "Docker Desktop closed." "Docker Desktop chiuso.")${C_RESET}"
   fi
   exit 0
+}
+
+_open_host_folder() {
+  local target="$1"
+  case "$HOST_OS" in
+    macos)
+      command -v open >/dev/null 2>&1 && open "$target" >/dev/null 2>&1 || return 1
+      ;;
+    linux)
+      command -v xdg-open >/dev/null 2>&1 || return 1
+      xdg-open "$target" >/dev/null 2>&1 &
+      ;;
+    wsl)
+      if command -v wslview >/dev/null 2>&1; then
+        wslview "$target" >/dev/null 2>&1 &
+      elif command -v explorer.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
+        explorer.exe "$(wslpath -w "$target")" >/dev/null 2>&1 || true
+      else
+        return 1
+      fi
+      ;;
+    windows)
+      if command -v explorer.exe >/dev/null 2>&1; then
+        local win_target="$target"
+        if command -v cygpath >/dev/null 2>&1; then
+          win_target="$(cygpath -w "$target" 2>/dev/null || printf '%s' "$target")"
+        fi
+        explorer.exe "$win_target" >/dev/null 2>&1 || true
+      else
+        return 1
+      fi
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+_json_field() {
+  local raw="$1" key="$2"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); v=d.get(sys.argv[2],""); print("" if v is None else v)' "$raw" "$key" 2>/dev/null || true
+    return
+  fi
+  printf '%s' "$raw" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"
+}
+
+handle_web_open_folder() {
+  [ -f "$OPEN_FOLDER_REQ_FILE" ] || return 0
+  local raw="" req_id="" kind="" sub=""
+  raw="$(cat "$OPEN_FOLDER_REQ_FILE" 2>/dev/null || true)"
+  rm -f "$OPEN_FOLDER_REQ_FILE"
+
+  req_id="$(_json_field "$raw" "id")"
+  kind="$(_json_field "$raw" "kind")"
+  sub="$(_json_field "$raw" "sub")"
+  [ -n "$req_id" ] || return 0
+
+  case "$req_id" in
+    *[!A-Za-z0-9_-]*) return 0 ;;
+  esac
+
+  _resolve_host_dirs
+  local base=""
+  case "$kind" in
+    input)  base="$HOST_INPUT_DIR" ;;
+    output) base="$HOST_OUTPUT_DIR" ;;
+    config) base="$REPO_ROOT/data/config"; sub="" ;;
+    *)
+      printf '{"id":"%s","ok":false,"error":"invalid_kind"}\n' "$req_id" > "$OPEN_FOLDER_ACK_FILE"
+      return 0
+      ;;
+  esac
+
+  if [ -n "$sub" ]; then
+    case "$sub" in
+      /*|*/..|../*|..|*/../*|*\\*|*\$*|*\`*|*\"*|*\'*)
+        printf '{"id":"%s","ok":false,"error":"invalid_sub"}\n' "$req_id" > "$OPEN_FOLDER_ACK_FILE"
+        return 0
+        ;;
+    esac
+    base="${base%/}/${sub#/}"
+  fi
+
+  if [ ! -d "$base" ]; then
+    case "$base" in
+      "$REPO_ROOT/data/input"|"$REPO_ROOT/data/output"|"$REPO_ROOT/data/config")
+        mkdir -p "$base" 2>/dev/null || true
+        ;;
+    esac
+  fi
+
+  local tmp_ack="${OPEN_FOLDER_ACK_FILE}.tmp"
+  if [ -d "$base" ] && _open_host_folder "$base"; then
+    printf '{"id":"%s","ok":true}\n' "$req_id" > "$tmp_ack"
+  elif [ ! -d "$base" ]; then
+    printf '{"id":"%s","ok":false,"error":"not_found"}\n' "$req_id" > "$tmp_ack"
+  else
+    printf '{"id":"%s","ok":false,"error":"open_failed"}\n' "$req_id" > "$tmp_ack"
+  fi
+  mv -f "$tmp_ack" "$OPEN_FOLDER_ACK_FILE" 2>/dev/null || true
+}
+
+_poll_web_requests() {
+  if [ -f "$SHUTDOWN_REQ_FILE" ]; then
+    handle_web_shutdown
+  fi
+  if [ -f "$OPEN_FOLDER_REQ_FILE" ]; then
+    handle_web_open_folder
+  fi
 }
 
 do_restart() {
@@ -1956,6 +2069,8 @@ do_cli_tui() {
       need_draw=0
     fi
 
+    _poll_web_requests
+
     local rc=0
     _tui_read_key || rc=$?
     if [ "$rc" -ne 0 ]; then
@@ -2115,9 +2230,7 @@ do_tui() {
       need_draw=0
     fi
 
-    if [ -f "$SHUTDOWN_REQ_FILE" ]; then
-      handle_web_shutdown
-    fi
+    _poll_web_requests
 
     local rc=0
     _tui_read_key || rc=$?

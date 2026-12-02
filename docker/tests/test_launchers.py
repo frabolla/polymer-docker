@@ -363,3 +363,48 @@ def test_launchers_have_no_leftover_ui_choice():
             assert gone not in text, f"{gone} still in {path.name}"
     # Windows PowerShell 5.1 reads BOM-less scripts as ANSI: keep the launcher ASCII-only.
     WIN_TUI.read_text(encoding="utf-8").encode("ascii")
+
+
+def test_unix_handle_web_open_folder_and_security(tmp_path):
+    """handle_web_open_folder resolves input/output/config safely and writes an ack."""
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "data" / "input" / "scene_dir").mkdir(parents=True)
+    (fake_repo / "data" / "output").mkdir(parents=True)
+    (fake_repo / "data" / "config").mkdir(parents=True)
+    req_file = fake_repo / "data" / "config" / ".polymer_open_folder_request"
+    ack_file = fake_repo / "data" / "config" / ".polymer_open_folder_ack"
+    opened_log = tmp_path / "opened.txt"
+
+    req_file.write_text('{"id":"req123","kind":"input","sub":"scene_dir"}\n', encoding="utf-8")
+    script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+REPO_ROOT="{fake_repo}"
+OPEN_FOLDER_REQ_FILE="{req_file}"
+OPEN_FOLDER_ACK_FILE="{ack_file}"
+_open_host_folder() {{
+  printf '%s\\n' "$1" >> "{opened_log}"
+  return 0
+}}
+handle_web_open_folder
+"""
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert not req_file.exists()
+    assert opened_log.read_text(encoding="utf-8").strip() == str(fake_repo / "data" / "input" / "scene_dir")
+    assert '"id":"req123","ok":true' in ack_file.read_text(encoding="utf-8")
+
+    # Traversal attempt in sub must be rejected without calling _open_host_folder.
+    ack_file.unlink()
+    req_file.write_text('{"id":"req999","kind":"input","sub":"../config"}\n', encoding="utf-8")
+    res2 = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert res2.returncode == 0, res2.stderr
+    assert '"id":"req999","ok":false,"error":"invalid_sub"' in ack_file.read_text(encoding="utf-8")
+    assert len(opened_log.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_docker_compose_and_entrypoint_dns_configuration():
+    compose = (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "POLYMER_DNS" in compose
+    assert "8.8.8.8" not in [ln.strip().lstrip("- ").strip() for ln in compose.splitlines() if not ln.strip().startswith("#")]
+    entry = (ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "configure_dns" in entry

@@ -187,10 +187,10 @@ _STRINGS: dict[str, dict[str, str]] = {
 
     # -- working folders panel
     "folders.open_hint": {
-        "en": "Copy a path and paste it into Finder (macOS) or File Explorer "
-              "(Windows) to open the folder.",
-        "it": "Copia un percorso e incollalo in Finder (macOS) o Esplora file "
-              "(Windows) per aprire la cartella.",
+        "en": "Open a folder directly in Finder / File Explorer (when started via "
+              "the launcher TUI), or copy its path.",
+        "it": "Apri una cartella direttamente in Finder / Esplora file (se avviato "
+              "dal launcher TUI), oppure copia il percorso.",
     },
     "folders.input": {"en": "Input — put your Level-1 products here", "it": "Input — metti qui i prodotti Level-1"},
     "folders.output": {"en": "Output — corrected images appear here", "it": "Output — qui compaiono le immagini corrette"},
@@ -1274,6 +1274,20 @@ _STRINGS: dict[str, dict[str, str]] = {
     # -- simplified folder selection buttons
     "folders.select_input": {"en": "Select Input folder", "it": "Seleziona cartella Input"},
     "folders.select_output": {"en": "Select Output folder", "it": "Seleziona cartella Output"},
+    "folders.open": {"en": "Open folder", "it": "Apri cartella"},
+    "folders.opened": {"en": "Opened folder: {path}", "it": "Cartella aperta: {path}"},
+    "folders.open_not_found": {
+        "en": "Folder does not exist yet on this computer: {path}",
+        "it": "La cartella non esiste ancora su questo computer: {path}",
+    },
+    "folders.open_no_launcher": {
+        "en": "Keep the Polymer launcher TUI open to open folders directly from the browser; otherwise copy and paste the path into Finder or File Explorer.",
+        "it": "Tieni aperto il launcher TUI di Polymer per aprire le cartelle direttamente dal browser; altrimenti copia e incolla il percorso in Finder o Esplora file.",
+    },
+    "folders.open_no_launcher_copied": {
+        "en": "Launcher TUI is not active to open Finder/Explorer — path copied to clipboard: {path}",
+        "it": "Il launcher TUI non è attivo per aprire Finder/Esplora file — percorso copiato negli appunti: {path}",
+    },
     "folders.copy": {"en": "Copy path", "it": "Copia percorso"},
     "folders.copied": {"en": "Copied", "it": "Copiato"},
     "folders.paste": {"en": "Paste path", "it": "Incolla percorso"},

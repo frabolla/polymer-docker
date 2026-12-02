@@ -219,6 +219,22 @@ def test_setup_credentials_survive_rerender_and_roundtrip(page):
     assert _api(page, "/api/status")["credentials"]["earthdata"] is False
 
 
+def test_setup_open_folder_buttons_and_modal(page):
+    _go(page, "#/setup")
+    assert page.locator('#setup-sec-3 [data-action="open-folder"]').count() == 3
+    page.route("**/api/folders/open", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"ok": True, "opened": True, "host_path": "/host/data/input"}),
+    ))
+    page.locator('#setup-sec-3 [data-action="open-folder"][data-kind="input"]').click()
+    page.wait_for_selector(".toast")
+    assert "/host/data/input" in page.locator(".toast").last.inner_text()
+    page.locator('#setup-sec-3 [data-action="folders-open"][data-root="input"]').click()
+    page.wait_for_selector('.modal [data-action="open-folder"]')
+    page.keyboard.press("Escape")
+    page.unroute("**/api/folders/open")
+
+
 def test_wizard_masks_preflight_launch_and_outcome(page, app):
     _go(page, "#/run/scenes")
     assert page.locator("#product-filter").count() == 1  # filter always offered with >1 scene

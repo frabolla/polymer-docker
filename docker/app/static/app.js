@@ -423,6 +423,7 @@
     database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
     tool: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
     search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
   };
 
   // Flags are inline SVG (flag emoji are not drawn on Windows).
@@ -1924,6 +1925,7 @@
                 <div class="small strong">${esc(r.label)}</div>
                 <div class="folder-path"><code class="ellipsis">${esc(val)}</code>${r.host ? "" : badge(t("folders.in_container"), "muted")}</div>
               </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="open-folder" data-kind="${r.key}">${icon("external", 14)} ${esc(t("folders.open"))}</button>
               <button type="button" class="btn btn-ghost btn-sm" data-action="copy-path" data-key="${r.key}" data-path="${esc(val)}">${icon(copied ? "check" : "copy", 14)} ${esc(copied ? t("folders.copied") : t("folders.copy"))}</button>
               ${r.key !== "config" ? `<button type="button" class="btn btn-ghost btn-sm" data-action="folders-open" data-root="${r.key}">${esc(r.key === "input" ? t("folders.select_input") : t("folders.select_output"))}</button>` : ""}
             </div>`;
@@ -3233,6 +3235,7 @@
             <strong class="small">${esc(t("folders.browse_sub"))} — ${esc(root === "input" ? t("folders.input") : t("folders.output"))}</strong>
             <div class="btn-row">
               ${fb.sub ? `<button type="button" class="btn btn-ghost btn-sm" data-action="wd-up">${icon("left", 14)} ${esc(t("folders.up_dir"))}</button>` : ""}
+              <button type="button" class="btn btn-ghost btn-sm" data-action="open-folder" data-kind="${root}" data-sub="${esc(fb.sub || "")}">${icon("external", 14)} ${esc(t("folders.open"))}</button>
               <button type="button" class="btn btn-primary btn-sm" data-action="wd-use"${fb.host_path ? "" : " disabled"}>${esc(t("folders.use_this"))}</button>
             </div>
           </div>
@@ -3908,6 +3911,30 @@
         renderPage();
       } catch (err) {
         toast("err", errText(err));
+      }
+    },
+    "open-folder": async (el) => {
+      const kind = el.dataset.kind || "input";
+      const sub = el.dataset.sub || "";
+      el.disabled = true;
+      try {
+        const res = await api("/api/folders/open", {
+          method: "POST",
+          body: JSON.stringify({ kind, sub }),
+        });
+        if (res.opened) {
+          toast("ok", t("folders.opened", { path: res.host_path || kind }));
+        } else if (res.reason === "not_found") {
+          toast("warn", t("folders.open_not_found", { path: res.host_path || kind }));
+        } else if (res.host_path && (await copyText(res.host_path))) {
+          toast("warn", t("folders.open_no_launcher_copied", { path: res.host_path }));
+        } else {
+          toast("warn", t("folders.open_no_launcher"));
+        }
+      } catch (err) {
+        toast("err", errText(err));
+      } finally {
+        el.disabled = false;
       }
     },
     "copy-path": async (el) => {
