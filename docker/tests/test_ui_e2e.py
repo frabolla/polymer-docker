@@ -74,7 +74,9 @@ def app(tmp_path_factory):
     (inp / OLCI).mkdir()
     (inp / MSI).mkdir()
     (inp / FAILING).write_bytes(b"x")
-    fake_job = root / "fake_job.py"
+    # Filename must contain "polymer_job" because job_runner._pid_alive checks
+    # /proc/<pid>/cmdline on Linux to guard against PID reuse.
+    fake_job = root / "fake_polymer_job.py"
     fake_job.write_text(FAKE_JOB)
 
     real_popen = subprocess.Popen
@@ -227,8 +229,9 @@ def test_setup_open_folder_buttons_and_modal(page):
         body=json.dumps({"ok": True, "opened": True, "host_path": "/host/data/input"}),
     ))
     page.locator('#setup-sec-3 [data-action="open-folder"][data-kind="input"]').click()
-    page.wait_for_selector(".toast")
-    assert "/host/data/input" in page.locator(".toast").last.inner_text()
+    page.wait_for_function(
+        "Array.from(document.querySelectorAll('.toast')).some(el => el.textContent.includes('/host/data/input'))"
+    )
     page.locator('#setup-sec-3 [data-action="folders-open"][data-root="input"]').click()
     page.wait_for_selector('.modal [data-action="open-folder"]')
     page.keyboard.press("Escape")

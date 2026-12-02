@@ -628,7 +628,7 @@ def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
             eta_s = max(1, int(elapsed / done * (total - done)))
         elif done >= total:
             eta_s = 0
-    elif fallback_dur_s and fallback_dur_s > 0:
+    elif fallback_dur_s and fallback_dur_s > 0 and phase != "meteo":
         eta_s = max(0, int(round(fallback_dur_s - elapsed)))
         eta_estimated = True
         progress_pct = round(min(95.0, (elapsed / fallback_dur_s) * 100.0), 1)
@@ -742,7 +742,7 @@ def _compute_batch_progress(
     for av in active_views:
         if av.get("progress_pct") is not None:
             active_frac_sum += min(1.0, max(0.0, av["progress_pct"] / 100.0))
-        elif avg_dur and avg_dur > 0:
+        elif avg_dur and avg_dur > 0 and av.get("phase") != "meteo":
             active_frac_sum += min(0.95, av.get("elapsed_s", 0) / avg_dur)
 
     overall_pct = round(
@@ -756,7 +756,7 @@ def _compute_batch_progress(
     for av in active_views:
         if av.get("eta_s") is not None:
             slots.append(float(av["eta_s"]))
-        elif avg_dur is not None:
+        elif avg_dur is not None and av.get("phase") != "meteo":
             slots.append(max(0.0, avg_dur - float(av.get("elapsed_s", 0))))
         else:
             can_estimate = False

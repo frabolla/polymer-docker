@@ -315,3 +315,31 @@ def test_get_job_config_and_protected_run_ids(runner):
     assert runner.get_job_config(queued_rid)["input"] == "/data/input/OLCI_2"
     assert runner.get_job_config("../bad") is None
     assert runner.get_job_config("deadbeef") is None
+
+
+def test_meteo_download_phase_does_not_freeze_at_95_percent(runner):
+    # Seed a short completed run in history so fallback_dur_s is small (~30s).
+    runner.enqueue([_cfg("PREV")], mode="serial", max_workers=1)
+    prev = runner._read_active_unlocked()[0]
+    prev["started_ts"] = time.time() - 30
+    runner._write_json(runner.ACTIVE, [prev])
+    runner._runner_finish(prev["run_id"], 0)
+
+    # Active run still downloading ERA5 after 120s must keep indeterminate progress.
+    runner.enqueue([_cfg("PRISMA_NEXT")], mode="serial", max_workers=1)
+    active = runner._read_active_unlocked()[0]
+    active["started_ts"] = time.time() - 120
+    runner._write_json(runner.ACTIVE, [active])
+    Path(active["log"]).write_text(
+        "Initializing PRISMA product of shape (1000, 1000)\n"
+        "Download 2025-04-08 11:00:00 -> /data/ancillary/ERA5/2025/04/08/era5.nc\n"
+        "status has been updated to accepted\n"
+    )
+
+    st = runner.state()
+    av = st["active"][0]
+    assert av["phase"] == "meteo"
+    assert av["progress_pct"] is None
+    assert av["eta_s"] is None
+    assert st["batch_progress"]["overall_pct"] == 0.0
+    assert st["batch_progress"]["batch_eta_s"] is None
