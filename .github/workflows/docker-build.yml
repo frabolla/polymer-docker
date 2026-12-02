@@ -9,7 +9,11 @@ on:
   push:
     paths:
       - "docker/**"
+      - "Install/**"
+      - "start-polymer.command"
+      - "start-polymer.bat"
       - "environment.yml"
+      - "pyproject.toml"
       - "VERSION"
       - "polymer/**"
       - "meson.build"
@@ -18,7 +22,11 @@ on:
   pull_request:
     paths:
       - "docker/**"
+      - "Install/**"
+      - "start-polymer.command"
+      - "start-polymer.bat"
       - "environment.yml"
+      - "pyproject.toml"
       - "VERSION"
       - "polymer/**"
       - "meson.build"
@@ -39,6 +47,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest numpy fastapi httpx python-multipart
+      - run: node --check docker/app/static/app.js
       # test_ui_e2e.py skips itself here (no Playwright): it runs in the e2e job.
       - run: pytest docker/tests -q
 

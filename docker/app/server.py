@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote as _url_quote
+from urllib.parse import quote as _url_quote, urlparse as _urlparse
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -58,6 +58,8 @@ MASKS_DIR = Path("/data/auxdata/masks")
 _MASK_EXTS = {".nc", ".hdf", ".h5", ".tif", ".tiff", ".npy"}
 
 _ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "testserver"}
+_ALLOWED_ORIGIN_HOSTS = {"localhost", "127.0.0.1", "::1", "testserver"}
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 def _background_poll_interval() -> float:
@@ -98,18 +100,47 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(title="Polymer Web GUI", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
 
+def _origin_host_allowed(url_value: str) -> bool:
+    raw = (url_value or "").strip()
+    if not raw or raw.lower() == "null":
+        return False
+    try:
+        parsed = _urlparse(raw)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    return host in _ALLOWED_ORIGIN_HOSTS
+
+
 @app.middleware("http")
 async def _localhost_guard(request: Request, call_next):
-    """Block DNS-rebinding requests whose Host header is not localhost."""
+    """Block DNS-rebinding (Host check) and cross-site mutating requests (CSRF)."""
     host_hdr = (request.headers.get("host") or "").strip().lower()
-    if host_hdr:
-        # Strip port (handling IPv6 [::1]:8501)
-        if host_hdr.startswith("["):
-            host = host_hdr.split("]")[0] + "]"
+    if not host_hdr:
+        return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+    # Strip port (handling IPv6 [::1]:8501)
+    if host_hdr.startswith("["):
+        host = host_hdr.split("]")[0] + "]"
+    else:
+        host = host_hdr.split(":")[0]
+    if host not in _ALLOWED_HOSTS:
+        return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+
+    if request.method.upper() in _MUTATING_METHODS:
+        sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sec_fetch_site == "cross-site":
+            return JSONResponse({"detail": "Forbidden cross-site request"}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin is not None:
+            if not _origin_host_allowed(origin):
+                return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
         else:
-            host = host_hdr.split(":")[0]
-        if host not in _ALLOWED_HOSTS:
-            return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+            referer = request.headers.get("referer")
+            if referer is not None and not _origin_host_allowed(referer):
+                return JSONResponse({"detail": "Forbidden referer"}, status_code=403)
+
     return await call_next(request)
 
 
@@ -148,10 +179,11 @@ def _resolve_input_path(rel_name: str) -> Path:
     return target
 
 
-def _safe_existing_output(filename: str) -> Path:
+def _safe_existing_output(filename: str, allow_tif: bool = False) -> Path:
     """Resolve an output file strictly inside OUTPUT_DIR."""
     base = Path(filename or "").name
-    if base != filename or base.startswith("_") or Path(base).suffix.lower() not in (".nc", ".hdf"):
+    allowed = (".nc", ".hdf", ".tif", ".tiff") if allow_tif else (".nc", ".hdf")
+    if base != filename or base.startswith("_") or Path(base).suffix.lower() not in allowed:
         raise HTTPException(status_code=400, detail="Invalid output filename")
     root = OUTPUT_DIR.resolve()
     target = (root / base).resolve()
@@ -176,6 +208,17 @@ def _output_files() -> list[dict]:
         except OSError:
             continue
         if _stat.S_ISREG(st_.st_mode):
+            tif_p = p.with_suffix(".tif")
+            tif_name = ""
+            tif_mb = None
+            try:
+                if tif_p.is_file():
+                    tst = tif_p.stat()
+                    if _stat.S_ISREG(tst.st_mode):
+                        tif_name = tif_p.name
+                        tif_mb = round(tst.st_size / 1e6, 2)
+            except OSError:
+                pass
             out.append(
                 (
                     st_.st_mtime,
@@ -184,6 +227,8 @@ def _output_files() -> list[dict]:
                         "size_bytes": st_.st_size,
                         "size_mb": round(st_.st_size / 1e6, 2),
                         "mtime": datetime.fromtimestamp(st_.st_mtime).isoformat(timespec="seconds"),
+                        "geotiff_file": tif_name,
+                        "geotiff_size_mb": tif_mb,
                     },
                 )
             )
@@ -314,7 +359,7 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     sensor_val = str(item.get("sensor") or "auto")
     api_val = str(item.get("api") or "auto")
     eff_api = resolve_api({"input": input_path, "sensor": sensor_val, "api": api_val})
-    fmt_val = "netcdf4" if eff_api == "v5" else str(item.get("fmt") or "hdf4")
+    fmt_val = "netcdf4" if eff_api == "v5" else str(item.get("fmt") or "netcdf4")
 
     return {
         "input": input_path,
@@ -323,6 +368,7 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
         "output_dir": str(OUTPUT_DIR),
         "output_name": safe_output_name(str(item.get("output_name") or "")),
         "fmt": fmt_val,
+        "export_geotiff": bool(item.get("export_geotiff", False)),
         "resolution": str(item.get("resolution") or "60"),
         "ancillary": str(item.get("ancillary") or "none"),
         "landmask": str(item.get("landmask") or "mask"),
@@ -916,6 +962,18 @@ def jobs_state(batch_id: str | None = Query(default=None)):
     return snap
 
 
+def _collect_stream_snapshot(batch_id: str | None) -> dict[str, Any]:
+    job_runner.poll()
+    payload: dict[str, Any] = {
+        "jobs": job_runner.state(),
+        "aux_job": aux_job.status(),
+    }
+    if batch_id:
+        payload["batch_rows"] = job_runner.batch_rows(batch_id)
+        payload["batch_failed_count"] = len(job_runner.failed_cfgs(batch_id))
+    return payload
+
+
 @app.get("/api/jobs/stream")
 async def jobs_stream(request: Request, batch_id: str | None = Query(default=None)):
     """Server-Sent Events feed for live job & auxdata progress."""
@@ -923,14 +981,7 @@ async def jobs_stream(request: Request, batch_id: str | None = Query(default=Non
         while True:
             if await request.is_disconnected():
                 break
-            await asyncio.to_thread(job_runner.poll)
-            payload: dict[str, Any] = {
-                "jobs": job_runner.state(),
-                "aux_job": aux_job.status(),
-            }
-            if batch_id:
-                payload["batch_rows"] = job_runner.batch_rows(batch_id)
-                payload["batch_failed_count"] = len(job_runner.failed_cfgs(batch_id))
+            payload = await asyncio.to_thread(_collect_stream_snapshot, batch_id)
             yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
             await asyncio.sleep(1.5)
 
@@ -1178,8 +1229,14 @@ def list_outputs():
 
 @app.get("/api/outputs/{filename}/download")
 def download_output(filename: str):
-    target = _safe_existing_output(filename)
-    media = "application/x-netcdf" if target.suffix.lower() == ".nc" else "application/octet-stream"
+    target = _safe_existing_output(filename, allow_tif=True)
+    ext = target.suffix.lower()
+    if ext == ".nc":
+        media = "application/x-netcdf"
+    elif ext in (".tif", ".tiff"):
+        media = "image/tiff"
+    else:
+        media = "application/octet-stream"
     return FileResponse(str(target), filename=target.name, media_type=media)
 
 
@@ -1232,12 +1289,26 @@ async def output_flags_preview(filename: str, flag: str | None = Query(default=N
 
 
 @app.get("/api/outputs/{filename}/geotiff")
-async def output_geotiff(filename: str, var: str | None = Query(default=None)):
+async def output_geotiff(
+    filename: str,
+    var: str | None = Query(default=None),
+    all_bands: bool = Query(default=False),
+):
     target = _safe_existing_output(filename)
+    if all_bands and not var:
+        companion = target.with_suffix(".tif")
+        try:
+            if companion.is_file() and companion.stat().st_mtime >= target.stat().st_mtime:
+                return FileResponse(str(companion), filename=companion.name, media_type="image/tiff")
+        except OSError:
+            pass
     job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
     tif = job_runner.RUN_DIR / f"_export_{_uuid.uuid4().hex[:10]}.tif"
     try:
-        await asyncio.to_thread(quicklook.export_geotiff, str(target), str(tif), var or None)
+        if all_bands and not var:
+            await asyncio.to_thread(quicklook.export_geotiff, str(target), str(tif), None, True)
+        else:
+            await asyncio.to_thread(quicklook.export_geotiff, str(target), str(tif), var or None)
         tif_bytes = tif.read_bytes()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -1245,7 +1316,7 @@ async def output_geotiff(filename: str, var: str | None = Query(default=None)):
         tif.unlink(missing_ok=True)
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", target.stem).strip("._") or "export"
     safe_var = re.sub(r"[^A-Za-z0-9._-]+", "_", var or "").strip("._")
-    suffix = f"_{safe_var}" if safe_var else ""
+    suffix = "_all_bands" if (all_bands and not var) else (f"_{safe_var}" if safe_var else "")
     out_name = f"{safe_stem}{suffix}.tif"
     return Response(
         content=tif_bytes,
@@ -1270,7 +1341,7 @@ async def shutdown_app(req: ShutdownReq | None = None):
     }
     _shutdown_flag_path().write_text(json.dumps(payload), encoding="utf-8")
     try:
-        job_runner.cancel(run_id=None)
+        await asyncio.to_thread(job_runner.cancel, None)
     except Exception:
         pass
     _schedule_self_shutdown()

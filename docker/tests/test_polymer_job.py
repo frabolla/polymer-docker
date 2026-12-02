@@ -1087,3 +1087,81 @@ def test_build_level2_datasets_compress_and_run_pops_ui_keys(tmp_path, monkeypat
     assert rc == 0
     for stripped in ("v4_dataset_preset", "datasets", "compress"):
         assert stripped not in captured_pk
+
+
+def test_resolve_external_mask_blocks_config_absolute_path(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    (tmp_path / "input").mkdir()
+    (tmp_path / "auxdata" / "masks").mkdir(parents=True)
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    secret = cfg / ".earthdata.enc"
+    secret.write_text("enc")
+    with pytest.raises(ValueError):
+        pj._resolve_external_mask_path(str(secret))
+
+
+def test_v5_era5_preflight_token_warning_and_auto_ancillary(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    pace = tmp_path / "PACE_OCI.20240401.nc"
+    pace.write_bytes(b"x")
+    monkeypatch.setattr(pj, "_has_cds_credentials", lambda: True)
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: False)
+    monkeypatch.setattr(pj, "_v5_era5_supported", lambda: False)
+
+    err = pj._preflight({"input": str(pace), "sensor": "PACE_OCI", "api": "v5", "ancillary": "ERA5"})
+    assert err and "ERA5" in err
+
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    monkeypatch.setattr(pj.cred, "read_earthdata", lambda migrate=False: {"mode": "token", "token": "t"})
+    pf = pj.inspect_job_preflight({"input": str(pace), "sensor": "PACE_OCI", "api": "v5", "ancillary": "NASA"})
+    assert any("Bearer" in w for w in pf["warnings"])
+
+    captured = {}
+    mod_v5 = types.ModuleType("polymer.main_v5")
+    mod_v5.run_polymer = lambda inp, **kw: (captured.update(kw) or tmp_path / "out.nc")
+    monkeypatch.setitem(sys.modules, "polymer.main_v5", mod_v5)
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
+    pj._run_v5({"input": str(pace), "output_dir": str(tmp_path), "ancillary": "auto"}, {})
+    assert "ancillary" in captured and captured["ancillary"] is None
+
+
+def test_auto_geotiff_export_records_result_and_tolerates_failure(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    import sys
+    import types
+
+    out_nc = tmp_path / "scene.polymer.nc"
+    out_nc.write_bytes(b"nc-data")
+    calls = []
+
+    fake_ql = types.ModuleType("quicklook")
+
+    def fake_multiband(src, dst):
+        calls.append((src, dst))
+        Path(dst).write_bytes(b"II*\x00tif")
+        return ["Rw443", "Rw560", "logchl", "bitmask"]
+
+    fake_ql.export_geotiff_multiband = fake_multiband
+    monkeypatch.setitem(sys.modules, "quicklook", fake_ql)
+
+    tif_out = pj._maybe_export_geotiff({"export_geotiff": True}, str(out_nc))
+    assert tif_out == str(tmp_path / "scene.polymer.tif")
+    assert Path(tif_out).is_file()
+    assert calls == [(str(out_nc), str(tmp_path / "scene.polymer.tif"))]
+
+    # Disabled flag skips export cleanly.
+    assert pj._maybe_export_geotiff({"export_geotiff": False}, str(out_nc)) is None
+
+    # Failures in GeoTIFF export must warn and return None without failing the job.
+    fake_ql.export_geotiff_multiband = lambda src, dst: (_ for _ in ()).throw(RuntimeError("no lat/lon"))
+    assert pj._maybe_export_geotiff({"export_geotiff": True}, str(out_nc)) is None
+
+    res_file = tmp_path / "res.json"
+    pj._write_result(str(res_file), "r1", 0, str(out_nc), "", geotiff=tif_out)
+    assert json.loads(res_file.read_text())["geotiff"] == tif_out

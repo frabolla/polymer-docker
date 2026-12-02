@@ -325,12 +325,11 @@ def normalize_calib(pk: dict) -> None:
 
 
 def _resolve_external_mask_path(path_str: str) -> Path:
-    """Validate that an external mask path stays strictly inside DATA_ROOT."""
+    """Validate that an external mask path stays strictly inside /data/input or /data/auxdata/masks."""
     p = Path(path_str)
-    root = DATA_ROOT.resolve()
+    input_root = (DATA_ROOT / "input").resolve()
+    masks_root = (DATA_ROOT / "auxdata" / "masks").resolve()
     if not p.is_absolute():
-        input_root = (DATA_ROOT / "input").resolve()
-        masks_root = (DATA_ROOT / "auxdata" / "masks").resolve()
         in_input = (input_root / p).resolve()
         in_masks = (masks_root / p).resolve()
         if not in_input.is_relative_to(input_root):
@@ -343,8 +342,8 @@ def _resolve_external_mask_path(path_str: str) -> Path:
             resolved = in_input
     else:
         resolved = p.resolve()
-    if resolved == root or not resolved.is_relative_to(root):
-        raise ValueError("External mask path must be inside /data/.")
+    if not (resolved.is_relative_to(input_root) or resolved.is_relative_to(masks_root)):
+        raise ValueError("External mask path must be inside /data/input or /data/auxdata/masks.")
     return resolved
 
 
@@ -370,7 +369,7 @@ def load_external_mask(
     ext = resolved.suffix.lower()
     arr = None
     if ext == ".npy":
-        arr = np.load(str(resolved))
+        arr = np.load(str(resolved), allow_pickle=False)
     elif ext in (".tif", ".tiff"):
         try:
             import rasterio
@@ -783,21 +782,46 @@ def estimate_total_blocks(cfg: dict) -> int | None:
         return None
 
 
-def _write_result(path: str, run_id: str, rc: int, output: str | None, error: str) -> None:
+def _write_result(
+    path: str,
+    run_id: str,
+    rc: int,
+    output: str | None,
+    error: str,
+    geotiff: str | None = None,
+) -> None:
     if not path:
         return
     try:
         p = Path(path)
         tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(
-            json.dumps(
-                {"run_id": run_id, "rc": rc, "output": output, "error": error},
-                ensure_ascii=False,
-            )
-        )
+        payload = {"run_id": run_id, "rc": rc, "output": output, "error": error}
+        if geotiff:
+            payload["geotiff"] = geotiff
+        tmp.write_text(json.dumps(payload, ensure_ascii=False))
         tmp.replace(p)  # atomic
     except Exception:
         pass
+
+
+def _maybe_export_geotiff(cfg: dict, output_path: str) -> str | None:
+    """Optionally export a native-resolution multi-band EPSG:4326 GeoTIFF next to `output_path`."""
+    if not bool(cfg.get("export_geotiff", False)):
+        return None
+    out_p = Path(output_path)
+    if not out_p.is_file():
+        return None
+    tif_p = out_p.with_suffix(".tif")
+    try:
+        import quicklook
+
+        print(f"[polymer_job] Exporting georeferenced GeoTIFF -> {tif_p}", flush=True)
+        bands = quicklook.export_geotiff_multiband(str(out_p), str(tif_p))
+        print(f"[polymer_job] GEOTIFF -> {tif_p} ({len(bands)} bands)", flush=True)
+        return str(tif_p)
+    except Exception as exc:
+        print(f"[polymer_job] WARNING: GeoTIFF export skipped ({exc})", flush=True)
+        return None
 
 
 def _has_nasa_credentials() -> bool:
@@ -813,6 +837,15 @@ def _has_cds_credentials() -> bool:
 
 def _has_meteo_credentials() -> bool:
     return _has_nasa_credentials() or _has_cds_credentials()
+
+
+def _v5_era5_supported() -> bool:
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec("eoread.ancillary_era5") is not None
+    except ModuleNotFoundError:
+        return False
 
 
 def _preflight(cfg: dict) -> str | None:
@@ -883,6 +916,11 @@ def _preflight(cfg: dict) -> str | None:
         return (
             "Copernicus ERA5 was chosen as the meteorological source, but no CDS "
             "key is saved. Add it in the Setup tab, or choose NASA."
+        )
+    if api == "v5" and kind == "era5" and not _v5_era5_supported():
+        return (
+            "Polymer API v5 does not support Copernicus ERA5 in this eoread version; "
+            "use NASA Earthdata or built-in climatologies ('none'), or switch API to v4."
         )
 
     if sensor == "prisma":
@@ -1012,7 +1050,7 @@ def _probe_mask_shape(mp: Path) -> tuple[int, ...] | None:
         if ext == ".npy":
             import numpy as np
 
-            arr = np.load(str(mp), mmap_mode="r")
+            arr = np.load(str(mp), mmap_mode="r", allow_pickle=False)
             return tuple(int(x) for x in arr.shape)
         if ext in (".tif", ".tiff"):
             import rasterio
@@ -1047,6 +1085,8 @@ def inspect_job_preflight(cfg: dict) -> dict:
         )
     if api == "v4" and src.suffix.lower() == ".csv":
         info.append("Input format: ASCII CSV (Level1_ASCII)")
+        if cfg.get("export_geotiff"):
+            warnings.append("ASCII CSV outputs have no 2D geolocation grid; automatic GeoTIFF export will be skipped.")
     elif _is_snap_netcdf_v4(src, sensor, api):
         info.append("Input format: SNAP NetCDF (Level1_NETCDF)")
 
@@ -1105,6 +1145,14 @@ def inspect_job_preflight(cfg: dict) -> dict:
                 warnings.append("Polymer API v5 ignores custom GSW water threshold (uses default).")
         except (TypeError, ValueError):
             pass
+
+    if api == "v5" and (kind == "nasa" or (kind == "auto" and _auto_ancillary_kind() == "nasa")):
+        ed = cred.read_earthdata(migrate=False)
+        if ed.get("mode") == "token":
+            warnings.append(
+                "Polymer API v5 reads NASA Earthdata credentials from .netrc and ignores Bearer tokens. "
+                "Switch NASA Earthdata to username/password in Setup, or use API v4."
+            )
 
     if api == "v5" and cfg.get("cloudmask_enabled") is False:
         warnings.append("Polymer API v5 ignores disabling cloud mask (uses fixed thresholds).")
@@ -1273,12 +1321,10 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
         pk["gsw_agg"] = int(cfg.get("gsw_agg", 1))
 
     anc_kind = (cfg.get("ancillary") or "auto").lower()
-    if anc_kind == "none":
-        pk["ancillary"] = None
-    elif anc_kind in ("nasa", "era5"):
-        anc = build_v5_ancillary(anc_kind)
-        if anc is not None:
-            pk["ancillary"] = anc
+    if anc_kind in ("auto", "none", "nasa", "era5"):
+        pk["ancillary"] = build_v5_ancillary(anc_kind)
+    else:
+        raise ValueError(f"Unknown ancillary source: {anc_kind!r}")
 
     return run_polymer(Path(cfg["input"]), **call_kw, **pk)
 
@@ -1405,8 +1451,9 @@ def run(args) -> int:
         _write_result(args.result, args.run_id, 1, None, friendly)
         return 1
 
+    geotiff_out = _maybe_export_geotiff(cfg, out)
     print(f"[polymer_job] COMPLETED -> {out}", flush=True)
-    _write_result(args.result, args.run_id, 0, out, "")
+    _write_result(args.result, args.run_id, 0, out, "", geotiff=geotiff_out)
     return 0
 
 

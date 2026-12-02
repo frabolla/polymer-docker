@@ -155,20 +155,27 @@ def clear() -> None:
 
 
 def cancel() -> None:
-    s = _read_json(STATE, None)
-    if s is None:
-        return
-    pid = int(s["pid"])
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(os.getpgid(pid), sig)
-        except (OSError, ProcessLookupError):
-            break
-        time.sleep(0.5)
-        if not _pid_alive(pid):
-            break
-    if not RESULT.exists():  # keep a result the worker wrote before it was stopped
-        RESULT.write_text(json.dumps({"rc": 130, "error": "cancelled"}))
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(RUN_DIR / "auxdata.lock"), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        s = _read_json(STATE, None)
+        if s is None:
+            return
+        pid = int(s["pid"])
+        if _pid_alive(pid):
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(os.getpgid(pid), sig)
+                except (OSError, ProcessLookupError):
+                    break
+                time.sleep(0.5)
+                if not _pid_alive(pid):
+                    break
+        if not RESULT.exists():  # keep a result the worker wrote before it was stopped
+            RESULT.write_text(json.dumps({"rc": 130, "error": "cancelled"}))
+    finally:
+        os.close(fd)
 
 
 def clear_stale_locks() -> int:

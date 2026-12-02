@@ -364,25 +364,26 @@ install_docker_desktop_macos() {
   if ! command -v curl >/dev/null 2>&1 || ! command -v hdiutil >/dev/null 2>&1; then
     return 1
   fi
-  local arch dmg_url tmp_dmg mnt_dir
+  local arch dmg_url tmp_dir tmp_dmg mnt_dir
   arch="$HOST_ARCH"
   if [ "$arch" = "arm64" ]; then
     dmg_url="https://desktop.docker.com/mac/main/arm64/Docker.dmg"
   else
     dmg_url="https://desktop.docker.com/mac/main/amd64/Docker.dmg"
   fi
-  tmp_dmg="$(mktemp -t polymer-docker-desktop).dmg"
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/polymer-docker-desktop.XXXXXX")"
+  tmp_dmg="$tmp_dir/Docker.dmg"
   mnt_dir="/Volumes/Docker"
 
   echo "${C_TEAL}▸ $(msg "Downloading Docker Desktop ($arch)..." "Download di Docker Desktop ($arch)...")${C_RESET}"
   if ! curl -fL --progress-bar "$dmg_url" -o "$tmp_dmg"; then
-    rm -f "$tmp_dmg"
+    rm -rf "$tmp_dir"
     return 1
   fi
 
   echo "${C_TEAL}▸ $(msg "Installing Docker.app into /Applications..." "Installazione di Docker.app in /Applications...")${C_RESET}"
   if ! hdiutil attach "$tmp_dmg" -nobrowse -quiet; then
-    rm -f "$tmp_dmg"
+    rm -rf "$tmp_dir"
     return 1
   fi
   if [ -d "/Volumes/Docker/Docker.app" ]; then
@@ -390,7 +391,7 @@ install_docker_desktop_macos() {
     ditto "/Volumes/Docker/Docker.app" "/Applications/Docker.app"
   fi
   hdiutil detach "$mnt_dir" -quiet 2>/dev/null || true
-  rm -f "$tmp_dmg"
+  rm -rf "$tmp_dir"
 
   if [ ! -d "/Applications/Docker.app" ]; then
     return 1
@@ -451,22 +452,23 @@ install_docker_desktop_linux() {
       distro_codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
     fi
     if [ -n "$distro_id" ] && [ -n "$distro_codename" ]; then
-      local tmp_deb
-      tmp_deb="$(mktemp -t polymer-docker-desktop).deb"
+      local tmp_dir tmp_deb
+      tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/polymer-docker-desktop.XXXXXX")"
+      tmp_deb="$tmp_dir/docker-desktop-amd64.deb"
       echo "${C_TEAL}▸ $(msg "Configuring Docker repository and downloading Docker Desktop (amd64)..." "Configurazione repository Docker e download di Docker Desktop (amd64)...")${C_RESET}"
-      sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg || { rm -f "$tmp_deb"; return 1; }
+      sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg || { rm -rf "$tmp_dir"; return 1; }
       sudo install -m 0755 -d /etc/apt/keyrings
-      curl -fsSL "https://download.docker.com/linux/${distro_id}/gpg" | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg || { rm -f "$tmp_deb"; return 1; }
+      curl -fsSL "https://download.docker.com/linux/${distro_id}/gpg" | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg || { rm -rf "$tmp_dir"; return 1; }
       sudo chmod a+r /etc/apt/keyrings/docker.gpg
       echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/${distro_id} ${distro_codename} stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
-      sudo apt-get update || { rm -f "$tmp_deb"; return 1; }
+      sudo apt-get update || { rm -rf "$tmp_dir"; return 1; }
       if curl -fL --progress-bar "https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb" -o "$tmp_deb"; then
         sudo apt-get install -y "$tmp_deb"
         local rc=$?
-        rm -f "$tmp_deb"
+        rm -rf "$tmp_dir"
         return "$rc"
       fi
-      rm -f "$tmp_deb"
+      rm -rf "$tmp_dir"
     fi
   fi
   return 1
@@ -905,11 +907,18 @@ do_status() {
   fi
 }
 
-_LIVE_JOB_LOG_PY="import pathlib, time
+_LIVE_JOB_LOG_PY="import os, pathlib, select, sys, time
 d = pathlib.Path('/data/output/_run')
 pos = {}
 now = time.time()
-files = sorted(d.glob('*.log'), key=lambda p: p.stat().st_mtime) if d.is_dir() else []
+entries = []
+if d.is_dir():
+    for p in d.glob('*.log'):
+        try:
+            entries.append((p.stat().st_mtime, p))
+        except OSError:
+            pass
+files = [p for _, p in sorted(entries, key=lambda x: x[0])]
 for i, p in enumerate(files):
     try:
         st = p.stat()
@@ -920,6 +929,7 @@ for i, p in enumerate(files):
         pos[p] = st.st_size
     except OSError:
         pass
+stdin_fd = sys.stdin.fileno()
 while True:
     if d.is_dir():
         for p in sorted(d.glob('*.log')):
@@ -941,25 +951,44 @@ while True:
                             print(f'[{p.stem}] {ln}', flush=True)
                 except OSError:
                     pass
-    time.sleep(0.4)"
+    try:
+        r, _, _ = select.select([stdin_fd], [], [], 0.4)
+        if r and not os.read(stdin_fd, 64):
+            break
+    except (OSError, ValueError):
+        break"
 
 do_logs() {
   ensure_docker || return 1
   setup_compose_env
   echo "${C_DIM}$(msg "Live container + execution logs (press Ctrl+C to return)..." "Log live del container ed esecuzione (premi Ctrl+C per uscire)...")${C_RESET}"
   echo
-  local tail_pid=""
+  local tail_pid="" tail_dir="" tail_fifo=""
+  _cleanup_logs_tail() {
+    exec 3>&- 2>/dev/null || true
+    if [ -n "$tail_pid" ]; then
+      kill "$tail_pid" 2>/dev/null || true
+      wait "$tail_pid" 2>/dev/null || true
+      tail_pid=""
+    fi
+    if [ -n "$tail_dir" ]; then
+      rm -rf "$tail_dir" 2>/dev/null || true
+      tail_dir=""
+    fi
+  }
   if container_running; then
-    MSYS_NO_PATHCONV=1 docker exec "$CONTAINER" python -u -c "$_LIVE_JOB_LOG_PY" 2>/dev/null &
-    tail_pid=$!
-    trap 'kill "$tail_pid" 2>/dev/null || true' EXIT INT TERM
+    tail_dir="$(mktemp -d "${TMPDIR:-/tmp}/polymer-logs.XXXXXX")"
+    tail_fifo="$tail_dir/in"
+    if mkfifo "$tail_fifo" 2>/dev/null; then
+      exec 3<>"$tail_fifo"
+      MSYS_NO_PATHCONV=1 docker exec -i "$CONTAINER" python -u -c "$_LIVE_JOB_LOG_PY" <&3 2>/dev/null &
+      tail_pid=$!
+      trap '_cleanup_logs_tail; cleanup_terminal' EXIT INT TERM
+    fi
   fi
   docker compose "${COMPOSE_ARGS[@]}" logs -f --tail=50 || true
-  if [ -n "$tail_pid" ]; then
-    kill "$tail_pid" 2>/dev/null || true
-    wait "$tail_pid" 2>/dev/null || true
-    trap - EXIT INT TERM
-  fi
+  _cleanup_logs_tail
+  trap cleanup_terminal EXIT INT TERM
 }
 
 _validate_folder_path() {
@@ -1388,7 +1417,7 @@ _cli_run_polymer() {
     esac
   done
 
-  _run_in_container micromamba run -n polymer python -c "from polymer.cli import main; import sys; main(sys.argv[1:])" ${mapped_args[@]+"${mapped_args[@]}"}
+  _run_in_container micromamba run -n polymer python -c "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])" ${mapped_args[@]+"${mapped_args[@]}"}
 }
 
 _cli_run_postprocess_modis() {

@@ -529,7 +529,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 
 /* ============================================================ setup */
 .setup-progress { display: flex; gap: 8px; flex-wrap: wrap; }
-.setup-pill { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px 0 6px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); font-weight: 600; font-size: 13px; }
+.setup-pill { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px 0 6px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); font-family: inherit; font-weight: 600; font-size: 13px; cursor: pointer; }
 .setup-pill:hover { text-decoration: none; border-color: var(--accent-line); }
 .setup-pill-n { width: 24px; height: 24px; border-radius: 50%; background: var(--warn-soft); color: var(--warn); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
 .setup-pill.is-ok .setup-pill-n { background: var(--ok-soft); color: var(--ok); }

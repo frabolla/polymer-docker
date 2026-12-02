@@ -512,10 +512,18 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Preparazione incompleta: servono i moduli compilati e i dati ausiliari. Apri la pagina **Preparazione**.",
     },
     "process.fmt_help": {
-        "en": "HDF is Polymer's native Level-2 format. NetCDF is more portable. "
-              "The pixel values are the same.",
-        "it": "HDF è il formato Level-2 nativo di Polymer. NetCDF è più portabile. "
-              "I valori dei pixel sono identici.",
+        "en": "NetCDF (.nc) is portable and recommended across Python/GIS tools. "
+              "HDF4 (.hdf) is Polymer's legacy format. The pixel values are identical.",
+        "it": "NetCDF (.nc) è portabile e consigliato per gli strumenti Python/GIS. "
+              "HDF4 (.hdf) è il formato legacy di Polymer. I valori dei pixel sono identici.",
+    },
+    "process.export_geotiff": {
+        "en": "Also export georeferenced GeoTIFF (.tif)",
+        "it": "Esporta anche GeoTIFF georeferenziato (.tif)",
+    },
+    "process.export_geotiff_help": {
+        "en": "Automatically generates a multi-band EPSG:4326 GeoTIFF next to the Polymer output so QGIS, ArcGIS and ENVI open it with full georeferencing.",
+        "it": "Genera automaticamente un GeoTIFF multi-banda EPSG:4326 accanto all'output Polymer, pronto da aprire georeferenziato in QGIS, ArcGIS ed ENVI.",
     },
     "process.ancillary_help": {
         "en": "Where Polymer gets ozone / wind / pressure. Pick it yourself each "
@@ -547,8 +555,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     "landmask.mask": {"en": "Mask land out (default)", "it": "Escludi la terra (predefinito)"},
     "landmask.process": {"en": "Correct land pixels too", "it": "Correggi anche i pixel di terra"},
     "landmask.gsw": {"en": "Use the GSW land mask", "it": "Usa la maschera GSW"},
-    "fmt.hdf4": {"en": "HDF (.hdf) — recommended", "it": "HDF (.hdf) — consigliato"},
-    "fmt.netcdf4": {"en": "NetCDF (.nc)", "it": "NetCDF (.nc)"},
+    "fmt.netcdf4": {"en": "NetCDF (.nc) — recommended", "it": "NetCDF (.nc) — consigliato"},
+    "fmt.hdf4": {"en": "HDF (.hdf)", "it": "HDF (.hdf)"},
     "process.no_products": {
         "en": "No products in `data/input/`. Copy your Level-1 products there "
               "(`.SEN3`, `.SAFE` folders, `.N1`, `.L1C`, `.he5` files …) and reload "
@@ -1514,6 +1522,9 @@ _STRINGS: dict[str, dict[str, str]] = {
     "results.flag_summary": {"en": "Summary (water / land / cloud / external)", "it": "Riepilogo (acqua / terra / nuvole / esterna)"},
     "results.download_png": {"en": "Save preview PNG", "it": "Salva anteprima PNG"},
     "results.export_geotiff": {"en": "Export GeoTIFF", "it": "Esporta GeoTIFF"},
+    "results.export_geotiff_all": {"en": "Export GeoTIFF (all bands)", "it": "Esporta GeoTIFF (tutte le bande)"},
+    "results.download_geotiff": {"en": "Download GeoTIFF (.tif)", "it": "Scarica GeoTIFF (.tif)"},
+    "ui.sum.geotiff": {"en": "GeoTIFF", "it": "GeoTIFF"},
 
     # -- processing profiles
     "profiles.title": {"en": "Saved configuration profiles", "it": "Profili di configurazione salvati"},

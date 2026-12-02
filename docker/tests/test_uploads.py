@@ -113,3 +113,14 @@ def test_save_upload_stream_empty_filename(tmp_path, monkeypatch):
     assert uploads.save_upload_stream("", io.BytesIO(b"x")) == "ignored: empty filename"
     assert uploads.save_upload_stream(".", io.BytesIO(b"x")) == "ignored: empty filename"
     assert uploads.save_upload_stream("..", io.BytesIO(b"x")) == "ignored: empty filename"
+
+
+def test_save_upload_stream_normalizes_windows_paths_and_rejects_dotfiles(tmp_path, monkeypatch):
+    monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
+    msg_win = uploads.save_upload_stream(r"C:\Users\alice\data\scene.nc", io.BytesIO(b"payload"))
+    assert msg_win == "saved: scene.nc"
+    assert (tmp_path / "scene.nc").read_bytes() == b"payload"
+
+    msg_dot = uploads.save_upload_stream(".hidden.nc", io.BytesIO(b"nope"))
+    assert "ignored" in msg_dot
+    assert not (tmp_path / ".hidden.nc").exists()

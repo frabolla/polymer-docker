@@ -599,3 +599,85 @@ def test_open_folder_endpoint_acks_timeout_and_traversal(client, monkeypatch):
     assert client.post("/api/folders/open", json={"kind": "input", "sub": "../config"}).status_code == 400
     assert client.post("/api/folders/open", json={"kind": "config", "sub": "profiles"}).status_code == 400
     assert client.post("/api/folders/open", json={"kind": "etc"}).status_code == 422
+
+
+def test_csrf_origin_and_sec_fetch_guard_blocks_cross_site_mutations(client):
+    assert client.post(
+        "/api/licence/accept",
+        headers={"Origin": "https://evil.example"},
+    ).status_code == 403
+    assert client.post(
+        "/api/licence/accept",
+        headers={"Origin": "null"},
+    ).status_code == 403
+    assert client.post(
+        "/api/licence/accept",
+        headers={"Referer": "https://evil.example/page"},
+    ).status_code == 403
+    assert client.post(
+        "/api/licence/accept",
+        headers={"Sec-Fetch-Site": "cross-site"},
+    ).status_code == 403
+    assert client.get("/api/health", headers={"Host": ""}).status_code == 403
+
+    # Same-origin localhost request is allowed.
+    ok = client.post(
+        "/api/licence/accept",
+        headers={"Origin": "http://localhost:8501", "Sec-Fetch-Site": "same-origin"},
+    )
+    assert ok.status_code == 200
+
+
+def test_default_format_netcdf4_and_geotiff_outputs(client, monkeypatch):
+    import params_schema
+
+    assert params_schema.OUTPUT_FORMATS[0] == "netcdf4"
+
+    (server.INPUT_DIR / "S3A_OL_1_EFR.SEN3").mkdir()
+    r_enq = client.post(
+        "/api/jobs/enqueue",
+        json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "S3A_OL_1_EFR.SEN3", "export_geotiff": True}]},
+    )
+    assert r_enq.status_code == 200
+    rid = r_enq.json()["state"]["active"][0]["run_id"]
+    cfg = client.get(f"/api/jobs/{rid}/config").json()["cfg"]
+    assert cfg["fmt"] == "netcdf4"
+    assert cfg["export_geotiff"] is True
+
+    # Companion .tif is surfaced on /api/outputs and downloadable directly or via ?all_bands=true.
+    nc = server.OUTPUT_DIR / "scene.polymer.nc"
+    tif = server.OUTPUT_DIR / "scene.polymer.tif"
+    nc.write_bytes(b"nc")
+    tif.write_bytes(b"TIF-DATA")
+
+    files = client.get("/api/outputs").json()["files"]
+    assert len(files) == 1
+    assert files[0]["name"] == "scene.polymer.nc"
+    assert files[0]["geotiff_file"] == "scene.polymer.tif"
+
+    dl = client.get("/api/outputs/scene.polymer.tif/download")
+    assert dl.status_code == 200
+    assert dl.headers["content-type"].startswith("image/tiff")
+    assert dl.content == b"TIF-DATA"
+
+    # ?all_bands=true serves the up-to-date companion directly.
+    all_resp = client.get("/api/outputs/scene.polymer.nc/geotiff?all_bands=true")
+    assert all_resp.status_code == 200
+    assert all_resp.content == b"TIF-DATA"
+
+    # Without a companion, ?all_bands=true delegates to quicklook.export_geotiff(..., all_bands=True).
+    tif.unlink()
+    seen = {}
+
+    def fake_export(src, dst, var=None, all_bands=False):
+        seen["args"] = (var, all_bands)
+        from pathlib import Path
+
+        Path(dst).write_bytes(b"GENERATED-ALL")
+        return "All bands (5)"
+
+    monkeypatch.setattr(server.quicklook, "export_geotiff", fake_export)
+    gen_resp = client.get("/api/outputs/scene.polymer.nc/geotiff?all_bands=true")
+    assert gen_resp.status_code == 200
+    assert gen_resp.content == b"GENERATED-ALL"
+    assert seen["args"] == (None, True)

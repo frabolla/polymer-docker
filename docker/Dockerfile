@@ -124,7 +124,7 @@ COPY LICENCE.TXT  /app/LICENCE.TXT
 COPY VERSION      /app/VERSION
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh \
-    && printf '#!/bin/sh\nexec micromamba run -n polymer python -c "from polymer.cli import main; import sys; main(sys.argv[1:])" "$@"\n' > /usr/local/bin/polymer \
+    && printf '#!/bin/sh\nexec micromamba run -n polymer python -c "import sys; sys.path.insert(0, '\''/app'\''); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])" "$@"\n' > /usr/local/bin/polymer \
     && chmod +x /usr/local/bin/polymer
 
 EXPOSE 8501

@@ -392,6 +392,7 @@ def _finalize(cur: dict) -> None:
         "duration_s": round(time.time() - cur.get("started_ts", time.time()), 1),
         "result": "ok" if rc == 0 else f"error ({rc})",
         "output": res.get("output") or "",
+        "geotiff": res.get("geotiff") or "",
         "error": err,
         "run_id": cur["run_id"],
         "batch_id": cur.get("batch_id", ""),
@@ -400,19 +401,36 @@ def _finalize(cur: dict) -> None:
     _append_history(row)
 
 
-def _prune(active_ids: set[str] | None = None) -> None:
+def _sorted_by_mtime(paths) -> list[Path]:
+    entries: list[tuple[float, Path]] = []
+    for p in paths:
+        try:
+            entries.append((p.stat().st_mtime, p))
+        except OSError:
+            continue
+    return [p for _, p in sorted(entries, key=lambda x: x[0])]
+
+
+def _prune(
+    active_ids: set[str] | None = None,
+    active_batch_ids: set[str] | None = None,
+) -> None:
     """Cap the size of _run/ and _jobs.log so they do not grow forever."""
     keep_ids = active_ids or set()
+    keep_batches = active_batch_ids or set()
     try:
-        cfgs = sorted(RUN_DIR.glob("*.cfg.json"), key=lambda p: p.stat().st_mtime)
+        cfgs = _sorted_by_mtime(RUN_DIR.glob("*.cfg.json"))
         for old in cfgs[:-KEEP_RUNS]:
             rid = old.name[: -len(".cfg.json")]
             if rid in keep_ids:
                 continue
             for suffix in (".cfg.json", ".log", ".result.json", ".result.json.tmp"):
                 (RUN_DIR / f"{rid}{suffix}").unlink(missing_ok=True)
-        batches = sorted(RUN_DIR.glob("batch_*.json"), key=lambda p: p.stat().st_mtime)
+        batches = _sorted_by_mtime(RUN_DIR.glob("batch_*.json"))
         for old in batches[:-KEEP_RUNS]:
+            bid = old.name[len("batch_") : -len(".json")]
+            if bid in keep_batches:
+                continue
             old.unlink(missing_ok=True)
     except Exception:
         pass
@@ -420,12 +438,16 @@ def _prune(active_ids: set[str] | None = None) -> None:
         if JOBS_LOG.exists():
             lines = JOBS_LOG.read_text().splitlines()
             if len(lines) > JOBS_LOG_MAX_LINES:
-                JOBS_LOG.write_text("\n".join(lines[-JOBS_LOG_MAX_LINES:]) + "\n")
+                tmp = JOBS_LOG.with_name(f".{JOBS_LOG.name}.{uuid.uuid4().hex[:6]}.tmp")
+                tmp.write_text("\n".join(lines[-JOBS_LOG_MAX_LINES:]) + "\n")
+                tmp.replace(JOBS_LOG)
     except Exception:
         pass
 
 
 def _kill_process_group(pid: int) -> None:
+    if not _pid_alive(pid):
+        return
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(os.getpgid(pid), sig)
@@ -454,16 +476,22 @@ def poll() -> None:
         max_workers = _read_settings_unlocked()["max_workers"]
         q = _read_json(QUEUE, [])
         started_any = False
-        while len(still_running) < max_workers and q:
-            nxt = q.pop(0)
-            still_running.append(_start(nxt, max_workers))
-            started_any = True
-
-        if finalized_any or started_any or len(still_running) != len(active):
-            _write_json(ACTIVE, still_running)
-            _write_json(QUEUE, q)
+        try:
+            while len(still_running) < max_workers and q:
+                nxt = q[0]
+                started = _start(nxt, max_workers)
+                q.pop(0)
+                still_running.append(started)
+                started_any = True
+        finally:
+            if finalized_any or started_any or len(still_running) != len(active):
+                _write_json(ACTIVE, still_running)
+                _write_json(QUEUE, q)
         if finalized_any:
-            _prune({c["run_id"] for c in still_running})
+            keep_ids = {c["run_id"] for c in still_running}
+            keep_ids.update(it.get("run_id", "") for it in q if it.get("run_id"))
+            keep_batches = {c.get("batch_id", "") for c in (*still_running, *q) if c.get("batch_id")}
+            _prune(keep_ids, keep_batches)
 
 
 def cancel(run_id: str | None = None) -> bool:
@@ -530,12 +558,19 @@ def cancel(run_id: str | None = None) -> bool:
         if cancelled:
             # Fill freed slot immediately from queue if anything is waiting.
             max_workers = _read_settings_unlocked()["max_workers"]
-            while len(remaining) < max_workers and q:
-                nxt = q.pop(0)
-                remaining.append(_start(nxt, max_workers))
-            _write_json(ACTIVE, remaining)
-            _write_json(QUEUE, q)
-            _prune({c["run_id"] for c in remaining})
+            try:
+                while len(remaining) < max_workers and q:
+                    nxt = q[0]
+                    started = _start(nxt, max_workers)
+                    q.pop(0)
+                    remaining.append(started)
+            finally:
+                _write_json(ACTIVE, remaining)
+                _write_json(QUEUE, q)
+            keep_ids = {c["run_id"] for c in remaining}
+            keep_ids.update(it.get("run_id", "") for it in q if it.get("run_id"))
+            keep_batches = {c.get("batch_id", "") for c in (*remaining, *q) if c.get("batch_id")}
+            _prune(keep_ids, keep_batches)
 
     return cancelled
 
@@ -790,14 +825,30 @@ def _compute_batch_progress(
     }
 
 
+def _apply_fallback_eta(view: dict, fallback_dur_s: float | None) -> dict:
+    """Fill estimated ETA/progress when block totals are unavailable without re-reading logs."""
+    if view.get("blocks_total") and view["blocks_total"] > 0:
+        return view
+    if fallback_dur_s and fallback_dur_s > 0 and view.get("phase") != "meteo":
+        elapsed = view.get("elapsed_s", 0)
+        view = {
+            **view,
+            "eta_s": max(0, int(round(fallback_dur_s - elapsed))),
+            "eta_estimated": True,
+            "progress_pct": round(min(95.0, (elapsed / fallback_dur_s) * 100.0), 1),
+        }
+    return view
+
+
 def state() -> dict:
     """Snapshot for the UI. Call poll() first."""
-    active = _read_active_unlocked()
-    q = _read_json(QUEUE, [])
-    max_workers = _read_settings_unlocked()["max_workers"]
+    with _Lock():
+        active = _read_active_unlocked()
+        q = _read_json(QUEUE, [])
+        max_workers = _read_settings_unlocked()["max_workers"]
     history_rows = read_history() if (active or q) else []
 
-    # First pass for active views (to discover block-based duration estimates)
+    # Read each active log once, then apply fallback ETA in-memory for tasks without blocks_total.
     prelim_views = [_format_active(c) for c in active]
     active_batches = {
         x.get("batch_id", "") for x in (*active, *q) if x.get("batch_id")
@@ -805,8 +856,7 @@ def state() -> dict:
     done_in_batches = [r for r in history_rows if r.get("batch_id") in active_batches]
     avg_dur = _estimate_avg_task_duration(prelim_views, done_in_batches, history_rows)
 
-    # Second pass fills fallback ETA for tasks without blocks_total (e.g. PRISMA/v5)
-    active_views = [_format_active(c, fallback_dur_s=avg_dur) for c in active]
+    active_views = [_apply_fallback_eta(v, avg_dur) for v in prelim_views]
     queue_views = [
         {
             "run_id": it.get("run_id", ""),
@@ -827,6 +877,10 @@ def state() -> dict:
 
     snap: dict = {
         "running": len(active_views) > 0,
+        "counts": {
+            "running": len(active_views),
+            "queued": len(queue_views),
+        },
         "active": active_views,
         "queued": len(queue_views),
         "queue": queue_views,

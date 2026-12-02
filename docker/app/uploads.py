@@ -9,6 +9,8 @@ never reside in RAM.
 """
 from __future__ import annotations
 
+import io
+import secrets
 import shutil
 import zipfile
 from pathlib import Path
@@ -60,7 +62,7 @@ def _copy_stream_to_path(stream: BinaryIO, target: Path) -> None:
     """Stream chunks to `target` without loading the file into RAM."""
     free = shutil.disk_usage(str(target.parent)).free
     written = 0
-    tmp = target.with_name(f".{target.name}.part")
+    tmp = target.with_name(f".{target.name}.{secrets.token_hex(6)}.part")
     try:
         with tmp.open("wb") as out:
             while True:
@@ -100,16 +102,22 @@ def _extract_zip_file(tmp_zip: Path, orig_name: str) -> str:
         tmp_zip.unlink(missing_ok=True)
 
 
+def _clean_filename(filename: str) -> str:
+    return Path((filename or "").replace("\\", "/")).name
+
+
 def save_upload_stream(filename: str, stream: BinaryIO) -> str:
     """Persist a single file-like stream into INPUT_DIR with bounded RAM."""
     INPUT_DIR.mkdir(parents=True, exist_ok=True)
-    name = Path(filename or "").name
+    name = _clean_filename(filename)
     if not name or name in (".", ".."):
         return "ignored: empty filename"
+    if name.startswith("."):
+        return f"ignored {name}: hidden files are not allowed"
     ext = Path(name).suffix.lower()
 
     if ext == ".zip":
-        tmp_zip = INPUT_DIR / f".{Path(name).stem}.upload.zip"
+        tmp_zip = INPUT_DIR / f".{Path(name).stem}.{secrets.token_hex(6)}.upload.zip"
         try:
             _copy_stream_to_path(stream, tmp_zip)
         except Exception as exc:
@@ -136,23 +144,10 @@ def save_uploads(uploaded_files) -> list[str]:
     messages: list[str] = []
 
     for uf in uploaded_files or []:
-        name = Path(getattr(uf, "filename", None) or getattr(uf, "name", "")).name
+        raw_name = getattr(uf, "filename", None) or getattr(uf, "name", "")
         if hasattr(uf, "file") and uf.file is not None:
-            messages.append(save_upload_stream(name, uf.file))
+            messages.append(save_upload_stream(raw_name, uf.file))
             continue
-
-        ext = Path(name).suffix.lower()
-        if ext == ".zip":
-            tmp_zip = INPUT_DIR / f".{Path(name).stem}.upload.zip"
-            tmp_zip.write_bytes(uf.getbuffer())
-            messages.append(_extract_zip_file(tmp_zip, name))
-        elif ext in SINGLE_FILE_EXT:
-            (INPUT_DIR / name).write_bytes(uf.getbuffer())
-            messages.append(f"saved: {name}")
-        else:
-            messages.append(
-                f"ignored {name}: use a .zip for folder products, or one of "
-                + ", ".join(sorted(SINGLE_FILE_EXT))
-            )
+        messages.append(save_upload_stream(raw_name, io.BytesIO(uf.getbuffer())))
 
     return messages

@@ -19,6 +19,7 @@ import hmac
 import json
 import os
 import secrets
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -26,6 +27,7 @@ from pathlib import Path
 
 _DEFAULT_CONFIG_DIR = Path(os.environ.get("HOME", "/data/config"))
 _DEFAULT_SECRET_KEY_PATH = Path("/etc/polymer-secrets/cred.key")
+_FALLBACK_KEY_WARNED = False
 
 CONFIG_DIR = _DEFAULT_CONFIG_DIR
 NETRC = CONFIG_DIR / ".netrc"
@@ -41,6 +43,9 @@ _PBKDF2_ITERS = 100_000
 def _effective_config_dir() -> Path:
     if CONFIG_DIR != _DEFAULT_CONFIG_DIR:
         return CONFIG_DIR
+    orig = os.environ.get("POLYMER_ORIG_CONFIG_DIR", "").strip()
+    if orig:
+        return Path(orig)
     return Path(os.environ.get("HOME", str(CONFIG_DIR)))
 
 
@@ -64,13 +69,16 @@ def _earthdata_enc_path() -> Path:
 
 def _write_private(path: Path, text: str) -> None:
     """Write `text` to `path` with mode 0600 from the start (no world-readable window)."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.unlink(missing_ok=True)
+    tmp = path.with_name(f"{path.name}.{secrets.token_hex(6)}.tmp")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o600)
+        tmp.replace(path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _ensure_config_dir() -> None:
@@ -83,6 +91,7 @@ def _ensure_config_dir() -> None:
 
 
 def _secret_key_file() -> Path:
+    global _FALLBACK_KEY_WARNED
     # When running inside Docker with the polymer_secrets volume (and not in a
     # monkeypatched test CONFIG_DIR), keep the key inside /etc/polymer-secrets.
     if SECRET_KEY_PATH != _DEFAULT_SECRET_KEY_PATH:
@@ -90,7 +99,16 @@ def _secret_key_file() -> Path:
     if CONFIG_DIR == _DEFAULT_CONFIG_DIR and _DEFAULT_SECRET_KEY_PATH.parent.is_dir():
         if os.access(_DEFAULT_SECRET_KEY_PATH.parent, os.W_OK) or _DEFAULT_SECRET_KEY_PATH.is_file():
             return _DEFAULT_SECRET_KEY_PATH
-    return _effective_config_dir() / ".cred.key"
+    fallback = _effective_config_dir() / ".cred.key"
+    if CONFIG_DIR == _DEFAULT_CONFIG_DIR and not _FALLBACK_KEY_WARNED:
+        _FALLBACK_KEY_WARNED = True
+        print(
+            f"[credentials] WARNING: {_DEFAULT_SECRET_KEY_PATH.parent} is unavailable; "
+            f"storing encryption key at {fallback}",
+            file=sys.stderr,
+            flush=True,
+        )
+    return fallback
 
 
 def _get_or_create_secret_key(create: bool = True) -> str | None:
@@ -241,14 +259,53 @@ def _read_legacy_netrc(netrc_path: Path) -> dict:
     return {}
 
 
+def _strip_earthdata_lines(text: str) -> list[str]:
+    """Remove single-line or multi-line `machine urs.earthdata.nasa.gov` blocks."""
+    kept: list[str] = []
+    skipping = False
+    for ln in text.splitlines():
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            if not skipping:
+                kept.append(ln)
+            continue
+        toks = _netrc_tokens(stripped)
+        if not toks:
+            continue
+        head = toks[0]
+        if head == "machine":
+            if len(toks) >= 2 and toks[1] == EARTHDATA_MACHINE:
+                skipping = True
+                # Preserve any trailing stanza on the same line (rare, e.g. `machine ... machine other ...`).
+                rest_idx = None
+                for i in range(2, len(toks)):
+                    if toks[i] in ("machine", "default", "macdef"):
+                        rest_idx = i
+                        break
+                if rest_idx is not None:
+                    skipping = False
+                    kept.append(" ".join(_netrc_quote(t) for t in toks[rest_idx:]))
+                continue
+            skipping = False
+            kept.append(ln)
+            continue
+        if head in ("default", "macdef"):
+            skipping = False
+            kept.append(ln)
+            continue
+        if not skipping:
+            kept.append(ln)
+    return kept
+
+
 def _strip_earthdata_from_netrc(netrc_path: Path) -> None:
     if not netrc_path.is_file():
         return
-    lines = [
-        ln for ln in netrc_path.read_text(encoding="utf-8").splitlines() if EARTHDATA_MACHINE not in ln
-    ]
-    if any(ln.strip() for ln in lines):
-        _write_private(netrc_path, "\n".join(ln for ln in lines if ln.strip()) + "\n")
+    lines = _strip_earthdata_lines(netrc_path.read_text(encoding="utf-8"))
+    if lines:
+        _write_private(netrc_path, "\n".join(lines) + "\n")
     else:
         netrc_path.unlink(missing_ok=True)
 
@@ -343,8 +400,10 @@ def earthdata_runtime_env():
         return
 
     old_home = os.environ.get("HOME")
+    old_orig_cfg = os.environ.get("POLYMER_ORIG_CONFIG_DIR")
     old_wgetrc = os.environ.get("WGETRC")
     old_cdsrc = os.environ.get("CDSAPI_RC")
+    orig_cfg = _effective_config_dir()
     cds_rc = _cdsapirc_path()
     netrc_src = _netrc_path()
 
@@ -356,6 +415,7 @@ def earthdata_runtime_env():
             pass
         if not old_cdsrc and cds_rc.is_file():
             os.environ["CDSAPI_RC"] = str(cds_rc)
+        os.environ["POLYMER_ORIG_CONFIG_DIR"] = str(orig_cfg)
         os.environ["HOME"] = str(tmp)
 
         if ed.get("mode") == "token":
@@ -365,11 +425,7 @@ def earthdata_runtime_env():
         else:
             lines: list[str] = []
             if netrc_src.is_file():
-                lines = [
-                    ln
-                    for ln in netrc_src.read_text(encoding="utf-8").splitlines()
-                    if EARTHDATA_MACHINE not in ln and ln.strip()
-                ]
+                lines = _strip_earthdata_lines(netrc_src.read_text(encoding="utf-8"))
             lines.append(
                 f"machine {EARTHDATA_MACHINE} login {_netrc_quote(ed['login'])} "
                 f"password {_netrc_quote(ed['password'])}"
@@ -383,6 +439,10 @@ def earthdata_runtime_env():
                 os.environ.pop("HOME", None)
             else:
                 os.environ["HOME"] = old_home
+            if old_orig_cfg is None:
+                os.environ.pop("POLYMER_ORIG_CONFIG_DIR", None)
+            else:
+                os.environ["POLYMER_ORIG_CONFIG_DIR"] = old_orig_cfg
             if old_wgetrc is None:
                 os.environ.pop("WGETRC", None)
             else:
@@ -391,6 +451,12 @@ def earthdata_runtime_env():
                 os.environ.pop("CDSAPI_RC", None)
             else:
                 os.environ["CDSAPI_RC"] = old_cdsrc
+
+
+def run_with_earthdata(fn, *args, **kwargs):
+    """Run `fn(*args, **kwargs)` inside `earthdata_runtime_env()`."""
+    with earthdata_runtime_env():
+        return fn(*args, **kwargs)
 
 
 # ---------------------------------------------------------------------------- CDS

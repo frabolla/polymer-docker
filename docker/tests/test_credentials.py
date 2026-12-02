@@ -149,3 +149,48 @@ def test_test_earthdata_bearer_token(monkeypatch):
 def test_cds_file_is_private(cfgdir):
     cred.write_cds("KEY123")
     assert stat.S_IMODE((cfgdir / ".cdsapirc").stat().st_mode) == 0o600
+
+
+def test_multiline_netrc_migration_strips_plaintext_credentials(cfgdir):
+    (cfgdir / ".netrc").write_text(
+        "machine other.example.org\n"
+        "  login other_user\n"
+        "  password other_secret\n"
+        "machine urs.earthdata.nasa.gov\n"
+        "  login nasa_user\n"
+        "  password nasa_super_secret\n"
+        "machine third.example.org login u3 password p3\n",
+        encoding="utf-8",
+    )
+    migrated = cred.read_earthdata(migrate=True)
+    assert migrated == {"mode": "password", "login": "nasa_user", "password": "nasa_super_secret"}
+    remaining = (cfgdir / ".netrc").read_text(encoding="utf-8")
+    assert "urs.earthdata.nasa.gov" not in remaining
+    assert "nasa_user" not in remaining
+    assert "nasa_super_secret" not in remaining
+    assert "other.example.org" in remaining and "other_secret" in remaining
+    assert "third.example.org" in remaining and "p3" in remaining
+
+
+def test_token_credentials_still_detected_inside_runtime_env(tmp_path, monkeypatch):
+    """When HOME is redirected inside earthdata_runtime_env(), has_earthdata() still works."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(cred, "CONFIG_DIR", cred._DEFAULT_CONFIG_DIR)
+    monkeypatch.setattr(cred, "NETRC", cred._DEFAULT_CONFIG_DIR / ".netrc")
+    monkeypatch.setattr(cred, "CDSAPIRC", cred._DEFAULT_CONFIG_DIR / ".cdsapirc")
+    monkeypatch.setattr(cred, "EARTHDATA_ENC", cred._DEFAULT_CONFIG_DIR / ".earthdata.enc")
+    monkeypatch.setattr(cred, "SECRET_KEY_PATH", tmp_path / "sec" / "cred.key")
+
+    cred.write_earthdata_token("tok-abc-123")
+    inside = {}
+
+    def probe():
+        inside["has"] = cred.has_earthdata()
+        inside["ed"] = cred.read_earthdata(migrate=False)
+        inside["wgetrc_exists"] = Path(os.environ["WGETRC"]).is_file()
+        return "done"
+
+    assert cred.run_with_earthdata(probe) == "done"
+    assert inside["has"] is True
+    assert inside["ed"] == {"mode": "token", "token": "tok-abc-123"}
+    assert inside["wgetrc_exists"] is True

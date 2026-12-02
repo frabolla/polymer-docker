@@ -161,3 +161,30 @@ def test_v5_flags_nonsplit_rgb_and_geotiff_antimeridian(tmp_path):
         assert src.count == 3
         # Unwrapped antimeridian bounds span ~4 deg, not ~358 deg
         assert (src.bounds.right - src.bounds.left) < 10.0
+
+
+def test_export_geotiff_multiband_orders_bands_and_sets_descriptions(tmp_path):
+    rasterio = pytest.importorskip("rasterio")
+    pytest.importorskip("scipy")
+
+    h, w = 12, 10
+    lat = np.broadcast_to(np.linspace(45.0, 44.0, h)[:, None], (h, w)).astype("float32")
+    lon = np.broadcast_to(np.linspace(10.0, 11.0, w)[None, :], (h, w)).astype("float32")
+    bitmask = np.zeros((h, w), dtype=np.int32)
+    bitmask[0, :] = 1
+    p = _write_l2(
+        tmp_path / "prisma_like.nc",
+        band_names=("Rw664", "Rw446", "Rw560"),
+        extra={"latitude": lat, "longitude": lon, "bitmask": bitmask},
+    )
+
+    tif = tmp_path / "prisma_like.tif"
+    names = quicklook.export_geotiff_multiband(p, str(tif))
+    assert names[:3] == ["Rw446", "Rw560", "Rw664"]
+    assert "logchl" in names and "bitmask" in names
+    assert "latitude" not in names and "longitude" not in names
+
+    with rasterio.open(str(tif)) as src:
+        assert src.crs.to_epsg() == 4326
+        assert src.count == len(names)
+        assert list(src.descriptions) == names

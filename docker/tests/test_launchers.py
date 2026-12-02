@@ -232,7 +232,7 @@ exit 0
     lines = log_file.read_text(encoding="utf-8").splitlines()
     run_line = [ln for ln in lines if "compose " in ln and " run " in ln][-1]
     assert "--rm --no-deps --entrypoint  -e HOME=/data/config -T" in run_line
-    assert "polymer micromamba run -n polymer python -c from polymer.cli import main; import sys; main(sys.argv[1:]) /data/input/scene.SEN3 /data/output/out.nc -fmt netcdf4" in run_line
+    assert "polymer micromamba run -n polymer python -c import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:]) /data/input/scene.SEN3 /data/output/out.nc -fmt netcdf4" in run_line
 
     # 2) Running container -> docker exec ... polymer-gui ...
     log_file.unlink()
@@ -257,7 +257,7 @@ exit 0
     assert "micromamba run -n polymer python -m polymer.ancillary_era5 2024-01-01 2024-01-02 --time_resolution 3" in exec_lines[1]
     assert "micromamba run -n polymer python -m polymer.postprocess_modis /data/output/out.nc /data/output/modis_out --kernel 3x3 --no-compress" in exec_lines[2]
     assert "micromamba run -n polymer python --version" in exec_lines[3]
-    assert "from polymer.cli import main; import sys; main(sys.argv[1:]) -fmt hdf4 /data/input/scene.SEN3 /data/output/out.hdf" in exec_lines[4]
+    assert "_c.run_with_earthdata(main, sys.argv[1:]) -fmt hdf4 /data/input/scene.SEN3 /data/output/out.hdf" in exec_lines[4]
     assert (fake_repo / "data" / "output" / "modis_out").is_dir()
 
 
@@ -273,7 +273,7 @@ def test_windows_launcher_cli_parity_and_structure():
         "function Do-CliTui",
         "Official Polymer CLI (terminal)",
         "Polymer CLI ufficiale (terminale)",
-        "from polymer.cli import main; import sys; main(sys.argv[1:])",
+        "from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])",
         "polymer.get_auxdata",
         "polymer.ancillary_era5",
         "polymer.postprocess_modis",
@@ -421,3 +421,16 @@ def test_tui_logs_follow_execution_logs():
         text=True,
     )
     assert res.returncode == 0, res.stderr
+
+
+def test_shell_scripts_use_portable_mktemp_templates():
+    """Avoid BSD-only `mktemp -t prefix` (without XXXXXX) which fails on GNU/Linux."""
+    for script in (UNIX_TUI, UNIX_INSTALL):
+        text = script.read_text(encoding="utf-8")
+        assert "mktemp -t " not in text, f"Non-portable mktemp -t in {script}"
+        assert "mktemp -d -t " not in text, f"Non-portable mktemp -d -t in {script}"
+
+
+def test_dockerfile_cli_wrapper_uses_earthdata_runtime_env():
+    dockerfile = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    assert "run_with_earthdata" in dockerfile

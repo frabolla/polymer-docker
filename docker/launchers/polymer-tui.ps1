@@ -557,7 +557,7 @@ function Do-Logs {
     param([switch]$InteractiveTui)
     if (-not (Ensure-Docker)) { return }
     $cArgs = Get-ComposeArgs
-    $liveJobPy = "import pathlib, time; d = pathlib.Path('/data/output/_run'); pos = {}; now = time.time(); files = sorted(d.glob('*.log'), key=lambda p: p.stat().st_mtime) if d.is_dir() else []; [([print(f'[{p.stem}] {ln}', flush=True) for ln in p.read_text(errors='replace').splitlines()[-30:] if ln.strip()] if (i == len(files) - 1 or (now - p.stat().st_mtime) < 300) else None, pos.__setitem__(p, p.stat().st_size)) for i, p in enumerate(files) if p.exists()];`nwhile True:`n  for p in (sorted(d.glob('*.log')) if d.is_dir() else []):`n    try:`n      sz = p.stat().st_size`n      off = 0 if sz < pos.get(p, 0) else pos.get(p, 0)`n      if sz > off:`n        with p.open('rb') as fh: fh.seek(off); chunk = fh.read(sz - off)`n        pos[p] = sz`n        for ln in chunk.decode('utf-8', errors='replace').splitlines():`n          if ln.strip(): print(f'[{p.stem}] {ln}', flush=True)`n    except OSError: pass`n  time.sleep(0.4)"
+    $liveJobPy = "import os, pathlib, select, sys, time; d = pathlib.Path('/data/output/_run'); pos = {}; now = time.time(); entries = [];`nfor p in (d.glob('*.log') if d.is_dir() else []):`n  try: entries.append((p.stat().st_mtime, p))`n  except OSError: pass`nfiles = [p for _, p in sorted(entries, key=lambda x: x[0])]`nfor i, p in enumerate(files):`n  try:`n    st = p.stat()`n    if i == len(files) - 1 or (now - st.st_mtime) < 300:`n      for ln in p.read_text(errors='replace').splitlines()[-30:]:`n        if ln.strip(): print(f'[{p.stem}] {ln}', flush=True)`n    pos[p] = st.st_size`n  except OSError: pass`nstdin_fd = sys.stdin.fileno()`nwhile True:`n  for p in (sorted(d.glob('*.log')) if d.is_dir() else []):`n    try:`n      sz = p.stat().st_size`n      off = 0 if sz < pos.get(p, 0) else pos.get(p, 0)`n      if sz > off:`n        with p.open('rb') as fh: fh.seek(off); chunk = fh.read(sz - off)`n        pos[p] = sz`n        for ln in chunk.decode('utf-8', errors='replace').splitlines():`n          if ln.strip(): print(f'[{p.stem}] {ln}', flush=True)`n    except OSError: pass`n  try:`n    r, _, _ = select.select([stdin_fd], [], [], 0.4)`n    if r and not os.read(stdin_fd, 64): break`n  except (OSError, ValueError): break"
     $running = Test-ContainerRunning
 
     if (-not $InteractiveTui) {
@@ -568,8 +568,9 @@ function Do-Logs {
             try {
                 $psiJob = [System.Diagnostics.ProcessStartInfo]::new()
                 $psiJob.FileName = "docker"
-                $psiJob.Arguments = "exec $Container python -u -c `"$liveJobPy`""
+                $psiJob.Arguments = "exec -i $Container python -u -c `"$liveJobPy`""
                 $psiJob.UseShellExecute = $false
+                $psiJob.RedirectStandardInput = $true
                 $psiJob.CreateNoWindow = $true
                 $jobProc = [System.Diagnostics.Process]::Start($psiJob)
             } catch { $jobProc = $null }
@@ -578,6 +579,7 @@ function Do-Logs {
             & docker compose @cArgs logs -f --tail=50
         } finally {
             if ($jobProc) {
+                try { $jobProc.StandardInput.Close() } catch {}
                 if (-not $jobProc.HasExited) { try { $jobProc.Kill() } catch {} }
                 $jobProc.Dispose()
             }
@@ -617,9 +619,10 @@ function Do-Logs {
         try {
             $psiJob = [System.Diagnostics.ProcessStartInfo]::new()
             $psiJob.FileName = "docker"
-            $psiJob.Arguments = "exec $Container python -u -c `"$liveJobPy`""
+            $psiJob.Arguments = "exec -i $Container python -u -c `"$liveJobPy`""
             $psiJob.WorkingDirectory = $RepoRoot
             $psiJob.UseShellExecute = $false
+            $psiJob.RedirectStandardInput = $true
             $psiJob.RedirectStandardOutput = $true
             $psiJob.RedirectStandardError = $true
             $psiJob.CreateNoWindow = $true
@@ -645,7 +648,10 @@ function Do-Logs {
                 $k = [Console]::ReadKey($true)
                 if ($k.Key -eq [ConsoleKey]::Q -or $k.Key -eq [ConsoleKey]::Escape) {
                     try { $proc.Kill() } catch {}
-                    if ($jobProc) { try { $jobProc.Kill() } catch {} }
+                    if ($jobProc) {
+                        try { $jobProc.StandardInput.Close() } catch {}
+                        try { $jobProc.Kill() } catch {}
+                    }
                     break
                 }
             }
@@ -661,6 +667,7 @@ function Do-Logs {
         }
         $proc.Dispose()
         if ($jobProc) {
+            try { $jobProc.StandardInput.Close() } catch {}
             if (-not $jobProc.HasExited) { try { $jobProc.Kill() } catch {} }
             $jobProc.Dispose()
         }
@@ -1013,7 +1020,7 @@ function Invoke-CliPolymer {
             $posIdx++
         }
     }
-    $pyCmd = "from polymer.cli import main; import sys; main(sys.argv[1:])"
+    $pyCmd = "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])"
     $cmd = @("micromamba", "run", "-n", "polymer", "python", "-c", $pyCmd) + $mappedArgs
     Invoke-InContainer $cmd
 }

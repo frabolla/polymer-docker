@@ -97,7 +97,8 @@
       balanceCores: true,
       sensor: "auto",
       api: "auto",
-      fmt: "hdf4",
+      fmt: "netcdf4",
+      exportGeotiff: true,
       resolution: "60",
       preset: "none",
       ancillary: "",
@@ -193,6 +194,7 @@
     // Results
     selectedOutput: "",
     outputVars: [],
+    outputVarsGen: 0,
     outputFilter: "",
     previewMode: "var",
     previewVar: "",
@@ -201,6 +203,7 @@
     previewCaption: "",
     previewLoading: false,
     previewError: "",
+    previewGen: 0,
 
     // History
     historyFilter: "",
@@ -652,6 +655,7 @@
       sensor: f.sensor,
       api: f.api,
       fmt: f.fmt,
+      exportGeotiff: Boolean(f.exportGeotiff),
       resolution: f.resolution,
       preset: f.preset,
       ancillary: f.ancillary,
@@ -679,7 +683,8 @@
     if (isHistoryCfg) {
       f.sensor = d.sensor || "auto";
       f.api = d.api || "auto";
-      f.fmt = d.fmt || "hdf4";
+      f.fmt = d.fmt || "netcdf4";
+      f.exportGeotiff = Boolean(d.export_geotiff);
       f.resolution = String(d.resolution || "60");
       f.preset = d.preset || "none";
       const ancAllow = new Set((state.schema && state.schema.ANCILLARY_SOURCES) || ["NASA", "ERA5", "none"]);
@@ -739,7 +744,8 @@
       f.balanceCores = d.balanceCores !== false;
       f.sensor = d.sensor || "auto";
       f.api = d.api || "auto";
-      f.fmt = d.fmt || "hdf4";
+      f.fmt = d.fmt || "netcdf4";
+      f.exportGeotiff = d.exportGeotiff !== false;
       f.resolution = String(d.resolution || "60");
       f.preset = d.preset || "none";
       f.ancillary = d.ancillary ?? "";
@@ -994,6 +1000,7 @@
           sensor: ov.sensor || f.sensor,
           api: ov.api || f.api,
           fmt: f.fmt,
+          export_geotiff: Boolean(f.exportGeotiff),
           resolution: f.resolution,
           ancillary: ov.ancillary || f.ancillary || (requireAncillary ? "none" : "auto"),
           landmask: effLandmask,
@@ -1049,7 +1056,7 @@
       restoreDraft();
       if (state.lastBatchId) {
         state.batchRows = state.history.filter((r) => r.batch_id === state.lastBatchId).reverse();
-        state.chimePlayed.add(state.lastBatchId);
+        if (!batchStillRunning()) state.chimePlayed.add(state.lastBatchId);
       }
     } else {
       const lic = await api("/api/licence").catch(() => ({ text: "" }));
@@ -1117,14 +1124,17 @@
   }
 
   async function loadOutputVars(filename) {
+    const gen = ++state.outputVarsGen;
     if (!filename) {
       state.outputVars = [];
       return;
     }
     try {
       const res = await api(`/api/outputs/${encodeURIComponent(filename)}/vars`);
+      if (gen !== state.outputVarsGen || state.selectedOutput !== filename) return;
       state.outputVars = res.vars || [];
     } catch (_) {
+      if (gen !== state.outputVarsGen || state.selectedOutput !== filename) return;
       state.outputVars = [];
     }
     if (state.route.view === "results") renderPage();
@@ -1189,8 +1199,15 @@
         refreshHistory();
         refreshStatus();
       }
-      for (const rid of state.openJobLogs) {
+      for (const rid of [...state.openJobLogs]) {
         if (next.has(rid)) fetchJobLog(rid);
+        else state.openJobLogs.delete(rid);
+      }
+      const cacheKeys = Object.keys(state.jobLogCache);
+      if (cacheKeys.length > 30) {
+        for (const k of cacheKeys) {
+          if (!next.has(k) && (!state.modal || state.modal.runId !== k)) delete state.jobLogCache[k];
+        }
       }
       maybeChime();
       renderNavBadges();
@@ -1353,11 +1370,18 @@
     renderModal();
   }
 
+  function jobCounts() {
+    const j = state.jobs || {};
+    const c = j.counts || {};
+    const running = typeof c.running === "number" ? c.running : ((j.active || []).length);
+    const queued = typeof c.queued === "number" ? c.queued : ((j.queue || []).length);
+    return { running, queued, total: running + queued };
+  }
+
   function navItems() {
     const s = state.setup || {};
     const setupReady = Boolean(s.modules_ok && s.auxdata_ok && meteoReady());
-    const counts = (state.jobs && state.jobs.counts) || {};
-    const busy = (counts.running || 0) + (counts.queued || 0);
+    const busy = jobCounts().total;
     return [
       { id: "overview", label: t("ui.nav.overview"), icon: "overview" },
       { id: "setup", label: t("ui.nav.setup"), icon: "setup", badge: setupReady ? "" : "!", badgeKind: "warn" },
@@ -1793,9 +1817,9 @@
       ${!s.modules_ok ? callout("err", md(t("process.incomplete"))) : ""}
       <div class="setup-progress">
         ${steps.map((st, i) => `
-          <a class="setup-pill${st.ok ? " is-ok" : ""}" href="#setup-sec-${i + 1}">
+          <button type="button" class="setup-pill${st.ok ? " is-ok" : ""}" data-action="scroll-to" data-target="setup-sec-${i + 1}">
             <span class="setup-pill-n">${st.ok ? icon("check", 13) : i + 1}</span>${esc(st.label)}
-          </a>`).join("")}
+          </button>`).join("")}
       </div>
 
       <section class="card" id="setup-sec-1">
@@ -2058,6 +2082,7 @@
       [t("process.api"), f.api === "auto" ? `${t("ui.sum.auto")} → ${effApi}` : f.api, "essentials"],
       [t("ui.sum.meteo"), f.ancillary ? f.ancillary : t("ui.sum.not_chosen"), "essentials"],
       [t("process.fmt"), effApi === "v5" ? "NetCDF" : (f.fmt === "hdf4" ? "HDF" : "NetCDF"), "essentials"],
+      [t("ui.sum.geotiff"), f.exportGeotiff ? t("ui.sum.on") : t("ui.sum.off"), "essentials"],
       [t("process.preset"), f.preset === "none" ? "–" : f.preset, "essentials"],
       [t("ui.sum.land"), landmaskLabel(f.landmask), "masks"],
       [t("ui.sum.clouds"), f.cloudmaskEnabled ? t("ui.sum.on") : t("ui.sum.off"), "masks"],
@@ -2264,6 +2289,10 @@
               <span class="help">${esc(t("ui.ess.outname_batch"))}</span>
             </div>`}
         </div>
+        <label class="check">
+          <input type="checkbox" id="f-export-geotiff" data-bind="exportGeotiff"${f.exportGeotiff ? " checked" : ""}>
+          <span><strong>${esc(t("process.export_geotiff"))}</strong><br><span class="help">${esc(t("process.export_geotiff_help"))}</span></span>
+        </label>
       </section>
     `;
   }
@@ -2482,9 +2511,9 @@
                 const ov = f.overrides[prod] || {};
                 return `<tr>
                   <td class="mono ellipsis" title="${esc(prod)}">${esc(baseName(prod))}</td>
-                  <td>${sel("sensor", sc.SENSORS, (s) => s, prod, ov)}</td>
+                  <td>${sel("sensor", sc.SENSORS, (s) => (s === "auto" ? t("ui.ess.sensor_auto") : s), prod, ov)}</td>
                   <td>${sel("api", sc.APIS, apiLabel, prod, ov)}</td>
-                  <td>${sel("ancillary", sc.ANCILLARY_SOURCES, (a) => a, prod, ov)}</td>
+                  <td>${sel("ancillary", sc.ANCILLARY_SOURCES, ancillaryLabel, prod, ov)}</td>
                   <td>${sel("landmask", sc.LANDMASK_MODES, landmaskLabel, prod, ov)}</td>
                   <td><input type="text" data-ov-prod="${esc(prod)}" data-ov-field="output_name" value="${esc(ov.output_name || "")}" placeholder="${esc(t("ui.ov_inherit"))}"></td>
                   <td><input type="text" class="mono" data-ov-prod="${esc(prod)}" data-ov-field="custom_params" value="${esc(ov.custom_params || "")}" placeholder="max_iter=50"></td>
@@ -3043,6 +3072,9 @@
             </div>
             <div class="btn-row">
               <a class="btn btn-primary btn-sm" href="/api/outputs/${encodeURIComponent(current.name)}/download" download>${icon("download", 14)} ${esc(t("results.download"))}</a>
+              ${current.geotiff_file
+                ? `<a class="btn btn-ghost btn-sm" href="/api/outputs/${encodeURIComponent(current.geotiff_file)}/download" download>${icon("map", 14)} ${esc(t("results.download_geotiff"))}${current.geotiff_size_mb != null ? ` (${esc(fmtSizeMb(current.geotiff_size_mb))})` : ""}</a>`
+                : `<a class="btn btn-ghost btn-sm" href="/api/outputs/${encodeURIComponent(current.name)}/geotiff?all_bands=true" download>${icon("map", 14)} ${esc(t("results.export_geotiff_all"))}</a>`}
               <a class="btn btn-ghost btn-sm" href="${geotiffHref}" download>${icon("map", 14)} ${esc(t("results.export_geotiff"))}${state.previewMode === "var" && state.previewVar ? ` (${esc(state.previewVar)})` : ""}</a>
             </div>
           </div>
@@ -3096,7 +3128,11 @@
       </button>`).join("");
   }
 
-  function clearPreview() {
+  function clearPreview(invalidate = true) {
+    if (invalidate) {
+      state.previewGen += 1;
+      state.previewLoading = false;
+    }
     if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
     state.previewUrl = "";
     state.previewCaption = "";
@@ -3104,12 +3140,14 @@
   }
 
   async function generatePreview() {
-    if (!state.selectedOutput) return;
+    const target = state.selectedOutput;
+    if (!target) return;
+    const gen = ++state.previewGen;
     state.previewLoading = true;
     state.previewError = "";
     renderPage();
     try {
-      const base = `/api/outputs/${encodeURIComponent(state.selectedOutput)}`;
+      const base = `/api/outputs/${encodeURIComponent(target)}`;
       let endpoint = `${base}/preview`;
       if (state.previewMode === "flags") {
         endpoint = `${base}/flags-preview${state.previewFlag ? `?flag=${encodeURIComponent(state.previewFlag)}` : ""}`;
@@ -3117,6 +3155,7 @@
         endpoint += `?var=${encodeURIComponent(state.previewVar)}`;
       }
       const res = await fetch(endpoint);
+      if (gen !== state.previewGen || state.selectedOutput !== target) return;
       if (!res.ok) {
         let msg = `HTTP ${res.status}`;
         try {
@@ -3131,14 +3170,18 @@
         caption = decodeURIComponent(raw);
       } catch (_) {}
       const blob = await res.blob();
-      clearPreview();
+      if (gen !== state.previewGen || state.selectedOutput !== target) return;
+      clearPreview(false);
       state.previewUrl = URL.createObjectURL(blob);
       state.previewCaption = caption;
     } catch (err) {
+      if (gen !== state.previewGen || state.selectedOutput !== target) return;
       state.previewError = err.message;
     } finally {
-      state.previewLoading = false;
-      if (state.route.view === "results") renderPage();
+      if (gen === state.previewGen) {
+        state.previewLoading = false;
+        if (state.route.view === "results") renderPage();
+      }
     }
   }
 
@@ -3218,8 +3261,7 @@
   }
 
   function renderShutdownModal() {
-    const counts = (state.jobs && state.jobs.counts) || {};
-    const activeJobs = (counts.running || 0) + (counts.queued || 0);
+    const activeJobs = jobCounts().total;
     return `
       ${modalHead(t("shutdown.title"))}
       <div class="modal-body">
@@ -3437,6 +3479,7 @@
         return true;
       case "invertExternalMask":
       case "balanceCores":
+      case "exportGeotiff":
         f[name] = Boolean(raw);
         return false;
       default:
@@ -3954,8 +3997,12 @@
       renderNavBadges();
       renderPage();
     },
+    "scroll-to": (el) => {
+      const target = el.dataset.target && document.getElementById(el.dataset.target);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
     "cds-save": async () => {
-      const key = document.getElementById("cds-key").value;
+      const key = (document.getElementById("cds-key") || {}).value || "";
       state.cdsTest = null;
       try {
         const res = await api("/api/credentials/cds", { method: "POST", body: JSON.stringify({ key }) });
@@ -3969,7 +4016,7 @@
       }
     },
     "cds-test": async (el) => {
-      const key = document.getElementById("cds-key").value;
+      const key = (document.getElementById("cds-key") || {}).value || "";
       el.disabled = true;
       try {
         state.cdsTest = await api("/api/credentials/cds/test", { method: "POST", body: JSON.stringify({ key }) });
@@ -4194,7 +4241,7 @@
         state.masks = data.masks || [];
         state.inputs.masks = state.masks;
         state.inputs.mask_candidates = state.masks.map((m) => m.path);
-        if (state.f.externalMaskPath && state.f.externalMaskPath.endsWith(`/${name}`)) {
+        if (state.f.externalMaskPath === `/data/auxdata/masks/${name}`) {
           state.f.externalMaskPath = "";
           afterFormChange("externalMaskPath", false);
         }
@@ -4323,8 +4370,7 @@
       }
     },
     "cancel-all": async () => {
-      const counts = (state.jobs && state.jobs.counts) || {};
-      const n = (counts.running || 0) + (counts.queued || 0);
+      const n = jobCounts().total;
       const ok = await confirmDialog({ title: t("exec.cancel_all"), body: esc(t("ui.confirm.cancel_all", { n })), confirm: t("exec.cancel_all"), danger: true });
       if (!ok) return;
       try {

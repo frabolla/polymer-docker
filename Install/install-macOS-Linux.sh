@@ -53,14 +53,17 @@ else
     git clone "$REPO_URL" "$DEST"
   else
     echo "==> Downloading repository archive..."
-    TMP_ZIP="$(mktemp -t polymer-repo).zip"
-    TMP_DIR="$(mktemp -d -t polymer-extract)"
+    TMP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/polymer-install.XXXXXX")"
+    TMP_ZIP="$TMP_WORK/polymer-repo.zip"
+    TMP_DIR="$TMP_WORK/extract"
+    mkdir -p "$TMP_DIR"
     if command -v curl >/dev/null 2>&1; then
       curl -fL --progress-bar "$ZIP_URL" -o "$TMP_ZIP"
     elif command -v wget >/dev/null 2>&1; then
       wget -O "$TMP_ZIP" "$ZIP_URL"
     else
       echo "ERROR: curl or wget is required." >&2
+      rm -rf "$TMP_WORK"
       exit 1
     fi
 
@@ -72,13 +75,13 @@ else
       python3 -m zipfile -e "$TMP_ZIP" "$TMP_DIR"
     else
       echo "ERROR: unzip, ditto, or python3 is required to extract the archive." >&2
-      rm -rf "$TMP_ZIP" "$TMP_DIR"
+      rm -rf "$TMP_WORK"
       exit 1
     fi
 
     mkdir -p "$(dirname "$DEST")"
     mv "$TMP_DIR"/polymer-docker-* "$DEST"
-    rm -rf "$TMP_ZIP" "$TMP_DIR"
+    rm -rf "$TMP_WORK"
   fi
 fi
 

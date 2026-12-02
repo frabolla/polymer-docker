@@ -15,7 +15,10 @@ tolerance rather than requiring an exact name.
 """
 from __future__ import annotations
 
+import os
 import re
+import tempfile
+from pathlib import Path
 
 import numpy as np
 
@@ -51,14 +54,17 @@ def _open_hdf4(path: str):
             sds = sd.select(name)
             raw = sds.get()
             attrs = sds.attributes()
-            arr = np.asarray(raw, dtype="float32")
+            out_dtype = "float64" if name.lower() in _UNINTERESTING else "float32"
+            arr = np.asarray(raw, dtype=out_dtype)
             fill = attrs.get("_FillValue")
             if fill is not None:
                 arr = np.where(raw == fill, np.nan, arr)
-            slope = attrs.get("slope") or attrs.get("scale_factor")
-            intercept = attrs.get("intercept") or attrs.get("add_offset") or 0.0
-            if slope is not None and float(slope) != 1.0:
-                arr = arr * float(slope) + float(intercept)
+            slope = attrs["slope"] if "slope" in attrs else attrs.get("scale_factor")
+            intercept = attrs["intercept"] if "intercept" in attrs else attrs.get("add_offset")
+            slope_f = float(slope) if slope is not None else 1.0
+            intercept_f = float(intercept) if intercept is not None else 0.0
+            if slope_f != 1.0 or intercept_f != 0.0:
+                arr = arr * slope_f + intercept_f
             d0 = dims_names[0] if dims_names and dims_names[0] else "height"
             d1 = dims_names[1] if len(dims_names) > 1 and dims_names[1] else "width"
             if d0 == d1:
@@ -92,12 +98,14 @@ def _is_spatial_2d(da, ds) -> bool:
     return dims <= _SPATIAL_DIMS or dims == set(ds.dims)
 
 
+def _list_2d_vars_from_ds(ds) -> list[str]:
+    return sorted(str(v) for v in ds.data_vars if _is_spatial_2d(ds[v], ds))
+
+
 def list_2d_vars(path: str) -> list[str]:
     ds = _open(path)
     try:
-        return sorted(
-            str(v) for v in ds.data_vars if _is_spatial_2d(ds[v], ds)
-        )
+        return _list_2d_vars_from_ds(ds)
     finally:
         ds.close()
 
@@ -154,9 +162,9 @@ def _stretch(a):
     return np.clip((a - lo) / (hi - lo), 0, 1)
 
 
-def _first_informative_2d(ds, level2_path: str):
+def _first_informative_2d(ds, level2_path: str | None = None):
     """A data variable worth showing as a map, preferring non-coordinate ones."""
-    twod = list_2d_vars(level2_path)
+    twod = _list_2d_vars_from_ds(ds)
     if not twod:
         return None
     for name in twod:
@@ -165,12 +173,18 @@ def _first_informative_2d(ds, level2_path: str):
     return twod[0]
 
 
-def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
-    """Write `out_png`; return a short description of what it shows."""
-    import matplotlib
+def _stride_2d(da, max_dim: int = 2500):
+    """Subsample very large 2D DataArrays before loading into memory for previews."""
+    h, w = int(da.shape[0]), int(da.shape[1])
+    sy = max(1, h // max_dim)
+    sx = max(1, w // max_dim)
+    return da[::sy, ::sx] if (sy > 1 or sx > 1) else da
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+
+def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
+    """Write `out_png` using thread-safe OO Matplotlib; return a short description."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
 
     ds = _open(level2_path)
     try:
@@ -180,10 +194,10 @@ def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
             da_var = ds[var]
             if da_var.ndim != 2:
                 raise RuntimeError(f"Variable {var!r} is not 2D (shape {da_var.shape}).")
-            data = np.asarray(da_var.values, dtype="float32")
-            fig, (ax, axh) = plt.subplots(
-                1, 2, figsize=(11, 5), gridspec_kw={"width_ratios": [3, 2]}
-            )
+            data = np.asarray(_stride_2d(da_var).values, dtype="float32")
+            fig = Figure(figsize=(11, 5))
+            FigureCanvasAgg(fig)
+            ax, axh = fig.subplots(1, 2, gridspec_kw={"width_ratios": [3, 2]})
             im = ax.imshow(data, origin="upper", cmap="viridis")
             fig.colorbar(im, ax=ax, shrink=0.8)
             ax.set_xticks([])
@@ -196,16 +210,23 @@ def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
             ax.set_title(desc, fontsize=10)
             fig.tight_layout()
             fig.savefig(out_png, dpi=110)
-            plt.close(fig)
             return desc
 
         r = _find_band_var(ds, _RW_PREFIXES, _RGB["r"])
         g = _find_band_var(ds, _RW_PREFIXES, _RGB["g"])
         b = _find_band_var(ds, _RW_PREFIXES, _RGB["b"])
 
-        fig, ax = plt.subplots(figsize=(7, 7))
+        fig = Figure(figsize=(7, 7))
+        FigureCanvasAgg(fig)
+        ax = fig.subplots()
         if r is not None and g is not None and b is not None:
-            rgb = np.dstack([_stretch(r.values), _stretch(g.values), _stretch(b.values)])
+            rgb = np.dstack(
+                [
+                    _stretch(_stride_2d(r).values),
+                    _stretch(_stride_2d(g).values),
+                    _stretch(_stride_2d(b).values),
+                ]
+            )
             ax.imshow(rgb, origin="upper")
             desc = i18n.t("quicklook.rgb")
         else:
@@ -215,21 +236,20 @@ def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
                     chl = ds[cand]
                     break
             if chl is None:
-                name = _first_informative_2d(ds, level2_path)
+                name = _first_informative_2d(ds)
                 if name is None:
                     raise RuntimeError("No 2D variable suitable for a preview.")
                 chl = ds[name]
                 desc = i18n.t("quicklook.map_var", name=name)
             else:
                 desc = i18n.t("quicklook.map_chl", name=chl.name)
-            im = ax.imshow(chl.values, origin="upper", cmap="viridis")
+            im = ax.imshow(_stride_2d(chl).values, origin="upper", cmap="viridis")
             fig.colorbar(im, ax=ax, shrink=0.8)
         ax.set_title(desc, fontsize=10)
         ax.set_xticks([])
         ax.set_yticks([])
         fig.tight_layout()
         fig.savefig(out_png, dpi=110)
-        plt.close(fig)
         return desc
     finally:
         ds.close()
@@ -244,11 +264,9 @@ def _find_flag_var(ds):
 
 def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None) -> str:
     """Render a discrete quality-flags / mask inspection PNG from `bitmask` or `flags`."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.colors import ListedColormap
+    from matplotlib.figure import Figure
     from matplotlib.patches import Patch
     import params_schema
 
@@ -274,7 +292,9 @@ def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None)
         sy = max(1, arr.shape[0] // 2500)
         sx = max(1, arr.shape[1] // 2500)
 
-        fig, ax = plt.subplots(figsize=(7.5, 6.5))
+        fig = Figure(figsize=(7.5, 6.5))
+        FigureCanvasAgg(fig)
+        ax = fig.subplots()
         if flag_name:
             if flag_name not in flags:
                 raise RuntimeError(f"Unknown quality flag: {flag_name!r}")
@@ -342,7 +362,6 @@ def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None)
         ax.set_yticks([])
         fig.tight_layout()
         fig.savefig(out_png, dpi=110)
-        plt.close(fig)
         return desc
     finally:
         ds.close()
@@ -360,129 +379,367 @@ def _find_lat_lon(ds):
     return lat, lon
 
 
-def export_geotiff(level2_path: str, out_tif: str, var: str | None = None) -> str:
-    """Resample a Polymer Level-2 product onto a regular EPSG:4326 GeoTIFF."""
+_PRIORITY_SCIENCE = (
+    "logchl",
+    "logchl_mean",
+    "logchl_stdev",
+    "logfb",
+    "Rgli",
+    "Rnir",
+    "bitmask",
+    "flags",
+)
+
+
+def _band_sort_key(name: str) -> tuple[int, str, int, str]:
+    """Order bands cleanly: Rw/rho_w by wavelength, then core L2 vars, then others."""
+    m = _BANDNAME_RE.match(name)
+    if m and m.group(1) in _RW_PREFIXES:
+        return (0, m.group(1), int(m.group(2)), name)
+    if name in _PRIORITY_SCIENCE:
+        return (1, "", _PRIORITY_SCIENCE.index(name), name)
+    if m:
+        return (2, m.group(1), int(m.group(2)), name)
+    return (3, name.lower(), 0, name)
+
+
+def _collect_all_2d_bands(ds, shape_2d: tuple[int, int]) -> list[tuple[str, object]]:
+    """Return sorted `(band_name, 2D DataArray)` pairs for all spatial science variables."""
+    h_src, w_src = shape_2d
+    collected: list[tuple[str, object]] = []
+    for var_name in ds.data_vars:
+        name = str(var_name)
+        if name.lower() in _UNINTERESTING:
+            continue
+        da = ds[var_name]
+        if da.ndim == 2 and tuple(da.shape) == (h_src, w_src):
+            collected.append((name, da))
+        elif da.ndim == 3 and "bands" in da.dims:
+            other_dims = [d for d in da.dims if d != "bands"]
+            if len(other_dims) == 2 and (da.sizes[other_dims[0]], da.sizes[other_dims[1]]) == (h_src, w_src):
+                da_t = da.transpose(other_dims[0], other_dims[1], "bands")
+                # Prefer numeric wavelength coordinate when available for band names.
+                labels: list[str] = []
+                for cand in ("cwav", "wavelength", "wav", "bands"):
+                    if cand in ds.variables and ds[cand].dims == ("bands",):
+                        vals = ds[cand].values
+                        if len(vals) == da.sizes["bands"]:
+                            for v in vals:
+                                try:
+                                    f = float(v)
+                                    labels.append(str(int(round(f))) if np.isfinite(f) else str(v))
+                                except (TypeError, ValueError):
+                                    labels.append(str(v))
+                            break
+                if len(labels) != da.sizes["bands"]:
+                    labels = [str(i) for i in range(da.sizes["bands"])]
+                for idx, lbl in enumerate(labels):
+                    collected.append((f"{name}{lbl}", da_t.isel(bands=idx)))
+    collected.sort(key=lambda item: _band_sort_key(item[0]))
+    return collected
+
+
+def _warp_multiband_gdal(
+    lat_full: np.ndarray,
+    lon_full: np.ndarray,
+    bands: list[tuple[str, object]],
+    out_tif: Path,
+    source_name: str,
+) -> list[str]:
+    """Warp all 2D science bands to EPSG:4326 GeoTIFF via GDAL GEOLOCATION arrays."""
+    from osgeo import gdal
+
+    gdal.UseExceptions()
+    h_src, w_src = lat_full.shape
+    valid_geo = (
+        np.isfinite(lat_full)
+        & np.isfinite(lon_full)
+        & (lat_full >= -90.0)
+        & (lat_full <= 90.0)
+        & (lon_full >= -180.0)
+        & (lon_full <= 360.0)
+    )
+    if not np.any(valid_geo):
+        raise RuntimeError("No valid latitude/longitude coordinates found.")
+
+    lat_clean = np.where(valid_geo, lat_full, np.nan).astype("float64", copy=False)
+    lon_norm = np.where(lon_full > 180.0, lon_full - 360.0, lon_full)
+    lon_clean = np.where(valid_geo, lon_norm, np.nan).astype("float64", copy=False)
+
+    names = [name for name, _ in bands]
+    out_tif.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = out_tif.with_name(f".{out_tif.name}.{os.getpid()}.tmp.tif")
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="polymer_geotiff_") as td:
+            td_path = Path(td)
+            lat_path = td_path / "lat.tif"
+            lon_path = td_path / "lon.tif"
+            stack_path = td_path / "stack.tif"
+
+            drv = gdal.GetDriverByName("GTiff")
+
+            for path, arr in ((lat_path, lat_clean), (lon_path, lon_clean)):
+                gds = drv.Create(str(path), w_src, h_src, 1, gdal.GDT_Float64)
+                rb = gds.GetRasterBand(1)
+                rb.SetNoDataValue(float("nan"))
+                rb.WriteArray(arr)
+                gds.FlushCache()
+                gds = None
+
+            stack_ds = drv.Create(
+                str(stack_path),
+                w_src,
+                h_src,
+                len(bands),
+                gdal.GDT_Float32,
+                options=["BIGTIFF=IF_SAFER"],
+            )
+            for bidx, (bname, da) in enumerate(bands, 1):
+                rb = stack_ds.GetRasterBand(bidx)
+                rb.SetDescription(bname)
+                rb.SetNoDataValue(float("nan"))
+                rb.WriteArray(np.asarray(da.values, dtype="float32"))
+            stack_ds.SetMetadata(
+                {
+                    "X_DATASET": str(lon_path),
+                    "X_BAND": "1",
+                    "Y_DATASET": str(lat_path),
+                    "Y_BAND": "1",
+                    "PIXEL_OFFSET": "0",
+                    "LINE_OFFSET": "0",
+                    "PIXEL_STEP": "1",
+                    "LINE_STEP": "1",
+                    "SRS": "EPSG:4326",
+                },
+                "GEOLOCATION",
+            )
+            stack_ds.FlushCache()
+            stack_ds = None
+
+            src_ds = gdal.Open(str(stack_path), gdal.GA_ReadOnly)
+            try:
+                warped = gdal.Warp(
+                    str(tmp_out),
+                    src_ds,
+                    dstSRS="EPSG:4326",
+                    format="GTiff",
+                    geoloc=True,
+                    resampleAlg="near",
+                    srcNodata=float("nan"),
+                    dstNodata=float("nan"),
+                    creationOptions=["COMPRESS=LZW", "TILED=YES", "BIGTIFF=IF_SAFER"],
+                    warpOptions=["NUM_THREADS=ALL_CPUS"],
+                )
+            finally:
+                src_ds = None
+
+            if warped is None:
+                raise RuntimeError("GDAL geolocation warp failed.")
+            for bidx, bname in enumerate(names, 1):
+                warped.GetRasterBand(bidx).SetDescription(bname)
+            warped.SetMetadataItem("POLYMER_SOURCE", source_name)
+            warped.SetMetadataItem("POLYMER_BANDS", ",".join(names))
+            warped.FlushCache()
+            warped = None
+
+        tmp_out.replace(out_tif)
+        return names
+    except Exception:
+        tmp_out.unlink(missing_ok=True)
+        raise
+
+
+def _resample_bands_rasterio(
+    lat_full: np.ndarray,
+    lon_full: np.ndarray,
+    bands: list[tuple[str, object]],
+    out_tif: Path,
+    max_source_dim: int = 2500,
+    max_out_dim: int = 2000,
+) -> list[str]:
+    """Resample 2D bands onto a regular EPSG:4326 GeoTIFF using rasterio + cKDTree."""
     import rasterio
     from rasterio.transform import from_bounds
     from scipy.spatial import cKDTree
+
+    h_src, w_src = lat_full.shape
+    dlat = np.abs(np.diff(lat_full, axis=0))
+    pos_lat = dlat[np.isfinite(dlat) & (dlat > 0) & (dlat <= 90.0)]
+    dlon_raw = np.abs(np.diff(lon_full, axis=1))
+    dlon_raw = np.where(dlon_raw > 180.0, np.abs(360.0 - dlon_raw), dlon_raw)
+    pos_lon = dlon_raw[np.isfinite(dlon_raw) & (dlon_raw > 0) & (dlon_raw <= 180.0)]
+
+    sy = max(1, h_src // max_source_dim)
+    sx = max(1, w_src // max_source_dim)
+    lat = lat_full[::sy, ::sx] if (sy > 1 or sx > 1) else lat_full
+    lon = lon_full[::sy, ::sx] if (sy > 1 or sx > 1) else lon_full
+
+    valid_geo = (
+        np.isfinite(lat)
+        & np.isfinite(lon)
+        & (lat >= -90.0)
+        & (lat <= 90.0)
+        & (lon >= -180.0)
+        & (lon <= 360.0)
+    )
+    if not np.any(valid_geo):
+        raise RuntimeError("No valid latitude/longitude coordinates found.")
+
+    lon_norm = np.where(valid_geo & (lon > 180.0), lon - 360.0, lon)
+    lat_v = lat[valid_geo]
+    lon_v = lon_norm[valid_geo]
+    lon_min, lon_max = float(np.min(lon_v)), float(np.max(lon_v))
+    lon_360 = np.where(lon_v < 0.0, lon_v + 360.0, lon_v)
+    lon360_min, lon360_max = float(np.min(lon_360)), float(np.max(lon_360))
+    if (lon360_max - lon360_min) < (lon_max - lon_min):
+        lon_v = lon_360
+        lon_min, lon_max = lon360_min, lon360_max
+
+    lat_min, lat_max = float(np.min(lat_v)), float(np.max(lat_v))
+    if lon_max <= lon_min or lat_max <= lat_min:
+        raise RuntimeError("Degenerate geographic bounding box.")
+
+    step_lat = float(np.nanmedian(pos_lat)) if pos_lat.size else (lat_max - lat_min) / max(1, h_src)
+    step_lon = float(np.nanmedian(pos_lon)) if pos_lon.size else (lon_max - lon_min) / max(1, w_src)
+    res = max(min(step_lat, step_lon), 1e-5)
+
+    out_w = int(np.clip(round((lon_max - lon_min) / res), 16, max_out_dim))
+    out_h = int(np.clip(round((lat_max - lat_min) / res), 16, max_out_dim))
+    dx = (lon_max - lon_min) / out_w
+    dy = (lat_max - lat_min) / out_h
+    # Align sample points with pixel centres of from_bounds(lon_min, lat_min, lon_max, lat_max, ...).
+    grid_lon = lon_min + (np.arange(out_w, dtype="float64") + 0.5) * dx
+    grid_lat = lat_max - (np.arange(out_h, dtype="float64") + 0.5) * dy
+    gx, gy = np.meshgrid(grid_lon, grid_lat)
+
+    cos_lat = max(0.05, float(np.cos(np.deg2rad(0.5 * (lat_min + lat_max)))))
+    tree = cKDTree(np.column_stack([lat_v, lon_v * cos_lat]))
+    max_dist = 2.0 * max(
+        dy,
+        dx * cos_lat,
+        step_lat * sy,
+        step_lon * sx * cos_lat,
+    )
+    dist, idx = tree.query(
+        np.column_stack([gy.ravel(), gx.ravel() * cos_lat]),
+        distance_upper_bound=max_dist,
+    )
+    inside = np.isfinite(dist) & (idx < lat_v.size)
+
+    transform = from_bounds(lon_min, lat_min, lon_max, lat_max, out_w, out_h)
+    out_tif.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = out_tif.with_name(f".{out_tif.name}.{os.getpid()}.tmp.tif")
+    names: list[str] = []
+    try:
+        with rasterio.open(
+            str(tmp_out),
+            "w",
+            driver="GTiff",
+            height=out_h,
+            width=out_w,
+            count=len(bands),
+            dtype="float32",
+            crs="EPSG:4326",
+            transform=transform,
+            nodata=np.nan,
+            compress="lzw",
+            BIGTIFF="IF_SAFER",
+        ) as dst:
+            for bidx, (bname, da_obj) in enumerate(bands, 1):
+                if tuple(da_obj.shape) != (h_src, w_src):
+                    raise RuntimeError(
+                        f"Variable {bname!r} shape {tuple(da_obj.shape)} does not match geolocation shape {(h_src, w_src)}."
+                    )
+                sub = da_obj[::sy, ::sx] if (sy > 1 or sx > 1) else da_obj
+                arr = np.asarray(sub.values, dtype="float32")
+                flat_src = arr[valid_geo]
+                out_band = np.full(out_h * out_w, np.nan, dtype="float32")
+                out_band[inside] = flat_src[idx[inside]]
+                dst.write(out_band.reshape((out_h, out_w)), bidx)
+                dst.set_band_description(bidx, bname)
+                names.append(bname)
+        tmp_out.replace(out_tif)
+        return names
+    except Exception:
+        tmp_out.unlink(missing_ok=True)
+        raise
+
+
+def export_geotiff_multiband(level2_path: str, out_tif: str) -> list[str]:
+    """
+    Export all 2D science bands of a Polymer Level-2 product (.nc or .hdf) to a
+    native-resolution, georeferenced EPSG:4326 multi-band GeoTIFF.
+
+    Uses GDAL's geolocation-array warper (`gdal.Warp(..., geoloc=True)`) when
+    `osgeo.gdal` is available, falling back to `rasterio` + `cKDTree`.
+    """
+    ds = _open(level2_path)
+    try:
+        lat_full, lon_full = _find_lat_lon(ds)
+        bands = _collect_all_2d_bands(ds, lat_full.shape)
+        if not bands:
+            raise RuntimeError("No 2D science variables found for multi-band GeoTIFF export.")
+        out_path = Path(out_tif)
+        try:
+            import osgeo.gdal  # noqa: F401
+        except ImportError:
+            return _resample_bands_rasterio(
+                lat_full,
+                lon_full,
+                bands,
+                out_path,
+                max_source_dim=4096,
+                max_out_dim=4096,
+            )
+        return _warp_multiband_gdal(lat_full, lon_full, bands, out_path, Path(level2_path).name)
+    finally:
+        ds.close()
+
+
+def export_geotiff(
+    level2_path: str,
+    out_tif: str,
+    var: str | None = None,
+    all_bands: bool = False,
+) -> str:
+    """Resample a Polymer Level-2 product onto a regular EPSG:4326 GeoTIFF."""
+    if all_bands:
+        names = export_geotiff_multiband(level2_path, out_tif)
+        return f"All bands ({len(names)})"
 
     ds = _open(level2_path)
     try:
         lat_full, lon_full = _find_lat_lon(ds)
         h_src, w_src = lat_full.shape
 
-        # Estimate native angular pixel spacing from adjacent pixels (handling antimeridian jumps).
-        dlat = np.abs(np.diff(lat_full, axis=0))
-        pos_lat = dlat[np.isfinite(dlat) & (dlat > 0) & (dlat <= 90.0)]
-        dlon_raw = np.abs(np.diff(lon_full, axis=1))
-        dlon_raw = np.where(dlon_raw > 180.0, np.abs(360.0 - dlon_raw), dlon_raw)
-        pos_lon = dlon_raw[np.isfinite(dlon_raw) & (dlon_raw > 0) & (dlon_raw <= 180.0)]
-
-        # Cap source resolution for cKDTree so very large scenes (e.g. 10980x10980) stay bounded in memory.
-        sy = max(1, h_src // 2500)
-        sx = max(1, w_src // 2500)
-        lat = lat_full[::sy, ::sx] if (sy > 1 or sx > 1) else lat_full
-        lon = lon_full[::sy, ::sx] if (sy > 1 or sx > 1) else lon_full
-
-        valid_geo = (
-            np.isfinite(lat)
-            & np.isfinite(lon)
-            & (lat >= -90.0)
-            & (lat <= 90.0)
-            & (lon >= -180.0)
-            & (lon <= 360.0)
-        )
-        if not np.any(valid_geo):
-            raise RuntimeError("No valid latitude/longitude coordinates found.")
-
-        def _read_2d(da_obj, label: str) -> np.ndarray:
-            if tuple(da_obj.shape) != (h_src, w_src):
-                raise RuntimeError(
-                    f"Variable {label!r} shape {tuple(da_obj.shape)} does not match geolocation shape {(h_src, w_src)}."
-                )
-            sub = da_obj[::sy, ::sx] if (sy > 1 or sx > 1) else da_obj
-            return np.asarray(sub.values, dtype="float32")
-
-        bands_data: list[np.ndarray] = []
+        selected: list[tuple[str, object]] = []
         if var:
             if var not in ds.variables:
                 raise RuntimeError(f"Variable {var!r} not found in output.")
-            bands_data = [_read_2d(ds[var], var)]
+            selected = [(var, ds[var])]
             desc = var
         else:
             r = _find_band_var(ds, _RW_PREFIXES, _RGB["r"])
             g = _find_band_var(ds, _RW_PREFIXES, _RGB["g"])
             b = _find_band_var(ds, _RW_PREFIXES, _RGB["b"])
             if r is not None and g is not None and b is not None:
-                bands_data = [
-                    _read_2d(r, str(getattr(r, "name", "R"))),
-                    _read_2d(g, str(getattr(g, "name", "G"))),
-                    _read_2d(b, str(getattr(b, "name", "B"))),
+                selected = [
+                    (str(getattr(r, "name", "R")), r),
+                    (str(getattr(g, "name", "G")), g),
+                    (str(getattr(b, "name", "B")), b),
                 ]
                 desc = "RGB (Rw 665/560/443)"
             else:
                 name = next((c for c in ("logchl", "logchl_mean") if c in ds.variables), None)
                 if name is None:
-                    name = _first_informative_2d(ds, level2_path)
+                    name = _first_informative_2d(ds)
                 if name is None:
                     raise RuntimeError("No 2D variable suitable for GeoTIFF export.")
-                bands_data = [_read_2d(ds[name], name)]
+                selected = [(name, ds[name])]
                 desc = name
 
-        # Normalize 0..360 longitudes to [-180, 180], and unwrap scenes crossing the antimeridian.
-        lon_norm = np.where(valid_geo & (lon > 180.0), lon - 360.0, lon)
-        lat_v = lat[valid_geo]
-        lon_v = lon_norm[valid_geo]
-        lon_min, lon_max = float(np.min(lon_v)), float(np.max(lon_v))
-        lon_360 = np.where(lon_v < 0.0, lon_v + 360.0, lon_v)
-        lon360_min, lon360_max = float(np.min(lon_360)), float(np.max(lon_360))
-        if (lon360_max - lon360_min) < (lon_max - lon_min):
-            lon_v = lon_360
-            lon_min, lon_max = lon360_min, lon360_max
-
-        lat_min, lat_max = float(np.min(lat_v)), float(np.max(lat_v))
-        if lon_max <= lon_min or lat_max <= lat_min:
-            raise RuntimeError("Degenerate geographic bounding box.")
-
-        step_lat = float(np.nanmedian(pos_lat)) if pos_lat.size else (lat_max - lat_min) / max(1, h_src)
-        step_lon = float(np.nanmedian(pos_lon)) if pos_lon.size else (lon_max - lon_min) / max(1, w_src)
-        res = max(min(step_lat, step_lon), 1e-5)
-
-        out_w = int(np.clip(round((lon_max - lon_min) / res), 16, 2000))
-        out_h = int(np.clip(round((lat_max - lat_min) / res), 16, 2000))
-        grid_lon = np.linspace(lon_min, lon_max, out_w)
-        grid_lat = np.linspace(lat_max, lat_min, out_h)
-        gx, gy = np.meshgrid(grid_lon, grid_lat)
-
-        tree = cKDTree(np.column_stack([lat_v, lon_v]))
-        max_dist = 2.0 * max(
-            (lat_max - lat_min) / out_h,
-            (lon_max - lon_min) / out_w,
-            step_lat * sy,
-            step_lon * sx,
-        )
-        dist, idx = tree.query(np.column_stack([gy.ravel(), gx.ravel()]), distance_upper_bound=max_dist)
-        inside = np.isfinite(dist) & (idx < lat_v.size)
-
-        transform = from_bounds(lon_min, lat_min, lon_max, lat_max, out_w, out_h)
-        with rasterio.open(
-            out_tif,
-            "w",
-            driver="GTiff",
-            height=out_h,
-            width=out_w,
-            count=len(bands_data),
-            dtype="float32",
-            crs="EPSG:4326",
-            transform=transform,
-            nodata=np.nan,
-            compress="lzw",
-        ) as dst:
-            for bidx, arr in enumerate(bands_data, 1):
-                flat_src = arr[valid_geo]
-                out_band = np.full(out_h * out_w, np.nan, dtype="float32")
-                out_band[inside] = flat_src[idx[inside]]
-                dst.write(out_band.reshape((out_h, out_w)), bidx)
+        _resample_bands_rasterio(lat_full, lon_full, selected, Path(out_tif))
         return desc
     finally:
         ds.close()

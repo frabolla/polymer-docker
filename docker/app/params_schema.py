@@ -40,9 +40,9 @@ NEEDS_EXPLICIT_SENSOR = {"PRISMA", "HICO"}
 # Processing API choices.
 APIS = ["auto", "v4", "v5"]
 
-# HDF is Polymer's native Level-2 format and the default here; NetCDF is offered
-# for portability. The interface lists the first entry as the default.
-OUTPUT_FORMATS = ["hdf4", "netcdf4"]
+# NetCDF4 is portable across GIS/Python tools and is the default here; HDF4 is
+# kept as Polymer's legacy format. The interface lists the first entry as default.
+OUTPUT_FORMATS = ["netcdf4", "hdf4"]
 
 # Codes only; descriptions come from i18n ("watermodel.<code>").
 # MM01/MM01_FOQ raise NotImplementedError in upstream Polymer params.py.

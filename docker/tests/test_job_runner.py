@@ -343,3 +343,36 @@ def test_meteo_download_phase_does_not_freeze_at_95_percent(runner):
     assert av["eta_s"] is None
     assert st["batch_progress"]["overall_pct"] == 0.0
     assert st["batch_progress"]["batch_eta_s"] is None
+
+
+def test_state_exposes_counts_and_kill_skips_dead_pid(tmp_path, monkeypatch):
+    job_runner.configure(tmp_path)
+    alive: dict[int, bool] = {}
+    killed_pg: list[int] = []
+    next_pid = {"v": 9001}
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            self.pid = next_pid["v"]
+            next_pid["v"] += 1
+            alive[self.pid] = True
+
+    monkeypatch.setattr(job_runner.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(job_runner, "_pid_alive", lambda pid: alive.get(int(pid), False))
+    monkeypatch.setattr(job_runner.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(job_runner.os, "killpg", lambda pgid, sig: killed_pg.append(pgid))
+
+    job_runner.enqueue(
+        [
+            {"input": "/data/input/a.nc", "sensor": "OLCI", "fmt": "netcdf4"},
+            {"input": "/data/input/b.nc", "sensor": "OLCI", "fmt": "netcdf4"},
+        ],
+        mode="serial",
+    )
+    st = job_runner.state()
+    assert st["counts"] == {"running": 1, "queued": 1}
+
+    # If the PID is already dead, _kill_process_group must not signal a potentially reused PID.
+    alive[9001] = False
+    job_runner._kill_process_group(9001)
+    assert killed_pg == []
