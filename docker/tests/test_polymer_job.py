@@ -246,6 +246,12 @@ def test_humanize_error_era5_cases():
     assert "CDS key" in pj._humanize_error(
         "ancillary_era5.py ...\nHTTPError: 401 Client Error: Unauthorized"
     )
+    msg_q = pj._humanize_error(
+        "ancillary_era5.py ...\nrequests.exceptions.HTTPError: 400 Client Error: Bad Request\n"
+        "The job has been rejected\n"
+        "Maximum number queued requests for this dataset has been reached."
+    )
+    assert "already queued" in msg_q and "cds.climate.copernicus.eu/requests" in msg_q
 
 
 def test_auto_ancillary_kind(tmp_path, monkeypatch):

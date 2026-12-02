@@ -408,3 +408,16 @@ def test_docker_compose_and_entrypoint_dns_configuration():
     assert "8.8.8.8" not in [ln.strip().lstrip("- ").strip() for ln in compose.splitlines() if not ln.strip().startswith("#")]
     entry = (ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
     assert "configure_dns" in entry
+
+
+def test_tui_logs_follow_execution_logs():
+    for tui in (UNIX_TUI, WIN_TUI):
+        text = tui.read_text(encoding="utf-8")
+        assert "/data/output/_run" in text
+        assert "docker compose" in text
+    res = subprocess.run(
+        ["bash", "-c", f'eval "$(sed -n "1,/^# ---* Dispatch/p" "{UNIX_TUI}")"; printf "%s" "$_LIVE_JOB_LOG_PY" | python3 -c "import ast, sys; ast.parse(sys.stdin.read())"'],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr

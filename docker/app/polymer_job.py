@@ -1181,6 +1181,13 @@ _ERROR_HINTS = [
         "profile page into the Setup tab, then run again.",
     ),
     (
+        ("Maximum number queued requests", "The job has been rejected"),
+        "Copernicus CDS rejected the ERA5 request because too many requests are "
+        "already queued on your account or on the CDS server. Check or cancel "
+        "pending requests at cds.climate.copernicus.eu/requests (or switch to "
+        "NASA Earthdata) and retry.",
+    ),
+    (
         # downstream symptom when the meteo/ozone download failed
         ("polymer/ancillary.py", "polymer/ancillary_era5.py"),
         "The meteorological data (ozone / wind / pressure) could not be "

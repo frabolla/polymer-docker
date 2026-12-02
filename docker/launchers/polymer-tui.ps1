@@ -557,21 +557,42 @@ function Do-Logs {
     param([switch]$InteractiveTui)
     if (-not (Ensure-Docker)) { return }
     $cArgs = Get-ComposeArgs
+    $liveJobPy = "import pathlib, time; d = pathlib.Path('/data/output/_run'); pos = {}; now = time.time(); files = sorted(d.glob('*.log'), key=lambda p: p.stat().st_mtime) if d.is_dir() else []; [([print(f'[{p.stem}] {ln}', flush=True) for ln in p.read_text(errors='replace').splitlines()[-30:] if ln.strip()] if (i == len(files) - 1 or (now - p.stat().st_mtime) < 300) else None, pos.__setitem__(p, p.stat().st_size)) for i, p in enumerate(files) if p.exists()];`nwhile True:`n  for p in (sorted(d.glob('*.log')) if d.is_dir() else []):`n    try:`n      sz = p.stat().st_size`n      off = 0 if sz < pos.get(p, 0) else pos.get(p, 0)`n      if sz > off:`n        with p.open('rb') as fh: fh.seek(off); chunk = fh.read(sz - off)`n        pos[p] = sz`n        for ln in chunk.decode('utf-8', errors='replace').splitlines():`n          if ln.strip(): print(f'[{p.stem}] {ln}', flush=True)`n    except OSError: pass`n  time.sleep(0.4)"
+    $running = Test-ContainerRunning
+
     if (-not $InteractiveTui) {
-        Write-Host "${C_DIM}$(Msg 'Live container logs (press Ctrl+C to exit)...' 'Log in tempo reale (premi Ctrl+C per uscire)...')${C_RESET}"
+        Write-Host "${C_DIM}$(Msg 'Live container + execution logs (press Ctrl+C to exit)...' 'Log live del container ed esecuzione (premi Ctrl+C per uscire)...')${C_RESET}"
         Write-Host ""
-        & docker compose @cArgs logs -f --tail=100
+        $jobProc = $null
+        if ($running) {
+            try {
+                $psiJob = [System.Diagnostics.ProcessStartInfo]::new()
+                $psiJob.FileName = "docker"
+                $psiJob.Arguments = "exec $Container python -u -c `"$liveJobPy`""
+                $psiJob.UseShellExecute = $false
+                $psiJob.CreateNoWindow = $true
+                $jobProc = [System.Diagnostics.Process]::Start($psiJob)
+            } catch { $jobProc = $null }
+        }
+        try {
+            & docker compose @cArgs logs -f --tail=50
+        } finally {
+            if ($jobProc) {
+                if (-not $jobProc.HasExited) { try { $jobProc.Kill() } catch {} }
+                $jobProc.Dispose()
+            }
+        }
         return
     }
 
-    Write-Host "${C_DIM}$(Msg 'Live container logs (press q or Esc to return to TUI)...' 'Log in tempo reale (premi q o Esc per tornare alla TUI)...')${C_RESET}"
+    Write-Host "${C_DIM}$(Msg 'Live container + execution logs (press q or Esc to return to TUI)...' 'Log live del container ed esecuzione (premi q o Esc per tornare alla TUI)...')${C_RESET}"
     Write-Host ""
 
     $queue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = "docker"
-    # Build proper argument string: docker compose <cArgs> logs -f --tail=100
-    $argTokens = @("compose") + $cArgs + @("logs", "-f", "--tail=100")
+    # Build proper argument string: docker compose <cArgs> logs -f --tail=50
+    $argTokens = @("compose") + $cArgs + @("logs", "-f", "--tail=50")
     $psi.Arguments = ($argTokens | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join " "
     $psi.WorkingDirectory = $RepoRoot
     $psi.UseShellExecute = $false
@@ -591,6 +612,29 @@ function Do-Logs {
     $proc.BeginOutputReadLine()
     $proc.BeginErrorReadLine()
 
+    $jobProc = $null
+    if ($running) {
+        try {
+            $psiJob = [System.Diagnostics.ProcessStartInfo]::new()
+            $psiJob.FileName = "docker"
+            $psiJob.Arguments = "exec $Container python -u -c `"$liveJobPy`""
+            $psiJob.WorkingDirectory = $RepoRoot
+            $psiJob.UseShellExecute = $false
+            $psiJob.RedirectStandardOutput = $true
+            $psiJob.RedirectStandardError = $true
+            $psiJob.CreateNoWindow = $true
+            $jobProc = [System.Diagnostics.Process]::new()
+            $jobProc.StartInfo = $psiJob
+            $jobProc.add_OutputDataReceived($outHandler)
+            $jobProc.add_ErrorDataReceived($outHandler)
+            $null = $jobProc.Start()
+            $jobProc.BeginOutputReadLine()
+            $jobProc.BeginErrorReadLine()
+        } catch {
+            if ($jobProc) { $jobProc.Dispose(); $jobProc = $null }
+        }
+    }
+
     try {
         while (-not $proc.HasExited) {
             $line = $null
@@ -601,6 +645,7 @@ function Do-Logs {
                 $k = [Console]::ReadKey($true)
                 if ($k.Key -eq [ConsoleKey]::Q -or $k.Key -eq [ConsoleKey]::Escape) {
                     try { $proc.Kill() } catch {}
+                    if ($jobProc) { try { $jobProc.Kill() } catch {} }
                     break
                 }
             }
@@ -615,6 +660,10 @@ function Do-Logs {
             try { $proc.Kill() } catch {}
         }
         $proc.Dispose()
+        if ($jobProc) {
+            if (-not $jobProc.HasExited) { try { $jobProc.Kill() } catch {} }
+            $jobProc.Dispose()
+        }
     }
 }
 

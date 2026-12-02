@@ -260,6 +260,12 @@ def test_wizard_masks_preflight_launch_and_outcome(page, app):
     text = page.locator("#live-mount .outcome").inner_text()
     assert "1 ok, 1 failed" in text
     assert page.locator('[data-action="rerun-failed"]').count() == 1
+    assert page.locator('#live-mount .outcome [data-action="job-log-open"]').count() == 1
+    page.locator('#live-mount .outcome [data-action="job-log-open"]').click()
+    page.wait_for_selector(".job-log-modal-pre")
+    page.wait_for_function("document.querySelector('.job-log-modal-pre').textContent.includes('Processing block')")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
     cfgs = [_api(page, f"/api/jobs/{r['run_id']}/config")["cfg"] for r in _api(page, "/api/history")["rows"]]
     assert {Path(c["input"]).name for c in cfgs} == {OLCI, FAILING}
     assert all(c["ancillary"] == "none" and c["landmask"] == "mask" for c in cfgs)

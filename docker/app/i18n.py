@@ -116,6 +116,15 @@ _STRINGS: dict[str, dict[str, str]] = {
     "run.blocks": {"en": "{d} / {n} blocks", "it": "{d} / {n} blocchi"},
     "run.blocks_nototal": {"en": "{d} blocks processed", "it": "{d} blocchi elaborati"},
     "run.log": {"en": "Show detailed log", "it": "Mostra log dettagliato"},
+    "run.view_log": {"en": "View log", "it": "Vedi log"},
+    "run.log_modal_title": {"en": "Task log", "it": "Log del task"},
+    "run.log_empty": {
+        "en": "No log output available for this task.",
+        "it": "Nessun output di log disponibile per questo task.",
+    },
+    "run.log_copy": {"en": "Copy log", "it": "Copia log"},
+    "run.log_copied": {"en": "Log copied to clipboard.", "it": "Log copiato negli appunti."},
+    "ui.close": {"en": "Close", "it": "Chiudi"},
     "run.phase_reading": {
         "en": "Reading the input image…", "it": "Lettura dell'immagine di input…",
     },

@@ -2907,11 +2907,14 @@
                 <span class="file-ico err">${icon("x", 14)}</span>
                 <span class="mono ellipsis">${esc(baseName(r.input))}</span>
                 <span class="small text-err ellipsis" title="${esc(r.error || r.result)}">${esc(r.error || r.result)}</span>
+                ${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm" data-action="job-log-open" data-run="${esc(r.run_id)}" data-name="${esc(baseName(r.input))}">${icon("list", 14)} ${esc(t("run.view_log"))}</button>` : ""}
                 ${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm" data-action="history-load" data-run="${esc(r.run_id)}">${esc(t("history.load_cfg"))}</button>` : ""}
               </div>`).join("")}
           </div>`}
         <div class="btn-row">
           ${ok.length ? `<a class="btn btn-ghost btn-sm" href="#/results">${esc(t("ui.act.open_results"))}</a>` : ""}
+          ${compact && fail.length === 1 && fail[0].run_id ? `<button type="button" class="btn btn-ghost btn-sm" data-action="job-log-open" data-run="${esc(fail[0].run_id)}" data-name="${esc(baseName(fail[0].input))}">${icon("list", 14)} ${esc(t("run.view_log"))}</button>` : ""}
+          ${compact && fail.length > 1 ? `<a class="btn btn-ghost btn-sm" href="#/activity/live">${icon("list", 14)} ${esc(t("run.view_log"))}</a>` : ""}
           ${!compact && state.batchFailedCount > 0 ? `<button type="button" class="btn btn-primary btn-sm" data-action="rerun-failed">${esc(t("batch.rerun_failed", { n: state.batchFailedCount }))}</button>` : ""}
           ${!compact ? `<button type="button" class="btn btn-ghost btn-sm" data-action="batch-dismiss">${esc(t("batch.dismiss"))}</button>` : ""}
         </div>
@@ -2976,7 +2979,10 @@
                 <td class="nowrap">${esc(r.duration_s != null ? fmtDuration(r.duration_s) : "")}</td>
                 <td>${badge(isOk ? t("history.result.ok") : t("history.result.error", { rc: rc ? rc[1] : 1 }), isOk ? "ok" : "err")}</td>
                 <td class="ellipsis td-name">${outCell}</td>
-                <td>${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm nowrap" data-action="history-load" data-run="${esc(r.run_id)}">${esc(t("history.load_cfg"))}</button>` : ""}</td>
+                <td>${r.run_id ? `<div class="btn-row">
+                  ${!isOk ? `<button type="button" class="btn btn-ghost btn-sm nowrap" data-action="job-log-open" data-run="${esc(r.run_id)}" data-name="${esc(baseName(r.input))}">${icon("list", 14)} ${esc(t("run.view_log"))}</button>` : ""}
+                  <button type="button" class="btn btn-ghost btn-sm nowrap" data-action="history-load" data-run="${esc(r.run_id)}">${esc(t("history.load_cfg"))}</button>
+                </div>` : ""}</td>
               </tr>`;
             }).join("")}
           </tbody>
@@ -3160,9 +3166,10 @@
     else if (m.kind === "shutdown") inner = renderShutdownModal();
     else if (m.kind === "folders") inner = renderFoldersModal();
     else if (m.kind === "profiles") inner = renderProfilesModal();
+    else if (m.kind === "job-log") inner = renderJobLogModal(m);
     mount.innerHTML = `
       <div class="modal-backdrop" data-action="modal-backdrop">
-        <div class="modal${m.kind === "folders" || m.kind === "profiles" ? " modal-wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal${m.kind === "folders" || m.kind === "profiles" || m.kind === "job-log" ? " modal-wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
           ${inner}
         </div>
       </div>
@@ -3289,6 +3296,43 @@
         </div>
       </div>
     `;
+  }
+
+  function renderJobLogModal(m) {
+    const title = m.name ? `${t("run.log_modal_title")} — ${m.name}` : t("run.log_modal_title");
+    return `
+      ${modalHead(title)}
+      <div class="modal-body">
+        ${m.error ? callout("err", esc(m.error)) : ""}
+        ${m.loading
+          ? `<p class="muted small">…</p>`
+          : `<pre class="log job-log-modal-pre">${esc(m.log || t("run.log_empty"))}</pre>`}
+      </div>
+      <div class="modal-actions spread">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="job-log-refresh">${icon("refresh", 14)} ${esc(t("process.refresh"))}</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn-ghost btn-sm" data-action="job-log-copy"${m.log ? "" : " disabled"}>${icon("copy", 14)} ${esc(t("run.log_copy"))}</button>
+          <button type="button" class="btn btn-primary" data-action="modal-close">${esc(t("ui.close"))}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  async function loadJobLogModal(runId, name = "") {
+    state.modal = { kind: "job-log", runId, name, log: "", loading: true, error: "" };
+    renderModal();
+    try {
+      const res = await api(`/api/jobs/${encodeURIComponent(runId)}/log?tail=1000`);
+      if (!state.modal || state.modal.kind !== "job-log" || state.modal.runId !== runId) return;
+      state.modal = { ...state.modal, log: res.log || "", loading: false, error: "" };
+      state.jobLogCache[runId] = res.log || "";
+    } catch (err) {
+      if (!state.modal || state.modal.kind !== "job-log" || state.modal.runId !== runId) return;
+      state.modal = { ...state.modal, loading: false, error: errText(err) };
+    }
+    renderModal();
+    const pre = document.querySelector(".job-log-modal-pre");
+    if (pre) pre.scrollTop = pre.scrollHeight;
   }
 
   async function loadFolderBrowser(root, sub) {
@@ -4293,6 +4337,25 @@
         go("run", state.f.selectedProducts.length ? "review" : "scenes");
       } catch (_) {
         toast("warn", t("history.load_missing"));
+      }
+    },
+    "job-log-open": (el) => {
+      const runId = el.dataset.run;
+      if (!runId) return;
+      loadJobLogModal(runId, el.dataset.name || "");
+    },
+    "job-log-refresh": () => {
+      if (state.modal && state.modal.kind === "job-log" && state.modal.runId) {
+        loadJobLogModal(state.modal.runId, state.modal.name || "");
+      }
+    },
+    "job-log-copy": async () => {
+      const logText = state.modal && state.modal.kind === "job-log" ? state.modal.log : "";
+      if (!logText) return;
+      if (await copyText(logText)) {
+        toast("ok", t("run.log_copied"));
+      } else {
+        toast("warn", t("ui.err.copy", { path: "log" }));
       }
     },
 

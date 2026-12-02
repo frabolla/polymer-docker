@@ -905,12 +905,61 @@ do_status() {
   fi
 }
 
+_LIVE_JOB_LOG_PY="import pathlib, time
+d = pathlib.Path('/data/output/_run')
+pos = {}
+now = time.time()
+files = sorted(d.glob('*.log'), key=lambda p: p.stat().st_mtime) if d.is_dir() else []
+for i, p in enumerate(files):
+    try:
+        st = p.stat()
+        if i == len(files) - 1 or (now - st.st_mtime) < 300:
+            for ln in p.read_text(errors='replace').splitlines()[-30:]:
+                if ln.strip():
+                    print(f'[{p.stem}] {ln}', flush=True)
+        pos[p] = st.st_size
+    except OSError:
+        pass
+while True:
+    if d.is_dir():
+        for p in sorted(d.glob('*.log')):
+            try:
+                sz = p.stat().st_size
+            except OSError:
+                continue
+            off = pos.get(p, 0)
+            if sz < off:
+                off = 0
+            if sz > off:
+                try:
+                    with p.open('rb') as fh:
+                        fh.seek(off)
+                        chunk = fh.read(sz - off)
+                    pos[p] = sz
+                    for ln in chunk.decode('utf-8', errors='replace').splitlines():
+                        if ln.strip():
+                            print(f'[{p.stem}] {ln}', flush=True)
+                except OSError:
+                    pass
+    time.sleep(0.4)"
+
 do_logs() {
   ensure_docker || return 1
   setup_compose_env
-  echo "${C_DIM}$(msg "Live container logs (press Ctrl+C to return)..." "Log in tempo reale (premi Ctrl+C per uscire)...")${C_RESET}"
+  echo "${C_DIM}$(msg "Live container + execution logs (press Ctrl+C to return)..." "Log live del container ed esecuzione (premi Ctrl+C per uscire)...")${C_RESET}"
   echo
-  docker compose "${COMPOSE_ARGS[@]}" logs -f --tail=100 || true
+  local tail_pid=""
+  if container_running; then
+    MSYS_NO_PATHCONV=1 docker exec "$CONTAINER" python -u -c "$_LIVE_JOB_LOG_PY" 2>/dev/null &
+    tail_pid=$!
+    trap 'kill "$tail_pid" 2>/dev/null || true' EXIT INT TERM
+  fi
+  docker compose "${COMPOSE_ARGS[@]}" logs -f --tail=50 || true
+  if [ -n "$tail_pid" ]; then
+    kill "$tail_pid" 2>/dev/null || true
+    wait "$tail_pid" 2>/dev/null || true
+    trap - EXIT INT TERM
+  fi
 }
 
 _validate_folder_path() {
