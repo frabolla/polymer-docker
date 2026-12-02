@@ -502,6 +502,27 @@ def test_quicklook_flags_and_geotiff_endpoints(client, monkeypatch):
     assert r_flag.headers["content-type"] == "image/png"
     assert "LAND" in r_flag.headers["x-preview-caption"]
 
+    seen_calls = []
+
+    def fake_preview_north(src, out_png, var=None, north_up=False):
+        seen_calls.append(("preview", var, north_up))
+        server.Path(out_png).write_bytes(b"\x89PNG\r\n\x1a\nFAKE")
+        return f"Preview ({var or 'auto'}, north_up={north_up})"
+
+    def fake_flags_north(src, out_png, flag=None, north_up=False):
+        seen_calls.append(("flags", flag, north_up))
+        server.Path(out_png).write_bytes(b"\x89PNG\r\n\x1a\nFAKE")
+        return f"Flags ({flag or 'summary'}, north_up={north_up})"
+
+    monkeypatch.setattr(server.quicklook, "make_png", fake_preview_north)
+    monkeypatch.setattr(server.quicklook, "make_flags_png", fake_flags_north)
+
+    r_p_nu = client.get("/api/outputs/scene.polymer.nc/preview", params={"var": "logchl", "north_up": "true"})
+    assert r_p_nu.status_code == 200
+    r_f_nu = client.get("/api/outputs/scene.polymer.nc/flags-preview", params={"north_up": "true"})
+    assert r_f_nu.status_code == 200
+    assert seen_calls == [("preview", "logchl", True), ("flags", None, True)]
+
     r_tif = client.get("/api/outputs/scene.polymer.nc/geotiff", params={"var": "logchl"})
     assert r_tif.status_code == 200
     assert r_tif.headers["content-type"] == "image/tiff"

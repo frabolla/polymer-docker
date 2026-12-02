@@ -199,8 +199,10 @@
     previewMode: "var",
     previewVar: "",
     previewFlag: "",
+    previewNorthUp: false,
     previewUrl: "",
     previewCaption: "",
+    previewIsNorthUp: false,
     previewLoading: false,
     previewError: "",
     previewGen: 0,
@@ -3052,7 +3054,8 @@
     const flagNames = Object.keys((state.schema && state.schema.L2_FLAGS) || {});
     const geotiffHref = `/api/outputs/${encodeURIComponent(current.name)}/geotiff` +
       (state.previewMode === "var" && state.previewVar ? `?var=${encodeURIComponent(state.previewVar)}` : "");
-    const pngName = `${current.name}${state.previewMode === "flags" ? "_flags" : (state.previewVar ? `_${state.previewVar}` : "_preview")}.png`;
+    const northSuffix = state.previewIsNorthUp ? "_north_up" : "";
+    const pngName = `${current.name}${state.previewMode === "flags" ? "_flags" : (state.previewVar ? `_${state.previewVar}` : "_preview")}${northSuffix}.png`;
 
     return `
       <div class="results">
@@ -3094,6 +3097,10 @@
                 <option value=""${state.previewFlag === "" ? " selected" : ""}>${esc(t("results.flag_summary"))}</option>
                 ${flagNames.map((fn) => `<option value="${esc(fn)}"${state.previewFlag === fn ? " selected" : ""}>${esc(fn)}</option>`).join("")}
               </select>`}
+            <label class="chip" title="${esc(t("results.north_up_help"))}">
+              <input type="checkbox" id="res-north-up" data-ui="previewNorthUp"${state.previewNorthUp ? " checked" : ""}>
+              <span>${esc(t("results.north_up"))}</span>
+            </label>
             <button type="button" class="btn btn-primary btn-sm" data-action="preview"${state.previewLoading ? " disabled" : ""}>${esc(state.previewLoading ? t("results.generating") : t("results.preview_make"))}</button>
             ${state.previewUrl ? `<a class="btn btn-ghost btn-sm" href="${state.previewUrl}" download="${esc(pngName)}">${esc(t("results.download_png"))}</a>` : ""}
           </div>
@@ -3136,6 +3143,7 @@
     if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
     state.previewUrl = "";
     state.previewCaption = "";
+    state.previewIsNorthUp = false;
     state.previewError = "";
   }
 
@@ -3143,17 +3151,23 @@
     const target = state.selectedOutput;
     if (!target) return;
     const gen = ++state.previewGen;
+    const wantNorthUp = Boolean(state.previewNorthUp);
     state.previewLoading = true;
     state.previewError = "";
     renderPage();
     try {
       const base = `/api/outputs/${encodeURIComponent(target)}`;
-      let endpoint = `${base}/preview`;
+      const params = new URLSearchParams();
+      let path = `${base}/preview`;
       if (state.previewMode === "flags") {
-        endpoint = `${base}/flags-preview${state.previewFlag ? `?flag=${encodeURIComponent(state.previewFlag)}` : ""}`;
+        path = `${base}/flags-preview`;
+        if (state.previewFlag) params.set("flag", state.previewFlag);
       } else if (state.previewVar) {
-        endpoint += `?var=${encodeURIComponent(state.previewVar)}`;
+        params.set("var", state.previewVar);
       }
+      if (wantNorthUp) params.set("north_up", "true");
+      const qs = params.toString();
+      const endpoint = qs ? `${path}?${qs}` : path;
       const res = await fetch(endpoint);
       if (gen !== state.previewGen || state.selectedOutput !== target) return;
       if (!res.ok) {
@@ -3174,6 +3188,7 @@
       clearPreview(false);
       state.previewUrl = URL.createObjectURL(blob);
       state.previewCaption = caption;
+      state.previewIsNorthUp = wantNorthUp;
     } catch (err) {
       if (gen !== state.previewGen || state.selectedOutput !== target) return;
       state.previewError = err.message;
@@ -3687,6 +3702,9 @@
         break;
       case "previewFlag":
         state.previewFlag = el.value;
+        break;
+      case "previewNorthUp":
+        state.previewNorthUp = el.checked;
         break;
       case "cleanup":
         state.cleanup[el.dataset.key] = el.checked;

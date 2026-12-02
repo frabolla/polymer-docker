@@ -1251,12 +1251,17 @@ async def output_vars(filename: str):
 
 
 @app.get("/api/outputs/{filename}/preview")
-async def output_preview(filename: str, var: str | None = Query(default=None)):
+async def output_preview(
+    filename: str,
+    var: str | None = Query(default=None),
+    north_up: bool = Query(default=False),
+):
     target = _safe_existing_output(filename)
     job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
     png = job_runner.RUN_DIR / f"_preview_{_uuid.uuid4().hex[:10]}.png"
     try:
-        desc = await asyncio.to_thread(quicklook.make_png, str(target), str(png), var or None)
+        kwargs = {"north_up": True} if north_up else {}
+        desc = await asyncio.to_thread(quicklook.make_png, str(target), str(png), var or None, **kwargs)
         png_bytes = png.read_bytes()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -1270,12 +1275,17 @@ async def output_preview(filename: str, var: str | None = Query(default=None)):
 
 
 @app.get("/api/outputs/{filename}/flags-preview")
-async def output_flags_preview(filename: str, flag: str | None = Query(default=None)):
+async def output_flags_preview(
+    filename: str,
+    flag: str | None = Query(default=None),
+    north_up: bool = Query(default=False),
+):
     target = _safe_existing_output(filename)
     job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
     png = job_runner.RUN_DIR / f"_flags_{_uuid.uuid4().hex[:10]}.png"
     try:
-        desc = await asyncio.to_thread(quicklook.make_flags_png, str(target), str(png), flag or None)
+        kwargs = {"north_up": True} if north_up else {}
+        desc = await asyncio.to_thread(quicklook.make_flags_png, str(target), str(png), flag or None, **kwargs)
         png_bytes = png.read_bytes()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

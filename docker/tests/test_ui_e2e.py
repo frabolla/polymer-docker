@@ -300,6 +300,45 @@ def test_results_and_history_load_into_form(page):
     # Geolocation grids are never offered as preview variables.
     assert {"Rw443", "logchl", "bitmask"} <= set(options)
     assert not {"latitude", "longitude"} & set(options)
+
+    # Preview generation supports the optional North-up toggle in both modes.
+    preview_urls = []
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00"
+        b"\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    def _fulfill_preview(route):
+        preview_urls.append(route.request.url)
+        route.fulfill(
+            status=200,
+            content_type="image/png",
+            headers={"X-Preview-Caption": "Mock%20preview"},
+            body=tiny_png,
+        )
+
+    page.route("**/api/outputs/*/preview*", _fulfill_preview)
+    page.route("**/api/outputs/*/flags-preview*", _fulfill_preview)
+    assert not page.is_checked("#res-north-up")
+    page.locator('[data-action="preview"]').click()
+    page.wait_for_selector(".viewer.has-img img")
+    assert "north_up=" not in preview_urls[-1]
+
+    page.locator("#res-north-up").check()
+    page.locator('[data-action="preview"]').click()
+    page.wait_for_function(
+        "() => (document.querySelector('.viewer-tools a[download]')?.getAttribute('download') || '').includes('_north_up.png')"
+    )
+    assert "north_up=true" in preview_urls[-1]
+
+    page.locator('[data-action="preview-mode"][data-mode="flags"]').click()
+    page.locator('[data-action="preview"]').click()
+    page.wait_for_selector(".viewer.has-img img")
+    assert "flags-preview" in preview_urls[-1] and "north_up=true" in preview_urls[-1]
+
+    page.unroute("**/api/outputs/*/preview*")
+    page.unroute("**/api/outputs/*/flags-preview*")
     page.unroute("**/api/outputs/*/vars")
     _go(page, "#/activity/history")
     rows = page.locator("#hist-rows tbody tr")

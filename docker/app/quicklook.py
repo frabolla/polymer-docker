@@ -181,20 +181,46 @@ def _stride_2d(da, max_dim: int = 2500):
     return da[::sy, ::sx] if (sy > 1 or sx > 1) else da
 
 
-def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
+def make_png(
+    level2_path: str,
+    out_png: str,
+    var: str | None = None,
+    north_up: bool = False,
+) -> str:
     """Write `out_png` using thread-safe OO Matplotlib; return a short description."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
     ds = _open(level2_path)
     try:
+        resampler = None
+        if north_up:
+            lat_full, lon_full = _find_lat_lon(ds)
+            resampler = _build_north_up_resampler(
+                lat_full,
+                lon_full,
+                max_source_dim=1500,
+                max_out_dim=1200,
+                metric_aspect=True,
+            )
+
+        def _load_2d(da_obj, name: str | None = None) -> np.ndarray:
+            if resampler is not None:
+                return resampler.resample(da_obj, fill=np.nan, out_dtype="float32", name=name)
+            return np.asarray(_stride_2d(da_obj).values, dtype="float32")
+
+        def _with_north_tag(text: str) -> str:
+            if not north_up:
+                return text
+            return f"{text} — {i18n.t('quicklook.north_up_tag')}"
+
         if var:
             if var not in ds.variables:
                 raise RuntimeError(f"Variable {var!r} not found in output.")
             da_var = ds[var]
             if da_var.ndim != 2:
                 raise RuntimeError(f"Variable {var!r} is not 2D (shape {da_var.shape}).")
-            data = np.asarray(_stride_2d(da_var).values, dtype="float32")
+            data = _load_2d(da_var, name=var)
             fig = Figure(figsize=(11, 5))
             FigureCanvasAgg(fig)
             ax, axh = fig.subplots(1, 2, gridspec_kw={"width_ratios": [3, 2]})
@@ -206,7 +232,7 @@ def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
             if finite.size:
                 axh.hist(finite.ravel(), bins=80, color="#4C78A8")
             axh.set_title("histogram")
-            desc = i18n.t("quicklook.map_var", name=var)
+            desc = _with_north_tag(i18n.t("quicklook.map_var", name=var))
             ax.set_title(desc, fontsize=10)
             fig.tight_layout()
             fig.savefig(out_png, dpi=110)
@@ -222,13 +248,13 @@ def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
         if r is not None and g is not None and b is not None:
             rgb = np.dstack(
                 [
-                    _stretch(_stride_2d(r).values),
-                    _stretch(_stride_2d(g).values),
-                    _stretch(_stride_2d(b).values),
+                    _stretch(_load_2d(r, name=str(getattr(r, "name", "R")))),
+                    _stretch(_load_2d(g, name=str(getattr(g, "name", "G")))),
+                    _stretch(_load_2d(b, name=str(getattr(b, "name", "B")))),
                 ]
             )
             ax.imshow(rgb, origin="upper")
-            desc = i18n.t("quicklook.rgb")
+            desc = _with_north_tag(i18n.t("quicklook.rgb"))
         else:
             chl = None
             for cand in ("logchl", "logchl_mean", "logchl_stdev"):
@@ -240,10 +266,10 @@ def make_png(level2_path: str, out_png: str, var: str | None = None) -> str:
                 if name is None:
                     raise RuntimeError("No 2D variable suitable for a preview.")
                 chl = ds[name]
-                desc = i18n.t("quicklook.map_var", name=name)
+                desc = _with_north_tag(i18n.t("quicklook.map_var", name=name))
             else:
-                desc = i18n.t("quicklook.map_chl", name=chl.name)
-            im = ax.imshow(_stride_2d(chl).values, origin="upper", cmap="viridis")
+                desc = _with_north_tag(i18n.t("quicklook.map_chl", name=chl.name))
+            im = ax.imshow(_load_2d(chl, name=str(getattr(chl, "name", "var"))), origin="upper", cmap="viridis")
             fig.colorbar(im, ax=ax, shrink=0.8)
         ax.set_title(desc, fontsize=10)
         ax.set_xticks([])
@@ -262,7 +288,12 @@ def _find_flag_var(ds):
     return None, None
 
 
-def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None) -> str:
+def make_flags_png(
+    level2_path: str,
+    out_png: str,
+    flag_name: str | None = None,
+    north_up: bool = False,
+) -> str:
     """Render a discrete quality-flags / mask inspection PNG from `bitmask` or `flags`."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.colors import ListedColormap
@@ -289,8 +320,25 @@ def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None)
             invalid_fill = np.zeros(arr.shape, dtype=bool)
         total = max(1, arr.size)
         flags = params_schema.L2_FLAGS
-        sy = max(1, arr.shape[0] // 2500)
-        sx = max(1, arr.shape[1] // 2500)
+
+        resampler = None
+        if north_up:
+            lat_full, lon_full = _find_lat_lon(ds)
+            resampler = _build_north_up_resampler(
+                lat_full,
+                lon_full,
+                max_source_dim=1500,
+                max_out_dim=1200,
+                metric_aspect=True,
+            )
+        else:
+            sy = max(1, arr.shape[0] // 2500)
+            sx = max(1, arr.shape[1] // 2500)
+
+        def _with_north_tag(text: str) -> str:
+            if not north_up:
+                return text
+            return f"{text} — {i18n.t('quicklook.north_up_tag')}"
 
         fig = Figure(figsize=(7.5, 6.5))
         FigureCanvasAgg(fig)
@@ -306,8 +354,16 @@ def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None)
                 hit = hit & (~invalid_fill)
             pct = 100.0 * float(np.count_nonzero(hit)) / total
             cmap = ListedColormap(["#1e81b0", "#e6550d"])
+            cmap.set_bad("#ffffff", alpha=0.0)
+            if resampler is not None:
+                img = np.ma.masked_less(
+                    resampler.resample(hit.astype(np.int16), fill=-1, out_dtype="int16", name=vname),
+                    0,
+                )
+            else:
+                img = hit[::sy, ::sx].astype(np.uint8)
             ax.imshow(
-                hit[::sy, ::sx].astype(np.uint8),
+                img,
                 origin="upper",
                 cmap=cmap,
                 vmin=0,
@@ -323,7 +379,7 @@ def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None)
                 fontsize=9,
                 framealpha=0.9,
             )
-            desc = i18n.t("quicklook.flag_single", flag=flag_name, pct=pct)
+            desc = _with_north_tag(i18n.t("quicklook.flag_single", flag=flag_name, pct=pct))
         else:
             # Categorical summary: 0=Valid water, 1=Land, 2=Cloud, 3=External mask, 4=Other invalid
             cat = np.zeros(arr.shape, dtype=np.uint8)
@@ -342,8 +398,16 @@ def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None)
                 "INVALID / EXC",
             ]
             cmap = ListedColormap(palette)
+            cmap.set_bad("#ffffff", alpha=0.0)
+            if resampler is not None:
+                img = np.ma.masked_less(
+                    resampler.resample(cat.astype(np.int16), fill=-1, out_dtype="int16", name=vname),
+                    0,
+                )
+            else:
+                img = cat[::sy, ::sx]
             ax.imshow(
-                cat[::sy, ::sx],
+                img,
                 origin="upper",
                 cmap=cmap,
                 vmin=0,
@@ -355,7 +419,7 @@ def make_flags_png(level2_path: str, out_png: str, flag_name: str | None = None)
                 pct = 100.0 * float(np.count_nonzero(cat == idx)) / total
                 handles.append(Patch(facecolor=col, edgecolor="#555", label=f"{lbl} ({pct:.1f}%)"))
             ax.legend(handles=handles, loc="lower right", fontsize=8.5, framealpha=0.92)
-            desc = i18n.t("quicklook.flag_summary", var=vname)
+            desc = _with_north_tag(i18n.t("quicklook.flag_summary", var=vname))
 
         ax.set_title(desc, fontsize=10)
         ax.set_xticks([])
@@ -550,26 +614,69 @@ def _warp_multiband_gdal(
         raise
 
 
-def _resample_bands_rasterio(
+class _NorthUpResampler:
+    """Precomputed nearest-neighbour North-up grid mapper using cKDTree."""
+
+    def __init__(
+        self,
+        shape_2d: tuple[int, int],
+        sy: int,
+        sx: int,
+        valid_geo: np.ndarray,
+        inside: np.ndarray,
+        idx: np.ndarray,
+        out_h: int,
+        out_w: int,
+        lon_min: float,
+        lat_min: float,
+        lon_max: float,
+        lat_max: float,
+    ) -> None:
+        self.shape_2d = shape_2d
+        self.sy = sy
+        self.sx = sx
+        self.valid_geo = valid_geo
+        self.inside = inside
+        self.idx = idx
+        self.out_h = out_h
+        self.out_w = out_w
+        self.lon_min = lon_min
+        self.lat_min = lat_min
+        self.lon_max = lon_max
+        self.lat_max = lat_max
+
+    def resample(
+        self,
+        arr_or_da,
+        fill=np.nan,
+        out_dtype: str = "float32",
+        name: str | None = None,
+    ) -> np.ndarray:
+        if tuple(arr_or_da.shape) != self.shape_2d:
+            label = f"Variable {name!r}" if name else "Array"
+            raise RuntimeError(
+                f"{label} shape {tuple(arr_or_da.shape)} does not match geolocation shape {self.shape_2d}."
+            )
+        sub = arr_or_da[:: self.sy, :: self.sx] if (self.sy > 1 or self.sx > 1) else arr_or_da
+        raw_vals = sub.values if hasattr(sub, "values") else sub
+        arr = np.asarray(raw_vals, dtype=out_dtype)
+        flat_src = arr[self.valid_geo]
+        out = np.full(self.out_h * self.out_w, fill, dtype=out_dtype)
+        out[self.inside] = flat_src[self.idx[self.inside]]
+        return out.reshape((self.out_h, self.out_w))
+
+
+def _build_north_up_resampler(
     lat_full: np.ndarray,
     lon_full: np.ndarray,
-    bands: list[tuple[str, object]],
-    out_tif: Path,
     max_source_dim: int = 2500,
     max_out_dim: int = 2000,
-) -> list[str]:
-    """Resample 2D bands onto a regular EPSG:4326 GeoTIFF using rasterio + cKDTree."""
-    import rasterio
-    from rasterio.transform import from_bounds
+    metric_aspect: bool = False,
+) -> _NorthUpResampler:
+    """Build a North-up regular lat/lon resampler from 2D geolocation arrays."""
     from scipy.spatial import cKDTree
 
     h_src, w_src = lat_full.shape
-    dlat = np.abs(np.diff(lat_full, axis=0))
-    pos_lat = dlat[np.isfinite(dlat) & (dlat > 0) & (dlat <= 90.0)]
-    dlon_raw = np.abs(np.diff(lon_full, axis=1))
-    dlon_raw = np.where(dlon_raw > 180.0, np.abs(360.0 - dlon_raw), dlon_raw)
-    pos_lon = dlon_raw[np.isfinite(dlon_raw) & (dlon_raw > 0) & (dlon_raw <= 180.0)]
-
     sy = max(1, h_src // max_source_dim)
     sx = max(1, w_src // max_source_dim)
     lat = lat_full[::sy, ::sx] if (sy > 1 or sx > 1) else lat_full
@@ -595,39 +702,114 @@ def _resample_bands_rasterio(
     if (lon360_max - lon360_min) < (lon_max - lon_min):
         lon_v = lon_360
         lon_min, lon_max = lon360_min, lon360_max
+        lon_unwrapped = np.where(valid_geo, np.where(lon_norm < 0.0, lon_norm + 360.0, lon_norm), np.nan)
+    else:
+        lon_unwrapped = np.where(valid_geo, lon_norm, np.nan)
+    lat_clean = np.where(valid_geo, lat, np.nan)
 
     lat_min, lat_max = float(np.min(lat_v)), float(np.max(lat_v))
     if lon_max <= lon_min or lat_max <= lat_min:
         raise RuntimeError("Degenerate geographic bounding box.")
 
-    step_lat = float(np.nanmedian(pos_lat)) if pos_lat.size else (lat_max - lat_min) / max(1, h_src)
-    step_lon = float(np.nanmedian(pos_lon)) if pos_lon.size else (lon_max - lon_min) / max(1, w_src)
-    res = max(min(step_lat, step_lon), 1e-5)
+    cos_lat = max(0.05, float(np.cos(np.deg2rad(0.5 * (lat_min + lat_max)))))
 
-    out_w = int(np.clip(round((lon_max - lon_min) / res), 16, max_out_dim))
-    out_h = int(np.clip(round((lat_max - lat_min) / res), 16, max_out_dim))
-    dx = (lon_max - lon_min) / out_w
-    dy = (lat_max - lat_min) / out_h
+    if metric_aspect:
+        axis_steps: list[float] = []
+        for axis in (0, 1):
+            dlat = np.diff(lat_clean, axis=axis)
+            dlon = np.diff(lon_unwrapped, axis=axis)
+            dlon = np.where(dlon > 180.0, dlon - 360.0, np.where(dlon < -180.0, dlon + 360.0, dlon))
+            dist_m = np.hypot(dlat, dlon * cos_lat)
+            pos = dist_m[np.isfinite(dist_m) & (dist_m > 0) & (dist_m <= 90.0)]
+            if pos.size:
+                axis_steps.append(float(np.nanmedian(pos)))
+        res_m = min(axis_steps) if axis_steps else min(
+            (lat_max - lat_min) / max(1, lat.shape[0]),
+            ((lon_max - lon_min) * cos_lat) / max(1, lat.shape[1]),
+        )
+        res_m = max(res_m, 1e-5)
+        raw_w = ((lon_max - lon_min) * cos_lat) / res_m
+        raw_h = (lat_max - lat_min) / res_m
+        peak = max(raw_w, raw_h)
+        if peak > max_out_dim:
+            scale = max_out_dim / peak
+            raw_w *= scale
+            raw_h *= scale
+        out_w = int(np.clip(round(raw_w), 16, max_out_dim))
+        out_h = int(np.clip(round(raw_h), 16, max_out_dim))
+        dx = (lon_max - lon_min) / out_w
+        dy = (lat_max - lat_min) / out_h
+        max_src_step = max(axis_steps) if axis_steps else res_m
+        max_dist = 2.0 * max(dy, dx * cos_lat, max_src_step)
+    else:
+        dlat = np.abs(np.diff(lat_full, axis=0))
+        pos_lat = dlat[np.isfinite(dlat) & (dlat > 0) & (dlat <= 90.0)]
+        dlon_raw = np.abs(np.diff(lon_full, axis=1))
+        dlon_raw = np.where(dlon_raw > 180.0, np.abs(360.0 - dlon_raw), dlon_raw)
+        pos_lon = dlon_raw[np.isfinite(dlon_raw) & (dlon_raw > 0) & (dlon_raw <= 180.0)]
+        step_lat = float(np.nanmedian(pos_lat)) if pos_lat.size else (lat_max - lat_min) / max(1, h_src)
+        step_lon = float(np.nanmedian(pos_lon)) if pos_lon.size else (lon_max - lon_min) / max(1, w_src)
+        res = max(min(step_lat, step_lon), 1e-5)
+        out_w = int(np.clip(round((lon_max - lon_min) / res), 16, max_out_dim))
+        out_h = int(np.clip(round((lat_max - lat_min) / res), 16, max_out_dim))
+        dx = (lon_max - lon_min) / out_w
+        dy = (lat_max - lat_min) / out_h
+        max_dist = 2.0 * max(dy, dx * cos_lat, step_lat * sy, step_lon * sx * cos_lat)
+
     # Align sample points with pixel centres of from_bounds(lon_min, lat_min, lon_max, lat_max, ...).
     grid_lon = lon_min + (np.arange(out_w, dtype="float64") + 0.5) * dx
     grid_lat = lat_max - (np.arange(out_h, dtype="float64") + 0.5) * dy
     gx, gy = np.meshgrid(grid_lon, grid_lat)
 
-    cos_lat = max(0.05, float(np.cos(np.deg2rad(0.5 * (lat_min + lat_max)))))
     tree = cKDTree(np.column_stack([lat_v, lon_v * cos_lat]))
-    max_dist = 2.0 * max(
-        dy,
-        dx * cos_lat,
-        step_lat * sy,
-        step_lon * sx * cos_lat,
-    )
     dist, idx = tree.query(
         np.column_stack([gy.ravel(), gx.ravel() * cos_lat]),
         distance_upper_bound=max_dist,
     )
     inside = np.isfinite(dist) & (idx < lat_v.size)
+    return _NorthUpResampler(
+        shape_2d=(h_src, w_src),
+        sy=sy,
+        sx=sx,
+        valid_geo=valid_geo,
+        inside=inside,
+        idx=idx,
+        out_h=out_h,
+        out_w=out_w,
+        lon_min=lon_min,
+        lat_min=lat_min,
+        lon_max=lon_max,
+        lat_max=lat_max,
+    )
 
-    transform = from_bounds(lon_min, lat_min, lon_max, lat_max, out_w, out_h)
+
+def _resample_bands_rasterio(
+    lat_full: np.ndarray,
+    lon_full: np.ndarray,
+    bands: list[tuple[str, object]],
+    out_tif: Path,
+    max_source_dim: int = 2500,
+    max_out_dim: int = 2000,
+) -> list[str]:
+    """Resample 2D bands onto a regular EPSG:4326 GeoTIFF using rasterio + cKDTree."""
+    import rasterio
+    from rasterio.transform import from_bounds
+
+    resampler = _build_north_up_resampler(
+        lat_full,
+        lon_full,
+        max_source_dim=max_source_dim,
+        max_out_dim=max_out_dim,
+        metric_aspect=False,
+    )
+    transform = from_bounds(
+        resampler.lon_min,
+        resampler.lat_min,
+        resampler.lon_max,
+        resampler.lat_max,
+        resampler.out_w,
+        resampler.out_h,
+    )
     out_tif.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = out_tif.with_name(f".{out_tif.name}.{os.getpid()}.tmp.tif")
     names: list[str] = []
@@ -636,8 +818,8 @@ def _resample_bands_rasterio(
             str(tmp_out),
             "w",
             driver="GTiff",
-            height=out_h,
-            width=out_w,
+            height=resampler.out_h,
+            width=resampler.out_w,
             count=len(bands),
             dtype="float32",
             crs="EPSG:4326",
@@ -647,16 +829,10 @@ def _resample_bands_rasterio(
             BIGTIFF="IF_SAFER",
         ) as dst:
             for bidx, (bname, da_obj) in enumerate(bands, 1):
-                if tuple(da_obj.shape) != (h_src, w_src):
-                    raise RuntimeError(
-                        f"Variable {bname!r} shape {tuple(da_obj.shape)} does not match geolocation shape {(h_src, w_src)}."
-                    )
-                sub = da_obj[::sy, ::sx] if (sy > 1 or sx > 1) else da_obj
-                arr = np.asarray(sub.values, dtype="float32")
-                flat_src = arr[valid_geo]
-                out_band = np.full(out_h * out_w, np.nan, dtype="float32")
-                out_band[inside] = flat_src[idx[inside]]
-                dst.write(out_band.reshape((out_h, out_w)), bidx)
+                dst.write(
+                    resampler.resample(da_obj, fill=np.nan, out_dtype="float32", name=bname),
+                    bidx,
+                )
                 dst.set_band_description(bidx, bname)
                 names.append(bname)
         tmp_out.replace(out_tif)

@@ -188,3 +188,58 @@ def test_export_geotiff_multiband_orders_bands_and_sets_descriptions(tmp_path):
         assert src.crs.to_epsg() == 4326
         assert src.count == len(names)
         assert list(src.descriptions) == names
+
+
+def test_north_up_resampler_reorients_rotated_prisma_like_grid():
+    pytest.importorskip("scipy")
+
+    # PRISMA-like layout: axis 0 = East->West, axis 1 = North->South (North is at col=0)
+    h, w = 24, 20
+    lat = np.broadcast_to(np.linspace(45.7, 45.4, w)[None, :], (h, w)).astype("float32")
+    lon = np.broadcast_to(np.linspace(10.8, 10.4, h)[:, None], (h, w)).astype("float32")
+    resampler = quicklook._build_north_up_resampler(
+        lat, lon, max_source_dim=1500, max_out_dim=200, metric_aspect=True
+    )
+    lat_up = resampler.resample(lat, fill=np.nan, out_dtype="float32")
+    lon_up = resampler.resample(lon, fill=np.nan, out_dtype="float32")
+
+    # Top row must be northernmost, bottom row southernmost
+    assert np.nanmean(lat_up[0, :]) > np.nanmean(lat_up[-1, :])
+    # Left column must be westernmost, right column easternmost
+    assert np.nanmean(lon_up[:, 0]) < np.nanmean(lon_up[:, -1])
+
+
+def test_make_png_and_flags_north_up(tmp_path):
+    pytest.importorskip("scipy")
+
+    h, w = 24, 20
+    lat = np.broadcast_to(np.linspace(45.7, 45.4, w)[None, :], (h, w)).astype("float32")
+    lon = np.broadcast_to(np.linspace(10.8, 10.4, h)[:, None], (h, w)).astype("float32")
+    bitmask = np.zeros((h, w), dtype=np.int32)
+    bitmask[:4, :] = 1  # LAND
+    p = _write_l2(
+        tmp_path / "rotated.nc",
+        extra={"latitude": lat, "longitude": lon, "bitmask": bitmask},
+    )
+
+    out_rgb = tmp_path / "rgb_north.png"
+    desc_rgb = quicklook.make_png(p, str(out_rgb), north_up=True)
+    assert out_rgb.exists() and out_rgb.stat().st_size > 0
+    assert quicklook.i18n.t("quicklook.north_up_tag") in desc_rgb
+
+    out_var = tmp_path / "var_north.png"
+    desc_var = quicklook.make_png(p, str(out_var), var="logchl", north_up=True)
+    assert out_var.exists() and out_var.stat().st_size > 0
+    assert "logchl" in desc_var
+    assert quicklook.i18n.t("quicklook.north_up_tag") in desc_var
+
+    out_flags = tmp_path / "flags_north.png"
+    desc_flags = quicklook.make_flags_png(p, str(out_flags), north_up=True)
+    assert out_flags.exists() and out_flags.stat().st_size > 0
+    assert quicklook.i18n.t("quicklook.north_up_tag") in desc_flags
+
+    out_flag = tmp_path / "flag_land_north.png"
+    desc_flag = quicklook.make_flags_png(p, str(out_flag), flag_name="LAND", north_up=True)
+    assert out_flag.exists() and out_flag.stat().st_size > 0
+    assert "LAND" in desc_flag
+    assert quicklook.i18n.t("quicklook.north_up_tag") in desc_flag

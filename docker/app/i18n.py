@@ -769,6 +769,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Quality flags summary ({var})",
         "it": "Riepilogo flag di qualità ({var})",
     },
+    "quicklook.north_up_tag": {"en": "North up", "it": "Nord in alto"},
     "results.generating": {
         "en": "Generating quicklook preview…",
         "it": "Generazione dell'anteprima in corso…",
@@ -1524,6 +1525,11 @@ _STRINGS: dict[str, dict[str, str]] = {
     "results.export_geotiff": {"en": "Export GeoTIFF", "it": "Esporta GeoTIFF"},
     "results.export_geotiff_all": {"en": "Export GeoTIFF (all bands)", "it": "Esporta GeoTIFF (tutte le bande)"},
     "results.download_geotiff": {"en": "Download GeoTIFF (.tif)", "it": "Scarica GeoTIFF (.tif)"},
+    "results.north_up": {"en": "North up", "it": "Nord in alto"},
+    "results.north_up_help": {
+        "en": "Reproject the PNG preview using latitude/longitude so North is at the top (useful for rotated swaths such as PRISMA)",
+        "it": "Riproietta l'anteprima PNG usando latitudine e longitudine con il Nord in alto (utile per strisciate ruotate come PRISMA)",
+    },
     "ui.sum.geotiff": {"en": "GeoTIFF", "it": "GeoTIFF"},
 
     # -- processing profiles
