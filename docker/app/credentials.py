@@ -1,26 +1,65 @@
 """
 Credential handling for the auxiliary meteorological data.
 
-- NASA Earthdata  -> file  ~/.netrc      (machine urs.earthdata.nasa.gov ...)
-- Copernicus CDS  -> file  ~/.cdsapirc   (url + key)
+- NASA Earthdata  -> encrypted at rest in ~/.earthdata.enc (PBKDF2-HMAC-SHA256 +
+                     HMAC-SHA256 stream cipher with Encrypt-then-MAC), supporting
+                     both username/password and Earthdata Bearer API tokens.
+                     Decrypted only into an ephemeral 0700 temp dir during job execution.
+- Copernicus CDS  -> file ~/.cdsapirc (url + key)
 
-Both files live in /data/config (a host bind mount) so they survive container
-restarts. HOME is set to /data/config in the Dockerfile / entrypoint.
+Credential files live in /data/config (host bind mount) while the encryption key
+lives inside the Docker-only `polymer_secrets` volume (/etc/polymer-secrets/cred.key).
 """
 from __future__ import annotations
 
+import base64
+import contextlib
+import hashlib
+import hmac
+import json
 import os
+import secrets
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-CONFIG_DIR = Path(os.environ.get("HOME", "/data/config"))
+_DEFAULT_CONFIG_DIR = Path(os.environ.get("HOME", "/data/config"))
+_DEFAULT_SECRET_KEY_PATH = Path("/etc/polymer-secrets/cred.key")
 
+CONFIG_DIR = _DEFAULT_CONFIG_DIR
 NETRC = CONFIG_DIR / ".netrc"
 CDSAPIRC = CONFIG_DIR / ".cdsapirc"
+EARTHDATA_ENC = CONFIG_DIR / ".earthdata.enc"
+SECRET_KEY_PATH = _DEFAULT_SECRET_KEY_PATH
 
 EARTHDATA_MACHINE = "urs.earthdata.nasa.gov"
 CDS_URL = "https://cds.climate.copernicus.eu/api"
+_PBKDF2_ITERS = 100_000
+
+
+def _effective_config_dir() -> Path:
+    if CONFIG_DIR != _DEFAULT_CONFIG_DIR:
+        return CONFIG_DIR
+    return Path(os.environ.get("HOME", str(CONFIG_DIR)))
+
+
+def _netrc_path() -> Path:
+    if NETRC != _DEFAULT_CONFIG_DIR / ".netrc":
+        return NETRC
+    return _effective_config_dir() / ".netrc"
+
+
+def _cdsapirc_path() -> Path:
+    if CDSAPIRC != _DEFAULT_CONFIG_DIR / ".cdsapirc":
+        return CDSAPIRC
+    return _effective_config_dir() / ".cdsapirc"
+
+
+def _earthdata_enc_path() -> Path:
+    if EARTHDATA_ENC != _DEFAULT_CONFIG_DIR / ".earthdata.enc":
+        return EARTHDATA_ENC
+    return _effective_config_dir() / ".earthdata.enc"
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -28,18 +67,119 @@ def _write_private(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.unlink(missing_ok=True)
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(text)
     os.chmod(tmp, 0o600)
     tmp.replace(path)
 
 
 def _ensure_config_dir() -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    cfg = _effective_config_dir()
+    cfg.mkdir(parents=True, exist_ok=True)
     try:
-        CONFIG_DIR.chmod(0o700)
+        cfg.chmod(0o700)
     except OSError:
         pass
+
+
+def _secret_key_file() -> Path:
+    # When running inside Docker with the polymer_secrets volume (and not in a
+    # monkeypatched test CONFIG_DIR), keep the key inside /etc/polymer-secrets.
+    if SECRET_KEY_PATH != _DEFAULT_SECRET_KEY_PATH:
+        return SECRET_KEY_PATH
+    if CONFIG_DIR == _DEFAULT_CONFIG_DIR and _DEFAULT_SECRET_KEY_PATH.parent.is_dir():
+        if os.access(_DEFAULT_SECRET_KEY_PATH.parent, os.W_OK) or _DEFAULT_SECRET_KEY_PATH.is_file():
+            return _DEFAULT_SECRET_KEY_PATH
+    return _effective_config_dir() / ".cred.key"
+
+
+def _get_or_create_secret_key(create: bool = True) -> str | None:
+    env_key = os.environ.get("POLYMER_CRED_KEY", "").strip()
+    if env_key:
+        return env_key
+    key_path = _secret_key_file()
+    if key_path.is_file():
+        try:
+            val = key_path.read_text(encoding="utf-8").strip()
+            if val:
+                return val
+        except OSError:
+            return None
+    if not create:
+        return None
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        key_path.parent.chmod(0o700)
+    except OSError:
+        pass
+    val = secrets.token_hex(32)
+    _write_private(key_path, val + "\n")
+    return val
+
+
+def _xor_keystream(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
+    """Deterministic HMAC-SHA256 CTR keystream XORed with `data`."""
+    out = bytearray(len(data))
+    blk = 0
+    for off in range(0, len(data), 32):
+        ks = hmac.new(
+            enc_key, nonce + blk.to_bytes(8, "big"), hashlib.sha256
+        ).digest()
+        chunk = data[off : off + 32]
+        for i, b in enumerate(chunk):
+            out[off + i] = b ^ ks[i]
+        blk += 1
+    return bytes(out)
+
+
+def _derive_keys(master: str, salt: bytes) -> tuple[bytes, bytes]:
+    km = master.encode("utf-8")
+    enc_key = hashlib.pbkdf2_hmac("sha256", km, salt + b":enc", _PBKDF2_ITERS, dklen=32)
+    mac_key = hashlib.pbkdf2_hmac("sha256", km, salt + b":mac", _PBKDF2_ITERS, dklen=32)
+    return enc_key, mac_key
+
+
+def _encrypt_payload(data: dict) -> str:
+    key = _get_or_create_secret_key(create=True)
+    if not key:
+        raise RuntimeError("Could not obtain credential encryption key")
+    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    salt = secrets.token_bytes(16)
+    nonce = secrets.token_bytes(16)
+    enc_key, mac_key = _derive_keys(key, salt)
+    ct = _xor_keystream(enc_key, nonce, raw)
+    tag = hmac.new(mac_key, b"v1:" + salt + nonce + ct, hashlib.sha256).hexdigest()
+    return json.dumps(
+        {
+            "v": 1,
+            "salt": base64.b64encode(salt).decode("ascii"),
+            "nonce": base64.b64encode(nonce).decode("ascii"),
+            "mac": tag,
+            "ct": base64.b64encode(ct).decode("ascii"),
+        }
+    ) + "\n"
+
+
+def _decrypt_payload(blob: str) -> dict:
+    key = _get_or_create_secret_key(create=False)
+    if not key:
+        return {}
+    try:
+        envelope = json.loads(blob)
+        if not isinstance(envelope, dict) or envelope.get("v") != 1:
+            return {}
+        salt = base64.b64decode(envelope["salt"])
+        nonce = base64.b64decode(envelope["nonce"])
+        ct = base64.b64decode(envelope["ct"])
+        enc_key, mac_key = _derive_keys(key, salt)
+        expected = hmac.new(mac_key, b"v1:" + salt + nonce + ct, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(str(envelope.get("mac", "")), expected):
+            return {}
+        raw = _xor_keystream(enc_key, nonce, ct)
+        parsed = json.loads(raw.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
 
 
 # --------------------------------------------------------------------------- NASA
@@ -83,11 +223,10 @@ def invalid_credential_chars(*values: str) -> bool:
     return any(ord(c) < 32 or ord(c) == 127 for v in values for c in (v or ""))
 
 
-def read_earthdata() -> dict:
-    """Return {'login': ..., 'password': ...} if present in .netrc, else {}."""
-    if not NETRC.exists():
+def _read_legacy_netrc(netrc_path: Path) -> dict:
+    if not netrc_path.is_file():
         return {}
-    tokens = _netrc_tokens(NETRC.read_text())
+    tokens = _netrc_tokens(netrc_path.read_text(encoding="utf-8"))
     out: dict[str, str] = {}
     for i, tok in enumerate(tokens):
         if tok == "machine" and i + 1 < len(tokens) and tokens[i + 1] == EARTHDATA_MACHINE:
@@ -97,50 +236,170 @@ def read_earthdata() -> dict:
                     out[rest[j]] = rest[j + 1]
                 if rest[j] == "machine":
                     break
-    return out
+    if out.get("login") and out.get("password"):
+        return {"mode": "password", "login": out["login"], "password": out["password"]}
+    return {}
+
+
+def _strip_earthdata_from_netrc(netrc_path: Path) -> None:
+    if not netrc_path.is_file():
+        return
+    lines = [
+        ln for ln in netrc_path.read_text(encoding="utf-8").splitlines() if EARTHDATA_MACHINE not in ln
+    ]
+    if any(ln.strip() for ln in lines):
+        _write_private(netrc_path, "\n".join(ln for ln in lines if ln.strip()) + "\n")
+    else:
+        netrc_path.unlink(missing_ok=True)
+
+
+def read_earthdata(migrate: bool = True) -> dict:
+    """
+    Return saved Earthdata credentials from encrypted storage (or legacy .netrc).
+
+    Shape:
+      {'mode': 'password', 'login': ..., 'password': ...}
+      or {'mode': 'token', 'token': ...}
+      or {}
+    """
+    enc_path = _earthdata_enc_path()
+    if enc_path.is_file():
+        data = _decrypt_payload(enc_path.read_text(encoding="utf-8"))
+        mode = data.get("mode")
+        if mode == "token" and data.get("token"):
+            return {"mode": "token", "token": str(data["token"])}
+        if data.get("login") and data.get("password"):
+            return {
+                "mode": "password",
+                "login": str(data["login"]),
+                "password": str(data["password"]),
+            }
+        return {}
+
+    netrc_path = _netrc_path()
+    legacy = _read_legacy_netrc(netrc_path)
+    if legacy and migrate:
+        try:
+            write_earthdata(legacy["login"], legacy["password"])
+        except Exception:
+            pass
+    return legacy
 
 
 def write_earthdata(login: str, password: str) -> None:
     """
-    Create/update the Earthdata line in ~/.netrc, leaving other lines intact.
-
-    Values holding spaces, '#' or quotes are written quoted (understood by wget
-    and Python's netrc); line breaks are rejected with ValueError.
+    Encrypt and save NASA Earthdata username/password in ~/.earthdata.enc (0600),
+    removing any plaintext Earthdata line from ~/.netrc while keeping other machines.
     """
     if invalid_credential_chars(login, password):
         raise ValueError("line break or control character in the credentials")
+    if not (login or "").strip() or not password:
+        raise ValueError("missing username or password")
     _ensure_config_dir()
-    lines = []
-    if NETRC.exists():
-        lines = [
-            ln
-            for ln in NETRC.read_text().splitlines()
-            if EARTHDATA_MACHINE not in ln
-        ]
-    lines.append(
-        f"machine {EARTHDATA_MACHINE} login {_netrc_quote(login)} "
-        f"password {_netrc_quote(password)}"
+    blob = _encrypt_payload(
+        {"mode": "password", "login": login.strip(), "password": password}
     )
-    _write_private(NETRC, "\n".join(ln for ln in lines if ln.strip()) + "\n")
+    _write_private(_earthdata_enc_path(), blob)
+    _strip_earthdata_from_netrc(_netrc_path())
+
+
+def write_earthdata_token(token: str) -> None:
+    """
+    Encrypt and save a NASA Earthdata API Bearer token in ~/.earthdata.enc (0600),
+    removing any plaintext Earthdata line from ~/.netrc.
+    """
+    if invalid_credential_chars(token):
+        raise ValueError("line break or control character in the API token")
+    cleaned = (token or "").strip()
+    if not cleaned:
+        raise ValueError("missing API token")
+    _ensure_config_dir()
+    blob = _encrypt_payload({"mode": "token", "token": cleaned})
+    _write_private(_earthdata_enc_path(), blob)
+    _strip_earthdata_from_netrc(_netrc_path())
 
 
 def clear_earthdata() -> None:
-    if NETRC.exists():
-        lines = [
-            ln for ln in NETRC.read_text().splitlines() if EARTHDATA_MACHINE not in ln
-        ]
-        if any(ln.strip() for ln in lines):
-            _write_private(NETRC, "\n".join(lines) + "\n")
+    _earthdata_enc_path().unlink(missing_ok=True)
+    _strip_earthdata_from_netrc(_netrc_path())
+
+
+def has_earthdata() -> bool:
+    ed = read_earthdata(migrate=False)
+    if ed.get("mode") == "token":
+        return bool(ed.get("token"))
+    return bool(ed.get("login") and ed.get("password"))
+
+
+@contextlib.contextmanager
+def earthdata_runtime_env():
+    """
+    Decrypt saved NASA Earthdata credentials into an ephemeral 0700 temp directory
+    for wget/Polymer execution, then wipe the temp directory on exit.
+    """
+    ed = read_earthdata(migrate=False)
+    if not ed:
+        yield
+        return
+
+    old_home = os.environ.get("HOME")
+    old_wgetrc = os.environ.get("WGETRC")
+    old_cdsrc = os.environ.get("CDSAPI_RC")
+    cds_rc = _cdsapirc_path()
+    netrc_src = _netrc_path()
+
+    with tempfile.TemporaryDirectory(prefix="polymer_edl_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        try:
+            tmp.chmod(0o700)
+        except OSError:
+            pass
+        if not old_cdsrc and cds_rc.is_file():
+            os.environ["CDSAPI_RC"] = str(cds_rc)
+        os.environ["HOME"] = str(tmp)
+
+        if ed.get("mode") == "token":
+            wgetrc = tmp / ".wgetrc"
+            _write_private(wgetrc, f"header = Authorization: Bearer {ed['token']}\n")
+            os.environ["WGETRC"] = str(wgetrc)
         else:
-            NETRC.unlink()
+            lines: list[str] = []
+            if netrc_src.is_file():
+                lines = [
+                    ln
+                    for ln in netrc_src.read_text(encoding="utf-8").splitlines()
+                    if EARTHDATA_MACHINE not in ln and ln.strip()
+                ]
+            lines.append(
+                f"machine {EARTHDATA_MACHINE} login {_netrc_quote(ed['login'])} "
+                f"password {_netrc_quote(ed['password'])}"
+            )
+            _write_private(tmp / ".netrc", "\n".join(lines) + "\n")
+
+        try:
+            yield
+        finally:
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
+            if old_wgetrc is None:
+                os.environ.pop("WGETRC", None)
+            else:
+                os.environ["WGETRC"] = old_wgetrc
+            if old_cdsrc is None:
+                os.environ.pop("CDSAPI_RC", None)
+            else:
+                os.environ["CDSAPI_RC"] = old_cdsrc
 
 
 # ---------------------------------------------------------------------------- CDS
 def read_cds() -> dict:
-    if not CDSAPIRC.exists():
+    p = _cdsapirc_path()
+    if not p.exists():
         return {}
     out: dict[str, str] = {}
-    for ln in CDSAPIRC.read_text().splitlines():
+    for ln in p.read_text(encoding="utf-8").splitlines():
         if ":" in ln:
             k, _, v = ln.partition(":")
             out[k.strip()] = v.strip()
@@ -151,12 +410,11 @@ def write_cds(key: str, url: str = CDS_URL) -> None:
     if invalid_credential_chars(key, url):
         raise ValueError("line break or control character in the CDS key")
     _ensure_config_dir()
-    _write_private(CDSAPIRC, f"url: {url}\nkey: {key}\n")
+    _write_private(_cdsapirc_path(), f"url: {url}\nkey: {key}\n")
 
 
 def clear_cds() -> None:
-    if CDSAPIRC.exists():
-        CDSAPIRC.unlink()
+    _cdsapirc_path().unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------- lightweight tests
@@ -164,9 +422,24 @@ def clear_cds() -> None:
 _TIMEOUT = 12
 
 
-def test_earthdata(login: str, password: str) -> tuple[str, str]:
-    """Check NASA Earthdata credentials against the tokens endpoint (HTTP basic)."""
+def test_earthdata(
+    login: str = "", password: str = "", token: str = ""
+) -> tuple[str, str]:
+    """Check NASA Earthdata credentials (HTTP Basic or API Bearer token) against /api/users/tokens."""
     url = "https://urs.earthdata.nasa.gov/api/users/tokens"
+    tok = (token or "").strip()
+    if tok:
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {tok}"})
+        try:
+            with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+                return ("ok", "") if resp.status == 200 else ("bad", f"HTTP {resp.status}")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                return ("bad", "invalid or expired API token")
+            return ("skip", f"HTTP {e.code}")
+        except Exception as e:  # network/DNS/timeout
+            return ("skip", str(e))
+
     mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
     mgr.add_password(None, "https://urs.earthdata.nasa.gov/", login, password)
     opener = urllib.request.build_opener(urllib.request.HTTPBasicAuthHandler(mgr))
@@ -199,10 +472,16 @@ def test_cds(key: str, url: str = CDS_URL) -> tuple[str, str]:
 # ------------------------------------------------------------------------- status
 def status() -> dict:
     """Boolean summary for the 'Setup status' sidebar."""
-    ed = read_earthdata()
+    ed = read_earthdata(migrate=False)
     cds = read_cds()
+    mode = ed.get("mode", "")
+    has_ed = bool(
+        (mode == "token" and ed.get("token"))
+        or (mode == "password" and ed.get("login") and ed.get("password"))
+    )
     return {
-        "earthdata": bool(ed.get("login") and ed.get("password")),
-        "earthdata_login": ed.get("login", ""),
+        "earthdata": has_ed,
+        "earthdata_mode": mode if has_ed else "",
+        "earthdata_login": ed.get("login", "") if (has_ed and mode == "password") else "",
         "cds": bool(cds.get("key")),
     }

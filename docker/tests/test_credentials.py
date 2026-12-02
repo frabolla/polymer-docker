@@ -1,4 +1,7 @@
+import netrc
+import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -7,27 +10,70 @@ import credentials as cred
 
 @pytest.fixture
 def cfgdir(tmp_path, monkeypatch):
+    sec_dir = tmp_path / "secrets"
     monkeypatch.setattr(cred, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(cred, "NETRC", tmp_path / ".netrc")
     monkeypatch.setattr(cred, "CDSAPIRC", tmp_path / ".cdsapirc")
+    monkeypatch.setattr(cred, "EARTHDATA_ENC", tmp_path / ".earthdata.enc")
+    monkeypatch.setattr(cred, "SECRET_KEY_PATH", sec_dir / "cred.key")
     return tmp_path
 
 
-def test_earthdata_roundtrip_and_perms(cfgdir):
+def test_earthdata_roundtrip_encrypted_and_perms(cfgdir):
     cred.write_earthdata("alice", "s3cret")
-    assert cred.read_earthdata() == {"login": "alice", "password": "s3cret"}
-    mode = stat.S_IMODE((cfgdir / ".netrc").stat().st_mode)
-    assert mode == 0o600
-    cred.clear_earthdata()
+    assert cred.read_earthdata() == {"mode": "password", "login": "alice", "password": "s3cret"}
+
+    enc_path = cfgdir / ".earthdata.enc"
+    assert enc_path.is_file()
+    assert stat.S_IMODE(enc_path.stat().st_mode) == 0o600
+    raw = enc_path.read_text(encoding="utf-8")
+    assert "alice" not in raw and "s3cret" not in raw
     assert not (cfgdir / ".netrc").exists()
+
+    key_path = cfgdir / "secrets" / "cred.key"
+    assert key_path.is_file()
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+
+    cred.clear_earthdata()
+    assert not enc_path.exists()
     assert cred.read_earthdata() == {}
 
 
-def test_earthdata_preserves_other_machines(cfgdir):
-    (cfgdir / ".netrc").write_text("machine example.com login x password y\n")
+def test_earthdata_token_roundtrip_and_runtime_env(cfgdir):
+    tok = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.mock-token-value"
+    cred.write_earthdata_token(tok)
+    assert cred.read_earthdata() == {"mode": "token", "token": tok}
+    raw = (cfgdir / ".earthdata.enc").read_text(encoding="utf-8")
+    assert tok not in raw
+
+    st = cred.status()
+    assert st == {"earthdata": True, "earthdata_mode": "token", "earthdata_login": "", "cds": False}
+
+    cred.write_cds("CDS123")
+    old_home = os.environ.get("HOME")
+    with cred.earthdata_runtime_env():
+        wgetrc = Path(os.environ["WGETRC"])
+        assert wgetrc.is_file()
+        assert stat.S_IMODE(wgetrc.stat().st_mode) == 0o600
+        assert f"header = Authorization: Bearer {tok}" in wgetrc.read_text(encoding="utf-8")
+        assert os.environ["CDSAPI_RC"] == str(cfgdir / ".cdsapirc")
+    assert os.environ.get("HOME") == old_home
+    assert not wgetrc.exists()
+
+
+def test_earthdata_preserves_other_machines_and_migrates_legacy(cfgdir):
+    (cfgdir / ".netrc").write_text(
+        "machine example.com login x password y\n"
+        "machine urs.earthdata.nasa.gov login legacy_user password legacy_pw\n"
+    )
+    migrated = cred.read_earthdata(migrate=True)
+    assert migrated == {"mode": "password", "login": "legacy_user", "password": "legacy_pw"}
+    text = (cfgdir / ".netrc").read_text(encoding="utf-8")
+    assert "example.com" in text and "urs.earthdata.nasa.gov" not in text
+
     cred.write_earthdata("alice", "pw")
-    text = (cfgdir / ".netrc").read_text()
-    assert "example.com" in text and "urs.earthdata.nasa.gov" in text
+    text2 = (cfgdir / ".netrc").read_text(encoding="utf-8")
+    assert "example.com" in text2 and "urs.earthdata.nasa.gov" not in text2
 
 
 def test_cds_roundtrip(cfgdir):
@@ -39,30 +85,65 @@ def test_cds_roundtrip(cfgdir):
 
 
 def test_status_summary(cfgdir):
-    assert cred.status() == {"earthdata": False, "earthdata_login": "", "cds": False}
+    assert cred.status() == {
+        "earthdata": False,
+        "earthdata_mode": "",
+        "earthdata_login": "",
+        "cds": False,
+    }
     cred.write_earthdata("bob", "pw")
     cred.write_cds("k")
     s = cred.status()
-    assert s["earthdata"] and s["cds"] and s["earthdata_login"] == "bob"
+    assert s == {"earthdata": True, "earthdata_mode": "password", "earthdata_login": "bob", "cds": True}
 
 
 @pytest.mark.parametrize("pw", ["my pass#1", 'q"uo\\te', "back\\slash end"])
 def test_earthdata_special_chars_roundtrip(cfgdir, pw):
-    import netrc
-
     cred.write_earthdata("alice", pw)
-    assert cred.read_earthdata() == {"login": "alice", "password": pw}
-    # Python's own parser (used by requests) must agree.
-    entry = netrc.netrc(str(cfgdir / ".netrc")).authenticators(cred.EARTHDATA_MACHINE)
-    assert entry[0] == "alice" and entry[2] == pw
+    assert cred.read_earthdata() == {"mode": "password", "login": "alice", "password": pw}
+    with cred.earthdata_runtime_env():
+        tmp_netrc = Path(os.environ["HOME"]) / ".netrc"
+        entry = netrc.netrc(str(tmp_netrc)).authenticators(cred.EARTHDATA_MACHINE)
+        assert entry[0] == "alice" and entry[2] == pw
+    assert not tmp_netrc.exists()
+
+
+def test_tampered_ciphertext_returns_empty(cfgdir):
+    cred.write_earthdata("alice", "s3cret")
+    enc = cfgdir / ".earthdata.enc"
+    enc.write_text('{"v": 1, "mac": "0000", "ct": "AAAA"}', encoding="utf-8")
+    assert cred.read_earthdata() == {}
 
 
 def test_line_breaks_are_rejected(cfgdir):
     with pytest.raises(ValueError):
         cred.write_earthdata("alice", "pw\nmachine evil.example login x password y")
     with pytest.raises(ValueError):
+        cred.write_earthdata_token("tok\nheader = X-Evil: 1")
+    with pytest.raises(ValueError):
         cred.write_cds("KEY\nurl: https://evil.example")
-    assert not (cfgdir / ".netrc").exists() and not (cfgdir / ".cdsapirc").exists()
+    assert not (cfgdir / ".earthdata.enc").exists()
+    assert not (cfgdir / ".netrc").exists()
+    assert not (cfgdir / ".cdsapirc").exists()
+
+
+def test_test_earthdata_bearer_token(monkeypatch):
+    seen = {}
+
+    class _Resp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    def fake_urlopen(req, timeout=None):
+        seen["url"] = req.full_url
+        seen["auth"] = req.get_header("Authorization")
+        return _Resp()
+
+    monkeypatch.setattr(cred.urllib.request, "urlopen", fake_urlopen)
+    assert cred.test_earthdata(token="my-jwt-token") == ("ok", "")
+    assert seen["url"] == "https://urs.earthdata.nasa.gov/api/users/tokens"
+    assert seen["auth"] == "Bearer my-jwt-token"
 
 
 def test_cds_file_is_private(cfgdir):

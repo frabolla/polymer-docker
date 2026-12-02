@@ -99,6 +99,8 @@ def app(tmp_path_factory):
         mp.setattr(cred, "CONFIG_DIR", cfg_dir)
         mp.setattr(cred, "NETRC", cfg_dir / ".netrc")
         mp.setattr(cred, "CDSAPIRC", cfg_dir / ".cdsapirc")
+        mp.setattr(cred, "EARTHDATA_ENC", cfg_dir / ".earthdata.enc")
+        mp.setattr(cred, "SECRET_KEY_PATH", root / "secrets" / "cred.key")
         mp.setattr(status, "INPUT_DIR", inp)
         mp.setattr(status, "OUTPUT_DIR", out)
         mp.setattr(status, "CONFIG_DIR", cfg_dir)
@@ -215,6 +217,19 @@ def test_setup_credentials_survive_rerender_and_roundtrip(page):
     st = _api(page, "/api/status")
     assert st["credentials"]["earthdata"] is True
     assert page.input_value("#nasa-pass") == ""
+    page.locator('[data-action="nasa-remove"]').click()
+    _confirm(page)
+    page.wait_for_timeout(400)
+    assert _api(page, "/api/status")["credentials"]["earthdata"] is False
+
+    # Switch to API token mode, save, and clear again.
+    page.locator('[data-action="nasa-mode"][data-mode="token"]').click()
+    page.fill("#nasa-token", "e2e-nasa-bearer-token")
+    page.locator('[data-action="nasa-save"]').click()
+    page.wait_for_function("document.querySelector('#setup-sec-2').textContent.includes('API token')")
+    st_tok = _api(page, "/api/status")
+    assert st_tok["credentials"]["earthdata"] is True
+    assert st_tok["credentials"]["earthdata_mode"] == "token"
     page.locator('[data-action="nasa-remove"]').click()
     _confirm(page)
     page.wait_for_timeout(400)

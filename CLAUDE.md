@@ -160,7 +160,10 @@ docker/
     setup_status.py          verify_auxdata(), list_input_products(), PRISMA
                              companion check, workdirs (dirs.env), storage_summary(),
                              cleanup_storage().
-    credentials.py           Atomic 0600 ~/.netrc & ~/.cdsapirc read/write/test
+    credentials.py           Encrypted NASA Earthdata store (.earthdata.enc via
+                             PBKDF2-HMAC-SHA256 + HMAC-SHA256 CTR/MAC, password
+                             or Bearer token, key in /etc/polymer-secrets/cred.key)
+                             + ephemeral runtime env + ~/.cdsapirc read/write/test
     uploads.py               Streaming upload + safe zip extraction (skips macOS
                              __MACOSX/._* junk, checks free disk space)
     quicklook.py             list_2d_vars(), make_png() (nearest-wavelength RGB
@@ -214,9 +217,7 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
 - **Security invariants**:
   - `server.py` enforces `_localhost_guard` (`Host` header check) against DNS
     rebinding.
-  - Credentials (`.netrc`, `.cdsapirc`) are written `0600`, never returned by
-    API responses, and never included in `/api/diagnostics/bundle` (which also
-    scrubs secret patterns from logs and redacts `earthdata_login`).
+  - **Credentials** (`.earthdata.enc`, legacy `.netrc`, `.cdsapirc`) are written `0600` (NASA Earthdata encrypted via PBKDF2-HMAC-SHA256 + HMAC-SHA256 with key in Docker volume `/etc/polymer-secrets/cred.key`, decrypted only into an ephemeral `0700` temp dir during job execution), never returned by API responses, and never included in `/api/diagnostics/bundle` (which also scrubs secret patterns from logs and redacts `earthdata_login`).
   - `upload_masks`, `_resolve_external_mask_path`, `_safe_existing_output`,
     `_safe_profile_path`, `_resolve_browse_dir`, and `validate_workdir` all
     enforce strict path containment.

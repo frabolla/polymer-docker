@@ -47,6 +47,8 @@ import sys
 import traceback
 from pathlib import Path
 
+import credentials as cred
+
 DATA_ROOT = Path(os.environ.get("DIR_DATA", "/data"))
 GSW_DIR = DATA_ROOT / "auxdata" / "gsw"
 
@@ -640,16 +642,14 @@ def build_level1(cfg: dict):
 
 def _auto_ancillary_kind() -> str | None:
     """
-    Which ancillary source 'auto' means, from the files the Setup tab writes.
+    Which ancillary source 'auto' means, from the configured credentials.
 
-    Never assumes NASA: a NASA Earthdata `.netrc` wins, then a Copernicus
+    Never assumes NASA: saved NASA Earthdata credentials win, then a Copernicus
     `.cdsapirc` (ERA5). Nothing configured -> None (no meteo download attempted).
     """
-    home = Path(os.environ.get("HOME", "/data/config"))
-    netrc = home / ".netrc"
-    if netrc.exists() and "urs.earthdata.nasa.gov" in netrc.read_text():
+    if _has_nasa_credentials():
         return "nasa"
-    if (home / ".cdsapirc").exists():
+    if _has_cds_credentials():
         return "era5"
     return None
 
@@ -801,11 +801,13 @@ def _write_result(path: str, run_id: str, rc: int, output: str | None, error: st
 
 
 def _has_nasa_credentials() -> bool:
-    netrc = Path(os.environ.get("HOME", "/data/config")) / ".netrc"
-    return netrc.exists() and "urs.earthdata.nasa.gov" in netrc.read_text()
+    return cred.has_earthdata()
 
 
 def _has_cds_credentials() -> bool:
+    cds_rc = os.environ.get("CDSAPI_RC")
+    if cds_rc and Path(cds_rc).exists():
+        return True
     return (Path(os.environ.get("HOME", "/data/config")) / ".cdsapirc").exists()
 
 
@@ -1334,66 +1336,67 @@ def run(args) -> int:
         return 1
 
     try:
-        if api == "v5":
-            print("[polymer_job] BLOCKS_TOTAL unknown", flush=True)
-            out = str(_run_v5(cfg, pk))
-        else:
-            from contextlib import ExitStack
-            from polymer.main import run_atm_corr
+        with cred.earthdata_runtime_env():
+            if api == "v5":
+                print("[polymer_job] BLOCKS_TOTAL unknown", flush=True)
+                out = str(_run_v5(cfg, pk))
+            else:
+                from contextlib import ExitStack
+                from polymer.main import run_atm_corr
 
-            l1 = build_level1(cfg)
-            regions = cfg.get("custom_mask_regions") or []
-            has_ext_mask = pk.get("external_mask") is not None
-            with ExitStack() as stack:
-                target_l1 = l1
-                if getattr(l1, "height", None) is not None and getattr(l1, "width", None) is not None:
-                    total = blocks_for_level1(l1)
-                    shape = (int(l1.height), int(l1.width))
-                    if has_ext_mask:
-                        pk["external_mask"] = fit_external_mask_to_level1(
-                            pk["external_mask"], l1, cfg.get("l1_kwargs") or {}
-                        )
-                else:
-                    try:
-                        opened = stack.enter_context(l1)
-                    except Exception as exc:
-                        if regions or has_ext_mask:
-                            raise
-                        print(f"[polymer_job] block estimate skipped ({exc})", flush=True)
-                        total = None
-                        shape = None
-                    else:
-                        target_l1 = opened
-                        total = blocks_for_level1(opened)
-                        oh = getattr(opened, "height", None)
-                        ow = getattr(opened, "width", None)
-                        shape = (int(oh), int(ow)) if (regions and oh is not None and ow is not None) else None
+                l1 = build_level1(cfg)
+                regions = cfg.get("custom_mask_regions") or []
+                has_ext_mask = pk.get("external_mask") is not None
+                with ExitStack() as stack:
+                    target_l1 = l1
+                    if getattr(l1, "height", None) is not None and getattr(l1, "width", None) is not None:
+                        total = blocks_for_level1(l1)
+                        shape = (int(l1.height), int(l1.width))
                         if has_ext_mask:
                             pk["external_mask"] = fit_external_mask_to_level1(
-                                pk["external_mask"], opened, cfg.get("l1_kwargs") or {}
+                                pk["external_mask"], l1, cfg.get("l1_kwargs") or {}
                             )
-                print(f"[polymer_job] BLOCKS_TOTAL {total if total else 'unknown'}", flush=True)
-
-                if regions:
-                    import numpy as np
-
-                    if shape is None:
-                        raise RuntimeError("Could not determine Level-1 dimensions for custom mask regions.")
-                    reg_mask = build_regions_mask(
-                        shape,
-                        regions,
-                        mode=str(cfg.get("custom_mask_mode") or "exclude"),
-                    )
-                    if "external_mask" in pk and pk["external_mask"] is not None:
-                        pk["external_mask"] = np.logical_or(
-                            pk["external_mask"] != 0, reg_mask != 0
-                        ).astype(np.uint8)
                     else:
-                        pk["external_mask"] = reg_mask
-                l2 = build_level2(cfg)
-                _pop_non_solver_kwargs(pk)
-                result = run_atm_corr(target_l1, l2, **pk)
-                out = str(getattr(result, "filename", None) or cfg.get("output_dir"))
+                        try:
+                            opened = stack.enter_context(l1)
+                        except Exception as exc:
+                            if regions or has_ext_mask:
+                                raise
+                            print(f"[polymer_job] block estimate skipped ({exc})", flush=True)
+                            total = None
+                            shape = None
+                        else:
+                            target_l1 = opened
+                            total = blocks_for_level1(opened)
+                            oh = getattr(opened, "height", None)
+                            ow = getattr(opened, "width", None)
+                            shape = (int(oh), int(ow)) if (regions and oh is not None and ow is not None) else None
+                            if has_ext_mask:
+                                pk["external_mask"] = fit_external_mask_to_level1(
+                                    pk["external_mask"], opened, cfg.get("l1_kwargs") or {}
+                                )
+                    print(f"[polymer_job] BLOCKS_TOTAL {total if total else 'unknown'}", flush=True)
+
+                    if regions:
+                        import numpy as np
+
+                        if shape is None:
+                            raise RuntimeError("Could not determine Level-1 dimensions for custom mask regions.")
+                        reg_mask = build_regions_mask(
+                            shape,
+                            regions,
+                            mode=str(cfg.get("custom_mask_mode") or "exclude"),
+                        )
+                        if "external_mask" in pk and pk["external_mask"] is not None:
+                            pk["external_mask"] = np.logical_or(
+                                pk["external_mask"] != 0, reg_mask != 0
+                            ).astype(np.uint8)
+                        else:
+                            pk["external_mask"] = reg_mask
+                    l2 = build_level2(cfg)
+                    _pop_non_solver_kwargs(pk)
+                    result = run_atm_corr(target_l1, l2, **pk)
+                    out = str(getattr(result, "filename", None) or cfg.get("output_dir"))
     except Exception:
         tb = traceback.format_exc()
         traceback.print_exc()  # full detail stays in the job log

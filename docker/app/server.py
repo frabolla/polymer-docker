@@ -79,6 +79,10 @@ async def _lifespan(_app: FastAPI):
     _shutdown_flag_path().unlink(missing_ok=True)
     _open_folder_req_path().unlink(missing_ok=True)
     _open_folder_ack_path().unlink(missing_ok=True)
+    try:
+        cred.read_earthdata(migrate=True)
+    except Exception:
+        pass
     i18n.set_lang(i18n.load_saved_lang())
     task = asyncio.create_task(_poll_loop())
     try:
@@ -235,6 +239,7 @@ def _setup_snapshot() -> dict:
         "auxdata_size_mb": round(status.auxdata_size_mb(), 1),
         "credentials": {
             "earthdata": cs["earthdata"],
+            "earthdata_mode": cs.get("earthdata_mode", ""),
             "earthdata_login": cs["earthdata_login"],
             "cds": cs["cds"],
         },
@@ -348,8 +353,10 @@ class LangReq(BaseModel):
 
 
 class NasaCredReq(BaseModel):
-    login: str
-    password: str
+    mode: str = Field(default="password", pattern="^(password|token)$")
+    login: str = ""
+    password: str = ""
+    token: str = ""
 
 
 class CdsCredReq(BaseModel):
@@ -609,6 +616,15 @@ def auxdata_status():
 # -- credentials (passwords / API keys are NEVER returned in responses)
 @app.post("/api/credentials/nasa")
 def save_nasa(req: NasaCredReq):
+    if req.mode == "token":
+        tok = req.token.strip()
+        if cred.invalid_credential_chars(tok):
+            raise HTTPException(status_code=400, detail="config.cred_invalid_chars")
+        if not tok:
+            raise HTTPException(status_code=400, detail="config.nasa_need_token")
+        cred.write_earthdata_token(tok)
+        return {"ok": True, "setup": _setup_snapshot()}
+
     if cred.invalid_credential_chars(req.login, req.password):
         raise HTTPException(status_code=400, detail="config.cred_invalid_chars")
     if not req.login.strip() or not req.password:
@@ -625,9 +641,27 @@ def remove_nasa():
 
 @app.post("/api/credentials/nasa/test")
 async def test_nasa(req: NasaCredReq):
-    if not req.login.strip() or not req.password:
+    if req.mode == "token":
+        tok = req.token.strip()
+        if not tok:
+            saved = cred.read_earthdata(migrate=False)
+            if saved.get("mode") == "token":
+                tok = saved.get("token", "")
+        if not tok:
+            raise HTTPException(status_code=400, detail="config.nasa_need_token")
+        verdict, msg = await asyncio.to_thread(cred.test_earthdata, token=tok)
+        return {"verdict": verdict, "message": msg}
+
+    login = req.login.strip()
+    pw = req.password
+    if not pw:
+        saved = cred.read_earthdata(migrate=False)
+        if saved.get("mode") == "password" and (not login or login == saved.get("login")):
+            login = saved.get("login", "")
+            pw = saved.get("password", "")
+    if not login or not pw:
         raise HTTPException(status_code=400, detail="config.nasa_need_both")
-    verdict, msg = await asyncio.to_thread(cred.test_earthdata, req.login.strip(), req.password)
+    verdict, msg = await asyncio.to_thread(cred.test_earthdata, login, pw)
     return {"verdict": verdict, "message": msg}
 
 

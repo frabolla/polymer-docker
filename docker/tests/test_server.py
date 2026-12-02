@@ -37,6 +37,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(cred, "CONFIG_DIR", cfg_dir)
     monkeypatch.setattr(cred, "NETRC", cfg_dir / ".netrc")
     monkeypatch.setattr(cred, "CDSAPIRC", cfg_dir / ".cdsapirc")
+    monkeypatch.setattr(cred, "EARTHDATA_ENC", cfg_dir / ".earthdata.enc")
+    monkeypatch.setattr(cred, "SECRET_KEY_PATH", tmp_path / "secrets" / "cred.key")
 
     monkeypatch.setattr(status, "INPUT_DIR", inp_dir)
     monkeypatch.setattr(status, "OUTPUT_DIR", out_dir)
@@ -131,6 +133,18 @@ def test_credentials_saved_and_secrets_never_exposed(client):
     assert r_status.status_code == 200
     assert cds_secret not in r_status.text
     assert nasa_pw not in r_status.text
+
+    # API Bearer token mode saves encrypted and is never returned in responses.
+    nasa_tok = "nasa-super-secret-bearer-token-777"
+    r_tok = client.post("/api/credentials/nasa", json={"mode": "token", "token": nasa_tok})
+    assert r_tok.status_code == 200
+    assert nasa_tok not in r_tok.text
+    c_tok = r_tok.json()["setup"]["credentials"]
+    assert c_tok["earthdata"] is True
+    assert c_tok["earthdata_mode"] == "token"
+    assert c_tok["earthdata_login"] == ""
+    assert not (server.CONFIG_DIR / ".netrc").exists()
+    assert nasa_tok not in (server.CONFIG_DIR / ".earthdata.enc").read_text(encoding="utf-8")
 
 
 def test_enqueue_serial_parallel_and_rejects_traversal(client):

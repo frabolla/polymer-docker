@@ -169,7 +169,7 @@
 
     // Setup
     // Credential fields being typed: kept here so background re-renders never wipe them.
-    credDraft: { nasaUser: null, nasaPass: "", cdsKey: "" },
+    credDraft: { nasaMode: null, nasaUser: null, nasaPass: "", nasaToken: "", cdsKey: "" },
     nasaTest: null,
     cdsTest: null,
     auxLogOpen: false,
@@ -378,6 +378,7 @@
       "folders.invalid.parent",
       "config.cred_invalid_chars",
       "config.nasa_need_both",
+      "config.nasa_need_token",
       "config.cds_need_key",
     ];
     return known.includes(detail) ? t(detail) : String(detail);
@@ -1808,21 +1809,40 @@
         <div class="muted small md">${md(t("config.cred_persist"))}</div>
         <div class="grid-2 creds-grid">
           <div class="subcard">
-            <div class="subcard-head">
-              <strong>${esc(t("status.earthdata"))}</strong>
-              ${c.earthdata ? badge(`✓ ${t("config.saved_as", { who: c.earthdata_login || t("check.saved_short") })}`, "ok") : badge(t("config.not_saved"), "muted")}
-            </div>
-            <div class="field"><label for="nasa-user">${esc(t("config.nasa_user"))}</label>
-              <input type="text" id="nasa-user" autocomplete="username" data-ui="cred" data-key="nasaUser" value="${esc(state.credDraft.nasaUser ?? (c.earthdata_login || ""))}"></div>
-            <div class="field"><label for="nasa-pass">${esc(t("config.nasa_pass"))}</label>
-              <input type="password" id="nasa-pass" autocomplete="current-password" data-ui="cred" data-key="nasaPass" value="${esc(state.credDraft.nasaPass)}"></div>
-            <div class="muted small md">${md(t("config.nasa_hint"))}</div>
-            <div class="btn-row">
-              <button type="button" class="btn btn-primary btn-sm" data-action="nasa-save">${esc(t("config.nasa_save"))}</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-action="nasa-test">${esc(t("config.cred_test"))}</button>
-              ${c.earthdata ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-action="nasa-remove">${esc(t("config.remove"))}</button>` : ""}
-            </div>
-            ${credResult(state.nasaTest)}
+            ${(() => {
+              const nasaMode = state.credDraft.nasaMode ?? (c.earthdata_mode === "token" ? "token" : "password");
+              const savedWho = c.earthdata_mode === "token"
+                ? t("config.saved_token")
+                : (c.earthdata_login || t("check.saved_short"));
+              return `
+                <div class="subcard-head">
+                  <strong>${esc(t("status.earthdata"))}</strong>
+                  ${c.earthdata ? badge(`✓ ${t("config.saved_as", { who: savedWho })}`, "ok") : badge(t("config.not_saved"), "muted")}
+                </div>
+                <div class="segmented segmented-sm" role="tablist" aria-label="${esc(t("status.earthdata"))}">
+                  <button type="button" class="${nasaMode === "password" ? "active" : ""}" data-action="nasa-mode" data-mode="password">${esc(t("config.nasa_mode_password"))}</button>
+                  <button type="button" class="${nasaMode === "token" ? "active" : ""}" data-action="nasa-mode" data-mode="token">${esc(t("config.nasa_mode_token"))}</button>
+                </div>
+                ${nasaMode === "token" ? `
+                  <div class="field"><label for="nasa-token">${esc(t("config.nasa_token"))}</label>
+                    <input type="password" id="nasa-token" autocomplete="off" data-ui="cred" data-key="nasaToken" value="${esc(state.credDraft.nasaToken)}" placeholder="${c.earthdata && c.earthdata_mode === "token" ? esc(t("config.nasa_token_keep")) : ""}">
+                    <span class="help">${esc(t("config.nasa_token_help"))}</span></div>
+                  <div class="muted small md">${md(t("config.nasa_token_hint"))}</div>
+                ` : `
+                  <div class="field"><label for="nasa-user">${esc(t("config.nasa_user"))}</label>
+                    <input type="text" id="nasa-user" autocomplete="username" data-ui="cred" data-key="nasaUser" value="${esc(state.credDraft.nasaUser ?? (c.earthdata_login || ""))}"></div>
+                  <div class="field"><label for="nasa-pass">${esc(t("config.nasa_pass"))}</label>
+                    <input type="password" id="nasa-pass" autocomplete="current-password" data-ui="cred" data-key="nasaPass" value="${esc(state.credDraft.nasaPass)}" placeholder="${c.earthdata && c.earthdata_mode !== "token" ? esc(t("config.nasa_pass_keep")) : ""}"></div>
+                  <div class="muted small md">${md(t("config.nasa_hint"))}</div>
+                `}
+                <div class="btn-row">
+                  <button type="button" class="btn btn-primary btn-sm" data-action="nasa-save">${esc(t("config.nasa_save"))}</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-action="nasa-test">${esc(t("config.cred_test"))}</button>
+                  ${c.earthdata ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-action="nasa-remove">${esc(t("config.remove"))}</button>` : ""}
+                </div>
+                ${credResult(state.nasaTest)}
+              `;
+            })()}
           </div>
           <div class="subcard">
             <div class="subcard-head">
@@ -3868,15 +3888,29 @@
       if (res) state.setup.aux_job = res.status;
       renderAuxRegion();
     },
+    "nasa-mode": (el) => {
+      state.credDraft.nasaMode = el.dataset.mode === "token" ? "token" : "password";
+      state.nasaTest = null;
+      renderPage();
+    },
     "nasa-save": async () => {
-      const login = document.getElementById("nasa-user").value;
-      const password = document.getElementById("nasa-pass").value;
+      const c = (state.setup && state.setup.credentials) || {};
+      const mode = state.credDraft.nasaMode ?? (c.earthdata_mode === "token" ? "token" : "password");
+      const body = mode === "token"
+        ? { mode: "token", token: (document.getElementById("nasa-token") || {}).value || "" }
+        : {
+            mode: "password",
+            login: (document.getElementById("nasa-user") || {}).value || "",
+            password: (document.getElementById("nasa-pass") || {}).value || "",
+          };
       state.nasaTest = null;
       try {
-        const res = await api("/api/credentials/nasa", { method: "POST", body: JSON.stringify({ login, password }) });
+        const res = await api("/api/credentials/nasa", { method: "POST", body: JSON.stringify(body) });
         state.setup = res.setup;
+        state.credDraft.nasaMode = null;
         state.credDraft.nasaUser = null;
         state.credDraft.nasaPass = "";
+        state.credDraft.nasaToken = "";
         toast("ok", t("config.nasa_saved"));
         renderNavBadges();
         renderPage();
@@ -3885,11 +3919,18 @@
       }
     },
     "nasa-test": async (el) => {
-      const login = document.getElementById("nasa-user").value;
-      const password = document.getElementById("nasa-pass").value;
+      const c = (state.setup && state.setup.credentials) || {};
+      const mode = state.credDraft.nasaMode ?? (c.earthdata_mode === "token" ? "token" : "password");
+      const body = mode === "token"
+        ? { mode: "token", token: (document.getElementById("nasa-token") || {}).value || "" }
+        : {
+            mode: "password",
+            login: (document.getElementById("nasa-user") || {}).value || "",
+            password: (document.getElementById("nasa-pass") || {}).value || "",
+          };
       el.disabled = true;
       try {
-        state.nasaTest = await api("/api/credentials/nasa/test", { method: "POST", body: JSON.stringify({ login, password }) });
+        state.nasaTest = await api("/api/credentials/nasa/test", { method: "POST", body: JSON.stringify(body) });
       } catch (err) {
         toast("err", errText(err));
       }
@@ -3901,6 +3942,10 @@
       try {
         const res = await api("/api/credentials/nasa", { method: "DELETE" });
         state.setup = res.setup;
+        state.credDraft.nasaMode = null;
+        state.credDraft.nasaUser = null;
+        state.credDraft.nasaPass = "";
+        state.credDraft.nasaToken = "";
         state.nasaTest = null;
         toast("ok", t("config.nasa_removed"));
       } catch (err) {

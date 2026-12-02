@@ -53,6 +53,9 @@ services:
       - ../data/auxdata:/data/auxdata
       - ../data/ancillary:/data/ancillary
       - ../data/config:/data/config
+      # Internal Docker volume holding the encryption key for NASA credentials so
+      # encrypted data in data/config/.earthdata.enc cannot be decrypted from data/ alone.
+      - polymer_secrets:/etc/polymer-secrets
     # Shared-memory cap for dask / numpy / parallel jobs. It is a ceiling, not
     # a reservation — idle use is ~0.
     shm_size: "2gb"
@@ -66,3 +69,6 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
+
+volumes:
+  polymer_secrets:

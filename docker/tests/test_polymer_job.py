@@ -265,6 +265,16 @@ def test_auto_ancillary_kind(tmp_path, monkeypatch):
     assert pj._auto_ancillary_kind() == "nasa"  # Earthdata wins when both exist
 
 
+def test_auto_ancillary_recognizes_encrypted_nasa_token(tmp_path, monkeypatch):
+    import credentials as cred
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(cred, "SECRET_KEY_PATH", tmp_path / "sec" / "cred.key")
+    cred.write_earthdata_token("bearer-tok-123")
+    assert pj._has_nasa_credentials() is True
+    assert pj._auto_ancillary_kind() == "nasa"
+
+
 def test_build_ancillary_none_and_unknown():
     assert pj.build_ancillary("none") is None
     try:

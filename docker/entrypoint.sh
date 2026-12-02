@@ -11,10 +11,18 @@ mkdir -p /data/input /data/output /data/auxdata/static /data/auxdata/gsw \
          /data/ancillary/METEO /data/ancillary/ERA5 || true
 chmod 700 /data/config 2>/dev/null || true
 
-# Credentials (.netrc for NASA Earthdata, .cdsapirc for Copernicus CDS) are saved
-# by the interface into /data/config and must be visible from $HOME.
+# Credentials (.earthdata.enc / legacy .netrc for NASA Earthdata, .cdsapirc for
+# Copernicus CDS) live in /data/config; the NASA encryption key lives inside the
+# Docker-only polymer_secrets volume at /etc/polymer-secrets.
 export HOME=/data/config
-for f in .netrc .cdsapirc; do
+mkdir -p /etc/polymer-secrets || true
+chmod 700 /etc/polymer-secrets 2>/dev/null || true
+if [ ! -f /etc/polymer-secrets/cred.key ]; then
+    micromamba run -n polymer python -c "import os, secrets; fd=os.open('/etc/polymer-secrets/cred.key', os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600); os.write(fd, secrets.token_hex(32).encode()); os.close(fd)" 2>/dev/null || true
+fi
+chmod 600 /etc/polymer-secrets/cred.key 2>/dev/null || true
+
+for f in .earthdata.enc .netrc .cdsapirc; do
     if [ -f "/data/config/$f" ]; then
         chmod 600 "/data/config/$f" || true
         echo "==> Found credentials: $f"
@@ -100,6 +108,7 @@ if [ "$(id -u)" = "0" ] && [ -n "${POLYMER_UID:-}" ] && [ "${POLYMER_UID}" != "0
         *)
             # Hand over what the folders above or older (root) versions created.
             find /data -uid 0 -exec chown -h "$uid:$gid" {} + 2>/dev/null || true
+            chown -R "$uid:$gid" /etc/polymer-secrets 2>/dev/null || true
             RUN_AS=(setpriv --reuid="$uid" --regid="$gid" --clear-groups --)
             echo "==> Running as host user $uid:$gid"
             ;;

@@ -418,24 +418,46 @@ _STRINGS: dict[str, dict[str, str]] = {
               "no** — richiede uno di questi account.",
     },
     "config.cred_persist": {
-        "en": "Saved in `data/config/` and reused on the next launch. Use "
+        "en": "Saved in `data/config/` (NASA Earthdata credentials are encrypted "
+              "with a key stored inside Docker) and reused on the next launch. Use "
               "**Remove** to clear one and enter a different account.",
-        "it": "Salvate in `data/config/` e riutilizzate al prossimo avvio. Usa "
-              "**Rimuovi** per cancellarne una e inserire un altro account.",
+        "it": "Salvate in `data/config/` (le credenziali NASA Earthdata sono "
+              "cifrate con una chiave salvata dentro Docker) e riutilizzate al "
+              "prossimo avvio. Usa **Rimuovi** per cancellarne una e inserire un altro account.",
     },
     "config.saved_as": {"en": "Currently saved: {who}", "it": "Attualmente salvata: {who}"},
+    "config.saved_token": {"en": "API token", "it": "Token API"},
     "config.not_saved": {"en": "Nothing saved yet.", "it": "Ancora nulla di salvato."},
+    "config.nasa_mode_password": {"en": "Username & password", "it": "Utente e password"},
+    "config.nasa_mode_token": {"en": "API token", "it": "Token API"},
     "config.nasa_user": {"en": "Earthdata username", "it": "Nome utente Earthdata"},
     "config.nasa_pass": {"en": "Earthdata password", "it": "Password Earthdata"},
+    "config.nasa_pass_keep": {
+        "en": "Saved encrypted — leave empty to keep or enter a new one",
+        "it": "Salvata cifrata — lascia vuoto per mantenerla o inseriscine una nuova",
+    },
+    "config.nasa_token": {"en": "Earthdata API token (Bearer)", "it": "Token API Earthdata (Bearer)"},
+    "config.nasa_token_help": {
+        "en": "Generated on your profile at urs.earthdata.nasa.gov (Generate Token).",
+        "it": "Generato dal tuo profilo su urs.earthdata.nasa.gov (Generate Token).",
+    },
+    "config.nasa_token_keep": {
+        "en": "Token saved encrypted — leave empty to keep or paste a new one",
+        "it": "Token salvato cifrato — lascia vuoto per mantenerlo o incollane uno nuovo",
+    },
     "config.nasa_save": {"en": "Save NASA credentials", "it": "Salva credenziali NASA"},
     "config.remove": {"en": "Remove", "it": "Rimuovi"},
     "config.nasa_saved": {
-        "en": "NASA credentials saved to data/config/.netrc",
-        "it": "Credenziali NASA salvate in data/config/.netrc",
+        "en": "NASA credentials encrypted and saved inside Docker.",
+        "it": "Credenziali NASA cifrate e salvate dentro Docker.",
     },
     "config.nasa_need_both": {
         "en": "Enter both username and password.",
         "it": "Inserisci sia nome utente sia password.",
+    },
+    "config.nasa_need_token": {
+        "en": "Enter the NASA Earthdata API token.",
+        "it": "Inserisci il token API di NASA Earthdata.",
     },
     "config.nasa_removed": {"en": "NASA credentials removed.", "it": "Credenziali NASA rimosse."},
     "config.nasa_hint": {
@@ -443,6 +465,12 @@ _STRINGS: dict[str, dict[str, str]] = {
               "to authorize the «NASA GESDISC DATA ARCHIVE» application.",
         "it": "Registrazione gratuita: https://urs.earthdata.nasa.gov/users/new — "
               "ricorda di autorizzare l'applicazione «NASA GESDISC DATA ARCHIVE».",
+    },
+    "config.nasa_token_hint": {
+        "en": "Create or renew a token on your Earthdata profile: https://urs.earthdata.nasa.gov/profile "
+              "(remember to authorize «NASA GESDISC DATA ARCHIVE»).",
+        "it": "Crea o rinnova un token dal profilo Earthdata: https://urs.earthdata.nasa.gov/profile "
+              "(ricorda di autorizzare «NASA GESDISC DATA ARCHIVE»).",
     },
     "config.cds_key": {"en": "CDS API key", "it": "CDS API key"},
     "config.cds_key_help": {
