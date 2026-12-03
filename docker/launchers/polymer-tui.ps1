@@ -5,22 +5,19 @@ Fork of the original Polymer algorithm by HYGEOS (https://github.com/hygeos/poly
 Docker packaging, Web UI & TUI by Francesco Tarini (@frabolla).
 
 Usage:
-  Start-Polymer-Windows.bat            Open interactive TUI
-  Start-Polymer-Windows.bat start      Start Docker Desktop, container & browser
-  Start-Polymer-Windows.bat stop       Stop container
-  Start-Polymer-Windows.bat restart    Restart container & open browser
-  Start-Polymer-Windows.bat rebuild    Rebuild Docker image & start
-  Start-Polymer-Windows.bat status     Show live container status & RAM/CPU
-  Start-Polymer-Windows.bat logs       Follow container logs
-  Start-Polymer-Windows.bat folders    Pick Input/Output folders
-  Start-Polymer-Windows.bat cli <cmd>  Run official Polymer CLI in container
-  Start-Polymer-Windows.bat about      Show fork notice, credits & licence info
-  Start-Polymer-Windows.bat help       Show help
+  start-polymer.bat / .\start-polymer.ps1            Open interactive TUI
+  start-polymer.bat / .\start-polymer.ps1 start      Start Docker Desktop, container & browser
+  start-polymer.bat / .\start-polymer.ps1 stop       Stop container
+  start-polymer.bat / .\start-polymer.ps1 restart    Restart container & open browser
+  start-polymer.bat / .\start-polymer.ps1 rebuild    Rebuild Docker image & start
+  start-polymer.bat / .\start-polymer.ps1 status     Show live container status & RAM/CPU
+  start-polymer.bat / .\start-polymer.ps1 logs       Follow container logs
+  start-polymer.bat / .\start-polymer.ps1 folders    Pick Input/Output folders
+  start-polymer.bat / .\start-polymer.ps1 cli <cmd>  Run official Polymer CLI in container
+  start-polymer.bat / .\start-polymer.ps1 about      Show fork notice, credits & licence info
+  start-polymer.bat / .\start-polymer.ps1 help       Show help
 #>
-param(
-    [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$CliArgs = @()
-)
+$CliArgs = @($args | ForEach-Object { [string]$_ })
 
 $ErrorActionPreference = "Continue"
 
@@ -68,7 +65,9 @@ try {
 $Script:UseAnsi = $false
 try {
     if (-not [Console]::IsOutputRedirected) {
-        $vtType = Add-Type -MemberDefinition @"
+        $vtType = "PolymerTui.PolymerWinConsole" -as [type]
+        if (-not $vtType) {
+            $vtType = Add-Type -MemberDefinition @"
 [DllImport("kernel32.dll", SetLastError = true)]
 public static extern IntPtr GetStdHandle(int nStdHandle);
 [DllImport("kernel32.dll", SetLastError = true)]
@@ -76,6 +75,7 @@ public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode)
 [DllImport("kernel32.dll", SetLastError = true)]
 public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
 "@ -Name "PolymerWinConsole" -Namespace "PolymerTui" -PassThru -ErrorAction Stop
+        }
         $handle = $vtType::GetStdHandle(-11)
         [uint32]$mode = 0
         if ($vtType::GetConsoleMode($handle, [ref]$mode)) {
@@ -160,7 +160,7 @@ function Show-Help {
         Write-Host "  Repo originale : $UpstreamRepo"
         Write-Host "  Pacchetto/UI   : Francesco Tarini (@frabolla) - $ForkRepo"
         Write-Host ""
-        Write-Host "${C_BOLD}Uso:${C_RESET} Start-Polymer-Windows.bat [comando]"
+        Write-Host "${C_BOLD}Uso:${C_RESET} start-polymer.bat [comando]   (oppure .\start-polymer.ps1 [comando])"
         Write-Host ""
         Write-Host "${C_BOLD}Comandi:${C_RESET}"
         Write-Host "  ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker Desktop (se chiuso), Polymer e browser"
@@ -180,7 +180,7 @@ function Show-Help {
         Write-Host "  Original repo  : $UpstreamRepo"
         Write-Host "  Packaging/UI   : Francesco Tarini (@frabolla) - $ForkRepo"
         Write-Host ""
-        Write-Host "${C_BOLD}Usage:${C_RESET} Start-Polymer-Windows.bat [command]"
+        Write-Host "${C_BOLD}Usage:${C_RESET} start-polymer.bat [command]   (or .\start-polymer.ps1 [command])"
         Write-Host ""
         Write-Host "${C_BOLD}Commands:${C_RESET}"
         Write-Host "  ${C_TEAL}start${C_RESET}              Start Docker Desktop (if stopped), Polymer & browser"
@@ -939,7 +939,8 @@ function Show-CliHelp {
     if ($Script:UiLang -eq "it") {
         Write-Host "${C_BTEAL}Polymer CLI ufficiale (nel container Docker)${C_RESET}"
         Write-Host ""
-        Write-Host "${C_BOLD}Uso:${C_RESET} Start-Polymer-Windows.bat cli <sottocomando> [opzioni...]"
+        Write-Host "${C_BOLD}Uso:${C_RESET} start-polymer.bat cli <sottocomando> [opzioni...]"
+        Write-Host "     (o in PowerShell: .\start-polymer.ps1 cli <sottocomando> [opzioni...])"
         Write-Host ""
         Write-Host "${C_BOLD}Sottocomandi:${C_RESET}"
         Write-Host "  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]"
@@ -964,7 +965,8 @@ function Show-CliHelp {
     } else {
         Write-Host "${C_BTEAL}Official Polymer CLI (inside Docker container)${C_RESET}"
         Write-Host ""
-        Write-Host "${C_BOLD}Usage:${C_RESET} Start-Polymer-Windows.bat cli <subcommand> [options...]"
+        Write-Host "${C_BOLD}Usage:${C_RESET} start-polymer.bat cli <subcommand> [options...]"
+        Write-Host "       (or in PowerShell: .\start-polymer.ps1 cli <subcommand> [options...])"
         Write-Host ""
         Write-Host "${C_BOLD}Subcommands:${C_RESET}"
         Write-Host "  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]"
@@ -2011,3 +2013,4 @@ switch ($Command.ToLower()) {
         exit 1
     }
 }
+exit 0

@@ -59,8 +59,9 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   cache cleanup (`/api/storage/*`), and credential-free diagnostic bundle
   (`/api/diagnostics/bundle`).
 - **Cross-platform TUI launchers & bootstrap installers**:
-  `start-polymer.command`, `start-polymer.bat`, `docker/launchers/polymer-tui.ps1`,
-  and `Install/{install-macOS-Linux.sh,install-Windows.ps1}`. Both launchers
+  `start-polymer.command`, `start-polymer.bat`, `start-polymer.ps1`,
+  `docker/launchers/polymer-tui.ps1`,
+  and `Install/{install-macOS-Linux.sh,install-Windows.ps1,install-Windows.bat}`. Both launchers
   also expose the official upstream Polymer CLI (`cli polymer|get_auxdata|
   ancillary_era5|postprocess_modis|shell|exec` and guided TUI submenu `c`),
   with safe host ↔ `/data/{input,output}` path mapping; Stage 2 of
@@ -97,10 +98,12 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
 
 ```
 start-polymer.command        macOS/Linux/Git-Bash interactive TUI + CLI launcher
-start-polymer.bat            Windows entry-point delegating to docker/launchers/
+start-polymer.bat            Windows CMD/Terminal/Explorer entry-point delegating to docker/launchers/
+start-polymer.ps1            Windows PowerShell entry-point delegating to docker/launchers/polymer-tui.ps1
 Install/
   install-macOS-Linux.sh     One-line OS/arch bootstrap installer (macOS/Linux)
-  install-Windows.ps1        One-line OS/arch bootstrap installer (Windows)
+  install-Windows.ps1        One-line OS/arch bootstrap installer (Windows PowerShell)
+  install-Windows.bat        Windows CMD/Terminal/PowerShell/Explorer bootstrap installer wrapper
   README.md / LEGGIMI.md     Installer guides (EN/IT)
 docker/
   Dockerfile                 Two stages. builder: apt git+make+build-essential,

@@ -35,6 +35,10 @@ opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
   ```powershell
   irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
   ```
+- **Windows (Command Prompt / Terminal — also works in PowerShell):**
+  ```bat
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex"
+  ```
 - **macOS / Linux (Terminal):**
   ```bash
   curl -fsSL https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-macOS-Linux.sh | bash
@@ -49,8 +53,9 @@ opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
    - Linux: <https://docs.docker.com/desktop/setup/install/linux/>
 2. Download this repository: green **Code → Download ZIP**, then unzip it.
 3. Launch the interactive **TUI** (or CLI) launcher for your system:
-   - **Windows** → double-click `start-polymer.bat` (or `docker/launchers/Start-Polymer-Windows.bat`;
-     first time: *"Windows protected your PC"* → **More info → Run anyway**).
+   - **Windows** → double-click `start-polymer.bat` (or run `start-polymer.bat` in
+     Command Prompt / Terminal, or `.\start-polymer.ps1` / `.\start-polymer.bat` in
+     PowerShell; first time: *"Windows protected your PC"* → **More info → Run anyway**).
    - **macOS** → double-click `start-polymer.command` (or `docker/launchers/Start-Polymer-macOS-Linux.command`).
      **macOS from a ZIP** needs a one-time unlock in Terminal:
      `xattr -dr com.apple.quarantine <folder>` then
@@ -156,7 +161,7 @@ or directly via `cli`):
 ./start-polymer.command cli help           # full CLI help & path mapping
 ```
 
-(On Windows, use `start-polymer.bat cli ...`.)
+(On Windows, use `start-polymer.bat cli ...` in Command Prompt / Terminal, or `.\start-polymer.ps1 cli ...` / `.\start-polymer.bat cli ...` in PowerShell.)
 
 Or control Docker Compose directly from the repository root:
 

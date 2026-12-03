@@ -3,8 +3,11 @@ One-shot installer & launcher for Polymer Docker on Windows 10/11 (x64 & ARM64).
 Automatically detects CPU architecture, downloads the repository, unblocks files,
 installs Docker Desktop if missing, builds/starts Polymer, and opens http://localhost:8501.
 
-Usage:
+Usage (PowerShell):
   irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
+
+Usage (Command Prompt / Windows Terminal or PowerShell):
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex"
 #>
 $ErrorActionPreference = "Stop"
 
@@ -52,6 +55,7 @@ if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) {
     if (Get-Command git -ErrorAction SilentlyContinue) {
         Write-Host "==> Cloning repository..."
         & git clone $RepoUrl $Dest
+        if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit code $LASTEXITCODE)." }
     } else {
         Write-Host "==> Downloading repository archive..."
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -74,4 +78,12 @@ try {
 } catch {}
 
 $TuiScript = Join-Path $Dest "docker\launchers\polymer-tui.ps1"
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $TuiScript start
+$PsExeCmd = Get-Command powershell.exe -ErrorAction SilentlyContinue
+$PsExe = if ($PsExeCmd) { $PsExeCmd.Source } else { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
+if (-not (Test-Path $PsExe)) {
+    $PwshCmd = Get-Command pwsh.exe -ErrorAction SilentlyContinue
+    if ($PwshCmd) { $PsExe = $PwshCmd.Source }
+}
+if (-not (Test-Path $PsExe)) { throw "PowerShell executable not found." }
+& $PsExe -NoProfile -ExecutionPolicy Bypass -File $TuiScript start
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

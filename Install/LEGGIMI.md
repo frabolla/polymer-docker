@@ -19,13 +19,17 @@ tuo sistema operativo e l'architettura del processore (`amd64` / `x86_64` oppure
 
 ### Windows 10 / 11 (`x64` e `ARM64`)
 
-Apri **PowerShell** e incolla:
+- **PowerShell:**
+  ```powershell
+  irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
+  ```
+- **Terminale / Prompt dei comandi (`cmd.exe`, funziona anche in PowerShell):**
+  ```bat
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex"
+  ```
 
-```powershell
-irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
-```
-
-Script: [`install-Windows.ps1`](install-Windows.ps1)
+Script (per avvio locale / manuale sia da Terminale sia da PowerShell):
+[`install-Windows.bat`](install-Windows.bat) · [`install-Windows.ps1`](install-Windows.ps1)
 
 ### macOS (`Apple Silicon arm64` e `Intel x86_64`) e Linux (`x86_64` e `arm64`)
 
@@ -69,6 +73,6 @@ Script: [`install-macOS-Linux.sh`](install-macOS-Linux.sh)
 Dopo la prima installazione **non** serve rieseguire il comando da terminale. Apri la
 cartella `polymer-docker` e usa il launcher grafico da terminale (TUI):
 
-- **Windows:** doppio clic su `start-polymer.bat`
+- **Windows:** doppio clic su `start-polymer.bat`, oppure `start-polymer.bat` da Terminale / Prompt dei comandi, oppure `.\start-polymer.ps1` (o `.\start-polymer.bat`) da PowerShell
 - **macOS:** doppio clic su `start-polymer.command`
 - **Linux:** esegui `./start-polymer.command` dal terminale

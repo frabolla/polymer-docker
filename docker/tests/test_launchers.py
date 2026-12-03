@@ -8,8 +8,10 @@ UNIX_LAUNCHER = ROOT / "docker" / "launchers" / "Start-Polymer-macOS-Linux.comma
 WIN_TUI = ROOT / "docker" / "launchers" / "polymer-tui.ps1"
 WIN_LAUNCHER = ROOT / "docker" / "launchers" / "Start-Polymer-Windows.bat"
 WIN_ROOT_LAUNCHER = ROOT / "start-polymer.bat"
+WIN_PS1_LAUNCHER = ROOT / "start-polymer.ps1"
 UNIX_INSTALL = ROOT / "Install" / "install-macOS-Linux.sh"
 WIN_INSTALL = ROOT / "Install" / "install-Windows.ps1"
+WIN_INSTALL_BAT = ROOT / "Install" / "install-Windows.bat"
 INSTALL_README = ROOT / "Install" / "README.md"
 INSTALL_LEGGIMI = ROOT / "Install" / "LEGGIMI.md"
 
@@ -21,8 +23,10 @@ def test_launchers_exist_and_reference_upstream():
         WIN_TUI,
         WIN_LAUNCHER,
         WIN_ROOT_LAUNCHER,
+        WIN_PS1_LAUNCHER,
         UNIX_INSTALL,
         WIN_INSTALL,
+        WIN_INSTALL_BAT,
         INSTALL_README,
         INSTALL_LEGGIMI,
     ):
@@ -262,10 +266,12 @@ exit 0
 
 
 def test_windows_launcher_cli_parity_and_structure():
-    """Verify Windows PowerShell launcher includes CLI subcommands, TUI submenu, and balanced braces."""
+    """Verify Windows PowerShell & CMD launchers include CLI subcommands, TUI submenu, and safe wrappers."""
     text = WIN_TUI.read_text(encoding="utf-8")
     for expected in (
         "$Script:SubCliArgs",
+        "$CliArgs = @($args",
+        "PolymerTui.PolymerWinConsole",
         "function Resolve-ContainerPath",
         "function Invoke-InContainer",
         "function Do-Cli",
@@ -281,7 +287,25 @@ def test_windows_launcher_cli_parity_and_structure():
     ):
         assert expected in text, f"Missing in polymer-tui.ps1: {expected}"
 
-    assert text.count("{") == text.count("}"), "Unbalanced curly braces in polymer-tui.ps1"
+    assert text.rstrip().endswith("exit 0")
+    for ps1 in (WIN_TUI, WIN_PS1_LAUNCHER, WIN_INSTALL):
+        ps_text = ps1.read_text(encoding="utf-8")
+        ps_text.encode("ascii")
+        assert ps_text.count("{") == ps_text.count("}"), f"Unbalanced curly braces in {ps1.name}"
+
+    ps1_root = WIN_PS1_LAUNCHER.read_text(encoding="utf-8")
+    assert "polymer-tui.ps1" in ps1_root
+    assert "@args" in ps1_root
+
+    win_bat = WIN_LAUNCHER.read_text(encoding="utf-8")
+    assert "if not defined PS_EXE" in win_bat
+    assert 'if "%~1"==""' in win_bat
+    assert "-ExecutionPolicy Bypass" in win_bat
+
+    install_bat = WIN_INSTALL_BAT.read_text(encoding="utf-8")
+    assert "install-Windows.ps1" in install_bat
+    assert "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex" in install_bat
+    assert "-ExecutionPolicy Bypass" in install_bat
 
 
 def test_dockerfile_has_polymer_cli_wrapper():

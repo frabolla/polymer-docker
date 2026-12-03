@@ -41,7 +41,9 @@ fermare, riavviare, ricostruire, vedere log/RAM, scegliere le cartelle o
 consultare crediti e licenza del fork):
 
 - **Windows** → doppio clic su `start-polymer.bat` nella cartella principale
-  (oppure `docker/launchers/Start-Polymer-Windows.bat`).
+  (oppure `docker/launchers/Start-Polymer-Windows.bat`), oppure esegui
+  `start-polymer.bat` da Terminale / Prompt dei comandi, oppure `.\start-polymer.ps1`
+  / `.\start-polymer.bat` da PowerShell.
   (La prima volta: sul riquadro *"Windows ha protetto il PC"*, **Ulteriori
   informazioni → Esegui comunque**)
 - **macOS** → doppio clic su `start-polymer.command` nella cartella principale
@@ -74,7 +76,7 @@ Quando è pronto, il browser si apre da solo su **<http://localhost:8501>**.
 > docker compose -f docker/docker-compose.yml up --build
 > ```
 >
-> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` su Windows) per lanciare `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
+> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` da Terminale / Prompt dei comandi Windows, o `.\start-polymer.ps1 cli help` da PowerShell) per lanciare `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
 
 ## 4. Prima configurazione (nell'interfaccia)
 

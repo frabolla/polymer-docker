@@ -40,7 +40,9 @@ Run the launcher for your system (opens an interactive **TUI** to start, stop,
 restart, rebuild, inspect logs/RAM, pick folders, or view fork credits):
 
 - **Windows** → double-click `start-polymer.bat` in the project root (or
-  `docker/launchers/Start-Polymer-Windows.bat`).
+  `docker/launchers/Start-Polymer-Windows.bat`), or run `start-polymer.bat`
+  from Command Prompt / Terminal, or `.\start-polymer.ps1` / `.\start-polymer.bat`
+  from PowerShell.
   (First time: on the *"Windows protected your PC"* box, **More info → Run anyway**)
 - **macOS** → double-click `start-polymer.command` in the project root (or
   `docker/launchers/Start-Polymer-macOS-Linux.command`).
@@ -72,7 +74,7 @@ When it is ready, the browser opens by itself at **<http://localhost:8501>**.
 > docker compose -f docker/docker-compose.yml up --build
 > ```
 >
-> **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` on Windows) to run `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
+> **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` in Windows Terminal / Command Prompt, or `.\start-polymer.ps1 cli help` in PowerShell) to run `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
 
 ## 4. First-time setup (in the interface)
 
