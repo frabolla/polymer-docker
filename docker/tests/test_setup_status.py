@@ -91,6 +91,15 @@ def test_polymer_version_reads_pyproject(monkeypatch):
     assert status.polymer_version() == "4.18"
 
 
+def test_polymer_version_shallow_container_path(tmp_path, monkeypatch):
+    """When __file__ is at /app/setup_status.py (only 2 parents), it must not IndexError."""
+    monkeypatch.delenv("POLYMER_VERSION", raising=False)
+    monkeypatch.setattr(status, "__file__", "/setup_status.py")
+    # In real container /opt/polymer/pyproject.toml exists; locally fallback returns '?' or metadata without crashing.
+    res = status.polymer_version()
+    assert isinstance(res, str) and len(res) > 0
+
+
 def test_prisma_companion_detection(tmp_path):
     l1 = "PRS_L1_STD_OFFL_20210721102700_20210721102705_0001.he5"
     l2c = "PRS_L2C_STD_20210721102700_20210721102705_0001.he5"

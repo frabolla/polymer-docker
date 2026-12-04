@@ -401,11 +401,11 @@ def polymer_version() -> str:
     try:
         import tomllib
 
-        for candidate in (
-            Path("/opt/polymer/pyproject.toml"),
-            Path(__file__).resolve().parents[2] / "pyproject.toml",
-            Path(__file__).parent / "pyproject.toml",
-        ):
+        here = Path(__file__).resolve()
+        candidates = [Path("/opt/polymer/pyproject.toml"), here.parent / "pyproject.toml"]
+        if len(here.parents) > 2:
+            candidates.append(here.parents[2] / "pyproject.toml")
+        for candidate in candidates:
             if candidate.is_file():
                 data = tomllib.loads(candidate.read_text(encoding="utf-8"))
                 pv = str((data.get("project") or {}).get("version") or "").strip()
