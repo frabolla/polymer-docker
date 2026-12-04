@@ -8,7 +8,7 @@
 Questa cartella contiene tutto il necessario per usare **Polymer** senza installare
 Python, senza compilare nulla e senza usare la riga di comando. I parametri si
 impostano da una pagina web che si apre nel browser. L'interfaccia è in inglese di
-default; l'italiano si seleziona dal menu a sinistra.
+default; l'italiano si seleziona nella schermata dei Termini d'uso o in **Impostazioni** (in fondo al menu a sinistra).
 
 > **Licenza.** Polymer è di HYGEOS e **non può essere ridistribuito** (vedi
 > `LICENCE.TXT`, Sezione 2). Per questo qui trovi solo le *istruzioni di
@@ -93,21 +93,23 @@ Dopo la prima build, l'avvio richiede pochi secondi (il launcher avvia anche Doc
 
 Dopo aver accettato i **Termini d'uso** di Polymer, l'interfaccia si apre sulla
 pagina **Panoramica**: mostra il flusso *Prepara → Correggi → Controlla* e una
-lista di controllo. Lingua (**English** / **Italiano**) e tema (automatico /
-chiaro / scuro) si cambiano in qualsiasi momento dal menu a sinistra e dalla
-barra in alto. Tutto ciò che inserisci viene salvato in `data/config/` e
-riutilizzato a ogni avvio successivo.
+lista di controllo. Lingua (**English** / **Italiano**), tema (automatico /
+chiaro / scuro) e limiti CPU/RAM si configurano in qualsiasi momento da
+**Impostazioni** (in fondo al menu a sinistra; nella barra in alto c'è anche il
+pulsante rapido per il tema). Tutto ciò che inserisci viene salvato in
+`data/config/` e riutilizzato a ogni avvio successivo.
 
 Nella pagina **Preparazione** (una volta sola):
 
 1. **Dati di riferimento** — **Scarica / aggiorna dati ausiliari** (circa 1 GB).
-2. **Account meteo** — utente/password di
+2. **Account meteo** — utente/password (o API token Bearer) di
    [NASA Earthdata](https://urs.earthdata.nasa.gov/users/new) e/o la
    [CDS API key](https://cds.climate.copernicus.eu/user/register) (puoi
    verificarli prima di salvarli). Senza credenziali Polymer funziona per la
    maggior parte dei sensori con climatologie interne — **tranne PRISMA**.
-3. **Cartelle** — mostra le cartelle input/output/config sul tuo computer e
-   permette di sceglierne altre (attive dopo un riavvio dal launcher).
+3. **Cartelle** — mostra le cartelle input/output/config sul tuo computer (con
+   pulsanti **Apri cartella** quando avviato dal launcher) e permette di
+   sceglierne altre (attive dopo un riavvio dal launcher).
 4. **Manutenzione e diagnostica** — pulizia sicura delle cache e pacchetto di
    diagnostica senza credenziali.
 
@@ -122,8 +124,10 @@ Nella pagina **Preparazione** (una volta sola):
    mostra le impostazioni effettive e cosa resta da sistemare:
    1. **Scene** — seleziona un prodotto, o più prodotti per un lotto.
    2. **Sensore e meteo** — sensore e API di Polymer (`auto` li rileva; per
-      **PRISMA** / **HICO** sceglili a mano), formato di output, fonte dei dati
-      meteo, preset dell'algoritmo e nome dell'output.
+      **PRISMA** / **HICO** sceglili a mano), formato di output (`NetCDF4`
+      predefinito, `HDF4` in v4, più esportazione **ENVI** georeferenziata senza
+      perdite facoltativa), fonte dei dati meteo, preset dell'algoritmo e nome
+      dell'output.
    3. **Maschere** — terra (escludi / correggi anche la terra / GSW con soglia e
       aggregazione), maschera nuvole, file maschera esterni (ritagliati in
       automatico), regioni rettangolari e bitmask di qualità.
@@ -143,13 +147,14 @@ Nella pagina **Preparazione** (una volta sola):
    quelle fallite. **Attività → Cronologia** elenca le elaborazioni passate e
    può ricaricarne la configurazione nel modulo.
 4. **Risultati**: scegli un file di output, visualizza una mappa RGB/variabile o
-   i **flag di qualità**, **Scaricalo**, esporta un **GeoTIFF** georeferenziato
-   o salva l'anteprima come PNG.
+   i **flag di qualità** (con orientamento **Nord in alto** facoltativo),
+   **Scaricalo**, esporta un **GeoTIFF** georeferenziato o un cubo **ENVI**,
+   apri la cartella di output o salva l'anteprima come PNG.
 
 ## 6. Fermare / aggiornare
 
-- Fermare: clicca **Chiudi Polymer** in fondo al menu a sinistra sinistra (può
-  chiudere anche Docker Desktop e il launcher), oppure esegui
+- Fermare: clicca **Chiudi Polymer** in fondo al menu a sinistra (può
+  chiudere anche la scheda del browser, Docker Desktop e il launcher), oppure esegui
   `docker compose -f docker/docker-compose.yml down`.
 - Aggiornare dopo un `git pull`: riavvia con il launcher (ricostruisce se serve) o
   `docker compose -f docker/docker-compose.yml up --build`.
@@ -164,7 +169,7 @@ Accanto al repository viene creata la cartella `data/`:
 | `data/output` | risultati Level-2 + `_jobs.log` (cronologia) |
 | `data/auxdata` | tabelle statiche di Polymer (scaricate una volta) |
 | `data/ancillary` | dati meteo scaricati automaticamente |
-| `data/config` | credenziali (`.netrc`, `.cdsapirc`), lingua e consenso alla licenza |
+| `data/config` | credenziali (`.earthdata.enc`, `.cdsapirc`), lingua, impostazioni e consenso alla licenza |
 
 Nessuno di questi dati è dentro l'immagine: puoi cancellare e ricostruire
 l'immagine senza perdere configurazione e download.

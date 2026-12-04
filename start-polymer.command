@@ -801,12 +801,11 @@ EOF
       local app
       for app in "Google Chrome" "Microsoft Edge" "Brave Browser" "Arc" "Vivaldi" "Chromium" "Opera"; do
         if pgrep -x "$app" >/dev/null 2>&1; then
-          osascript - "$app" "$URL" "$alt_url" >/dev/null 2>&1 <<'EOF' || true
+          osascript - "$URL" "$alt_url" >/dev/null 2>&1 <<EOF || true
 on run argv
-  set appName to item 1 of argv
-  set u1 to item 2 of argv
-  set u2 to item 3 of argv
-  tell application appName
+  set u1 to item 1 of argv
+  set u2 to item 2 of argv
+  tell application "$app"
     repeat with w in windows
       close (every tab of w whose URL starts with u1 or URL starts with u2)
     end repeat

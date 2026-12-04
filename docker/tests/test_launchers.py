@@ -297,6 +297,8 @@ def test_windows_launcher_cli_parity_and_structure():
     assert "docker desktop stop" in unix_text
     assert "_close_browser_tabs" in unix_text
     assert "close_browser_tab" in unix_text
+    assert "tell application appName" not in unix_text
+    assert 'tell application "$app"' in unix_text
 
     assert text.rstrip().endswith("exit 0")
     for ps1 in (WIN_TUI, WIN_PS1_LAUNCHER, WIN_INSTALL):
@@ -317,6 +319,11 @@ def test_windows_launcher_cli_parity_and_structure():
     assert "install-Windows.ps1" in install_bat
     assert "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex" in install_bat
     assert "-ExecutionPolicy Bypass" in install_bat
+
+    for bat in (WIN_ROOT_LAUNCHER, WIN_LAUNCHER, WIN_INSTALL_BAT):
+        raw_bat = bat.read_bytes()
+        assert b"\r\n" in raw_bat, f"{bat.name} must use CRLF line endings"
+        assert b"\n" not in raw_bat.replace(b"\r\n", b""), f"{bat.name} contains bare LF line endings"
 
 
 def test_dockerfile_has_polymer_cli_wrapper():

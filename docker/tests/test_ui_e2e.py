@@ -190,6 +190,7 @@ def test_language_switch_only_in_settings_and_shows_flags(page):
     assert page.locator('.nav-foot a[href="#/settings"]').count() == 1
     page.locator('.nav-foot a[href="#/settings"]').click()
     page.wait_for_function("location.hash === '#/settings'")
+    page.wait_for_selector(".page-settings")
     assert page.locator(".page-settings [data-action='lang'] svg.flag").count() == 2
     page.locator('.page-settings [data-action="lang"][data-lang="it"]').click()
     page.wait_for_function("document.documentElement.lang === 'it'")
@@ -212,6 +213,7 @@ def test_theme_cycles_and_persists(page):
 def test_settings_page_theme_language_and_resources(page):
     page.locator('.nav-foot a[href="#/settings"]').click()
     page.wait_for_function("location.hash === '#/settings'")
+    page.wait_for_selector(".page-settings")
     assert page.locator("#res-max-cores").count() == 1
     assert page.locator("#res-max-ram").count() == 1
     assert page.locator("#res-default-mp").count() == 1
@@ -252,20 +254,20 @@ def test_setup_credentials_survive_rerender_and_roundtrip(page):
     assert page.input_value("#nasa-pass") == ""
     page.locator('[data-action="nasa-remove"]').click()
     _confirm(page)
-    page.wait_for_timeout(400)
+    page.wait_for_function("document.querySelector('#setup-sec-2').textContent.includes('Nothing saved yet.')")
     assert _api(page, "/api/status")["credentials"]["earthdata"] is False
 
     # Switch to API token mode, save, and clear again.
     page.locator('[data-action="nasa-mode"][data-mode="token"]').click()
     page.fill("#nasa-token", "e2e-nasa-bearer-token")
     page.locator('[data-action="nasa-save"]').click()
-    page.wait_for_function("document.querySelector('#setup-sec-2').textContent.includes('API token')")
+    page.wait_for_function("document.querySelector('#setup-sec-2').textContent.includes('Currently saved: API token')")
     st_tok = _api(page, "/api/status")
     assert st_tok["credentials"]["earthdata"] is True
     assert st_tok["credentials"]["earthdata_mode"] == "token"
     page.locator('[data-action="nasa-remove"]').click()
     _confirm(page)
-    page.wait_for_timeout(400)
+    page.wait_for_function("document.querySelector('#setup-sec-2').textContent.includes('Nothing saved yet.')")
     assert _api(page, "/api/status")["credentials"]["earthdata"] is False
 
 

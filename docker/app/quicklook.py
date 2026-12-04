@@ -1200,6 +1200,8 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
             tmp_hdr.replace(out_hdr)
             if wrote_aux and tmp_aux.is_file():
                 tmp_aux.replace(out_aux)
+            else:
+                out_aux.unlink(missing_ok=True)
             return out_bin, out_hdr, names
         except Exception:
             tmp_bin.unlink(missing_ok=True)

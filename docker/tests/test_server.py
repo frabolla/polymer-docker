@@ -730,6 +730,14 @@ def test_default_format_netcdf4_and_envi_outputs(client, monkeypatch):
         ]
         assert zf.read("scene.polymer.envi") == b"ENVI-BIN"
 
+    # Stale companion ENVI older than a re-generated .nc must not be advertised as fresh.
+    import os as _os
+
+    _os.utime(envi_bin, (1000, 1000))
+    stale_files = client.get("/api/outputs").json()["files"]
+    assert stale_files[0]["envi_file"] == ""
+    assert stale_files[0]["envi_size_mb"] is None
+
     # Without companion files, /envi generates on-demand via quicklook.export_envi.
     envi_bin.unlink()
     envi_hdr.unlink()

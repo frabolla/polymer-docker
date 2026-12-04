@@ -218,7 +218,11 @@ def _output_files() -> list[dict]:
                 if envi_p.is_file() and hdr_p.is_file():
                     est = envi_p.stat()
                     hst = hdr_p.stat()
-                    if _stat.S_ISREG(est.st_mode) and _stat.S_ISREG(hst.st_mode):
+                    if (
+                        _stat.S_ISREG(est.st_mode)
+                        and _stat.S_ISREG(hst.st_mode)
+                        and est.st_mtime >= st_.st_mtime
+                    ):
                         envi_name = envi_p.name
                         envi_hdr_name = hdr_p.name
                         envi_mb = round((est.st_size + hst.st_size) / 1e6, 2)
@@ -1420,19 +1424,19 @@ async def output_geotiff(
             await asyncio.to_thread(quicklook.export_geotiff, str(target), str(tif), None, True)
         else:
             await asyncio.to_thread(quicklook.export_geotiff, str(target), str(tif), var or None)
-        tif_bytes = tif.read_bytes()
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-    finally:
         tif.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=str(exc))
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", target.stem).strip("._") or "export"
     safe_var = re.sub(r"[^A-Za-z0-9._-]+", "_", var or "").strip("._")
     suffix = "_all_bands" if (all_bands and not var) else (f"_{safe_var}" if safe_var else "")
     out_name = f"{safe_stem}{suffix}.tif"
-    return Response(
-        content=tif_bytes,
+    return FileResponse(
+        str(tif),
+        filename=out_name,
         media_type="image/tiff",
         headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
+        background=BackgroundTask(tif.unlink, True),
     )
 
 

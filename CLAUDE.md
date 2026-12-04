@@ -28,7 +28,7 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   on first run (shown in the app).
 - CI builds the image to catch breakage but **must never push** it.
 
-## 2. Current status (2026-11-30, `master` ahead of `v0.2.0`)
+## 2. Current status (2026-12-04, `master` ahead of `v0.2.0`)
 
 **Released:** `v0.1.0` (2026-09-07, `4cf431f`) and `v0.2.0` (2026-09-24).
 `VERSION` is still `0.2.0` (the next release has not been cut yet).
@@ -38,10 +38,14 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   `docker/app/static/{index.html,app.js,style.css}`), FastAPI + vanilla JS/CSS
   (replaced Streamlit, then a first tabbed UI): Overview → Setup → New
   correction (5-step wizard with live summary, automatic preflight, profiles,
-  persistent draft) → Activity (SSE live queue, logs, cancel, re-run failed,
-  history with "load into form") → Results (quicklook, flags, GeoTIFF). Light/
-  dark theme, EN/IT with flag switch, streaming uploads/downloads, serial/parallel
-  batches with CPU balancing and batch ETA, **Quit Polymer** shutdown modal.
+  persistent draft) → Activity (SSE live queue, logs, failed-task log modal,
+  cancel, re-run failed, history with "load into form") → Results (quicklook with
+  optional North-up orientation, flags, GeoTIFF, lossless georeferenced ENVI
+  export, open output folder) → Settings (CPU core & physical RAM limits with
+  PSS watchdog, default `multiprocessing=2`, light/dark/auto theme, EN/IT flag
+  switch). Streaming uploads/downloads, serial/parallel batches with CPU
+  balancing and batch ETA, **Quit Polymer** shutdown modal (with optional
+  Docker Desktop & browser-tab close).
 - **Polymer API v4 + v5 support** (`polymer.main.run_atm_corr` and
   `polymer.main_v5.run_polymer`), supporting `PACE_OCI`, `HYPSO`, and `OLCI` on v5,
   plus v4 `Level1_NETCDF`, `Level1_ASCII` (`.csv`), `ECMWFT` ancillary for MSI,
@@ -54,9 +58,11 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   include/exclude regions, and interactive bitmask editor.
 - **Workflow & inspection features**: saved configuration profiles (`/api/profiles`),
   interactive preflight (`POST /api/jobs/preflight`), History search + **Load into
-  form** (`GET /api/jobs/{run_id}/config`), Quicklook quality-flag inspector &
-  GeoTIFF export (`/api/outputs/{filename}/flags-preview`, `/geotiff`), safe
-  cache cleanup (`/api/storage/*`), and credential-free diagnostic bundle
+  form** (`GET /api/jobs/{run_id}/config`), Quicklook quality-flag inspector,
+  North-up preview resampler, GeoTIFF & lossless georeferenced ENVI export
+  (`/api/outputs/{filename}/flags-preview`, `/geotiff`, `/envi`), host folder
+  opener (`/api/folders/open`), resource limits (`/api/settings/resources`),
+  safe cache cleanup (`/api/storage/*`), and credential-free diagnostic bundle
   (`/api/diagnostics/bundle`).
 - **Cross-platform TUI launchers & bootstrap installers**:
   `start-polymer.command`, `start-polymer.bat`, `start-polymer.ps1`,
@@ -76,9 +82,9 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   the headless-browser UI suite (`e2e` job, added 2026-12-01, not yet seen on CI),
   native `linux/amd64` + `linux/arm64` image builds, and smoke tests importing
   Polymer v4+v5, `epr`, `netCDF4`, `osgeo.gdal`, `fastapi`, `uvicorn`.
-- Local test suite: `164 passed, 2 skipped` without Playwright, `173 passed,
-  1 skipped` with it (`test_quicklook.py` is skipped where `xarray`/`netCDF4`
-  are absent outside the Docker image; `test_ui_e2e.py` skips without Playwright).
+- Local test suite: `188 passed, 2 skipped` without Playwright (and full E2E
+  Playwright suite in `test_ui_e2e.py`; `test_quicklook.py` skips tests needing
+  `xarray`/`netCDF4` outside the Docker image).
 - Full end-to-end PRISMA + Copernicus CDS/ERA5 run + Results preview verified
   earlier (`v0.2.0` era, arm64 and Windows/amd64).
 
@@ -139,10 +145,11 @@ docker/
                              app.js/style.css and an early theme script.
       app.js                 Vanilla-JS SPA with hash router: overview, setup,
                              run/{scenes,essentials,masks,tuning,review},
-                             activity/{live,history}, results, guide. Delegated
-                             events (data-action / data-bind / data-ui), live
-                             SSE view patched in place, form draft + theme +
-                             last batch in localStorage, flag language switch.
+                             activity/{live,history}, results, guide, settings.
+                             Delegated events (data-action / data-bind / data-ui),
+                             live SSE view patched in place, form draft + theme +
+                             last batch in localStorage, Settings page for
+                             resources, theme, and EN/IT flag language switch.
       style.css              Light/dark "ocean" theme (auto via prefers-color-
                              scheme or forced with html[data-theme]).
     i18n.py                  t() + EN/IT string table (_STRINGS); saved in
@@ -170,8 +177,10 @@ docker/
     uploads.py               Streaming upload + safe zip extraction (skips macOS
                              __MACOSX/._* junk, checks free disk space)
     quicklook.py             list_2d_vars(), make_png() (nearest-wavelength RGB
-                             or var+histogram), make_flags_png() (bitmask/flags),
-                             export_geotiff() (EPSG:4326 LZW GeoTIFF via cKDTree).
+                             or var+histogram, optional North-up), make_flags_png()
+                             (bitmask/flags), export_geotiff() (EPSG:4326 LZW
+                             GeoTIFF via GDAL/cKDTree), export_envi() (lossless
+                             native-grid BSQ .envi + .hdr + .aux.xml GCPs).
     aux_job.py               Detached `python -m polymer.get_auxdata` + Cancel,
                              clear_stale_locks(), DNS check, retry once.
   launchers/
@@ -228,13 +237,13 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
   `ui.*`, parameter labels `param.*`, options by prefix (see `PARAM_PREFIX` in
   `app.js`). `buildJobsPayload()` in `app.js` must stay in sync with
   `server._build_job_cfg()`. Profiles store `exportFormProfile()`.
-- **Persistent state** lives only in bind-mounted `data/`:
-  `data/config/{.netrc,.cdsapirc,.polymer_licence_accepted,.polymer_lang,dirs.env,profiles/}`,
+- **Persistent state** lives only in bind-mounted `data/` (plus the `polymer_secrets` Docker volume for `cred.key`):
+  `data/config/{.earthdata.enc,.cdsapirc,.polymer_licence_accepted,.polymer_lang,dirs.env,profiles/}`,
   `data/auxdata/{static,gsw,masks}`, `data/ancillary`, `data/output/{_jobs.log,_run/}`.
 
 ## 5. Localization rules
 
-- English is primary; Italian selectable in the sidebar.
+- English is primary; Italian selectable on the first-run Terms screen and in **Settings**.
 - **Every user-facing string goes through `i18n.t("key")`.** Add keys to
   `_STRINGS` with BOTH `en` and `it`, identical `{placeholder}` names.
   `docker/tests/test_i18n.py` enforces this + that `docker/app/static/app.js`

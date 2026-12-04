@@ -155,10 +155,10 @@ accetto i Termini d'uso di Polymer"**, poi clicca **Continua**.
 
 L'interfaccia si apre sulla pagina **Panoramica**. A sinistra c'è il menu —
 **Panoramica**, **Preparazione**, **Nuova correzione**, **Attività**,
-**Risultati**, **Guida** — e in fondo i pulsanti della lingua e **Chiudi
-Polymer**. Il pulsante rotondo in alto a destra cambia il tema (automatico /
-chiaro / scuro). La scheda **Stato di preparazione** della Panoramica dice cosa
-manca ancora.
+**Risultati**, **Guida** — e in fondo **Impostazioni** (dove puoi cambiare lingua,
+tema e limiti CPU/RAM in qualsiasi momento) e **Chiudi Polymer**. Il pulsante
+rotondo in alto a destra cambia anche il tema (automatico / chiaro / scuro). La
+scheda **Stato di preparazione** della Panoramica dice cosa manca ancora.
 
 ### 5.2 Scaricare i dati ausiliari
 
@@ -176,7 +176,7 @@ gratuito. Senza, funziona per la maggior parte dei sensori con dati interni — 
 **PRISMA non parte** senza un account NASA Earthdata o Copernicus CDS.
 
 In **Preparazione → 2 · Account meteo**, inserisci utente e password NASA
-Earthdata e/o la tua API key Copernicus CDS, clicca **Verifica** per
+Earthdata (oppure il token API Bearer) e/o la tua API key Copernicus CDS, clicca **Verifica** per
 controllarli, poi **Salva** (NASA / CDS). I link per registrarsi sono sotto i campi. Se ora
 non vuoi un account, clicca **Salta le credenziali meteo per ora**.
 
@@ -211,7 +211,8 @@ non vuoi un account, clicca **Salta le credenziali meteo per ora**.
       un file singolo).
    2. **Sensore e meteo** — lascia **Sensore** e **API Polymer** su automatico;
       la pagina mostra il sensore rilevato (per **PRISMA** e **HICO** sceglilo
-      tu). Scegli il **formato di output** (`HDF`, predefinito, o `NetCDF`) e
+      tu). Scegli il **formato di output** (`NetCDF`, predefinito, o `HDF` in v4;
+      puoi anche spuntare l'esportazione **ENVI** senza perdite) e
       clicca una fonte di **dati meteo**: **NASA Earthdata**, **Copernicus
       ERA5**, **ECMWF integrato** (solo Sentinel-2) o **Nessuno** (climatologie
       interne; non ammesso per PRISMA). Nulla è preselezionato.
@@ -239,10 +240,11 @@ non vuoi un account, clicca **Salta le credenziali meteo per ora**.
    browser. Alla fine senti un breve suono e vedi quali scene sono riuscite;
    **Ripeti i … falliti** rilancia solo quelle fallite.
 4. Apri **Risultati**: scegli il file di output a sinistra, clicca **Genera
-   anteprima** per vedere una mappa RGB/variabile o i **flag di qualità**, poi
-   **Scarica questo file**, **Esporta GeoTIFF** (raster georeferenziato per GIS)
-   o **Salva anteprima PNG**. Il file si trova anche nella cartella
-   **`data/output`**.
+   anteprima** per vedere una mappa RGB/variabile o i **flag di qualità** (con
+   orientamento **Nord in alto** facoltativo), poi **Scarica questo file**,
+   **Esporta GeoTIFF** (raster georeferenziato per GIS), **Esporta ENVI**,
+   **Apri cartella** o **Salva anteprima PNG**. Il file si trova anche nella
+   cartella **`data/output`**.
 
 **Attività → Cronologia** mostra le elaborazioni passate (con ricerca e il
 pulsante **Carica nel form** per riusare le impostazioni di un run). Nella

@@ -601,8 +601,21 @@ def poll() -> None:
         finalized_any = False
 
         for cur in active:
-            done = Path(cur["result"]).exists() or not _pid_alive(int(cur["pid"]))
-            if done:
+            pid = int(cur["pid"])
+            has_res = Path(cur["result"]).exists()
+            alive = _pid_alive(pid)
+            if has_res and alive:
+                # Allow a process that just wrote its result file a brief window to exit,
+                # then terminate any lingering worker process group (e.g. RAM watchdog abort)
+                # before freeing the slot for the next queued job.
+                for _ in range(4):
+                    time.sleep(0.05)
+                    if not _pid_alive(pid):
+                        alive = False
+                        break
+                if alive:
+                    _kill_process_group(pid)
+            if has_res or not alive:
                 _finalize(cur)
                 finalized_any = True
             else:

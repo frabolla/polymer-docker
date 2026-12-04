@@ -151,8 +151,9 @@ Polymer's Terms of use"**, then click **Continue**.
 
 The interface then opens on the **Overview** page. On the left there is the
 menu — **Overview**, **Setup**, **New correction**, **Activity**, **Results**,
-**Guide** — and at its bottom the language buttons and **Quit Polymer**. The
-round button at the top-right switches the theme (automatic / light / dark).
+**Guide** — and at its bottom **Settings** (where you can change language, theme,
+and CPU/RAM limits at any time) and **Quit Polymer**. The round button at the
+top-right also switches the theme (automatic / light / dark).
 The **Readiness** card on the Overview tells you what is still missing.
 
 ### 5.2 Download the auxiliary data
@@ -171,7 +172,7 @@ account. Without one it still works for most sensors using built-in data — but
 **PRISMA will not run** without a NASA Earthdata or Copernicus CDS account.
 
 In **Setup → 2 · Meteo accounts**, type your NASA Earthdata username and
-password and/or your Copernicus CDS API key, click **Verify** to check them,
+password (or API Bearer token) and/or your Copernicus CDS API key, click **Verify** to check them,
 then **Save** (NASA / CDS). The sign-up links are shown under the fields. If you do not want
 an account now, click **Skip meteorological credentials for now**.
 
@@ -203,7 +204,8 @@ an account now, click **Skip meteorological credentials for now**.
       product** here (a `.zip` for `.SEN3` / `.SAFE` folders, or a single file).
    2. **Sensor & meteo** — leave **Sensor** and **Polymer API** on automatic;
       the page shows the detected sensor (for **PRISMA** and **HICO** pick it
-      yourself). Choose the **output format** (`HDF`, default, or `NetCDF`) and
+      yourself). Choose the **output format** (`NetCDF`, default, or `HDF` in v4;
+      you can also tick optional lossless **ENVI** export) and
       click one **meteorological data** source: **NASA Earthdata**,
       **Copernicus ERA5**, **Embedded ECMWF** (Sentinel-2 only) or **None**
       (built-in climatologies; not allowed for PRISMA). Nothing is pre-selected.
@@ -229,8 +231,9 @@ an account now, click **Skip meteorological credentials for now**.
    short chime and see which scenes succeeded; **Re-run the … failed** retries
    only the failed ones.
 4. Open **Results**: pick the output file on the left, click **Generate
-   preview** to see an RGB/variable map or the **quality flags**, then
-   **Download this file**, **Export GeoTIFF** (a georeferenced GIS raster) or
+   preview** to see an RGB/variable map or the **quality flags** (with optional
+   **North-up** orientation), then **Download this file**, **Export GeoTIFF**
+   (a georeferenced GIS raster), **Export ENVI**, **Open folder**, or
    **Save preview PNG**. The file is also in the **`data/output`** folder.
 
 **Activity → History** shows your past runs (with search and a **Load into

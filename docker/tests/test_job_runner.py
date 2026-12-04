@@ -404,3 +404,31 @@ def test_state_exposes_counts_and_kill_skips_dead_pid(tmp_path, monkeypatch):
     alive[9001] = False
     job_runner._kill_process_group(9001)
     assert killed_pg == []
+
+
+def test_poll_terminates_lingering_process_group_when_result_written_early(runner, monkeypatch):
+    killed = []
+    orig_kill = runner._kill_process_group
+
+    def track_kill(pid):
+        killed.append(int(pid))
+        orig_kill(pid)
+
+    monkeypatch.setattr(runner, "_kill_process_group", track_kill)
+    monkeypatch.setattr(runner.time, "sleep", lambda _s: None)
+
+    runner.enqueue([_cfg("RAM_HOG"), _cfg("NEXT")], mode="serial", max_workers=1)
+    cur = runner._read_active_unlocked()[0]
+    first_pid = int(cur["pid"])
+    # Simulate RAM watchdog writing result.json while worker processes are still alive.
+    Path(cur["result"]).write_text(
+        json.dumps({"run_id": cur["run_id"], "rc": 1, "output": None, "error": "RAM exceeded"})
+    )
+    assert runner._runner_alive[first_pid] is True
+
+    runner.poll()
+    assert killed == [first_pid]
+    assert runner._runner_alive[first_pid] is False
+    st = runner.state()
+    assert st["counts"] == {"running": 1, "queued": 0}
+    assert st["active"][0]["input"] == "/data/input/NEXT"

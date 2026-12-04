@@ -1386,6 +1386,11 @@ def _start_ram_watchdog(max_ram_gb, result_path: str, run_id: str):
                     os.killpg(pgid, signal.SIGTERM)
                 except Exception:
                     os._exit(1)
+                if not stop_ev.wait(2.0):
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except Exception:
+                        os._exit(1)
                 return
 
     t = threading.Thread(target=_watch, daemon=True)

@@ -1956,7 +1956,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Segui avanzamento e log in tempo reale, annulla job, rilancia gli errori, ricarica qualsiasi configurazione passata dalla Cronologia.",
     },
     "ui.guide.results_title": {"en": "Results", "it": "Risultati"},
-    "ui.guide.results_body": {"en": "Preview reflectance or quality flags, download the Level-2 file or export a GeoTIFF.", "it": "Visualizza riflettanza o flag di qualità, scarica il file Level-2 o esporta un GeoTIFF."},
+    "ui.guide.results_body": {
+        "en": "Preview reflectance or quality flags (with optional North-up orientation), download the Level-2 file, export a georeferenced GeoTIFF or lossless ENVI cube, or open the output folder.",
+        "it": "Visualizza riflettanza o flag di qualità (con orientamento Nord in alto facoltativo), scarica il file Level-2, esporta un GeoTIFF georeferenziato o un cubo ENVI senza perdite, oppure apri la cartella di output.",
+    },
     "ui.licence.steps": {
         "en": "1. Accept the terms below (once).\n2. **Setup**: download the reference data (~1 GB) and add a meteo account.\n3. **New correction**: pick the scenes, check the settings, launch.\n4. **Results**: preview and download the corrected files.",
         "it": "1. Accetta i termini qui sotto (una volta).\n2. **Preparazione**: scarica i dati di riferimento (~1 GB) e aggiungi un account meteo.\n3. **Nuova correzione**: scegli le scene, controlla le impostazioni, avvia.\n4. **Risultati**: visualizza e scarica i file corretti.",

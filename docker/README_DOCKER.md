@@ -8,7 +8,7 @@
 This folder contains everything needed to use **Polymer** without installing
 Python, without compiling anything and without the command line. Parameters are
 set from a web page that opens in your browser. The interface is in English by
-default; Italian can be selected from the left menu.
+default; Italian can be selected on the Terms screen or in **Settings** (bottom of the left menu).
 
 > **Licence.** Polymer belongs to HYGEOS and **may not be redistributed** (see
 > `LICENCE.TXT`, Section 2). That is why only the *build recipe* is provided here:
@@ -92,21 +92,22 @@ automatically starts Docker Desktop if it is closed):
 
 After accepting **Polymer's Terms of use**, the interface opens on the
 **Overview** page: it shows the flow *Prepare → Correct → Review* and a
-readiness checklist. Language (**English** / **Italiano**) and theme
-(automatic / light / dark) can be switched at any time from the left menu and
-the top bar. Everything you enter is saved in `data/config/` and reused on
-every later start.
+readiness checklist. Language (**English** / **Italiano**), theme
+(automatic / light / dark), and CPU/RAM limits can be configured at any time in
+**Settings** (bottom of the left menu; the top bar also has a quick theme button).
+Everything you enter is saved in `data/config/` and reused on every later start.
 
 On the **Setup** page (once):
 
 1. **Reference data** — **Download / update auxiliary data** (about 1 GB).
 2. **Meteo accounts** — your
    [NASA Earthdata](https://urs.earthdata.nasa.gov/users/new) username/password
-   and/or your [CDS API key](https://cds.climate.copernicus.eu/user/register)
+   (or API Bearer token) and/or your [CDS API key](https://cds.climate.copernicus.eu/user/register)
    (each can be verified before saving). Without credentials Polymer still works
    for most sensors using built-in climatologies — **except PRISMA**.
-3. **Folders** — shows the input/output/config folders on your computer and lets
-   you choose other ones (active after a restart from the launcher).
+3. **Folders** — shows the input/output/config folders on your computer (with
+   **Open folder** buttons when started via the launcher) and lets you choose
+   other ones (active after a restart from the launcher).
 4. **Maintenance & diagnostics** — safe cache cleanup and a credential-free
    diagnostic bundle.
 
@@ -121,8 +122,9 @@ On the **Setup** page (once):
    shows the effective settings and anything still to fix:
    1. **Scenes** — select one product, or several for a batch.
    2. **Sensor & meteo** — sensor and Polymer API (`auto` detects them; pick
-      **PRISMA** / **HICO** by hand), output format, meteorological source,
-      algorithm preset and output name.
+      **PRISMA** / **HICO** by hand), output format (`NetCDF4` default, `HDF4`
+      in v4, plus optional lossless georeferenced **ENVI** cube), meteorological
+      source, algorithm preset and output name.
    3. **Masks** — land handling (mask / correct land too / GSW with threshold &
       aggregation), cloud mask, external mask files (auto-cropped), rectangular
       regions and quality bitmasks.
@@ -142,13 +144,14 @@ On the **Setup** page (once):
    **Activity → History** lists past runs and can load any configuration back
    into the wizard.
 4. **Results**: pick an output file, preview an RGB/variable map or the
-   **quality flags**, **Download** it, export a georeferenced **GeoTIFF**, or
-   save the preview as PNG.
+   **quality flags** (with optional **North-up** orientation), **Download** it,
+   export a georeferenced **GeoTIFF** or lossless **ENVI** archive, open the
+   output folder, or save the preview as PNG.
 
 ## 6. Stop / update
 
-- Stop: click **Quit Polymer** at the bottom of the left menu (can also quit
-  Docker Desktop and close the launcher), or run
+- Stop: click **Quit Polymer** at the bottom of the left menu (can also close the
+  browser tab, quit Docker Desktop and exit the launcher), or run
   `docker compose -f docker/docker-compose.yml down`.
 - Update after a `git pull`: restart with the launcher (it rebuilds if needed) or
   `docker compose -f docker/docker-compose.yml up --build`.
@@ -163,7 +166,7 @@ A `data/` folder is created next to the repository:
 | `data/output` | Level-2 results + `_jobs.log` (history) |
 | `data/auxdata` | Polymer static tables (downloaded once) |
 | `data/ancillary` | meteorological data downloaded automatically |
-| `data/config` | credentials (`.netrc`, `.cdsapirc`), language and licence consent |
+| `data/config` | credentials (`.earthdata.enc`, `.cdsapirc`), language, settings and licence consent |
 
 None of this data lives inside the image: you can delete and rebuild the image
 without losing your setup and downloads.

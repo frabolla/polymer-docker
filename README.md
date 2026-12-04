@@ -81,8 +81,9 @@ the first time), and opens the interface at **<http://localhost:8501>**
 4. The browser opens at **<http://localhost:8501>**. Accept the **Terms of
    use** once; the interface then opens on the **Overview** page, which shows
    the three-step flow (*Prepare → Correct → Review*) and what is still missing.
-   Language (**English** / **Italiano**, with flags) and the light/dark theme
-   can be changed at any time.
+   Language (**English** / **Italiano**, with flags), theme (auto / light / dark),
+   and CPU/RAM limits can be changed at any time from **Settings** (bottom-left;
+   the top-bar icon also cycles the theme).
 5. **Setup** page (once): **Download auxiliary data** (~1 GB) and save a
    **NASA Earthdata** or **Copernicus CDS** account so Polymer can fetch weather
    data (built-in climatologies cover most sensors, but **not PRISMA**). The
@@ -94,9 +95,10 @@ the first time), and opens the interface at **<http://localhost:8501>**
    — or upload them in the app. Then open **New correction**, a five-step
    wizard with a live summary on the side:
    1. **Scenes** — pick one or more products (batch);
-   2. **Sensor & meteo** — sensor and API (`auto` detects them), output format,
-      meteorological source (NASA / ERA5 / ECMWF / none — no climatologies for
-      PRISMA), algorithm preset, output name;
+   2. **Sensor & meteo** — sensor and API (`auto` detects them), output format
+      (`NetCDF4` default, or `HDF4` in v4, plus optional lossless georeferenced
+      **ENVI** export), meteorological source (NASA / ERA5 / ECMWF / none — no
+      climatologies for PRISMA), algorithm preset, output name;
    3. **Masks** — land handling (`mask` / `process` / `GSW` with threshold &
       aggregation), cloud mask, external mask files (auto-cropped),
       rectangular regions, quality bitmasks;
@@ -110,9 +112,11 @@ the first time), and opens the interface at **<http://localhost:8501>**
 7. **Activity** shows live progress, per-task & batch ETA, logs and Cancel
    buttons; finished batches get a summary with **re-run failed**. **History**
    lets you filter past runs and load any configuration back into the wizard.
-   **Results** lets you preview an RGB/variable map or the **quality flags**,
-   download the Level-2 file (HDF in v4, NetCDF in v5), export a georeferenced
-   **GeoTIFF**, or save the preview as PNG. A chime confirms finished runs.
+   **Results** lets you preview an RGB/variable map or the **quality flags**
+   (with optional **North-up** orientation), download the Level-2 file
+   (`NetCDF4` by default, or `HDF4` in v4), export a georeferenced **GeoTIFF**
+   or lossless **ENVI** cube, open the output folder, or save the preview as PNG.
+   A chime confirms finished runs.
 
 ### Subsequent starts (daily use)
 
@@ -170,7 +174,7 @@ A `data/` folder is created next to the project:
 | `data/output` | Level-2 results + `_jobs.log` (history) |
 | `data/auxdata` | Polymer static tables (downloaded once) |
 | `data/ancillary` | weather data downloaded automatically |
-| `data/config` | credentials, language, licence acceptance |
+| `data/config` | encrypted NASA credentials (`.earthdata.enc`), `.cdsapirc`, language, resource settings, licence acceptance |
 
 Nothing is stored inside the container — you can delete and rebuild it without
 losing your setup. `data/input` and `data/output` can be moved elsewhere (e.g. an
