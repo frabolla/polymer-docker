@@ -185,14 +185,19 @@ def test_licence_gate_then_overview(page):
     assert page.locator(".flow-card").count() == 3
 
 
-def test_language_switch_shows_flags(page):
-    assert page.locator(".nav .lang-btn svg.flag").count() == 2
-    page.locator('.nav [data-action="lang"][data-lang="it"]').click()
+def test_language_switch_only_in_settings_and_shows_flags(page):
+    assert page.locator(".nav .lang-btn").count() == 0
+    assert page.locator('.nav-foot a[href="#/settings"]').count() == 1
+    page.locator('.nav-foot a[href="#/settings"]').click()
+    page.wait_for_function("location.hash === '#/settings'")
+    assert page.locator(".page-settings [data-action='lang'] svg.flag").count() == 2
+    page.locator('.page-settings [data-action="lang"][data-lang="it"]').click()
     page.wait_for_function("document.documentElement.lang === 'it'")
-    assert page.locator(".nav-item.active .nav-label").inner_text() == "Panoramica"
-    page.locator('.nav [data-action="lang"][data-lang="en"]').click()
+    assert page.locator('.nav-foot a[href="#/settings"] span').inner_text() == "Impostazioni"
+    page.locator('.page-settings [data-action="lang"][data-lang="en"]').click()
     page.wait_for_function("document.documentElement.lang === 'en'")
-    assert page.locator('.lang-btn.active').get_attribute("data-lang") == "en"
+    assert page.locator('.page-settings [data-action="lang"][data-lang="en"]').get_attribute("aria-pressed") == "true"
+    _go(page, "#/overview")
 
 
 def test_theme_cycles_and_persists(page):
@@ -204,9 +209,12 @@ def test_theme_cycles_and_persists(page):
     assert page.evaluate("localStorage.getItem('polymer_theme')") == "auto"
 
 
-def test_settings_page_theme_and_language_flags(page):
-    page.locator('a.nav-item[href="#/settings"]').click()
+def test_settings_page_theme_language_and_resources(page):
+    page.locator('.nav-foot a[href="#/settings"]').click()
     page.wait_for_function("location.hash === '#/settings'")
+    assert page.locator("#res-max-cores").count() == 1
+    assert page.locator("#res-max-ram").count() == 1
+    assert page.locator("#res-default-mp").count() == 1
     assert page.locator(".page-settings [data-action='set-theme']").count() == 3
     assert page.locator(".page-settings [data-action='lang'] svg.flag").count() == 2
 
@@ -222,11 +230,11 @@ def test_settings_page_theme_and_language_flags(page):
 
     page.locator('.page-settings [data-action="lang"][data-lang="it"]').click()
     page.wait_for_function("document.documentElement.lang === 'it'")
-    assert page.locator(".nav-item.active .nav-label").inner_text() == "Impostazioni"
+    assert page.locator(".nav-foot .nav-settings").inner_text() == "Impostazioni"
 
     page.locator('.page-settings [data-action="lang"][data-lang="en"]').click()
     page.wait_for_function("document.documentElement.lang === 'en'")
-    assert page.locator(".nav-item.active .nav-label").inner_text() == "Settings"
+    assert page.locator(".nav-foot .nav-settings").inner_text() == "Settings"
 
 
 def test_setup_credentials_survive_rerender_and_roundtrip(page):
@@ -320,6 +328,7 @@ def test_results_and_history_load_into_form(page):
     _go(page, "#/results")
     page.wait_for_selector('[data-action="select-output"]')
     assert page.locator('[data-action="select-output"]').count() == 1
+    assert page.locator('.results-view [data-action="open-folder"][data-kind="output"]').count() == 1
     page.wait_for_function("document.querySelectorAll('#res-var option').length > 1")
     options = page.locator("#res-var option").evaluate_all("els => els.map(e => e.value)")
     # Geolocation grids are never offered as preview variables.

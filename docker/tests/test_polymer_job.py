@@ -1130,7 +1130,7 @@ def test_v5_era5_preflight_token_warning_and_auto_ancillary(tmp_path, monkeypatc
     assert "ancillary" in captured and captured["ancillary"] is None
 
 
-def test_auto_geotiff_export_records_result_and_tolerates_failure(tmp_path, monkeypatch):
+def test_optional_envi_export_records_result_and_tolerates_failure(tmp_path, monkeypatch):
     import json
     from pathlib import Path
     import sys
@@ -1142,26 +1142,31 @@ def test_auto_geotiff_export_records_result_and_tolerates_failure(tmp_path, monk
 
     fake_ql = types.ModuleType("quicklook")
 
-    def fake_multiband(src, dst):
+    def fake_export_envi(src, dst):
         calls.append((src, dst))
-        Path(dst).write_bytes(b"II*\x00tif")
-        return ["Rw443", "Rw560", "logchl", "bitmask"]
+        bin_p = Path(dst)
+        hdr_p = bin_p.with_suffix(".hdr")
+        bin_p.write_bytes(b"\x00\x00\x80\x3f")
+        hdr_p.write_text("ENVI\nsamples = 1\nlines = 1\nbands = 1\n", encoding="utf-8")
+        return bin_p, hdr_p, ["Rw443"]
 
-    fake_ql.export_geotiff_multiband = fake_multiband
+    fake_ql.export_envi = fake_export_envi
     monkeypatch.setitem(sys.modules, "quicklook", fake_ql)
 
-    tif_out = pj._maybe_export_geotiff({"export_geotiff": True}, str(out_nc))
-    assert tif_out == str(tmp_path / "scene.polymer.tif")
-    assert Path(tif_out).is_file()
-    assert calls == [(str(out_nc), str(tmp_path / "scene.polymer.tif"))]
+    envi_out = pj._maybe_export_envi({"export_envi": True}, str(out_nc))
+    assert envi_out == str(tmp_path / "scene.polymer.envi")
+    assert Path(envi_out).is_file()
+    assert Path(envi_out).with_suffix(".hdr").is_file()
+    assert calls == [(str(out_nc), str(tmp_path / "scene.polymer.envi"))]
 
     # Disabled flag skips export cleanly.
-    assert pj._maybe_export_geotiff({"export_geotiff": False}, str(out_nc)) is None
+    assert pj._maybe_export_envi({"export_envi": False}, str(out_nc)) is None
+    assert pj._maybe_export_envi({}, str(out_nc)) is None
 
-    # Failures in GeoTIFF export must warn and return None without failing the job.
-    fake_ql.export_geotiff_multiband = lambda src, dst: (_ for _ in ()).throw(RuntimeError("no lat/lon"))
-    assert pj._maybe_export_geotiff({"export_geotiff": True}, str(out_nc)) is None
+    # Failures in ENVI export must warn and return None without failing the job.
+    fake_ql.export_envi = lambda src, dst: (_ for _ in ()).throw(RuntimeError("disk full"))
+    assert pj._maybe_export_envi({"export_envi": True}, str(out_nc)) is None
 
     res_file = tmp_path / "res.json"
-    pj._write_result(str(res_file), "r1", 0, str(out_nc), "", geotiff=tif_out)
-    assert json.loads(res_file.read_text())["geotiff"] == tif_out
+    pj._write_result(str(res_file), "r1", 0, str(out_nc), "", envi=envi_out)
+    assert json.loads(res_file.read_text())["envi"] == envi_out

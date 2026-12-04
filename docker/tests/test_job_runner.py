@@ -163,6 +163,34 @@ def test_parallel_balances_cpu_cores(monkeypatch):
     assert "_balanced_from_mp" not in out_preserved
 
 
+def test_resource_settings_clamp_and_validate(runner, monkeypatch):
+    monkeypatch.setattr(
+        job_runner,
+        "system_resources",
+        lambda: {"cpu_count": 8, "mem_total_mb": 16384, "mem_available_mb": 12000, "mem_total_gb": 16.0},
+    )
+    rs0 = job_runner.get_resource_settings()
+    assert rs0["max_cores"] == 8
+    assert rs0["max_ram_gb"] == 16.0
+    assert rs0["default_multiprocessing"] == 2
+
+    with pytest.raises(ValueError):
+        job_runner.set_resource_settings(max_cores=9)
+    with pytest.raises(ValueError):
+        job_runner.set_resource_settings(max_ram_gb=17.0)
+    with pytest.raises(ValueError):
+        job_runner.set_resource_settings(max_cores=3, default_multiprocessing=4)
+
+    rs1 = job_runner.set_resource_settings(max_cores=4, max_ram_gb=8.0, default_multiprocessing=3)
+    assert rs1["max_cores"] == 4
+    assert rs1["max_ram_gb"] == 8.0
+    assert rs1["default_multiprocessing"] == 3
+
+    # Lowering max_cores clamps default_multiprocessing automatically.
+    rs2 = job_runner.set_resource_settings(max_cores=2)
+    assert rs2["default_multiprocessing"] == 2
+
+
 def test_cancel_single_active_job_starts_next(runner):
     runner.enqueue([_cfg("A"), _cfg("B"), _cfg("C")], mode="parallel", max_workers=2)
     st = runner.state()

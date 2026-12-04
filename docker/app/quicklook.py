@@ -919,3 +919,292 @@ def export_geotiff(
         return desc
     finally:
         ds.close()
+
+
+def _infer_2d_shape(ds) -> tuple[int, int]:
+    """Return `(height, width)` of the primary 2D spatial grid in `ds`."""
+    for name in ("latitude", "lat", "longitude", "lon"):
+        if name in ds.variables and ds[name].ndim == 2:
+            return (int(ds[name].shape[0]), int(ds[name].shape[1]))
+    for vname in _list_2d_vars_from_ds(ds):
+        da = ds[vname]
+        if da.ndim == 2:
+            return (int(da.shape[0]), int(da.shape[1]))
+    for vname in ds.data_vars:
+        da = ds[vname]
+        if da.ndim == 3 and "bands" in da.dims:
+            other = [d for d in da.dims if d != "bands"]
+            if len(other) == 2:
+                return (int(da.sizes[other[0]]), int(da.sizes[other[1]]))
+    raise RuntimeError("No 2D spatial grid found for ENVI export.")
+
+
+def _envi_band_wavelength(name: str, ds) -> tuple[float, int]:
+    """Return `(wavelength_nm, bbl_flag)` for an ENVI band name."""
+    m = _BANDNAME_RE.match(name)
+    if m and m.group(1) in _RW_PREFIXES:
+        pref, wl_str = m.group(1), m.group(2)
+        # Prefer exact central wavelength from `cwav`/`wav` if available for non-split layouts.
+        base_pref = pref.rstrip("_")
+        for cand_var in (pref, base_pref):
+            if cand_var in ds.variables and "bands" in ds[cand_var].dims:
+                for coord_name in ("cwav", "wavelength", "wav"):
+                    if coord_name in ds.variables and ds[coord_name].dims == ("bands",):
+                        vals = np.asarray(ds[coord_name].values, dtype="float64")
+                        if vals.size:
+                            diffs = np.abs(vals - float(wl_str))
+                            idx = int(np.nanargmin(diffs))
+                            if np.isfinite(vals[idx]) and diffs[idx] <= 1.5:
+                                return (round(float(vals[idx]), 4), 1)
+        return (float(int(wl_str)), 1)
+    return (0.0, 0)
+
+
+def _format_envi_list(values: list[str], indent: str = "  ") -> str:
+    lines: list[str] = []
+    for i in range(0, len(values), 8):
+        chunk = ", ".join(values[i : i + 8])
+        lines.append(f"{indent}{chunk}")
+    return "{\n" + ",\n".join(lines) + "\n}"
+
+
+_WGS84_ENVI_WKT = (
+    'GEOGCS["GCS_WGS_1984",'
+    'DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],'
+    'PRIMEM["Greenwich",0.0],'
+    'UNIT["Degree",0.0174532925199433]]'
+)
+
+
+def _extract_lat_lon_2d(ds, shape_2d: tuple[int, int]) -> tuple[np.ndarray | None, np.ndarray | None]:
+    lat_name = next(
+        (n for n in ("latitude", "lat") if n in ds.variables and tuple(ds[n].shape) == shape_2d),
+        None,
+    )
+    lon_name = next(
+        (n for n in ("longitude", "lon") if n in ds.variables and tuple(ds[n].shape) == shape_2d),
+        None,
+    )
+    if not lat_name or not lon_name:
+        return None, None
+    lat = np.asarray(ds[lat_name].values, dtype="float64")
+    lon = np.asarray(ds[lon_name].values, dtype="float64")
+    return lat, lon
+
+
+def _valid_geo_mask(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
+    return (
+        np.isfinite(lat)
+        & np.isfinite(lon)
+        & (lat >= -90.0)
+        & (lat <= 90.0)
+        & (lon >= -180.0)
+        & (lon <= 360.0)
+    )
+
+
+def _norm_lon(lon: np.ndarray) -> np.ndarray:
+    return np.where(lon > 180.0, lon - 360.0, lon)
+
+
+def _is_regular_latlon_grid(
+    lat: np.ndarray, lon: np.ndarray
+) -> tuple[float, float, float, float] | None:
+    """Return `(lon_ul_corner, lat_ul_corner, dx, dy)` if `(lat, lon)` is a north-up regular grid."""
+    h, w = lat.shape
+    if h < 2 or w < 2:
+        return None
+    valid = _valid_geo_mask(lat, lon)
+    if not np.all(valid):
+        return None
+    lon_n = _norm_lon(lon)
+    if np.ptp(lon_n) > 180.0:  # crosses antimeridian
+        return None
+    if np.max(np.ptp(lat, axis=1)) > 1e-4 or np.max(np.ptp(lon_n, axis=0)) > 1e-4:
+        return None
+    dlat = np.diff(lat[:, 0])
+    dlon = np.diff(lon_n[0, :])
+    if not (np.all(dlat < 0) and np.all(dlon > 0)):
+        return None
+    dy = float(abs(np.mean(dlat)))
+    dx = float(np.mean(dlon))
+    if dx <= 0 or dy <= 0:
+        return None
+    if np.ptp(np.abs(dlat)) > max(1e-5, 0.01 * dy) or np.ptp(dlon) > max(1e-5, 0.01 * dx):
+        return None
+    return (float(lon_n[0, 0]) - 0.5 * dx, float(lat[0, 0]) + 0.5 * dy, dx, dy)
+
+
+def _nearest_valid_corner(
+    valid: np.ndarray, target_r: int, target_c: int
+) -> tuple[int, int] | None:
+    if valid[target_r, target_c]:
+        return (target_r, target_c)
+    rr, cc = np.nonzero(valid)
+    if rr.size == 0:
+        return None
+    dist = np.abs(rr - target_r) + np.abs(cc - target_c)
+    idx = int(np.argmin(dist))
+    return (int(rr[idx]), int(cc[idx]))
+
+
+def _envi_geo_points(lat: np.ndarray, lon: np.ndarray) -> list[str] | None:
+    """Build 4 corner tie points `(px_1based, py_1based, lat, lon)` for ENVI `geo points`."""
+    h, w = lat.shape
+    valid = _valid_geo_mask(lat, lon)
+    if not np.any(valid):
+        return None
+    lon_n = _norm_lon(lon)
+    pts: list[str] = []
+    seen: set[tuple[int, int]] = set()
+    for tr, tc in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)):
+        rc = _nearest_valid_corner(valid, tr, tc)
+        if rc is None or rc in seen:
+            continue
+        seen.add(rc)
+        r, c = rc
+        pts.append(f"{c + 1:.1f}, {r + 1:.1f}, {float(lat[r, c]):.8f}, {float(lon_n[r, c]):.8f}")
+    return pts or None
+
+
+def _write_gdal_pam_aux_xml(aux_path: Path, lat: np.ndarray, lon: np.ndarray) -> bool:
+    """Write a portable `<filename>.envi.aux.xml` with EPSG:4326 GCPs for GDAL/QGIS."""
+    h, w = lat.shape
+    valid = _valid_geo_mask(lat, lon)
+    if not np.any(valid):
+        return False
+    lon_n = _norm_lon(lon)
+    r_idx = np.unique(np.linspace(0, h - 1, min(5, h), dtype=int))
+    c_idx = np.unique(np.linspace(0, w - 1, min(5, w), dtype=int))
+    gcps: list[str] = []
+    gid = 1
+    for r in r_idx:
+        for c in c_idx:
+            if not valid[r, c]:
+                continue
+            gcps.append(
+                f'    <GCP Id="{gid}" Info="" Pixel="{c + 0.5:.1f}" Line="{r + 0.5:.1f}" '
+                f'X="{float(lon_n[r, c]):.8f}" Y="{float(lat[r, c]):.8f}" Z="0" />'
+            )
+            gid += 1
+    if len(gcps) < 3:
+        rr, cc = np.nonzero(valid)
+        step = max(1, rr.size // 9)
+        gcps = []
+        for idx, (r, c) in enumerate(zip(rr[::step][:9], cc[::step][:9]), 1):
+            gcps.append(
+                f'    <GCP Id="{idx}" Info="" Pixel="{int(c) + 0.5:.1f}" Line="{int(r) + 0.5:.1f}" '
+                f'X="{float(lon_n[r, c]):.8f}" Y="{float(lat[r, c]):.8f}" Z="0" />'
+            )
+    if not gcps:
+        return False
+    content = (
+        "<PAMDataset>\n"
+        '  <GCPList Projection="EPSG:4326">\n'
+        + "\n".join(gcps)
+        + "\n  </GCPList>\n</PAMDataset>\n"
+    )
+    aux_path.write_text(content, encoding="utf-8")
+    return True
+
+
+def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]:
+    """
+    Losslessly export all 2D science and geolocation bands of a Polymer Level-2
+    product (.nc or .hdf) to an ENVI Standard BSQ float32 binary + `.hdr` header
+    in native sensor geometry (no resampling / warping), preserving georeferencing
+    (`map info` / `geo points`, `coordinate system string`, `.envi.aux.xml` GCPs,
+    plus native `latitude`/`longitude` bands).
+    """
+    ds = _open(level2_path)
+    try:
+        h_src, w_src = _infer_2d_shape(ds)
+        lat_2d, lon_2d = _extract_lat_lon_2d(ds, (h_src, w_src))
+        bands = _collect_all_2d_bands(ds, (h_src, w_src))
+        # Preserve native geolocation grids losslessly at the end of the ENVI cube.
+        for geo_name in ("latitude", "longitude", "lat", "lon"):
+            if geo_name in ds.variables:
+                da = ds[geo_name]
+                if da.ndim == 2 and tuple(da.shape) == (h_src, w_src):
+                    if all(bname != geo_name for bname, _ in bands):
+                        bands.append((geo_name, da))
+        if not bands:
+            raise RuntimeError("No 2D variables found for ENVI export.")
+
+        out_bin = Path(out_envi)
+        out_hdr = out_bin.with_suffix(".hdr")
+        out_aux = Path(f"{out_bin}.aux.xml")
+        out_bin.parent.mkdir(parents=True, exist_ok=True)
+        tmp_bin = out_bin.with_name(f".{out_bin.name}.{os.getpid()}.tmp")
+        tmp_hdr = out_hdr.with_name(f".{out_hdr.name}.{os.getpid()}.tmp")
+        tmp_aux = out_bin.with_name(f".{out_bin.name}.{os.getpid()}.aux.xml.tmp")
+
+        names: list[str] = []
+        wavelengths: list[str] = []
+        bbl: list[str] = []
+        try:
+            with open(tmp_bin, "wb") as fh:
+                for bname, da in bands:
+                    arr = np.asarray(da.values, dtype="<f4")
+                    if arr.shape != (h_src, w_src):
+                        raise RuntimeError(f"Band {bname!r} shape {arr.shape} != {(h_src, w_src)}")
+                    np.ascontiguousarray(arr, dtype="<f4").tofile(fh)
+                    names.append(bname)
+                    wl, good = _envi_band_wavelength(bname, ds)
+                    wavelengths.append(f"{wl:g}")
+                    bbl.append(str(good))
+
+            safe_src = Path(level2_path).name.replace("{", "(").replace("}", ")")
+            safe_names = [n.replace(",", "_").replace("{", "(").replace("}", ")") for n in names]
+            hdr_lines = [
+                "ENVI",
+                f"description = {{Polymer Level-2 lossless export from {safe_src}}}",
+                f"samples = {w_src}",
+                f"lines   = {h_src}",
+                f"bands   = {len(names)}",
+                "header offset = 0",
+                "file type = ENVI Standard",
+                "data type = 4",
+                "interleave = bsq",
+                "sensor type = Unknown",
+                "byte order = 0",
+                "data ignore value = NaN",
+            ]
+            wrote_aux = False
+            if lat_2d is not None and lon_2d is not None:
+                reg = _is_regular_latlon_grid(lat_2d, lon_2d)
+                if reg is not None:
+                    lon_ul, lat_ul, dx, dy = reg
+                    hdr_lines.append(
+                        f"map info = {{Geographic Lat/Lon, 1.0, 1.0, {lon_ul:.8f}, {lat_ul:.8f}, "
+                        f"{dx:.10g}, {dy:.10g}, WGS-84, units=Degrees}}"
+                    )
+                    hdr_lines.append(f"coordinate system string = {{{_WGS84_ENVI_WKT}}}")
+                else:
+                    geo_pts = _envi_geo_points(lat_2d, lon_2d)
+                    if geo_pts:
+                        hdr_lines.append(
+                            "geo points = {\n  " + ",\n  ".join(geo_pts) + "\n}"
+                        )
+                        hdr_lines.append(f"coordinate system string = {{{_WGS84_ENVI_WKT}}}")
+                wrote_aux = _write_gdal_pam_aux_xml(tmp_aux, lat_2d, lon_2d)
+
+            hdr_lines.append(f"band names = {_format_envi_list(safe_names)}")
+            if any(flag == "1" for flag in bbl):
+                hdr_lines.append("wavelength units = Nanometers")
+                hdr_lines.append(f"wavelength = {_format_envi_list(wavelengths)}")
+                hdr_lines.append(f"bbl = {_format_envi_list(bbl)}")
+            tmp_hdr.write_text("\n".join(hdr_lines) + "\n", encoding="utf-8")
+
+            tmp_bin.replace(out_bin)
+            tmp_hdr.replace(out_hdr)
+            if wrote_aux and tmp_aux.is_file():
+                tmp_aux.replace(out_aux)
+            return out_bin, out_hdr, names
+        except Exception:
+            tmp_bin.unlink(missing_ok=True)
+            tmp_hdr.unlink(missing_ok=True)
+            tmp_aux.unlink(missing_ok=True)
+            raise
+    finally:
+        ds.close()

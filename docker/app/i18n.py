@@ -517,13 +517,13 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "NetCDF (.nc) è portabile e consigliato per gli strumenti Python/GIS. "
               "HDF4 (.hdf) è il formato legacy di Polymer. I valori dei pixel sono identici.",
     },
-    "process.export_geotiff": {
-        "en": "Also export georeferenced GeoTIFF (.tif)",
-        "it": "Esporta anche GeoTIFF georeferenziato (.tif)",
+    "process.export_envi": {
+        "en": "Also export ENVI file (.envi + .hdr)",
+        "it": "Esporta anche file ENVI (.envi + .hdr)",
     },
-    "process.export_geotiff_help": {
-        "en": "Automatically generates a multi-band EPSG:4326 GeoTIFF next to the Polymer output so QGIS, ArcGIS and ENVI open it with full georeferencing.",
-        "it": "Genera automaticamente un GeoTIFF multi-banda EPSG:4326 accanto all'output Polymer, pronto da aprire georeferenziato in QGIS, ArcGIS ed ENVI.",
+    "process.export_envi_help": {
+        "en": "Losslessly writes a native-grid ENVI BSQ float32 cube (.envi + .hdr with band names and wavelengths) next to the Polymer output without resampling.",
+        "it": "Scrive senza perdita di dati un cubo ENVI BSQ float32 sulla griglia nativa (.envi + .hdr con nomi banda e lunghezze d'onda) accanto all'output Polymer, senza ricampionamento.",
     },
     "process.ancillary_help": {
         "en": "Where Polymer gets ozone / wind / pressure. Pick it yourself each "
@@ -1534,15 +1534,15 @@ _STRINGS: dict[str, dict[str, str]] = {
     "results.flag_label": {"en": "Quality flag", "it": "Flag di qualità"},
     "results.flag_summary": {"en": "Summary (water / land / cloud / external)", "it": "Riepilogo (acqua / terra / nuvole / esterna)"},
     "results.download_png": {"en": "Save preview PNG", "it": "Salva anteprima PNG"},
-    "results.export_geotiff": {"en": "Export GeoTIFF", "it": "Esporta GeoTIFF"},
-    "results.export_geotiff_all": {"en": "Export GeoTIFF (all bands)", "it": "Esporta GeoTIFF (tutte le bande)"},
-    "results.download_geotiff": {"en": "Download GeoTIFF (.tif)", "it": "Scarica GeoTIFF (.tif)"},
+    "results.export_envi": {"en": "Export ENVI (.envi + .hdr)", "it": "Esporta ENVI (.envi + .hdr)"},
+    "results.download_envi": {"en": "Download ENVI (.zip)", "it": "Scarica ENVI (.zip)"},
+    "results.open_folder": {"en": "Open output folder", "it": "Apri cartella output"},
     "results.north_up": {"en": "North up", "it": "Nord in alto"},
     "results.north_up_help": {
         "en": "Reproject the PNG preview using latitude/longitude so North is at the top (useful for rotated swaths such as PRISMA)",
         "it": "Riproietta l'anteprima PNG usando latitudine e longitudine con il Nord in alto (utile per strisciate ruotate come PRISMA)",
     },
-    "ui.sum.geotiff": {"en": "GeoTIFF", "it": "GeoTIFF"},
+    "ui.sum.envi": {"en": "ENVI (.envi/.hdr)", "it": "ENVI (.envi/.hdr)"},
 
     # -- processing profiles
     "profiles.title": {"en": "Saved configuration profiles", "it": "Profili di configurazione salvati"},
@@ -1734,8 +1734,18 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.page.activity_sub": {"en": "Live progress of running jobs and the history of past runs", "it": "Avanzamento in tempo reale dei job e storico delle elaborazioni"},
     "ui.page.results_sub": {"en": "Browse, preview and export the corrected Level-2 files", "it": "Sfoglia, visualizza ed esporta i file Level-2 corretti"},
     "ui.page.guide_sub": {"en": "How the workflow fits together", "it": "Come funziona il flusso di lavoro"},
-    "ui.page.settings_sub": {"en": "Interface theme and language preferences", "it": "Preferenze di tema e lingua dell'interfaccia"},
+    "ui.page.settings_sub": {"en": "Compute resources, theme and interface language", "it": "Risorse di calcolo, tema e lingua dell'interfaccia"},
 
+    "ui.settings.res_title": {"en": "Compute resources & defaults", "it": "Risorse di calcolo e predefiniti"},
+    "ui.settings.res_sub": {"en": "Limit the CPU cores and RAM Polymer can use and set the default multiprocessing value.", "it": "Limita i core CPU e la RAM utilizzabili da Polymer e imposta il valore predefinito di multiprocessing."},
+    "ui.settings.max_cores": {"en": "Usable CPU cores", "it": "Core CPU utilizzabili"},
+    "ui.settings.max_cores_help": {"en": "Maximum {hw} core(s) available in Docker / on this machine.", "it": "Massimo {hw} core disponibili in Docker / su questa macchina."},
+    "ui.settings.max_ram": {"en": "Max RAM (GB)", "it": "RAM massima (GB)"},
+    "ui.settings.max_ram_help": {"en": "Maximum {hw} GB available in Docker / on this machine.", "it": "Massimo {hw} GB disponibili in Docker / su questa macchina."},
+    "ui.settings.default_mp": {"en": "Default multiprocessing", "it": "Valore predefinito multiprocessing"},
+    "ui.settings.default_mp_help": {"en": "Base default is 2. 0 = single process (lowest RAM), -1 = up to usable cores, N = up to {max} (cannot exceed usable CPU cores).", "it": "Valore base 2. 0 = processo singolo (RAM minima), -1 = fino ai core utilizzabili, N = fino a {max} (non può superare i core utilizzabili)."},
+    "ui.settings.save_res": {"en": "Save resource settings", "it": "Salva impostazioni risorse"},
+    "ui.settings.res_saved": {"en": "Resource settings saved.", "it": "Impostazioni risorse salvate."},
     "ui.settings.theme_title": {"en": "Interface theme", "it": "Tema della GUI"},
     "ui.settings.theme_sub": {"en": "Choose light, dark, or follow your operating system automatically.", "it": "Scegli chiaro, scuro oppure automatico in base al sistema operativo."},
     "ui.settings.theme_light": {"en": "Light", "it": "Chiaro"},

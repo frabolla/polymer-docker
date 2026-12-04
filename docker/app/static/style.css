@@ -348,6 +348,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   color: var(--nav-ink); font: inherit; font-size: 13px; background: none; border: 0; cursor: pointer; text-align: left;
 }
 .nav-link:hover { background: rgba(255,255,255,0.06); color: #fff; text-decoration: none; }
+.nav-link.active { background: var(--nav-active); color: #fff; }
 .nav-quit { color: #f3a297; }
 .nav-quit:hover { background: rgba(240, 122, 103, 0.14); color: #ffbdb3; }
 .nav-credits { font-size: 11px; color: var(--nav-muted); padding: 8px 10px 0; line-height: 1.45; }

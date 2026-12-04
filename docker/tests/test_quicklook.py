@@ -12,9 +12,13 @@ pytest.importorskip("netCDF4")
 import quicklook
 
 
-def _write_l2(path, band_names=("Rw443", "Rw560", "Rw665"), extra=None):
+def _write_l2(path, band_names=("Rw443", "Rw560", "Rw665"), extra=None, shape=(12, 10)):
     """A Level-2-like file: 2D vars over ('height', 'width'), like level2_nc.py."""
-    h, w = 12, 10
+    first_extra = next(iter((extra or {}).values()), None)
+    if first_extra is not None and np.asarray(first_extra).ndim == 2:
+        h, w = np.asarray(first_extra).shape
+    else:
+        h, w = shape
     rng = np.random.default_rng(0)
     data = {name: (("height", "width"), rng.random((h, w), dtype="float32"))
             for name in band_names}
@@ -243,3 +247,71 @@ def test_make_png_and_flags_north_up(tmp_path):
     assert out_flag.exists() and out_flag.stat().st_size > 0
     assert "LAND" in desc_flag
     assert quicklook.i18n.t("quicklook.north_up_tag") in desc_flag
+
+
+def test_export_envi_lossless_and_header(tmp_path):
+    h, w = 8, 6
+    rng = np.random.default_rng(7)
+    rw443 = rng.random((h, w), dtype="float32")
+    rw560 = rng.random((h, w), dtype="float32")
+    rw560[0, 0] = np.nan
+    logchl = rng.random((h, w), dtype="float32")
+    lat = np.broadcast_to(np.linspace(45.0, 44.0, h)[:, None], (h, w)).astype("float32")
+    lon = np.broadcast_to(np.linspace(10.0, 11.0, w)[None, :], (h, w)).astype("float32")
+
+    p = str(tmp_path / "scene.nc")
+    xr.Dataset(
+        {
+            "Rw560": (("height", "width"), rw560),
+            "Rw443": (("height", "width"), rw443),
+            "logchl": (("height", "width"), logchl),
+            "latitude": (("height", "width"), lat),
+            "longitude": (("height", "width"), lon),
+        }
+    ).to_netcdf(p)
+
+    out_envi = tmp_path / "scene.envi"
+    bin_p, hdr_p, names = quicklook.export_envi(p, str(out_envi))
+    assert bin_p.is_file() and hdr_p.is_file()
+    assert names == ["Rw443", "Rw560", "logchl", "latitude", "longitude"]
+
+    hdr = hdr_p.read_text(encoding="utf-8")
+    assert f"samples = {w}" in hdr
+    assert f"lines   = {h}" in hdr
+    assert "bands   = 5" in hdr
+    assert "interleave = bsq" in hdr
+    assert "data type = 4" in hdr
+    assert "map info = {Geographic Lat/Lon" in hdr
+    assert "coordinate system string = {GEOGCS[" in hdr
+    assert "wavelength units = Nanometers" in hdr
+    assert "443, 560, 0, 0, 0" in hdr
+    assert "1, 1, 0, 0, 0" in hdr
+
+    aux_p = tmp_path / "scene.envi.aux.xml"
+    assert aux_p.is_file()
+    assert 'GCPList Projection="EPSG:4326"' in aux_p.read_text(encoding="utf-8")
+
+    # Rotated swath grid must emit `geo points` instead of `map info`.
+    lat_rot = np.broadcast_to(np.linspace(45.7, 45.4, w)[None, :], (h, w)).astype("float32")
+    lon_rot = np.broadcast_to(np.linspace(10.8, 10.4, h)[:, None], (h, w)).astype("float32")
+    p_rot = str(tmp_path / "swath.nc")
+    xr.Dataset(
+        {
+            "Rw443": (("height", "width"), rw443),
+            "latitude": (("height", "width"), lat_rot),
+            "longitude": (("height", "width"), lon_rot),
+        }
+    ).to_netcdf(p_rot)
+    _, rot_hdr_p, _ = quicklook.export_envi(p_rot, str(tmp_path / "swath.envi"))
+    rot_hdr = rot_hdr_p.read_text(encoding="utf-8")
+    assert "geo points = {" in rot_hdr
+    assert "map info =" not in rot_hdr
+    assert "coordinate system string = {GEOGCS[" in rot_hdr
+    assert (tmp_path / "swath.envi.aux.xml").is_file()
+
+    cube = np.fromfile(bin_p, dtype="<f4").reshape((5, h, w))
+    np.testing.assert_allclose(cube[0], rw443, equal_nan=True)
+    np.testing.assert_allclose(cube[1], rw560, equal_nan=True)
+    np.testing.assert_allclose(cube[2], logchl, equal_nan=True)
+    np.testing.assert_allclose(cube[3], lat, equal_nan=True)
+    np.testing.assert_allclose(cube[4], lon, equal_nan=True)

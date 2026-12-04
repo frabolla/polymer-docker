@@ -113,6 +113,22 @@ def _pid_alive(pid: int) -> bool:
 def system_resources() -> dict:
     """Best-effort host/container CPU and memory info (for UI guidance)."""
     cpus = max(1, os.cpu_count() or 1)
+    # Respect cgroup CPU quota inside Docker containers when lower than host CPU count.
+    try:
+        raw_cpu_max = Path("/sys/fs/cgroup/cpu.max").read_text().strip().split()
+        if len(raw_cpu_max) == 2 and raw_cpu_max[0].isdigit() and raw_cpu_max[1].isdigit():
+            q, p = int(raw_cpu_max[0]), int(raw_cpu_max[1])
+            if q > 0 and p > 0:
+                cpus = max(1, min(cpus, max(1, round(q / p))))
+    except Exception:
+        try:
+            q = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text().strip())
+            p = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text().strip())
+            if q > 0 and p > 0:
+                cpus = max(1, min(cpus, max(1, round(q / p))))
+        except Exception:
+            pass
+
     total_mb: int | None = None
     avail_mb: int | None = None
     try:
@@ -154,6 +170,7 @@ def system_resources() -> dict:
         "cpu_count": cpus,
         "mem_total_mb": total_mb,
         "mem_available_mb": avail_mb,
+        "mem_total_gb": round(total_mb / 1024, 1) if total_mb is not None else None,
     }
 
 
@@ -193,12 +210,118 @@ def _read_settings_unlocked() -> dict:
     return s
 
 
+def _normalize_resource_settings(raw: dict, hw: dict | None = None) -> dict:
+    hw = hw or system_resources()
+    hw_cpus = max(1, int(hw.get("cpu_count") or 1))
+    hw_ram_gb = hw.get("mem_total_gb")
+
+    raw_cores = raw.get("max_cores")
+    try:
+        max_cores = int(raw_cores) if raw_cores is not None else hw_cpus
+    except (TypeError, ValueError):
+        max_cores = hw_cpus
+    max_cores = max(1, min(max_cores, hw_cpus))
+
+    raw_ram = raw.get("max_ram_gb")
+    max_ram_gb: float | None = None
+    if hw_ram_gb is not None:
+        try:
+            val_ram = float(raw_ram) if raw_ram is not None else float(hw_ram_gb)
+        except (TypeError, ValueError):
+            val_ram = float(hw_ram_gb)
+        max_ram_gb = round(max(1.0, min(val_ram, float(hw_ram_gb))), 1)
+    elif raw_ram is not None:
+        try:
+            max_ram_gb = round(max(1.0, float(raw_ram)), 1)
+        except (TypeError, ValueError):
+            max_ram_gb = None
+
+    raw_mp = raw.get("default_multiprocessing")
+    default_mp_fallback = min(2, max_cores)
+    try:
+        default_mp = int(raw_mp) if raw_mp is not None else default_mp_fallback
+    except (TypeError, ValueError):
+        default_mp = default_mp_fallback
+    if default_mp < -1:
+        default_mp = 0
+    elif default_mp > max_cores:
+        default_mp = max_cores
+
+    return {
+        "max_cores": max_cores,
+        "max_ram_gb": max_ram_gb,
+        "default_multiprocessing": default_mp,
+        "hw_cpus": hw_cpus,
+        "hw_ram_gb": hw_ram_gb,
+    }
+
+
+def get_resource_settings() -> dict:
+    return _normalize_resource_settings(_read_settings_unlocked())
+
+
+def set_resource_settings(
+    *,
+    max_cores: int | None = None,
+    max_ram_gb: float | None = None,
+    default_multiprocessing: int | None = None,
+) -> dict:
+    hw = system_resources()
+    hw_cpus = max(1, int(hw.get("cpu_count") or 1))
+    hw_ram_gb = hw.get("mem_total_gb")
+
+    with _Lock():
+        s = _read_settings_unlocked()
+        cur = _normalize_resource_settings(s, hw=hw)
+
+        if max_cores is not None:
+            if isinstance(max_cores, bool):
+                raise ValueError("max_cores must be an integer")
+            c = int(max_cores)
+            if c < 1 or c > hw_cpus:
+                raise ValueError(f"max_cores must be between 1 and {hw_cpus} (available)")
+            s["max_cores"] = c
+            eff_cores = c
+        else:
+            eff_cores = cur["max_cores"]
+
+        if max_ram_gb is not None:
+            if isinstance(max_ram_gb, bool):
+                raise ValueError("max_ram_gb must be a number")
+            r = round(float(max_ram_gb), 1)
+            if r < 1.0:
+                raise ValueError("max_ram_gb must be at least 1.0 GB")
+            if hw_ram_gb is not None and r > float(hw_ram_gb) + 1e-6:
+                raise ValueError(f"max_ram_gb cannot exceed {hw_ram_gb} GB (available)")
+            s["max_ram_gb"] = min(r, float(hw_ram_gb)) if hw_ram_gb is not None else r
+
+        if default_multiprocessing is not None:
+            if isinstance(default_multiprocessing, bool):
+                raise ValueError("default_multiprocessing must be an integer")
+            mp = int(default_multiprocessing)
+            if mp < -1 or mp > eff_cores:
+                raise ValueError(
+                    f"default_multiprocessing must be -1, 0, or between 1 and {eff_cores} (configured max_cores)"
+                )
+            s["default_multiprocessing"] = mp
+        elif cur["default_multiprocessing"] > eff_cores:
+            s["default_multiprocessing"] = eff_cores
+
+        # Ensure max_workers also respects configured max_cores.
+        if s["max_workers"] > eff_cores:
+            s["max_workers"] = eff_cores
+
+        _write_json(SETTINGS, s)
+        return _normalize_resource_settings(s, hw=hw)
+
+
 def get_max_workers() -> int:
     return _read_settings_unlocked()["max_workers"]
 
 
 def set_max_workers(n: int) -> int:
-    val = max(1, min(int(n), MAX_WORKERS_HARD_CAP))
+    max_cores = get_resource_settings()["max_cores"]
+    val = max(1, min(int(n), MAX_WORKERS_HARD_CAP, max_cores))
     with _Lock():
         s = _read_settings_unlocked()
         s["max_workers"] = val
@@ -245,18 +368,23 @@ def batch_rows(batch_id: str) -> list[dict]:
 # --------------------------------------------------------------------- lifecycle
 def _prepare_cfg_for_slot(cfg: dict, max_workers: int) -> dict:
     """
-    Copy cfg and balance per-job `multiprocessing` when running multiple images
-    in parallel (unless the user explicitly disabled `balance_cores`).
+    Copy cfg, attach configured resource limits, and balance per-job `multiprocessing`
+    when running multiple images in parallel (unless `balance_cores` is disabled).
     """
     out = json.loads(json.dumps(cfg))
+    rset = get_resource_settings()
+    cpus = max(1, min(os.cpu_count() or 1, rset["max_cores"]))
+    out["max_cores"] = cpus
+    if rset["max_ram_gb"] is not None:
+        out["max_ram_gb"] = rset["max_ram_gb"]
+
     pk = dict(out.get("polymer_kwargs") or {})
     if max_workers > 1 and out.get("balance_cores", True):
-        req_mp = pk.get("multiprocessing", -1)
+        req_mp = pk.get("multiprocessing", rset["default_multiprocessing"])
         try:
             req_mp = int(req_mp)
         except Exception:
-            req_mp = -1
-        cpus = max(1, os.cpu_count() or 1)
+            req_mp = rset["default_multiprocessing"]
         per_job = cpus // max_workers
         # When running multiple images concurrently, using 0 (single-process per
         # image) whenever per_job <= 1 avoids spawning worker pools and cuts RAM
@@ -266,6 +394,13 @@ def _prepare_cfg_for_slot(cfg: dict, max_workers: int) -> dict:
         if req_mp < 0 or req_mp > max(1, per_job):
             pk["multiprocessing"] = balanced
             out["_balanced_from_mp"] = req_mp
+    elif "multiprocessing" in pk:
+        try:
+            req_mp = int(pk["multiprocessing"])
+        except Exception:
+            req_mp = rset["default_multiprocessing"]
+        if req_mp > cpus:
+            pk["multiprocessing"] = cpus
     out["polymer_kwargs"] = pk
     return out
 
@@ -392,7 +527,7 @@ def _finalize(cur: dict) -> None:
         "duration_s": round(time.time() - cur.get("started_ts", time.time()), 1),
         "result": "ok" if rc == 0 else f"error ({rc})",
         "output": res.get("output") or "",
-        "geotiff": res.get("geotiff") or "",
+        "envi": res.get("envi") or "",
         "error": err,
         "run_id": cur["run_id"],
         "batch_id": cur.get("batch_id", ""),
@@ -887,6 +1022,7 @@ def state() -> dict:
         "max_workers": max_workers,
         "batch_progress": batch_progress,
         "resources": system_resources(),
+        "resource_settings": get_resource_settings(),
     }
     # Backward-compatible top-level summary from the first active job.
     if active_views:

@@ -667,56 +667,128 @@ def test_csrf_origin_and_sec_fetch_guard_blocks_cross_site_mutations(client):
     assert ok.status_code == 200
 
 
-def test_default_format_netcdf4_and_geotiff_outputs(client, monkeypatch):
+def test_default_format_netcdf4_and_envi_outputs(client, monkeypatch):
+    import io
+    import zipfile
     import params_schema
 
     assert params_schema.OUTPUT_FORMATS[0] == "netcdf4"
 
     (server.INPUT_DIR / "S3A_OL_1_EFR.SEN3").mkdir()
+    r_default = client.post(
+        "/api/jobs/enqueue",
+        json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "S3A_OL_1_EFR.SEN3"}]},
+    )
+    assert r_default.status_code == 200
+    rid_def = r_default.json()["state"]["active"][0]["run_id"]
+    cfg_def = client.get(f"/api/jobs/{rid_def}/config").json()["cfg"]
+    assert cfg_def["fmt"] == "netcdf4"
+    assert cfg_def["export_envi"] is False
+
     r_enq = client.post(
         "/api/jobs/enqueue",
-        json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "S3A_OL_1_EFR.SEN3", "export_geotiff": True}]},
+        json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "S3A_OL_1_EFR.SEN3", "export_envi": True}]},
     )
     assert r_enq.status_code == 200
-    rid = r_enq.json()["state"]["active"][0]["run_id"]
+    st_enq = r_enq.json()["state"]
+    rid = (st_enq["queue"] or st_enq["active"])[-1]["run_id"]
     cfg = client.get(f"/api/jobs/{rid}/config").json()["cfg"]
-    assert cfg["fmt"] == "netcdf4"
-    assert cfg["export_geotiff"] is True
+    assert cfg["export_envi"] is True
 
-    # Companion .tif is surfaced on /api/outputs and downloadable directly or via ?all_bands=true.
+    # Companion .envi + .hdr is surfaced on /api/outputs and downloadable as a zip or individual files.
     nc = server.OUTPUT_DIR / "scene.polymer.nc"
-    tif = server.OUTPUT_DIR / "scene.polymer.tif"
+    envi_bin = server.OUTPUT_DIR / "scene.polymer.envi"
+    envi_hdr = server.OUTPUT_DIR / "scene.polymer.hdr"
+    envi_aux = server.OUTPUT_DIR / "scene.polymer.envi.aux.xml"
     nc.write_bytes(b"nc")
-    tif.write_bytes(b"TIF-DATA")
+    envi_bin.write_bytes(b"ENVI-BIN")
+    envi_hdr.write_text("ENVI\n", encoding="utf-8")
+    envi_aux.write_text("<PAMDataset />\n", encoding="utf-8")
 
     files = client.get("/api/outputs").json()["files"]
     assert len(files) == 1
     assert files[0]["name"] == "scene.polymer.nc"
-    assert files[0]["geotiff_file"] == "scene.polymer.tif"
+    assert files[0]["envi_file"] == "scene.polymer.envi"
+    assert files[0]["envi_hdr_file"] == "scene.polymer.hdr"
 
-    dl = client.get("/api/outputs/scene.polymer.tif/download")
-    assert dl.status_code == 200
-    assert dl.headers["content-type"].startswith("image/tiff")
-    assert dl.content == b"TIF-DATA"
+    dl_bin = client.get("/api/outputs/scene.polymer.envi/download")
+    assert dl_bin.status_code == 200
+    assert dl_bin.content == b"ENVI-BIN"
 
-    # ?all_bands=true serves the up-to-date companion directly.
-    all_resp = client.get("/api/outputs/scene.polymer.nc/geotiff?all_bands=true")
-    assert all_resp.status_code == 200
-    assert all_resp.content == b"TIF-DATA"
+    dl_hdr = client.get("/api/outputs/scene.polymer.hdr/download")
+    assert dl_hdr.status_code == 200
+    assert dl_hdr.content == b"ENVI\n"
 
-    # Without a companion, ?all_bands=true delegates to quicklook.export_geotiff(..., all_bands=True).
-    tif.unlink()
-    seen = {}
+    zip_resp = client.get("/api/outputs/scene.polymer.nc/envi")
+    assert zip_resp.status_code == 200
+    assert zip_resp.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
+        assert sorted(zf.namelist()) == [
+            "scene.polymer.envi",
+            "scene.polymer.envi.aux.xml",
+            "scene.polymer.hdr",
+        ]
+        assert zf.read("scene.polymer.envi") == b"ENVI-BIN"
 
-    def fake_export(src, dst, var=None, all_bands=False):
-        seen["args"] = (var, all_bands)
+    # Without companion files, /envi generates on-demand via quicklook.export_envi.
+    envi_bin.unlink()
+    envi_hdr.unlink()
+    envi_aux.unlink()
+    seen = []
+
+    def fake_export_envi(src, dst):
         from pathlib import Path
 
-        Path(dst).write_bytes(b"GENERATED-ALL")
-        return "All bands (5)"
+        seen.append((src, dst))
+        bp = Path(dst)
+        hp = bp.with_suffix(".hdr")
+        bp.write_bytes(b"GEN-ENVI")
+        hp.write_text("ENVI\nsamples = 1\n", encoding="utf-8")
+        return bp, hp, ["Rw443"]
 
-    monkeypatch.setattr(server.quicklook, "export_geotiff", fake_export)
-    gen_resp = client.get("/api/outputs/scene.polymer.nc/geotiff?all_bands=true")
+    monkeypatch.setattr(server.quicklook, "export_envi", fake_export_envi)
+    gen_resp = client.get("/api/outputs/scene.polymer.nc/envi")
     assert gen_resp.status_code == 200
-    assert gen_resp.content == b"GENERATED-ALL"
-    assert seen["args"] == (None, True)
+    assert len(seen) == 1
+    with zipfile.ZipFile(io.BytesIO(gen_resp.content)) as zf:
+        assert sorted(zf.namelist()) == ["scene.polymer.envi", "scene.polymer.hdr"]
+        assert zf.read("scene.polymer.envi") == b"GEN-ENVI"
+
+
+def test_resource_settings_validation_and_job_caps(client, monkeypatch):
+    import job_runner
+
+    monkeypatch.setattr(
+        job_runner,
+        "system_resources",
+        lambda: {"cpu_count": 6, "mem_total_mb": 8192, "mem_available_mb": 6000, "mem_total_gb": 8.0},
+    )
+
+    boot = client.get("/api/bootstrap").json()
+    assert boot["resource_settings"]["hw_cpus"] == 6
+    assert boot["resource_settings"]["hw_ram_gb"] == 8.0
+    assert boot["resource_settings"]["default_multiprocessing"] == 2
+
+    # Exceeding available CPU cores, RAM, or usable cores for multiprocessing must fail with 400.
+    assert client.post("/api/settings/resources", json={"max_cores": 7}).status_code == 400
+    assert client.post("/api/settings/resources", json={"max_ram_gb": 9.0}).status_code == 400
+    assert client.post("/api/settings/resources", json={"max_cores": 3, "default_multiprocessing": 4}).status_code == 400
+
+    ok = client.post(
+        "/api/settings/resources",
+        json={"max_cores": 4, "max_ram_gb": 6.5, "default_multiprocessing": 3},
+    )
+    assert ok.status_code == 200
+    rs = ok.json()["resource_settings"]
+    assert rs["max_cores"] == 4
+    assert rs["max_ram_gb"] == 6.5
+    assert rs["default_multiprocessing"] == 3
+
+    cfg = server._build_job_cfg({"input": "scene.SEN3"})
+    assert cfg["max_cores"] == 4
+    assert cfg["max_ram_gb"] == 6.5
+    assert cfg["polymer_kwargs"]["multiprocessing"] == 3
+
+    # Explicit multiprocessing exceeding max_cores is capped.
+    cfg_capped = server._build_job_cfg({"input": "scene.SEN3", "polymer_kwargs": {"multiprocessing": 16}})
+    assert cfg_capped["polymer_kwargs"]["multiprocessing"] == 4

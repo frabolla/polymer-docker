@@ -27,6 +27,7 @@ from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 import uuid as _uuid
 
@@ -179,10 +180,10 @@ def _resolve_input_path(rel_name: str) -> Path:
     return target
 
 
-def _safe_existing_output(filename: str, allow_tif: bool = False) -> Path:
+def _safe_existing_output(filename: str, allow_extra: bool = False) -> Path:
     """Resolve an output file strictly inside OUTPUT_DIR."""
     base = Path(filename or "").name
-    allowed = (".nc", ".hdf", ".tif", ".tiff") if allow_tif else (".nc", ".hdf")
+    allowed = (".nc", ".hdf", ".envi", ".hdr", ".tif", ".tiff") if allow_extra else (".nc", ".hdf")
     if base != filename or base.startswith("_") or Path(base).suffix.lower() not in allowed:
         raise HTTPException(status_code=400, detail="Invalid output filename")
     root = OUTPUT_DIR.resolve()
@@ -208,15 +209,19 @@ def _output_files() -> list[dict]:
         except OSError:
             continue
         if _stat.S_ISREG(st_.st_mode):
-            tif_p = p.with_suffix(".tif")
-            tif_name = ""
-            tif_mb = None
+            envi_p = p.with_suffix(".envi")
+            hdr_p = p.with_suffix(".hdr")
+            envi_name = ""
+            envi_hdr_name = ""
+            envi_mb = None
             try:
-                if tif_p.is_file():
-                    tst = tif_p.stat()
-                    if _stat.S_ISREG(tst.st_mode):
-                        tif_name = tif_p.name
-                        tif_mb = round(tst.st_size / 1e6, 2)
+                if envi_p.is_file() and hdr_p.is_file():
+                    est = envi_p.stat()
+                    hst = hdr_p.stat()
+                    if _stat.S_ISREG(est.st_mode) and _stat.S_ISREG(hst.st_mode):
+                        envi_name = envi_p.name
+                        envi_hdr_name = hdr_p.name
+                        envi_mb = round((est.st_size + hst.st_size) / 1e6, 2)
             except OSError:
                 pass
             out.append(
@@ -227,8 +232,9 @@ def _output_files() -> list[dict]:
                         "size_bytes": st_.st_size,
                         "size_mb": round(st_.st_size / 1e6, 2),
                         "mtime": datetime.fromtimestamp(st_.st_mtime).isoformat(timespec="seconds"),
-                        "geotiff_file": tif_name,
-                        "geotiff_size_mb": tif_mb,
+                        "envi_file": envi_name,
+                        "envi_hdr_file": envi_hdr_name,
+                        "envi_size_mb": envi_mb,
                     },
                 )
             )
@@ -318,12 +324,13 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
             if val != dflt:
                 l1_kwargs[k] = val
 
+    rset = job_runner.get_resource_settings()
     raw_pk = item.get("polymer_kwargs") or {}
     if not isinstance(raw_pk, dict):
         raise ValueError("polymer_kwargs must be an object")
     # Strip empty/None optional JSON parameters so Polymer defaults apply cleanly.
     pk = {k: v for k, v in raw_pk.items() if v is not None and v != ""}
-    pk.setdefault("multiprocessing", 2)
+    pk.setdefault("multiprocessing", rset["default_multiprocessing"])
 
     adv_text = item.get("advanced_text") or ""
     if adv_text:
@@ -332,6 +339,15 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     ov_kwargs = item.get("override_kwargs") or {}
     if isinstance(ov_kwargs, dict):
         pk.update({k: v for k, v in ov_kwargs.items() if v != ""})
+
+    if "multiprocessing" in pk:
+        try:
+            mp_val = int(pk["multiprocessing"])
+        except (TypeError, ValueError):
+            mp_val = rset["default_multiprocessing"]
+        if mp_val > rset["max_cores"]:
+            mp_val = rset["max_cores"]
+        pk["multiprocessing"] = mp_val
 
     raw_v5 = item.get("v5_kwargs") or {}
     if not isinstance(raw_v5, dict):
@@ -368,7 +384,7 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
         "output_dir": str(OUTPUT_DIR),
         "output_name": safe_output_name(str(item.get("output_name") or "")),
         "fmt": fmt_val,
-        "export_geotiff": bool(item.get("export_geotiff", False)),
+        "export_envi": bool(item.get("export_envi", False)),
         "resolution": str(item.get("resolution") or "60"),
         "ancillary": str(item.get("ancillary") or "none"),
         "landmask": str(item.get("landmask") or "mask"),
@@ -383,6 +399,8 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
         "custom_mask_regions": list(raw_regions),
         "preset": str(item.get("preset") or "none"),
         "balance_cores": bool(item.get("balance_cores", True)),
+        "max_cores": rset["max_cores"],
+        "max_ram_gb": rset["max_ram_gb"],
         "l1_kwargs": l1_kwargs,
         "polymer_kwargs": pk,
         "v5_kwargs": v5_kwargs,
@@ -433,6 +451,12 @@ class EnqueueReq(BaseModel):
 
 class WorkersReq(BaseModel):
     max_workers: int = Field(ge=1, le=32)
+
+
+class ResourceSettingsReq(BaseModel):
+    max_cores: int | None = None
+    max_ram_gb: float | None = None
+    default_multiprocessing: int | None = None
 
 
 class CancelReq(BaseModel):
@@ -592,6 +616,7 @@ def bootstrap():
         "schema": params_schema.to_dict(),
         "setup": _setup_snapshot(),
         "jobs": job_runner.state(),
+        "resource_settings": job_runner.get_resource_settings(),
         "profiles": _list_profiles(),
     }
 
@@ -623,6 +648,24 @@ def set_language(req: LangReq):
     i18n.save_lang(req.lang)
     i18n.set_lang(req.lang)
     return {"lang": req.lang, "strings": i18n.get_bundle(req.lang)}
+
+
+@app.get("/api/settings/resources")
+def get_resource_settings():
+    return {"resource_settings": job_runner.get_resource_settings()}
+
+
+@app.post("/api/settings/resources")
+def update_resource_settings(req: ResourceSettingsReq):
+    try:
+        updated = job_runner.set_resource_settings(
+            max_cores=req.max_cores,
+            max_ram_gb=req.max_ram_gb,
+            default_multiprocessing=req.default_multiprocessing,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"resource_settings": updated, "jobs": job_runner.state()}
 
 
 @app.get("/api/status")
@@ -1230,15 +1273,72 @@ def list_outputs():
 
 @app.get("/api/outputs/{filename}/download")
 def download_output(filename: str):
-    target = _safe_existing_output(filename, allow_tif=True)
+    target = _safe_existing_output(filename, allow_extra=True)
     ext = target.suffix.lower()
     if ext == ".nc":
         media = "application/x-netcdf"
     elif ext in (".tif", ".tiff"):
         media = "image/tiff"
+    elif ext == ".hdr":
+        media = "text/plain"
     else:
         media = "application/octet-stream"
     return FileResponse(str(target), filename=target.name, media_type=media)
+
+
+@app.get("/api/outputs/{filename}/envi")
+async def output_envi(filename: str):
+    import shutil
+    import tempfile
+
+    target = _safe_existing_output(filename)
+    comp_bin = target.with_suffix(".envi")
+    comp_hdr = target.with_suffix(".hdr")
+
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", target.stem).strip("._") or "export"
+    job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="_envi_", dir=str(job_runner.RUN_DIR)))
+    zip_path = tmp_dir / f"{safe_stem}_envi.zip"
+
+    try:
+        use_companion = False
+        try:
+            if (
+                comp_bin.is_file()
+                and comp_hdr.is_file()
+                and comp_bin.stat().st_mtime >= target.stat().st_mtime
+            ):
+                use_companion = True
+        except OSError:
+            use_companion = False
+
+        if use_companion:
+            bin_path, hdr_path = comp_bin, comp_hdr
+        else:
+            gen_bin = tmp_dir / f"{safe_stem}.envi"
+            bin_path, hdr_path, _ = await asyncio.to_thread(
+                quicklook.export_envi, str(target), str(gen_bin)
+            )
+
+        def _pack():
+            aux_path = Path(f"{bin_path}.aux.xml")
+            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.write(bin_path, arcname=bin_path.name)
+                zf.write(hdr_path, arcname=hdr_path.name)
+                if aux_path.is_file():
+                    zf.write(aux_path, arcname=aux_path.name)
+
+        await asyncio.to_thread(_pack)
+    except Exception as exc:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return FileResponse(
+        str(zip_path),
+        filename=f"{safe_stem}_envi.zip",
+        media_type="application/zip",
+        background=BackgroundTask(shutil.rmtree, tmp_dir, True),
+    )
 
 
 @app.get("/api/outputs/{filename}/vars")

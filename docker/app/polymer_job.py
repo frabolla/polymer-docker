@@ -788,7 +788,7 @@ def _write_result(
     rc: int,
     output: str | None,
     error: str,
-    geotiff: str | None = None,
+    envi: str | None = None,
 ) -> None:
     if not path:
         return
@@ -796,31 +796,31 @@ def _write_result(
         p = Path(path)
         tmp = p.with_suffix(p.suffix + ".tmp")
         payload = {"run_id": run_id, "rc": rc, "output": output, "error": error}
-        if geotiff:
-            payload["geotiff"] = geotiff
+        if envi:
+            payload["envi"] = envi
         tmp.write_text(json.dumps(payload, ensure_ascii=False))
         tmp.replace(p)  # atomic
     except Exception:
         pass
 
 
-def _maybe_export_geotiff(cfg: dict, output_path: str) -> str | None:
-    """Optionally export a native-resolution multi-band EPSG:4326 GeoTIFF next to `output_path`."""
-    if not bool(cfg.get("export_geotiff", False)):
+def _maybe_export_envi(cfg: dict, output_path: str) -> str | None:
+    """Optionally export a lossless native-grid ENVI cube (.envi + .hdr) next to `output_path`."""
+    if not bool(cfg.get("export_envi", False)):
         return None
     out_p = Path(output_path)
     if not out_p.is_file():
         return None
-    tif_p = out_p.with_suffix(".tif")
+    envi_p = out_p.with_suffix(".envi")
     try:
         import quicklook
 
-        print(f"[polymer_job] Exporting georeferenced GeoTIFF -> {tif_p}", flush=True)
-        bands = quicklook.export_geotiff_multiband(str(out_p), str(tif_p))
-        print(f"[polymer_job] GEOTIFF -> {tif_p} ({len(bands)} bands)", flush=True)
-        return str(tif_p)
+        print(f"[polymer_job] Exporting lossless ENVI cube -> {envi_p}", flush=True)
+        bin_p, hdr_p, bands = quicklook.export_envi(str(out_p), str(envi_p))
+        print(f"[polymer_job] ENVI -> {bin_p} + {hdr_p.name} ({len(bands)} bands)", flush=True)
+        return str(bin_p)
     except Exception as exc:
-        print(f"[polymer_job] WARNING: GeoTIFF export skipped ({exc})", flush=True)
+        print(f"[polymer_job] WARNING: ENVI export skipped ({exc})", flush=True)
         return None
 
 
@@ -1085,8 +1085,6 @@ def inspect_job_preflight(cfg: dict) -> dict:
         )
     if api == "v4" and src.suffix.lower() == ".csv":
         info.append("Input format: ASCII CSV (Level1_ASCII)")
-        if cfg.get("export_geotiff"):
-            warnings.append("ASCII CSV outputs have no 2D geolocation grid; automatic GeoTIFF export will be skipped.")
     elif _is_snap_netcdf_v4(src, sensor, api):
         info.append("Input format: SNAP NetCDF (Level1_NETCDF)")
 
@@ -1329,14 +1327,99 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     return run_polymer(Path(cfg["input"]), **call_kw, **pk)
 
 
+def _process_group_pss_kb(pgid: int) -> int | None:
+    """Best-effort total Proportional Set Size (kB) for all processes in `pgid` on Linux."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return None
+    total_kb = 0
+    seen = 0
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        try:
+            if os.getpgid(pid) != pgid:
+                continue
+            smaps = (entry / "smaps_rollup").read_text()
+        except Exception:
+            continue
+        for ln in smaps.splitlines():
+            if ln.startswith("Pss:"):
+                parts = ln.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    total_kb += int(parts[1])
+                    seen += 1
+                break
+    return total_kb if seen else None
+
+
+def _start_ram_watchdog(max_ram_gb, result_path: str, run_id: str):
+    """Background daemon that aborts the job cleanly if physical PSS exceeds `max_ram_gb`."""
+    try:
+        limit_gb = float(max_ram_gb) if max_ram_gb not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        return None
+    if limit_gb <= 0 or not Path("/proc").is_dir():
+        return None
+    import signal
+    import threading
+    import time
+
+    limit_kb = int(limit_gb * 1024 * 1024)
+    stop_ev = threading.Event()
+    pgid = os.getpgrp()
+
+    def _watch():
+        while not stop_ev.wait(1.0):
+            pss_kb = _process_group_pss_kb(pgid)
+            if pss_kb is not None and pss_kb > limit_kb:
+                used_gb = pss_kb / (1024 * 1024)
+                msg = (
+                    f"Job stopped because physical RAM usage ({used_gb:.2f} GB) exceeded "
+                    f"the configured limit ({limit_gb:.1f} GB). Lower 'multiprocessing' or raise "
+                    f"Max RAM in Settings."
+                )
+                print(f"[polymer_job] ERROR: {msg}", flush=True)
+                _write_result(result_path, run_id, 1, None, msg)
+                try:
+                    os.killpg(pgid, signal.SIGTERM)
+                except Exception:
+                    os._exit(1)
+                return
+
+    t = threading.Thread(target=_watch, daemon=True)
+    t.start()
+    return stop_ev
+
+
 def run(args) -> int:
     cfg = json.loads(Path(args.config).read_text())
 
     pk = dict(cfg.get("polymer_kwargs") or {})
     apply_land_mode(cfg, pk)
     apply_cloud_mode(cfg, pk)
+    hw_cpus = max(1, os.cpu_count() or 1)
+    try:
+        max_cores = int(cfg.get("max_cores") or hw_cpus)
+    except (TypeError, ValueError):
+        max_cores = hw_cpus
+    max_cores = max(1, min(max_cores, hw_cpus))
     mp = int(pk.get("multiprocessing", 0) or 0)
-    os.environ.setdefault("OMP_NUM_THREADS", "1" if mp != 0 else str(os.cpu_count() or 1))
+    if mp < 0:
+        if max_cores < hw_cpus:
+            pk["multiprocessing"] = max_cores
+            mp = max_cores
+    elif mp > max_cores:
+        pk["multiprocessing"] = max_cores
+        mp = max_cores
+
+    os.environ.setdefault("MALLOC_ARENA_MAX", "2")
+    threads = "1" if mp != 0 else str(max_cores)
+    os.environ.setdefault("OMP_NUM_THREADS", threads)
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", threads)
+    os.environ.setdefault("MKL_NUM_THREADS", threads)
+    ram_stop_ev = _start_ram_watchdog(cfg.get("max_ram_gb"), args.result, args.run_id)
 
     api = resolve_api(cfg)
     resolved = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
@@ -1451,9 +1534,11 @@ def run(args) -> int:
         _write_result(args.result, args.run_id, 1, None, friendly)
         return 1
 
-    geotiff_out = _maybe_export_geotiff(cfg, out)
+    envi_out = _maybe_export_envi(cfg, out)
+    if ram_stop_ev is not None:
+        ram_stop_ev.set()
     print(f"[polymer_job] COMPLETED -> {out}", flush=True)
-    _write_result(args.result, args.run_id, 0, out, "", geotiff=geotiff_out)
+    _write_result(args.result, args.run_id, 0, out, "", envi=envi_out)
     return 0
 
 
