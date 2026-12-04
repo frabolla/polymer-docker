@@ -207,20 +207,24 @@ def test_licence_gate_then_overview(page):
     assert page.locator(".update-banner").count() == 1
 
 
-def test_language_switch_only_in_settings_and_shows_flags(page):
-    assert page.locator(".nav .lang-btn").count() == 0
+def test_language_switch_in_sidebar_above_settings_with_flags(page):
+    assert page.locator(".nav-foot .lang-switch [data-action='lang'] svg.flag").count() == 2
+    assert page.locator(".nav-foot .lang-switch [data-lang='en']").inner_text().strip() == "ENG"
+    assert page.locator(".nav-foot .lang-switch [data-lang='it']").inner_text().strip() == "ITA"
     assert page.locator('.nav-foot a[href="#/settings"]').count() == 1
-    page.locator('.nav-foot a[href="#/settings"]').click()
-    page.wait_for_function("location.hash === '#/settings'")
-    page.wait_for_selector(".page-settings")
-    assert page.locator(".page-settings [data-action='lang'] svg.flag").count() == 2
-    page.locator('.page-settings [data-action="lang"][data-lang="it"]').click()
+    # Language selector sits immediately above the Settings link in .nav-foot.
+    is_above = page.evaluate("""() => {
+        const sw = document.querySelector('.nav-foot .nav-tools');
+        const st = document.querySelector('.nav-foot a[href="#/settings"]');
+        return Boolean(sw && st && sw.nextElementSibling === st);
+    }""")
+    assert is_above
+    page.locator('.nav-foot .lang-switch [data-action="lang"][data-lang="it"]').click()
     page.wait_for_function("document.documentElement.lang === 'it'")
     assert page.locator('.nav-foot a[href="#/settings"] span').inner_text() == "Impostazioni"
-    page.locator('.page-settings [data-action="lang"][data-lang="en"]').click()
+    page.locator('.nav-foot .lang-switch [data-action="lang"][data-lang="en"]').click()
     page.wait_for_function("document.documentElement.lang === 'en'")
-    assert page.locator('.page-settings [data-action="lang"][data-lang="en"]').get_attribute("aria-pressed") == "true"
-    _go(page, "#/overview")
+    assert page.locator('.nav-foot .lang-switch [data-action="lang"][data-lang="en"]').get_attribute("aria-pressed") == "true"
 
 
 def test_theme_cycles_and_persists(page):
@@ -242,12 +246,13 @@ def test_settings_page_theme_language_and_resources(page):
     assert page.locator(".page-settings [data-action='set-theme']").count() == 3
     assert page.locator(".page-settings [data-action='update-check']").count() == 1
     assert page.locator(".page-settings [data-ui='update-auto-check']").count() == 1
+    assert page.locator('.page-settings a[href="https://github.com/frabolla/polymer-docker"]').count() == 1
+    assert page.locator(".page-settings [data-action='lang']").count() == 0
     assert "v0.3.0" in page.locator(".page-settings").inner_text()
     _go(page, "#/overview")
     page.locator(".nav-foot .nav-update-pill").click()
     page.wait_for_function("location.hash === '#/settings'")
     page.wait_for_selector(".page-settings")
-    assert page.locator(".page-settings [data-action='lang'] svg.flag").count() == 2
 
     page.locator('.page-settings [data-action="set-theme"][data-theme="dark"]').click()
     assert page.evaluate("document.documentElement.dataset.theme") == "dark"
@@ -259,11 +264,11 @@ def test_settings_page_theme_language_and_resources(page):
     page.locator('.page-settings [data-action="set-theme"][data-theme="auto"]').click()
     assert page.evaluate("document.documentElement.dataset.theme") == "auto"
 
-    page.locator('.page-settings [data-action="lang"][data-lang="it"]').click()
+    page.locator('.nav-foot .lang-switch [data-action="lang"][data-lang="it"]').click()
     page.wait_for_function("document.documentElement.lang === 'it'")
     assert page.locator(".nav-foot .nav-settings").inner_text() == "Impostazioni"
 
-    page.locator('.page-settings [data-action="lang"][data-lang="en"]').click()
+    page.locator('.nav-foot .lang-switch [data-action="lang"][data-lang="en"]').click()
     page.wait_for_function("document.documentElement.lang === 'en'")
     assert page.locator(".nav-foot .nav-settings").inner_text() == "Settings"
 

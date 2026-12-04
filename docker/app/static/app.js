@@ -463,12 +463,17 @@
       : "";
   }
 
-  function langSwitch() {
+  const SHORT_LANG = { en: "ENG", it: "ITA" };
+
+  function langSwitch(compact = false) {
     return `
-      <div class="lang-switch" role="group" aria-label="${esc(t("sidebar.language"))}">
-        ${Object.entries(state.languages).map(([code, label]) => `
+      <div class="lang-switch${compact ? " lang-switch-compact" : ""}" role="group" aria-label="${esc(t("sidebar.language"))}">
+        ${Object.entries(state.languages).map(([code, label]) => {
+          const text = compact ? (SHORT_LANG[code] || code.toUpperCase()) : label;
+          return `
           <button type="button" class="lang-btn${code === state.lang ? " active" : ""}" data-action="lang" data-lang="${esc(code)}"
-            lang="${esc(code)}" aria-pressed="${code === state.lang}">${flag(code)}<span>${esc(label)}</span></button>`).join("")}
+            lang="${esc(code)}" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${code === state.lang}">${flag(code)}<span>${esc(text)}</span></button>`;
+        }).join("")}
       </div>
     `;
   }
@@ -1498,6 +1503,7 @@
         `).join("")}
       </nav>
       <div class="nav-foot">
+        <div class="nav-tools">${langSwitch(true)}</div>
         <a href="#/settings" class="nav-link nav-settings${state.route.view === "settings" ? " active" : ""}" ${state.route.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings", 15)}<span>${esc(t("ui.nav.settings"))}</span></a>
         <button type="button" class="nav-link nav-quit" data-action="shutdown-open">${icon("power", 15)}<span>${esc(t("shutdown.btn"))}</span></button>
         <div class="nav-credits">${md(t("ui.nav.credits"))}</div>
@@ -3447,6 +3453,7 @@
         <div class="btn-row">
           <button type="button" class="btn btn-primary" data-action="update-check"${state.updateChecking ? " disabled" : ""}>${icon("refresh", 15)} ${esc(state.updateChecking ? t("ui.settings.upd_checking") : t("ui.settings.upd_check_btn"))}</button>
           ${upd.release_url ? `<a class="btn btn-ghost" href="${esc(upd.release_url)}" target="_blank" rel="noopener noreferrer">${icon("external", 14)} ${esc(t("ui.settings.upd_release_notes"))}</a>` : ""}
+          <a class="btn btn-ghost" href="https://github.com/frabolla/polymer-docker" target="_blank" rel="noopener noreferrer">${icon("external", 14)} ${esc(t("ui.settings.upd_github_repo"))}</a>
         </div>
       </section>
       <section class="card">
@@ -3460,24 +3467,6 @@
                 <span class="tile-body">
                   <strong>${esc(t(`ui.settings.theme_${opt.id}`))}</strong>
                   <span class="muted small">${esc(t(`ui.settings.theme_${opt.id}_desc`))}</span>
-                </span>
-              </button>`;
-          }).join("")}
-        </div>
-      </section>
-      <section class="card">
-        ${sectionHead("globe", t("ui.settings.lang_title"), esc(t("ui.settings.lang_sub")))}
-        <div class="tiles tiles-2" role="group" aria-label="${esc(t("ui.settings.lang_title"))}">
-          ${Object.entries(state.languages).map(([code, label]) => {
-            const active = code === state.lang;
-            const descKey = `ui.settings.lang_${code}_desc`;
-            const desc = state.strings && state.strings[descKey] ? t(descKey) : "";
-            return `
-              <button type="button" class="tile tile-btn${active ? " selected" : ""}" data-action="lang" data-lang="${esc(code)}" lang="${esc(code)}" aria-pressed="${active}">
-                <span class="tile-ico tile-flag">${flag(code)}</span>
-                <span class="tile-body">
-                  <strong>${esc(label)}</strong>
-                  ${desc ? `<span class="muted small">${esc(desc)}</span>` : ""}
                 </span>
               </button>`;
           }).join("")}

@@ -1734,7 +1734,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.page.activity_sub": {"en": "Live progress of running jobs and the history of past runs", "it": "Avanzamento in tempo reale dei job e storico delle elaborazioni"},
     "ui.page.results_sub": {"en": "Browse, preview and export the corrected Level-2 files", "it": "Sfoglia, visualizza ed esporta i file Level-2 corretti"},
     "ui.page.guide_sub": {"en": "How the workflow fits together", "it": "Come funziona il flusso di lavoro"},
-    "ui.page.settings_sub": {"en": "Compute resources, updates, theme and interface language", "it": "Risorse di calcolo, aggiornamenti, tema e lingua dell'interfaccia"},
+    "ui.page.settings_sub": {"en": "Compute resources, updates and interface theme", "it": "Risorse di calcolo, aggiornamenti e tema dell'interfaccia"},
 
     "ui.settings.res_title": {"en": "Compute resources & defaults", "it": "Risorse di calcolo e predefiniti"},
     "ui.settings.res_sub": {"en": "Limit the CPU cores and RAM Polymer can use and set the default multiprocessing value.", "it": "Limita i core CPU e la RAM utilizzabili da Polymer e imposta il valore predefinito di multiprocessing."},
@@ -1754,10 +1754,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.settings.theme_dark_desc": {"en": "Low-glare dark palette for dimly lit environments.", "it": "Palette scura riposante per ambienti poco illuminati."},
     "ui.settings.theme_auto": {"en": "Automatic", "it": "Automatico"},
     "ui.settings.theme_auto_desc": {"en": "Follows your system appearance setting.", "it": "Segue automaticamente il tema del sistema operativo."},
-    "ui.settings.lang_title": {"en": "Language", "it": "Lingua"},
-    "ui.settings.lang_sub": {"en": "Select the language used throughout the interface (saved in data/config).", "it": "Seleziona la lingua dell'interfaccia (salvata in data/config)."},
-    "ui.settings.lang_en_desc": {"en": "Use English for menus, messages and guide.", "it": "Usa l'inglese per menu, messaggi e guida."},
-    "ui.settings.lang_it_desc": {"en": "Use Italian for menus, messages and guide.", "it": "Usa l'italiano per menu, messaggi e guida."},
 
     "ui.status.ready": {"en": "Ready", "it": "Pronto"},
     "ui.status.todo": {"en": "To do", "it": "Da fare"},
@@ -2005,6 +2001,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.settings.upd_check_btn": {"en": "Check for updates", "it": "Controlla aggiornamenti"},
     "ui.settings.upd_checking": {"en": "Checking…", "it": "Controllo in corso…"},
     "ui.settings.upd_release_notes": {"en": "Release notes", "it": "Note di rilascio"},
+    "ui.settings.upd_github_repo": {"en": "GitHub project page", "it": "Pagina GitHub del progetto"},
     "ui.settings.upd_how_title": {"en": "Update with the Polymer launcher", "it": "Aggiorna tramite il launcher Polymer"},
     "ui.settings.upd_how_desc": {
         "en": "Because Polymer's licence requires building locally, updates are applied by the host launcher (all products, results, credentials and settings in data/ are preserved):",
