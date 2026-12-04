@@ -410,6 +410,22 @@ function Ensure-Docker {
     return $true
 }
 
+$Script:ComposeSupportsProgress = $null
+
+function Test-ComposeSupportsProgress {
+    if ($null -ne $Script:ComposeSupportsProgress) {
+        return $Script:ComposeSupportsProgress
+    }
+    $null = & docker compose --progress=plain version 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        $Script:ComposeSupportsProgress = $true
+        return $true
+    }
+    $helpOut = (& docker compose --help 2>$null) -join "`n"
+    $Script:ComposeSupportsProgress = ($helpOut -match '(^|\s)--progress(\s|=)')
+    return $Script:ComposeSupportsProgress
+}
+
 function Get-ComposeArgs {
     $dirs = @(
         "data\input", "data\output", "data\auxdata\static", "data\auxdata\gsw",
@@ -422,8 +438,14 @@ function Get-ComposeArgs {
         }
     }
     $env:POLYMER_HOST_DIR = Join-Path $RepoRoot "data"
+    # Avoid Docker Compose / BuildKit TTY console probing failures on Windows Terminal / ConPTY
+    if (-not $env:BUILDKIT_PROGRESS) { $env:BUILDKIT_PROGRESS = "plain" }
+    if (-not $env:COMPOSE_PROGRESS) { $env:COMPOSE_PROGRESS = "plain" }
 
     $argsList = @()
+    if (Test-ComposeSupportsProgress) {
+        $argsList += "--progress=$($env:COMPOSE_PROGRESS)"
+    }
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
     if (Test-Path $dirsEnv) {
         $argsList += @("--env-file", "data/config/dirs.env")
