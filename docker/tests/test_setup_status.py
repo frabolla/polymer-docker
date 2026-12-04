@@ -86,6 +86,11 @@ def test_app_version_from_file(tmp_path, monkeypatch):
     assert status.app_version() == "1.2.3"
 
 
+def test_polymer_version_reads_pyproject(monkeypatch):
+    monkeypatch.delenv("POLYMER_VERSION", raising=False)
+    assert status.polymer_version() == "4.18"
+
+
 def test_prisma_companion_detection(tmp_path):
     l1 = "PRS_L1_STD_OFFL_20210721102700_20210721102705_0001.he5"
     l2c = "PRS_L2C_STD_20210721102700_20210721102705_0001.he5"

@@ -87,7 +87,7 @@ Dopo la prima build, l'avvio richiede pochi secondi (il launcher avvia anche Doc
 > docker compose -f docker/docker-compose.yml up --build
 > ```
 >
-> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` da Terminale / Prompt dei comandi Windows, o `.\start-polymer.ps1 cli help` da PowerShell) per lanciare `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
+> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` da Terminale / Prompt dei comandi Windows, o `.\start-polymer.ps1 cli help` da PowerShell) per lanciare `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, `polymer.postprocess_viirs` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
 
 ## 4. Prima configurazione (nell'interfaccia)
 

@@ -1472,13 +1472,20 @@
     ];
   }
 
+  function fmtVerTag(raw) {
+    const s = String(raw || "").trim();
+    if (!s || s === "dev" || s === "?") return s || "?";
+    return s.startsWith("v") || s.startsWith("V") ? s : `v${s}`;
+  }
+
   function renderNavVersion() {
-    const v = (state.setup && state.setup.version) || "dev";
+    const gui = fmtVerTag((state.setup && state.setup.version) || "dev");
+    const core = fmtVerTag((state.setup && state.setup.polymer_version) || "?");
     const u = state.update;
     const pill = u && u.update_available
       ? `<button type="button" class="nav-update-pill" data-action="open-updates" title="${esc(t("update.avail_title", { v: `v${u.latest_version}` }))}">${esc(t("update.nav_pill", { v: `v${u.latest_version}` }))}</button>`
       : "";
-    return `<span>${esc(t("sidebar.version", { v }))}</span>${pill}`;
+    return `<span>${esc(t("sidebar.versions", { gui, core }))}</span>${pill}`;
   }
 
   function renderNav() {

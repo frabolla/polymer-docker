@@ -391,3 +391,34 @@ def app_version() -> str:
     except Exception:
         pass
     return v or "dev"
+
+
+def polymer_version() -> str:
+    """Upstream Polymer version from env, pyproject.toml, or package metadata."""
+    v = os.environ.get("POLYMER_VERSION", "").strip()
+    if v:
+        return v.lstrip("vV") if len(v) > 1 and v[0] in ("v", "V") and v[1].isdigit() else v
+    try:
+        import tomllib
+
+        for candidate in (
+            Path("/opt/polymer/pyproject.toml"),
+            Path(__file__).resolve().parents[2] / "pyproject.toml",
+            Path(__file__).parent / "pyproject.toml",
+        ):
+            if candidate.is_file():
+                data = tomllib.loads(candidate.read_text(encoding="utf-8"))
+                pv = str((data.get("project") or {}).get("version") or "").strip()
+                if pv:
+                    return pv.lstrip("vV") if len(pv) > 1 and pv[0] in ("v", "V") and pv[1].isdigit() else pv
+    except Exception:
+        pass
+    try:
+        from importlib.metadata import version as _pkg_version
+
+        pv = _pkg_version("polymer").strip()
+        if pv:
+            return pv.lstrip("vV") if len(pv) > 1 and pv[0] in ("v", "V") and pv[1].isdigit() else pv
+    except Exception:
+        pass
+    return "?"

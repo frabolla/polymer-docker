@@ -1735,7 +1735,9 @@ ${C_BOLD}Sottocomandi:${C_RESET}
   ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
       Scarica i dati meteo Copernicus ERA5 in /data/ancillary/ERA5
   ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [opzioni]
-      Applica la maschera nuvole MODIS (CLOUD_EDGE) a un L2 Polymer
+      Applica la maschera nuvole MODIS (CLOUD_EDGE, POSTFILTER) a un L2 Polymer
+  ${C_TEAL}postprocess_viirs${C_RESET} | viirs <file.nc> <dir_out> [opzioni]
+      Applica la maschera nuvole VIIRS (CLOUD_EDGE) a un L2 Polymer
   ${C_TEAL}shell${C_RESET}
       Apre una shell bash interattiva nell'ambiente conda 'polymer'
   ${C_TEAL}exec${C_RESET} <comando...>
@@ -1763,7 +1765,9 @@ ${C_BOLD}Subcommands:${C_RESET}
   ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
       Download Copernicus ERA5 ancillary data into /data/ancillary/ERA5
   ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [options]
-      Add MODIS CLOUD_EDGE cloud mask to a Polymer L2 NetCDF product
+      Add MODIS CLOUD_EDGE and POSTFILTER mask to a Polymer L2 NetCDF product
+  ${C_TEAL}postprocess_viirs${C_RESET} | viirs <file.nc> <dir_out> [options]
+      Add VIIRS CLOUD_EDGE cloud mask to a Polymer L2 NetCDF product
   ${C_TEAL}shell${C_RESET}
       Open an interactive bash shell inside the 'polymer' conda environment
   ${C_TEAL}exec${C_RESET} <command...>
@@ -1817,7 +1821,9 @@ _cli_run_polymer() {
   _run_in_container micromamba run -n polymer python -c "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])" ${mapped_args[@]+"${mapped_args[@]}"}
 }
 
-_cli_run_postprocess_modis() {
+_cli_run_postprocess() {
+  local module="$1" val_flags="$2"
+  shift 2
   local mapped_args=()
   local pos_idx=0 expect_val=0 arg mapped out_dir=""
   for arg in "$@"; do
@@ -1826,11 +1832,14 @@ _cli_run_postprocess_modis() {
       expect_val=0
       continue
     fi
-    case "$arg" in
-      --thres_Rcloud|--thres_Rcloud_std|--kernel|--dilate_l1_invalid|--datasets)
+    case "$val_flags" in
+      *"|$arg|"*)
         mapped_args+=("$arg")
         expect_val=1
+        continue
         ;;
+    esac
+    case "$arg" in
       -*)
         mapped_args+=("$arg")
         ;;
@@ -1858,7 +1867,19 @@ _cli_run_postprocess_modis() {
     esac
   fi
 
-  _run_in_container micromamba run -n polymer python -m polymer.postprocess_modis ${mapped_args[@]+"${mapped_args[@]}"}
+  _run_in_container micromamba run -n polymer python -m "$module" ${mapped_args[@]+"${mapped_args[@]}"}
+}
+
+_cli_run_postprocess_modis() {
+  _cli_run_postprocess "polymer.postprocess_modis" \
+    "|--thres_Rcloud|--thres_Rcloud_std|--kernel|--dilate_l1_invalid|--thres_postfilter_std|--postfilter_kernel|--datasets|" \
+    "$@"
+}
+
+_cli_run_postprocess_viirs() {
+  _cli_run_postprocess "polymer.postprocess_viirs" \
+    "|--thres_Rcloud|--thres_Rnir|--thres_Rgli|--thres_Rcloud_std|--datasets|" \
+    "$@"
 }
 
 do_cli() {
@@ -1884,6 +1905,9 @@ do_cli() {
       ;;
     postprocess_modis|modis)
       _cli_run_postprocess_modis "$@"
+      ;;
+    postprocess_viirs|viirs)
+      _cli_run_postprocess_viirs "$@"
       ;;
     shell)
       _run_in_container micromamba run -n polymer bash "$@"
@@ -2176,7 +2200,8 @@ tui_cli_draw() {
     "2  $(msg "polymer.get_auxdata (download auxdata)" "polymer.get_auxdata (scarica dati aux)")"
     "3  $(msg "polymer.ancillary_era5 (download ERA5)" "polymer.ancillary_era5 (scarica ERA5)")"
     "4  $(msg "polymer.postprocess_modis (MODIS cloud)" "polymer.postprocess_modis (nubi MODIS)")"
-    "5  $(msg "Interactive shell (polymer env)" "Shell interattiva (ambiente polymer)")"
+    "5  $(msg "polymer.postprocess_viirs (VIIRS cloud)" "polymer.postprocess_viirs (nubi VIIRS)")"
+    "6  $(msg "Interactive shell (polymer env)" "Shell interattiva (ambiente polymer)")"
     "b  $(msg "Back to main menu" "Torna al menu principale")"
   )
 
@@ -2203,7 +2228,7 @@ tui_cli_draw() {
     printf "\033[K\n"
   fi
   printf "  %s%s%s\033[K\n" "$C_DIM" \
-    "$(msg "↑/↓ Move  •  Enter Run  •  1-5 Shortcut  •  b/Esc Back" "↑/↓ Muovi  •  Invio Esegui  •  1-5 Tasto rapido  •  b/Esc Indietro")" \
+    "$(msg "↑/↓ Move  •  Enter Run  •  1-6 Shortcut  •  b/Esc Back" "↑/↓ Muovi  •  Invio Esegui  •  1-6 Tasto rapido  •  b/Esc Indietro")" \
     "$C_RESET"
   printf '\033[J'
 }
@@ -2410,9 +2435,11 @@ _cli_tui_wizard_era5() {
   pause_prompt
 }
 
-_cli_tui_wizard_modis() {
+_cli_tui_pick_output_nc() {
+  local module_title="$1"
+  _TUI_PICKED_NC=""
   _resolve_host_dirs
-  echo "${C_BTEAL}polymer.postprocess_modis${C_RESET}"
+  echo "${C_BTEAL}${module_title}${C_RESET}"
   echo "${C_DIM}$(msg "Output folder:" "Cartella Output:") $HOST_OUTPUT_DIR${C_RESET}"
   echo
 
@@ -2448,7 +2475,7 @@ _cli_tui_wizard_modis() {
   if [ -z "$raw_file" ]; then
     TUI_CLI_MSG="$(msg "Cancelled" "Operazione annullata")"
     TUI_CLI_MSG_KIND="info"
-    return 0
+    return 1
   fi
   if [ "${#nc_files[@]}" -gt 0 ]; then
     case "$raw_file" in
@@ -2460,6 +2487,13 @@ _cli_tui_wizard_modis() {
         ;;
     esac
   fi
+  _TUI_PICKED_NC="$raw_file"
+  return 0
+}
+
+_cli_tui_wizard_modis() {
+  _cli_tui_pick_output_nc "polymer.postprocess_modis" || return 0
+  local raw_file="$_TUI_PICKED_NC"
 
   local raw_dir=""
   printf "%s" "$(msg "Output directory in /data/output/ [modis_post]: " "Cartella output in /data/output/ [modis_post]: ")"
@@ -2483,6 +2517,14 @@ _cli_tui_wizard_modis() {
   IFS= read -r val || true
   [ -n "$val" ] && extra_args+=(--dilate_l1_invalid "$val")
 
+  printf "%s" "$(msg "Optional --thres_postfilter_std [0.004 or none]: " "Opzionale --thres_postfilter_std [0.004 o none]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--thres_postfilter_std "$val")
+
+  printf "%s" "$(msg "Optional --postfilter_kernel [HxW or none, default 3x5]: " "Opzionale --postfilter_kernel [HxW o none, default 3x5]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--postfilter_kernel "$val")
+
   printf "%s" "$(msg "Optional --datasets [comma-separated, Enter for all]: " "Opzionale --datasets [separati da virgola, Invio per tutti]: ")"
   IFS= read -r val || true
   [ -n "$val" ] && extra_args+=(--datasets "$val")
@@ -2499,6 +2541,53 @@ _cli_tui_wizard_modis() {
     TUI_CLI_MSG_KIND="ok"
   else
     TUI_CLI_MSG="× $(msg "postprocess_modis failed" "postprocess_modis fallito")"
+    TUI_CLI_MSG_KIND="err"
+  fi
+  pause_prompt
+}
+
+_cli_tui_wizard_viirs() {
+  _cli_tui_pick_output_nc "polymer.postprocess_viirs" || return 0
+  local raw_file="$_TUI_PICKED_NC"
+
+  local raw_dir=""
+  printf "%s" "$(msg "Output directory in /data/output/ [viirs_post]: " "Cartella output in /data/output/ [viirs_post]: ")"
+  IFS= read -r raw_dir || true
+  [ -z "$raw_dir" ] && raw_dir="viirs_post"
+
+  local extra_args=() val=""
+  printf "%s" "$(msg "Optional --thres_Rcloud [Enter to keep disabled]: " "Opzionale --thres_Rcloud [Invio per disabilitato]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--thres_Rcloud "$val")
+
+  printf "%s" "$(msg "Optional --thres_Rnir [0.05]: " "Opzionale --thres_Rnir [0.05]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--thres_Rnir "$val")
+
+  printf "%s" "$(msg "Optional --thres_Rgli [0.05]: " "Opzionale --thres_Rgli [0.05]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--thres_Rgli "$val")
+
+  printf "%s" "$(msg "Optional --thres_Rcloud_std [0.012 or none]: " "Opzionale --thres_Rcloud_std [0.012 o none]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--thres_Rcloud_std "$val")
+
+  printf "%s" "$(msg "Optional --datasets [comma-separated, Enter for all]: " "Opzionale --datasets [separati da virgola, Invio per tutti]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--datasets "$val")
+
+  printf "%s" "$(msg "Disable compression (--no-compress)? [y/N]: " "Disabilitare compressione (--no-compress)? [s/N]: ")"
+  IFS= read -r val || true
+  case "$val" in
+    y|Y|yes|YES|s|S|si|SI) extra_args+=(--no-compress) ;;
+  esac
+
+  echo
+  if _cli_run_postprocess_viirs "$raw_file" "$raw_dir" ${extra_args[@]+"${extra_args[@]}"}; then
+    TUI_CLI_MSG="✓ $(msg "postprocess_viirs completed" "postprocess_viirs completato")"
+    TUI_CLI_MSG_KIND="ok"
+  else
+    TUI_CLI_MSG="× $(msg "postprocess_viirs failed" "postprocess_viirs fallito")"
     TUI_CLI_MSG_KIND="err"
   fi
   pause_prompt
@@ -2529,8 +2618,9 @@ tui_cli_run_action() {
     1) _cli_tui_wizard_auxdata ;;
     2) _cli_tui_wizard_era5 ;;
     3) _cli_tui_wizard_modis ;;
-    4) _cli_tui_wizard_shell ;;
-    5) return 1 ;;
+    4) _cli_tui_wizard_viirs ;;
+    5) _cli_tui_wizard_shell ;;
+    6) return 1 ;;
   esac
   _tui_echo_off
   tput civis 2>/dev/null || printf '\033[?25l'
@@ -2540,7 +2630,7 @@ tui_cli_run_action() {
 
 do_cli_tui() {
   local selected=0
-  local count=6
+  local count=7
   local need_draw=1
   TUI_CLI_MSG=""
   TUI_CLI_MSG_KIND="info"
@@ -2584,6 +2674,7 @@ do_cli_tui() {
       3) selected=2; tui_cli_run_action 2 || true; tui_collect_status ;;
       4) selected=3; tui_cli_run_action 3 || true; tui_collect_status ;;
       5) selected=4; tui_cli_run_action 4 || true; tui_collect_status ;;
+      6) selected=5; tui_cli_run_action 5 || true; tui_collect_status ;;
       ESC|b|B|q|Q) break ;;
       *) need_draw=0 ;;
     esac

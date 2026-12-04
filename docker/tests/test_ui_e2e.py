@@ -199,9 +199,11 @@ def test_licence_gate_then_overview(page):
     assert page.locator(".nav-item.active .nav-label").inner_text() == "Overview"
     assert "BETA" not in page.content()
     assert page.locator(".flow-card").count() == 3
-    # Version must live in the sidebar footer, not under the brand subtitle.
+    # Versions must live in the sidebar footer, not under the brand subtitle.
     assert "Version" not in page.locator(".nav-brand .nav-sub").inner_text()
-    assert "Version 0.2.0" in page.locator(".nav-foot .nav-version").inner_text()
+    nav_ver = page.locator(".nav-foot .nav-version").inner_text()
+    assert "Polymer-GUI v0.2.0" in nav_ver
+    assert "Polymer v4.18" in nav_ver
     page.wait_for_selector(".nav-foot .nav-update-pill")
     assert "Update v0.3.0" in page.locator(".nav-foot .nav-update-pill").inner_text()
     assert page.locator(".update-banner").count() == 1

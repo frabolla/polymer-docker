@@ -105,6 +105,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "sidebar.language": {"en": "Language", "it": "Lingua"},
     "sidebar.expand": {"en": "Show sidebar", "it": "Mostra barra laterale"},
     "sidebar.version": {"en": "Version {v}", "it": "Versione {v}"},
+    "sidebar.versions": {"en": "Polymer-GUI {gui} · Polymer {core}", "it": "Polymer-GUI {gui} · Polymer {core}"},
     "tab.history": {"en": "History", "it": "Cronologia"},
 
     # -- running job panel

@@ -1,4 +1,5 @@
 """API and security tests for the FastAPI server."""
+from pathlib import Path
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
@@ -101,6 +102,14 @@ def test_bootstrap_returns_expected_sections(client):
         assert key in data
     assert data["lang"] in data["languages"]
     assert "PARAM_GROUPS" in data["schema"]
+    assert data["schema"]["L2_FLAGS"]["POSTFILTER"] == 256
+    import importlib.util
+    common_path = Path(__file__).resolve().parents[2] / "polymer" / "common.py"
+    spec = importlib.util.spec_from_file_location("polymer_common", common_path)
+    polymer_common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(polymer_common)
+    expected_flags = {**polymer_common.L2FLAGS, **polymer_common.L2FLAGS_POLYMER}
+    assert data["schema"]["L2_FLAGS"] == expected_flags
     assert data["setup"]["licence_accepted"] is False
 
 

@@ -1239,7 +1239,9 @@ function Show-CliHelp {
         Write-Host "  ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]"
         Write-Host "      Scarica i dati meteo Copernicus ERA5 in /data/ancillary/ERA5"
         Write-Host "  ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [opzioni]"
-        Write-Host "      Applica la maschera nuvole MODIS (CLOUD_EDGE) a un L2 Polymer"
+        Write-Host "      Applica la maschera nuvole MODIS (CLOUD_EDGE, POSTFILTER) a un L2 Polymer"
+        Write-Host "  ${C_TEAL}postprocess_viirs${C_RESET} | viirs <file.nc> <dir_out> [opzioni]"
+        Write-Host "      Applica la maschera nuvole VIIRS (CLOUD_EDGE) a un L2 Polymer"
         Write-Host "  ${C_TEAL}shell${C_RESET}"
         Write-Host "      Apre una shell bash interattiva nell'ambiente conda 'polymer'"
         Write-Host "  ${C_TEAL}exec${C_RESET} <comando...>"
@@ -1265,7 +1267,9 @@ function Show-CliHelp {
         Write-Host "  ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]"
         Write-Host "      Download Copernicus ERA5 ancillary data into /data/ancillary/ERA5"
         Write-Host "  ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [options]"
-        Write-Host "      Add MODIS CLOUD_EDGE cloud mask to a Polymer L2 NetCDF product"
+        Write-Host "      Add MODIS CLOUD_EDGE and POSTFILTER mask to a Polymer L2 NetCDF product"
+        Write-Host "  ${C_TEAL}postprocess_viirs${C_RESET} | viirs <file.nc> <dir_out> [options]"
+        Write-Host "      Add VIIRS CLOUD_EDGE cloud mask to a Polymer L2 NetCDF product"
         Write-Host "  ${C_TEAL}shell${C_RESET}"
         Write-Host "      Open an interactive bash shell inside the 'polymer' conda environment"
         Write-Host "  ${C_TEAL}exec${C_RESET} <command...>"
@@ -1316,20 +1320,23 @@ function Invoke-CliPolymer {
     Invoke-InContainer $cmd
 }
 
-function Invoke-CliPostprocessModis {
-    param([string[]]$SubArgs = @())
+function Invoke-CliPostprocess {
+    param(
+        [string]$ModuleName,
+        [string[]]$ValFlags,
+        [string[]]$SubArgs = @()
+    )
     $mappedArgs = @()
     $posIdx = 0
     $expectVal = $false
     $outDir = ""
-    $valFlags = @("--thres_Rcloud", "--thres_Rcloud_std", "--kernel", "--dilate_l1_invalid", "--datasets")
     foreach ($arg in $SubArgs) {
         if ($expectVal) {
             $mappedArgs += $arg
             $expectVal = $false
             continue
         }
-        if ($valFlags -contains $arg) {
+        if ($ValFlags -contains $arg) {
             $mappedArgs += $arg
             $expectVal = $true
         } elseif ($arg.StartsWith("-")) {
@@ -1363,8 +1370,20 @@ function Invoke-CliPostprocessModis {
         }
     }
 
-    $cmd = @("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.postprocess_modis") + $mappedArgs
+    $cmd = @("micromamba", "run", "-n", "polymer", "python", "-m", $ModuleName) + $mappedArgs
     Invoke-InContainer $cmd
+}
+
+function Invoke-CliPostprocessModis {
+    param([string[]]$SubArgs = @())
+    $valFlags = @("--thres_Rcloud", "--thres_Rcloud_std", "--kernel", "--dilate_l1_invalid", "--thres_postfilter_std", "--postfilter_kernel", "--datasets")
+    Invoke-CliPostprocess "polymer.postprocess_modis" $valFlags $SubArgs
+}
+
+function Invoke-CliPostprocessViirs {
+    param([string[]]$SubArgs = @())
+    $valFlags = @("--thres_Rcloud", "--thres_Rnir", "--thres_Rgli", "--thres_Rcloud_std", "--datasets")
+    Invoke-CliPostprocess "polymer.postprocess_viirs" $valFlags $SubArgs
 }
 
 function Do-Cli {
@@ -1393,6 +1412,8 @@ function Do-Cli {
         "era5"           { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.ancillary_era5") + $rest) }
         "postprocess_modis" { Invoke-CliPostprocessModis $rest }
         "modis"             { Invoke-CliPostprocessModis $rest }
+        "postprocess_viirs" { Invoke-CliPostprocessViirs $rest }
+        "viirs"             { Invoke-CliPostprocessViirs $rest }
         "shell"     { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "bash") + $rest) }
         "exec" {
             if ($rest.Count -eq 0) {
@@ -1648,7 +1669,8 @@ function Draw-CliTui {
         "2  $(Msg 'polymer.get_auxdata (download auxdata)' 'polymer.get_auxdata (scarica dati aux)')",
         "3  $(Msg 'polymer.ancillary_era5 (download ERA5)' 'polymer.ancillary_era5 (scarica ERA5)')",
         "4  $(Msg 'polymer.postprocess_modis (MODIS cloud)' 'polymer.postprocess_modis (nubi MODIS)')",
-        "5  $(Msg 'Interactive shell (polymer env)' 'Shell interattiva (ambiente polymer)')",
+        "5  $(Msg 'polymer.postprocess_viirs (VIIRS cloud)' 'polymer.postprocess_viirs (nubi VIIRS)')",
+        "6  $(Msg 'Interactive shell (polymer env)' 'Shell interattiva (ambiente polymer)')",
         "b  $(Msg 'Back to main menu' 'Torna al menu principale')"
     )
 
@@ -1671,7 +1693,7 @@ function Draw-CliTui {
     } else {
         $lines.Add($clr)
     }
-    $hint = Msg "Up/Down Move  |  Enter Run  |  1-5 Shortcut  |  b/Esc Back" "Su/Giu Muovi  |  Invio Esegui  |  1-5 Tasto rapido  |  b/Esc Indietro"
+    $hint = Msg "Up/Down Move  |  Enter Run  |  1-6 Shortcut  |  b/Esc Back" "Su/Giu Muovi  |  Invio Esegui  |  1-6 Tasto rapido  |  b/Esc Indietro"
     $lines.Add("  $C_DIM$hint$C_RESET$clr")
 
     $tail = if ($Script:UseAnsi) { "$ESC[J$ESC[?2026l" } else { "" }
@@ -1844,10 +1866,11 @@ function Invoke-CliWizardEra5 {
     Pause-Prompt
 }
 
-function Invoke-CliWizardModis {
+function Select-CliOutputNcFile {
+    param([string]$ModuleTitle)
     $hostDirs = Resolve-HostDirs
     $hostOut = $hostDirs.Output.Replace("/", "\")
-    Write-Host "${C_BTEAL}polymer.postprocess_modis${C_RESET}"
+    Write-Host "${C_BTEAL}$ModuleTitle${C_RESET}"
     Write-Host "${C_DIM}$(Msg 'Output folder:' 'Cartella Output:') $hostOut${C_RESET}"
     Write-Host ""
 
@@ -1873,7 +1896,7 @@ function Invoke-CliWizardModis {
     if (-not $rawFile) {
         $Script:TuiCliMsg = Msg "Cancelled" "Operazione annullata"
         $Script:TuiCliMsgKind = "info"
-        return
+        return $null
     }
     if ($ncFiles.Count -gt 0 -and $rawFile -match '^\d+$') {
         $num = [int]$rawFile
@@ -1881,6 +1904,12 @@ function Invoke-CliWizardModis {
             $rawFile = $ncFiles[$num - 1]
         }
     }
+    return $rawFile
+}
+
+function Invoke-CliWizardModis {
+    $rawFile = Select-CliOutputNcFile "polymer.postprocess_modis"
+    if (-not $rawFile) { return }
 
     $rawDir = Read-Host (Msg "Output directory in /data/output/ [modis_post]" "Cartella output in /data/output/ [modis_post]")
     if (-not $rawDir) { $rawDir = "modis_post" }
@@ -1894,6 +1923,10 @@ function Invoke-CliWizardModis {
     if ($v) { $extra += @("--kernel", $v) }
     $v = Read-Host (Msg "Optional --dilate_l1_invalid [HxW or none, default 3x3]" "Opzionale --dilate_l1_invalid [HxW o none, default 3x3]")
     if ($v) { $extra += @("--dilate_l1_invalid", $v) }
+    $v = Read-Host (Msg "Optional --thres_postfilter_std [0.004 or none]" "Opzionale --thres_postfilter_std [0.004 o none]")
+    if ($v) { $extra += @("--thres_postfilter_std", $v) }
+    $v = Read-Host (Msg "Optional --postfilter_kernel [HxW or none, default 3x5]" "Opzionale --postfilter_kernel [HxW o none, default 3x5]")
+    if ($v) { $extra += @("--postfilter_kernel", $v) }
     $v = Read-Host (Msg "Optional --datasets [comma-separated, Enter for all]" "Opzionale --datasets [separati da virgola, Invio per tutti]")
     if ($v) { $extra += @("--datasets", $v) }
     $v = Read-Host (Msg "Disable compression (--no-compress)? [y/N]" "Disabilitare compressione (--no-compress)? [s/N]")
@@ -1906,6 +1939,39 @@ function Invoke-CliWizardModis {
         $Script:TuiCliMsgKind = "ok"
     } else {
         $Script:TuiCliMsg = "x $(Msg 'postprocess_modis failed' 'postprocess_modis fallito')"
+        $Script:TuiCliMsgKind = "err"
+    }
+    Pause-Prompt
+}
+
+function Invoke-CliWizardViirs {
+    $rawFile = Select-CliOutputNcFile "polymer.postprocess_viirs"
+    if (-not $rawFile) { return }
+
+    $rawDir = Read-Host (Msg "Output directory in /data/output/ [viirs_post]" "Cartella output in /data/output/ [viirs_post]")
+    if (-not $rawDir) { $rawDir = "viirs_post" }
+
+    $extra = @()
+    $v = Read-Host (Msg "Optional --thres_Rcloud [Enter to keep disabled]" "Opzionale --thres_Rcloud [Invio per disabilitato]")
+    if ($v) { $extra += @("--thres_Rcloud", $v) }
+    $v = Read-Host (Msg "Optional --thres_Rnir [0.05]" "Opzionale --thres_Rnir [0.05]")
+    if ($v) { $extra += @("--thres_Rnir", $v) }
+    $v = Read-Host (Msg "Optional --thres_Rgli [0.05]" "Opzionale --thres_Rgli [0.05]")
+    if ($v) { $extra += @("--thres_Rgli", $v) }
+    $v = Read-Host (Msg "Optional --thres_Rcloud_std [0.012 or none]" "Opzionale --thres_Rcloud_std [0.012 o none]")
+    if ($v) { $extra += @("--thres_Rcloud_std", $v) }
+    $v = Read-Host (Msg "Optional --datasets [comma-separated, Enter for all]" "Opzionale --datasets [separati da virgola, Invio per tutti]")
+    if ($v) { $extra += @("--datasets", $v) }
+    $v = Read-Host (Msg "Disable compression (--no-compress)? [y/N]" "Disabilitare compressione (--no-compress)? [s/N]")
+    if ($v -match "^(y|yes|s|si)$") { $extra += "--no-compress" }
+
+    Write-Host ""
+    Invoke-CliPostprocessViirs (@($rawFile, $rawDir) + $extra)
+    if ($Script:LastCliExitCode -eq 0) {
+        $Script:TuiCliMsg = "v $(Msg 'postprocess_viirs completed' 'postprocess_viirs completato')"
+        $Script:TuiCliMsgKind = "ok"
+    } else {
+        $Script:TuiCliMsg = "x $(Msg 'postprocess_viirs failed' 'postprocess_viirs fallito')"
         $Script:TuiCliMsgKind = "err"
     }
     Pause-Prompt
@@ -1936,8 +2002,9 @@ function Invoke-CliTuiAction {
         1 { Invoke-CliWizardAuxdata }
         2 { Invoke-CliWizardEra5 }
         3 { Invoke-CliWizardModis }
-        4 { Invoke-CliWizardShell }
-        5 { return $false }
+        4 { Invoke-CliWizardViirs }
+        5 { Invoke-CliWizardShell }
+        6 { return $false }
     }
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
@@ -1946,7 +2013,7 @@ function Invoke-CliTuiAction {
 
 function Do-CliTui {
     $selected = 0
-    $count = 6
+    $count = 7
     $needDraw = $true
     $Script:TuiCliMsg = ""
     $Script:TuiCliMsgKind = "info"
@@ -1986,7 +2053,7 @@ function Do-CliTui {
             $cont = Invoke-CliTuiAction $selected
             if (-not $cont) { break }
             Update-TuiStatus
-        } elseif ($ch -ge '1' -and $ch -le '5') {
+        } elseif ($ch -ge '1' -and $ch -le '6') {
             $idx = [int][string]$ch - 1
             $selected = $idx
             $null = Invoke-CliTuiAction $idx

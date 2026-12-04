@@ -104,6 +104,11 @@ def test_make_flags_png_summary_and_single(tmp_path):
     assert out_land.exists() and out_land.stat().st_size > 0
     assert "LAND" in desc_land
 
+    out_pf = tmp_path / "flags_postfilter.png"
+    desc_pf = quicklook.make_flags_png(p, str(out_pf), flag_name="POSTFILTER")
+    assert out_pf.exists() and out_pf.stat().st_size > 0
+    assert "POSTFILTER" in desc_pf
+
 
 def test_export_geotiff(tmp_path):
     pytest.importorskip("rasterio")

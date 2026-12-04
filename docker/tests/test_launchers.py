@@ -109,6 +109,7 @@ def test_unix_tui_cli_submenu_box_lines_have_uniform_width():
             assert "polymer.get_auxdata" in joined
             assert "polymer.ancillary_era5" in joined
             assert "polymer.postprocess_modis" in joined
+            assert "polymer.postprocess_viirs" in joined
 
 
 def test_unix_cli_path_mapping(tmp_path):
@@ -172,7 +173,7 @@ def test_unix_cli_help_and_dispatch_with_mock_docker(tmp_path):
                 text=True,
             )
             assert res.returncode == 0, res.stderr
-            for kw in ("polymer", "get_auxdata", "ancillary_era5", "postprocess_modis", "shell", "exec"):
+            for kw in ("polymer", "get_auxdata", "ancillary_era5", "postprocess_modis", "postprocess_viirs", "shell", "exec"):
                 assert kw in res.stdout
 
     # Unknown cli subcommand and empty cli exec must fail
@@ -243,7 +244,8 @@ exit 0
     for cmd_args in (
         ["cli", "auxdata"],
         ["cli", "era5", "2024-01-01", "2024-01-02", "--time_resolution", "3"],
-        ["cli", "modis", "out.nc", "modis_out", "--kernel", "3x3", "--no-compress"],
+        ["cli", "modis", "out.nc", "modis_out", "--kernel", "3x3", "--thres_postfilter_std", "0.004", "--postfilter_kernel", "3x5", "--no-compress"],
+        ["cli", "viirs", "out.nc", "viirs_out", "--thres_Rnir", "0.06", "--thres_Rcloud_std", "none", "--no-compress"],
         ["cli", "exec", "python", "--version"],
         ["cli", "polymer", "-fmt", "hdf4", "scene.SEN3", "out.hdf"],
     ):
@@ -256,13 +258,15 @@ exit 0
         assert res_run.returncode == 0, f"{cmd_args}: {res_run.stderr}"
 
     exec_lines = [ln for ln in log_file.read_text(encoding="utf-8").splitlines() if ln.startswith("ARGS:exec ")]
-    assert len(exec_lines) == 5
+    assert len(exec_lines) == 6
     assert "micromamba run -n polymer python -m polymer.get_auxdata" in exec_lines[0]
     assert "micromamba run -n polymer python -m polymer.ancillary_era5 2024-01-01 2024-01-02 --time_resolution 3" in exec_lines[1]
-    assert "micromamba run -n polymer python -m polymer.postprocess_modis /data/output/out.nc /data/output/modis_out --kernel 3x3 --no-compress" in exec_lines[2]
-    assert "micromamba run -n polymer python --version" in exec_lines[3]
-    assert "_c.run_with_earthdata(main, sys.argv[1:]) -fmt hdf4 /data/input/scene.SEN3 /data/output/out.hdf" in exec_lines[4]
+    assert "micromamba run -n polymer python -m polymer.postprocess_modis /data/output/out.nc /data/output/modis_out --kernel 3x3 --thres_postfilter_std 0.004 --postfilter_kernel 3x5 --no-compress" in exec_lines[2]
+    assert "micromamba run -n polymer python -m polymer.postprocess_viirs /data/output/out.nc /data/output/viirs_out --thres_Rnir 0.06 --thres_Rcloud_std none --no-compress" in exec_lines[3]
+    assert "micromamba run -n polymer python --version" in exec_lines[4]
+    assert "_c.run_with_earthdata(main, sys.argv[1:]) -fmt hdf4 /data/input/scene.SEN3 /data/output/out.hdf" in exec_lines[5]
     assert (fake_repo / "data" / "output" / "modis_out").is_dir()
+    assert (fake_repo / "data" / "output" / "viirs_out").is_dir()
 
 
 def test_windows_launcher_cli_parity_and_structure():
@@ -287,6 +291,9 @@ def test_windows_launcher_cli_parity_and_structure():
         "polymer.get_auxdata",
         "polymer.ancillary_era5",
         "polymer.postprocess_modis",
+        "polymer.postprocess_viirs",
+        "--thres_postfilter_std",
+        "--postfilter_kernel",
         "--entrypoint=",
         "docker desktop stop",
         "WebShutdownTriggered",

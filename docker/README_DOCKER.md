@@ -86,7 +86,7 @@ automatically starts Docker Desktop if it is closed):
 > docker compose -f docker/docker-compose.yml up --build
 > ```
 >
-> **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` in Windows Terminal / Command Prompt, or `.\start-polymer.ps1 cli help` in PowerShell) to run `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
+> **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` in Windows Terminal / Command Prompt, or `.\start-polymer.ps1 cli help` in PowerShell) to run `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, `polymer.postprocess_viirs`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
 
 ## 4. First-time setup (in the interface)
 

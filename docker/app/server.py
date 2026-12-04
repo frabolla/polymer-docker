@@ -303,6 +303,7 @@ def _setup_snapshot() -> dict:
         "configured": bool(modules_ok and ok_aux and (has_creds or skip_creds)),
         "free_space_mb": round(status.free_space_mb(), 1),
         "version": status.app_version(),
+        "polymer_version": status.polymer_version(),
         "workdirs": status.load_workdirs(),
         "aux_job": aux_job.status(),
     }
