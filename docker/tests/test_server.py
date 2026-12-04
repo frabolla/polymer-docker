@@ -342,13 +342,31 @@ def test_shutdown_writes_signal_and_schedules_exit(client, monkeypatch):
 
     resp = client.post("/api/shutdown", json={"quit_docker_desktop": True})
     assert resp.status_code == 200
-    assert resp.json() == {"ok": True, "quit_docker_desktop": True}
+    assert resp.json() == {"ok": True, "quit_docker_desktop": True, "close_browser_tab": False}
     assert scheduled == [True]
 
     flag = server._shutdown_flag_path()
     assert flag.is_file()
     data = _json.loads(flag.read_text(encoding="utf-8"))
     assert data["quit_docker_desktop"] is True
+    assert data["close_browser_tab"] is False
+
+    resp2 = client.post("/api/shutdown", json={"quit_docker_desktop": False, "close_browser_tab": True})
+    assert resp2.status_code == 200
+    assert resp2.json() == {"ok": True, "quit_docker_desktop": False, "close_browser_tab": True}
+    assert _json.loads(flag.read_text(encoding="utf-8"))["close_browser_tab"] is True
+
+
+def test_default_multiprocessing_is_two():
+    import params_schema
+
+    common_mp = next(p for p in params_schema.COMMON_PARAMS if p["name"] == "multiprocessing")
+    crop_group = next(g for g in params_schema.PARAM_GROUPS if g["id"] == "crop")
+    group_mp = next(p for p in crop_group["params"] if p["name"] == "multiprocessing")
+    assert common_mp["default"] == 2
+    assert group_mp["default"] == 2
+    cfg = server._build_job_cfg({"input": "scene.SEN3"})
+    assert cfg["polymer_kwargs"]["multiprocessing"] == 2
 
 
 def test_profiles_crud_and_safe_names(client):

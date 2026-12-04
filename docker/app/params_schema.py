@@ -133,7 +133,7 @@ PRESETS = ["none", "v3_5", "minabs2_OLCI", "minabs2_MSI"]
 
 # Common fields, kept for backward compatibility.
 COMMON_PARAMS = [
-    {"name": "multiprocessing", "type": "int", "default": -1},
+    {"name": "multiprocessing", "type": "int", "default": 2},
     {"name": "sline", "type": "int", "default": 0},
     {"name": "eline", "type": "int", "default": -1},
     {"name": "scol", "type": "int", "default": 0},
@@ -162,7 +162,7 @@ PARAM_GROUPS = [
         "id": "crop",
         "api": "both",
         "params": [
-            {"name": "multiprocessing", "type": "int", "default": -1, "min": -1, "max": 128},
+            {"name": "multiprocessing", "type": "int", "default": 2, "min": -1, "max": 128},
             {"name": "sline", "type": "int", "default": 0, "min": 0},
             {"name": "eline", "type": "int", "default": -1, "min": -1},
             {"name": "scol", "type": "int", "default": 0, "min": 0},

@@ -66,7 +66,7 @@
   // Only used when /api/bootstrap fails, i.e. before the i18n bundle is available.
   const BOOT_RELOAD_LABEL = { en: "Reload", it: "Ricarica" };
 
-  const VIEWS = ["overview", "setup", "run", "activity", "results", "guide"];
+  const VIEWS = ["overview", "setup", "run", "activity", "results", "guide", "settings"];
   const STEPS = ["scenes", "essentials", "masks", "tuning", "review"];
   const NON_PREFLIGHT_FIELDS = new Set(["execMode", "maxWorkers", "balanceCores"]);
 
@@ -187,6 +187,8 @@
     newFolderName: "",
     profileNameDraft: "",
     shutdownQuitDesktop: false,
+    shutdownCloseTab: false,
+    shutdownTabBlocked: false,
     shutdownBusy: false,
     shutdownError: "",
     shutdownDone: false,
@@ -397,6 +399,7 @@
     activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
     results: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
     guide: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
     power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
     moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
@@ -1391,6 +1394,7 @@
       { id: "activity", label: t("ui.nav.activity"), icon: "activity", badge: busy ? String(busy) : "", badgeKind: "live" },
       { id: "results", label: t("ui.nav.results"), icon: "results", badge: state.outputs.length ? String(state.outputs.length) : "", badgeKind: "muted" },
       { id: "guide", label: t("ui.nav.guide"), icon: "guide" },
+      { id: "settings", label: t("ui.nav.settings"), icon: "settings" },
     ];
   }
 
@@ -1441,6 +1445,7 @@
     activity: ["ui.nav.activity", "ui.page.activity_sub"],
     results: ["ui.nav.results", "ui.page.results_sub"],
     guide: ["ui.nav.guide", "ui.page.guide_sub"],
+    settings: ["ui.nav.settings", "ui.page.settings_sub"],
   };
 
   function renderTopbar() {
@@ -1519,6 +1524,7 @@
     else if (view === "activity") html = renderActivity();
     else if (view === "results") html = renderResults();
     else if (view === "guide") html = renderGuide();
+    else if (view === "settings") html = renderSettings();
     else html = renderOverview();
     mount.innerHTML = `<div class="page-inner page-${view}">${html}</div>`;
     if (view === "run") {
@@ -1659,6 +1665,7 @@
           <div class="shutdown-ico">${icon("power", 30)}</div>
           <h2>${esc(t("shutdown.done_title"))}</h2>
           <p>${esc(t(descKey))}</p>
+          ${state.shutdownTabBlocked ? callout("info", esc(t("shutdown.close_tab_blocked"))) : ""}
           <button type="button" class="btn btn-primary" data-action="close-tab">${esc(t("shutdown.close_tab"))}</button>
         </div>
       </div>
@@ -3228,6 +3235,52 @@
     `;
   }
 
+  // ============================================================ SETTINGS
+  function renderSettings() {
+    const curTheme = ["light", "dark"].includes(state.theme) ? state.theme : "auto";
+    const themeOptions = [
+      { id: "light", icon: "sun" },
+      { id: "dark", icon: "moon" },
+      { id: "auto", icon: "auto" },
+    ];
+    return `
+      <section class="card">
+        ${sectionHead("settings", t("ui.settings.theme_title"), esc(t("ui.settings.theme_sub")))}
+        <div class="tiles tiles-3" role="group" aria-label="${esc(t("ui.settings.theme_title"))}">
+          ${themeOptions.map((opt) => {
+            const active = curTheme === opt.id;
+            return `
+              <button type="button" class="tile tile-btn${active ? " selected" : ""}" data-action="set-theme" data-theme="${opt.id}" aria-pressed="${active}">
+                <span class="tile-ico">${icon(opt.icon, 18)}</span>
+                <span class="tile-body">
+                  <strong>${esc(t(`ui.settings.theme_${opt.id}`))}</strong>
+                  <span class="muted small">${esc(t(`ui.settings.theme_${opt.id}_desc`))}</span>
+                </span>
+              </button>`;
+          }).join("")}
+        </div>
+      </section>
+      <section class="card">
+        ${sectionHead("globe", t("ui.settings.lang_title"), esc(t("ui.settings.lang_sub")))}
+        <div class="tiles tiles-2" role="group" aria-label="${esc(t("ui.settings.lang_title"))}">
+          ${Object.entries(state.languages).map(([code, label]) => {
+            const active = code === state.lang;
+            const descKey = `ui.settings.lang_${code}_desc`;
+            const desc = state.strings && state.strings[descKey] ? t(descKey) : "";
+            return `
+              <button type="button" class="tile tile-btn${active ? " selected" : ""}" data-action="lang" data-lang="${esc(code)}" lang="${esc(code)}" aria-pressed="${active}">
+                <span class="tile-ico tile-flag">${flag(code)}</span>
+                <span class="tile-body">
+                  <strong>${esc(label)}</strong>
+                  ${desc ? `<span class="muted small">${esc(desc)}</span>` : ""}
+                </span>
+              </button>`;
+          }).join("")}
+        </div>
+      </section>
+    `;
+  }
+
   // ============================================================ MODALS
   function renderModal() {
     const mount = document.getElementById("modal-root");
@@ -3286,6 +3339,10 @@
         <label class="tile-check">
           <input type="checkbox" data-ui="shutdown-desktop"${state.shutdownQuitDesktop ? " checked" : ""}${state.shutdownBusy ? " disabled" : ""}>
           <span><strong>${esc(t("shutdown.ask_docker_desktop"))}</strong><br><span class="muted small">${esc(t("shutdown.ask_docker_desktop_hint"))}</span></span>
+        </label>
+        <label class="tile-check">
+          <input type="checkbox" data-ui="shutdown-close-tab"${state.shutdownCloseTab ? " checked" : ""}${state.shutdownBusy ? " disabled" : ""}>
+          <span><strong>${esc(t("shutdown.ask_close_tab"))}</strong><br><span class="muted small">${esc(t("shutdown.ask_close_tab_hint"))}</span></span>
         </label>
       </div>
       <div class="modal-actions">
@@ -3716,6 +3773,9 @@
       case "shutdown-desktop":
         state.shutdownQuitDesktop = el.checked;
         break;
+      case "shutdown-close-tab":
+        state.shutdownCloseTab = el.checked;
+        break;
       case "wd":
         state.workdirDraft[el.dataset.key] = el.value;
         break;
@@ -3896,6 +3956,16 @@
       applyTheme();
       const mount = document.getElementById("theme-mount");
       if (mount) mount.innerHTML = themeButton();
+      if (state.route.view === "settings") renderPage();
+    },
+    "set-theme": (el) => {
+      const next = el.dataset.theme;
+      state.theme = ["light", "dark", "auto"].includes(next) ? next : "auto";
+      lsSet(STORE.theme, state.theme);
+      applyTheme();
+      const mount = document.getElementById("theme-mount");
+      if (mount) mount.innerHTML = themeButton();
+      if (state.route.view === "settings") renderPage();
     },
     lang: (el) => changeLanguage(el.dataset.lang),
     "licence-accept": async (el) => {
@@ -3916,6 +3986,12 @@
         window.open("", "_self");
         window.close();
       } catch (_) {}
+      setTimeout(() => {
+        if (!window.closed && state.shutdownDone && !state.shutdownTabBlocked) {
+          state.shutdownTabBlocked = true;
+          renderAll();
+        }
+      }, 250);
     },
     "open-output": (el) => {
       clearPreview();
@@ -4495,6 +4571,7 @@
     "confirm-ok": () => closeModal(true),
     "shutdown-open": () => {
       state.shutdownError = "";
+      state.shutdownTabBlocked = false;
       state.shutdownBusy = false;
       state.modal = { kind: "shutdown" };
       renderModal();
@@ -4503,6 +4580,7 @@
       if (state.shutdownBusy) return;
       state.shutdownBusy = true;
       state.shutdownError = "";
+      state.shutdownTabBlocked = false;
       renderModal();
       if (state.sse) {
         try {
@@ -4515,16 +4593,30 @@
         state.sseRetryTimer = null;
       }
       try {
-        await api("/api/shutdown", { method: "POST", body: JSON.stringify({ quit_docker_desktop: state.shutdownQuitDesktop }) });
+        await api("/api/shutdown", {
+          method: "POST",
+          body: JSON.stringify({
+            quit_docker_desktop: state.shutdownQuitDesktop,
+            close_browser_tab: state.shutdownCloseTab,
+          }),
+        });
         state.shutdownBusy = false;
         state.shutdownDone = true;
         state.modal = null;
         document.body.classList.remove("modal-open");
         renderAll();
-        try {
-          window.open("", "_self");
-          window.close();
-        } catch (_) {}
+        if (state.shutdownCloseTab) {
+          try {
+            window.open("", "_self");
+            window.close();
+          } catch (_) {}
+          setTimeout(() => {
+            if (!window.closed && state.shutdownDone && !state.shutdownTabBlocked) {
+              state.shutdownTabBlocked = true;
+              renderAll();
+            }
+          }, 700);
+        }
       } catch (err) {
         state.shutdownBusy = false;
         state.shutdownError = t("shutdown.error", { err: errText(err) });

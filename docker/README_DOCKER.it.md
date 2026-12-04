@@ -34,42 +34,53 @@ Installa, avvia **Docker Desktop** e aspetta che l'icona della balena sia stabil
 - Pulsante verde **Code → Download ZIP** su GitHub, poi estrai la cartella;
 - oppure, se hai git: `git clone <url-del-repository>`.
 
-## 3. Avvia Polymer (TUI interattiva)
+## 3. Avvia Polymer (primo avvio e avvii successivi)
 
-Avvia il launcher per il tuo sistema (apre una **TUI interattiva** per avviare,
-fermare, riavviare, ricostruire, vedere log/RAM, scegliere le cartelle o
-consultare crediti e licenza del fork):
+### Primo avvio (build e configurazione iniziale)
 
-- **Windows** → doppio clic su `start-polymer.bat` nella cartella principale
-  (oppure `docker/launchers/Start-Polymer-Windows.bat`), oppure esegui
-  `start-polymer.bat` da Terminale / Prompt dei comandi, oppure `.\start-polymer.ps1`
-  / `.\start-polymer.bat` da PowerShell.
-  (La prima volta: sul riquadro *"Windows ha protetto il PC"*, **Ulteriori
-  informazioni → Esegui comunque**)
-- **macOS** → doppio clic su `start-polymer.command` nella cartella principale
-  (oppure `docker/launchers/Start-Polymer-macOS-Linux.command`).
-- **Linux** → da un terminale nella cartella del progetto esegui
-  `./start-polymer.command` (oppure `bash start-polymer.command`). Funziona sia
-  con Docker Desktop sia con Docker Engine + `docker-compose-plugin`.
+1. Avvia il launcher per il tuo sistema (apre una **TUI interattiva** per avviare,
+   fermare, riavviare, ricostruire, vedere log/RAM, scegliere le cartelle o
+   consultare crediti e licenza del fork):
+   - **Windows** → doppio clic su `start-polymer.bat` nella cartella principale
+     (oppure `docker/launchers/Start-Polymer-Windows.bat`), oppure esegui
+     `start-polymer.bat` da **Terminale di Windows** / Prompt dei comandi, oppure `.\start-polymer.ps1`
+     / `.\start-polymer.bat` da **PowerShell** (se PowerShell blocca gli script `.ps1` tramite `ExecutionPolicy`, usa `.\start-polymer.bat`).
+     (La prima volta: sul riquadro *"Windows ha protetto il PC"*, **Ulteriori
+     informazioni → Esegui comunque**.)
+   - **macOS** → doppio clic su `start-polymer.command` nella cartella principale
+     (oppure `docker/launchers/Start-Polymer-macOS-Linux.command`), oppure `./start-polymer.command` nel **Terminale**.
+   - **Linux** → da un terminale nella cartella del progetto esegui
+     `./start-polymer.command` (oppure `bash start-polymer.command`). Funziona sia
+     con Docker Desktop sia con Docker Engine + `docker-compose-plugin`.
 
-**macOS, sblocco una tantum.** Un launcher preso da uno ZIP scaricato viene messo
-in quarantena da Gatekeeper e perde il flag di eseguibile. Nel **Terminale**
-esegui una volta (trascina i file per non digitare i percorsi):
+2. **macOS, sblocco una tantum (solo se scaricato come ZIP).** Un launcher preso da uno ZIP scaricato viene messo
+   in quarantena da Gatekeeper e perde il flag di eseguibile. Nel **Terminale**
+   esegui una volta (trascina i file per non digitare i percorsi):
 
-```bash
-xattr -dr com.apple.quarantine  <la cartella del progetto decompressa>
-chmod +x  <la cartella del progetto decompressa>/start-polymer.command  <la cartella del progetto decompressa>/docker/launchers/Start-Polymer-macOS-Linux.command
-```
+   ```bash
+   xattr -dr com.apple.quarantine  <la cartella del progetto decompressa>
+   chmod +x  <la cartella del progetto decompressa>/start-polymer.command  <la cartella del progetto decompressa>/docker/launchers/Start-Polymer-macOS-Linux.command
+   ```
 
-Poi fai doppio clic. Se macOS lo blocca ancora, tasto destro → **Apri** →
-**Apri**, oppure **Impostazioni di Sistema → Privacy e sicurezza → Apri
-comunque**. (Con `git clone` invece dello ZIP non serve.)
+   Poi fai doppio clic. Se macOS lo blocca ancora, tasto destro → **Apri** →
+   **Apri**, oppure **Impostazioni di Sistema → Privacy e sicurezza → Apri
+   comunque**. (Con `git clone` invece dello ZIP non serve.)
 
-Nella TUI scegli **1 Avvia Polymer e apri browser**. La **prima volta** la
-costruzione richiede **10–20 minuti** (scarica ~4 GB di librerie scientifiche e
-compila i moduli di calcolo). Le volte successive l'avvio è quasi immediato.
+3. Nella TUI scegli **1 Avvia Polymer e apri browser**. La **prima volta** la
+   costruzione richiede **10–20 minuti** (scarica ~4 GB di librerie scientifiche e
+   compila i moduli di calcolo).
 
-Quando è pronto, il browser si apre da solo su **<http://localhost:8501>**.
+4. Quando è pronto, il browser si apre da solo su **<http://localhost:8501>**.
+
+### Avvii successivi (uso quotidiano)
+
+Dopo la prima build, l'avvio richiede pochi secondi (il launcher avvia anche Docker Desktop se è chiuso):
+
+- **Windows (Esplora file / Terminale di Windows / CMD):** doppio clic su `start-polymer.bat` oppure esegui `start-polymer.bat` nella cartella del progetto.
+- **Windows (PowerShell / scheda PowerShell nel Terminale di Windows):** esegui `.\start-polymer.ps1` (oppure `.\start-polymer.bat`) nella cartella del progetto.
+- **macOS (Finder / Terminale):** doppio clic su `start-polymer.command` oppure esegui `./start-polymer.command` nella cartella del progetto.
+- **Avvio diretto (senza menu TUI):** aggiungi `start` (`start-polymer.bat start`, `.\start-polymer.ps1 start`, `./start-polymer.command start`).
+- **Chiusura pulita:** clicca **Chiudi Polymer** in fondo al menu laterale della Web UI, oppure premi **`3`** (*Ferma container*) nella TUI.
 
 > In alternativa, da un terminale nella cartella del repository:
 > ```bash
@@ -116,9 +127,10 @@ Nella pagina **Preparazione** (una volta sola):
    3. **Maschere** — terra (escludi / correggi anche la terra / GSW con soglia e
       aggregazione), maschera nuvole, file maschera esterni (ritagliati in
       automatico), regioni rettangolari e bitmask di qualità.
-   4. **Regolazioni** (facoltative) — core CPU, ritaglio, tutti i parametri di
-      Polymer (i valori modificati sono segnati e ripristinabili uno per uno) ed
-      eccezioni per singola scena.
+   4. **Regolazioni** (facoltative) — core CPU (`multiprocessing`, predefinito
+      `2`; aumentando i processi in parallelo aumenta l'uso della RAM), ritaglio,
+      tutti i parametri di Polymer (i valori modificati sono segnati e
+      ripristinabili uno per uno) ed eccezioni per singola scena.
    5. **Verifica e avvio** — l'elenco dei job, esecuzione seriale o parallela
       (con bilanciamento dei core), verifica pre-avvio automatica, poi **Avvia
       correzione**.
@@ -174,7 +186,7 @@ cartella viene montata in lettura e scrittura nel container.
 | «porta 8501 già in uso» | cambia `127.0.0.1:8501:8501` in `127.0.0.1:8502:8501` in `docker/docker-compose.yml` e vai su `http://localhost:8502` |
 | Build fallita a metà | `docker compose -f docker/docker-compose.yml build --no-cache` |
 | Elaborazione più lenta del previsto su Apple Silicon | viene costruita automaticamente un'immagine `arm64` nativa. Se il tuo Docker è impostato per forzare `linux/amd64`, disattivalo così costruisce nativa. |
-| «out of memory» durante l'elaborazione | in Docker Desktop → *Settings → Resources* aumenta la RAM (consigliati ≥ 8 GB) |
+| «out of memory» durante l'elaborazione | in *Regolazioni* riduci **Numero di core CPU** (`multiprocessing`, predefinito `2`) a `0` o `1` (più processi in parallelo aumentano l'uso della RAM), oppure aumenta la RAM in Docker Desktop → *Settings → Resources* (> 8 GB) |
 | Serve più spazio disco | l'immagine + dati ausiliari occupano ~6–7 GB |
 
 ## Limiti noti

@@ -66,6 +66,9 @@ def test_frontend_only_uses_defined_keys():
         + [f"ui.mask.land_{m}" for m in params_schema.LANDMASK_MODES]
         + [f"ui.ess.anc_{a}" for a in params_schema.ANCILLARY_SOURCES if a not in ("NASA", "ERA5")]
         + [f"ui.theme.{x}" for x in ("auto", "light", "dark")]
+        + [f"ui.settings.theme_{x}" for x in ("auto", "light", "dark")]
+        + [f"ui.settings.theme_{x}_desc" for x in ("auto", "light", "dark")]
+        + [f"ui.settings.lang_{lang}_desc" for lang in i18n.LANGUAGES]
     )
     missing = [k for k in dynamic if k not in keys]
     assert not missing, f"missing dynamic ui keys: {missing}"

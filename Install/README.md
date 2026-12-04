@@ -70,9 +70,28 @@ Script: [`install-macOS-Linux.sh`](install-macOS-Linux.sh)
 
 ## Subsequent runs (using the TUI)
 
-After the first setup you do **not** need the install command again. Open the
-`polymer-docker` folder and launch the interactive TUI:
+After the first setup you do **not** need the install command again. Docker Desktop starts automatically if closed, and the Web UI opens at **<http://localhost:8501>** in a few seconds:
 
-- **Windows:** double-click `start-polymer.bat`, run `start-polymer.bat` in Command Prompt / Terminal, or run `.\start-polymer.ps1` (or `.\start-polymer.bat`) in PowerShell
-- **macOS:** double-click `start-polymer.command`
-- **Linux:** run `./start-polymer.command` in Terminal
+- **Windows 10 / 11:**
+  - **File Explorer:** open `%USERPROFILE%\polymer-docker` (or your install folder) and double-click **`start-polymer.bat`**.
+  - **Windows Terminal (Command Prompt tab):**
+    ```bat
+    cd %USERPROFILE%\polymer-docker
+    start-polymer.bat
+    ```
+  - **PowerShell (or Windows Terminal PowerShell tab):**
+    ```powershell
+    cd $HOME\polymer-docker
+    .\start-polymer.ps1
+    ```
+    *(If PowerShell blocks `.ps1` scripts due to `ExecutionPolicy`, run `.\start-polymer.bat` instead.)*
+- **macOS:**
+  - **Finder:** open `~/polymer-docker` (or your install folder) and double-click **`start-polymer.command`**.
+  - **Terminal:**
+    ```bash
+    cd ~/polymer-docker
+    ./start-polymer.command
+    ```
+- **Linux:** open a terminal in `~/polymer-docker` and run `./start-polymer.command`.
+
+In the TUI menu, press **`1`** (*Start Polymer and open browser*) — or pass `start` directly (`start-polymer.bat start`, `.\start-polymer.ps1 start`, `./start-polymer.command start`) to skip the menu. To stop cleanly, click **Quit Polymer** in the Web UI or press **`3`** in the TUI.

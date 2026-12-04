@@ -323,7 +323,7 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("polymer_kwargs must be an object")
     # Strip empty/None optional JSON parameters so Polymer defaults apply cleanly.
     pk = {k: v for k, v in raw_pk.items() if v is not None and v != ""}
-    pk.setdefault("multiprocessing", -1)
+    pk.setdefault("multiprocessing", 2)
 
     adv_text = item.get("advanced_text") or ""
     if adv_text:
@@ -441,6 +441,7 @@ class CancelReq(BaseModel):
 
 class ShutdownReq(BaseModel):
     quit_docker_desktop: bool = False
+    close_browser_tab: bool = False
 
 
 class PreflightReq(BaseModel):
@@ -1344,9 +1345,11 @@ def chime():
 async def shutdown_app(req: ShutdownReq | None = None):
     """Signal the host launcher to stop Docker/script and gracefully terminate the server."""
     quit_desktop = bool(req.quit_docker_desktop) if req else False
+    close_tab = bool(req.close_browser_tab) if req else False
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
         "quit_docker_desktop": quit_desktop,
+        "close_browser_tab": close_tab,
         "requested_at": datetime.now().isoformat(),
     }
     _shutdown_flag_path().write_text(json.dumps(payload), encoding="utf-8")
@@ -1355,4 +1358,4 @@ async def shutdown_app(req: ShutdownReq | None = None):
     except Exception:
         pass
     _schedule_self_shutdown()
-    return {"ok": True, "quit_docker_desktop": quit_desktop}
+    return {"ok": True, "quit_docker_desktop": quit_desktop, "close_browser_tab": close_tab}

@@ -288,8 +288,15 @@ def test_windows_launcher_cli_parity_and_structure():
         "polymer.ancillary_era5",
         "polymer.postprocess_modis",
         "--entrypoint=",
+        "docker desktop stop",
+        "WebShutdownTriggered",
     ):
         assert expected in text, f"Missing in polymer-tui.ps1: {expected}"
+
+    unix_text = UNIX_TUI.read_text(encoding="utf-8")
+    assert "docker desktop stop" in unix_text
+    assert "_close_browser_tabs" in unix_text
+    assert "close_browser_tab" in unix_text
 
     assert text.rstrip().endswith("exit 0")
     for ps1 in (WIN_TUI, WIN_PS1_LAUNCHER, WIN_INSTALL):

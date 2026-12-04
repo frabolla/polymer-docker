@@ -212,9 +212,10 @@ an account now, click **Skip meteorological credentials for now**.
       switch and thresholds, an optional external mask file, rectangular
       regions, and (folded) the pixel quality bitmasks. Defaults are fine for
       most uses.
-   4. **Fine-tuning** — optional: CPU cores, a crop of the scene, every Polymer
-      parameter (a changed value gets an orange dot and a reset button) and, with
-      several scenes, per-scene overrides.
+   4. **Fine-tuning** — optional: CPU cores (`multiprocessing`, defaults to `2` to
+      keep RAM usage low; increasing parallel processes increases RAM usage), a
+      crop of the scene, every Polymer parameter (a changed value gets an orange
+      dot and a reset button) and, with several scenes, per-scene overrides.
    5. **Check & launch** — a table shows exactly what will run. Choose
       **Serial** or **Parallel** execution. A **pre-run check** runs by itself
       and lists any problem. Then click **Launch correction**.
@@ -301,7 +302,7 @@ Open **Docker Desktop**, then click the **gear icon ⚙ (Settings)** at the top.
 | Message **"port 8501 already in use"** | Another program is using that number. Close it, or open `docker/docker-compose.yml` with a text editor (Notepad / TextEdit), change `127.0.0.1:8501:8501` to `127.0.0.1:8502:8501`, save, restart Polymer, and use <http://localhost:8502>. |
 | Build stops with **"load metadata for docker.io/mambaorg/micromamba …"** or a network / TLS error | Docker could not reach Docker Hub. Check you are online; if you use a **VPN or a company proxy**, disconnect it (or have IT allow `hub.docker.com` / `registry-1.docker.io`); wait a minute and double-click the launcher again. The launcher now retries the download automatically. |
 | Auxiliary-data download or credential check fails with **"Name or service not known"** / **"Temporary failure in name resolution"** | The container cannot resolve internet addresses. Make sure your host has internet access; if you are behind a VPN or public Wi-Fi, Polymer now uses the host's DNS automatically. If your network still needs a specific DNS server, set `POLYMER_DNS=<ip>` in `docker/docker-compose.yml` (or restart Docker Desktop: right-click the whale → **Restart**). |
-| Processing stops with **"out of memory"** | Docker Desktop → ⚙ **Settings → Resources** → raise **Memory** to 8 GB+ → **Apply & restart**. |
+| Processing stops with **"out of memory"** | In **New correction → Fine-tuning**, reduce **Number of CPU cores** (`multiprocessing`, default `2` — set `0` or `1` to minimize RAM usage; higher values use more RAM). Alternatively, in Docker Desktop → ⚙ **Settings → Resources** → raise **Memory** above 8 GB → **Apply & restart**. |
 | Processing is **slower than expected on an Apple Silicon Mac** | A native Apple-Silicon version is built automatically. If it still feels emulated, check Docker Desktop is not forcing "Rosetta" / `linux/amd64` for this image. |
 | Nothing works, you want a clean slate | Docker Desktop → 🐞 **Troubleshoot → Clean / Purge data**, then redo Part 4. |
 

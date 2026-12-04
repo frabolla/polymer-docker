@@ -40,6 +40,7 @@ if (-not $Version) { $Version = "dev" }
 $Command = ""
 $Script:SubCliArgs = @()
 $Script:LastCliExitCode = 0
+$Script:WebShutdownTriggered = $false
 for ($i = 0; $i -lt $CliArgs.Count; $i++) {
     $tok = [string]$CliArgs[$i]
     $low = $tok.ToLower()
@@ -1827,9 +1828,23 @@ function Invoke-TuiAction {
 }
 
 function Stop-DockerDesktop {
-    try {
-        Get-Process -Name "Docker Desktop" -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
-    } catch {}
+    $dockerCli = Get-Command docker -ErrorAction SilentlyContinue
+    if ($dockerCli) {
+        try {
+            & docker desktop stop --timeout 20 2>$null | Out-Null
+        } catch {}
+    }
+    foreach ($pname in @("Docker Desktop", "com.docker.backend", "com.docker.build", "com.docker.proxy", "vpnkit")) {
+        try {
+            Get-Process -Name $pname -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        } catch {}
+    }
+    $wslCli = Get-Command wsl.exe -ErrorAction SilentlyContinue
+    if ($wslCli) {
+        try {
+            & wsl.exe --terminate docker-desktop 2>$null | Out-Null
+        } catch {}
+    }
 }
 
 function Invoke-WebShutdown {
@@ -1844,6 +1859,7 @@ function Invoke-WebShutdown {
         } catch {}
         Remove-Item -Path $ShutdownReqFile -Force -ErrorAction SilentlyContinue
     }
+    $Script:WebShutdownTriggered = $true
     Restore-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
     $null = Do-Stop
@@ -1972,7 +1988,7 @@ function Do-Tui {
                 $selected = ($selected + 1) % $count
             } elseif ($k -eq [ConsoleKey]::Enter) {
                 $cont = Invoke-TuiAction $selected
-                if (-not $cont) { break }
+                if ($Script:WebShutdownTriggered -or -not $cont) { break }
                 if ($selected -ne 8) { Update-TuiStatus }
             } elseif ($ch -ge '1' -and $ch -le '9') {
                 $idx = [int][string]$ch - 1
@@ -1983,6 +1999,7 @@ function Do-Tui {
             } elseif ($ch -eq 'c' -or $ch -eq 'C') {
                 $selected = 9
                 $null = Invoke-TuiAction 9
+                if ($Script:WebShutdownTriggered) { break }
                 Update-TuiStatus
             } elseif ($ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
                 break

@@ -645,8 +645,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     # -- common parameter labels / help (keyed by param name)
     "param.multiprocessing.label": {"en": "Number of CPU cores", "it": "Numero di core CPU"},
     "param.multiprocessing.help": {
-        "en": "0 = single core.  -1 = all available cores.  N = N cores.",
-        "it": "0 = un solo core.  -1 = tutti i core disponibili.  N = N core.",
+        "en": "2 = default.  0 = single process (lowest RAM).  -1 = all available cores.  N = N parallel processes. Note: increasing the number of parallel processes also increases RAM usage (higher values or -1 may cause out-of-memory errors if Docker RAM is limited, e.g. 8 GB).",
+        "it": "2 = predefinito.  0 = processo singolo (RAM minima).  -1 = tutti i core disponibili.  N = N processi in parallelo. Nota: aumentando il numero di processi in parallelo aumenta anche l'uso della RAM (valori alti o -1 possono causare errori 'out of memory' se la RAM di Docker è limitata, es. 8 GB).",
     },
     "param.sline.label": {"en": "First row (crop)", "it": "Riga iniziale (ritaglio)"},
     "param.sline.help": {
@@ -1468,20 +1468,32 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Chiudi Polymer",
     },
     "shutdown.desc": {
-        "en": "This will stop the Polymer Docker container, close the launcher script, and close this web page.",
-        "it": "Verranno arrestati il container Docker di Polymer, lo script iniziale e questa pagina web.",
+        "en": "This will stop the Polymer Docker container and close the launcher script.",
+        "it": "Verranno arrestati il container Docker di Polymer e lo script iniziale.",
     },
     "shutdown.active_jobs_warn": {
         "en": "Warning: {n} task(s) are currently running or queued and will be stopped.",
         "it": "Attenzione: {n} task risultano ancora in corso o in coda e verranno interrotti.",
     },
     "shutdown.ask_docker_desktop": {
-        "en": "Also quit Docker Desktop on this computer",
-        "it": "Chiudi anche l'applicazione Docker Desktop sul computer",
+        "en": "Also quit Docker Desktop / Docker engine on this computer",
+        "it": "Chiudi anche Docker Desktop (o Docker core) sul computer",
     },
     "shutdown.ask_docker_desktop_hint": {
-        "en": "Recommended if you are not using other Docker containers, to free up RAM and CPU.",
-        "it": "Consigliato se non usi altri container Docker, per liberare RAM e CPU.",
+        "en": "Stops Docker Desktop and its background engine/VM to free up RAM and CPU (recommended if you do not run other containers).",
+        "it": "Arresta Docker Desktop e il motore/VM in background liberando RAM e CPU (consigliato se non usi altri container Docker).",
+    },
+    "shutdown.ask_close_tab": {
+        "en": "Also close this browser page",
+        "it": "Chiudi anche questa pagina del browser",
+    },
+    "shutdown.ask_close_tab_hint": {
+        "en": "Attempts to close this tab automatically once Polymer shuts down (some browsers block closing tabs not opened by a script).",
+        "it": "Prova a chiudere automaticamente questa scheda dopo l'arresto (alcuni browser bloccano la chiusura automatica delle schede aperte esternamente).",
+    },
+    "shutdown.close_tab_blocked": {
+        "en": "Your browser blocked closing this tab automatically — you can close it manually or click the button below.",
+        "it": "Il browser ha bloccato la chiusura automatica della scheda: puoi chiuderla manualmente oppure usare il pulsante qui sotto.",
     },
     "shutdown.confirm": {
         "en": "Shut down",
@@ -1707,6 +1719,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.nav.activity": {"en": "Activity", "it": "Attività"},
     "ui.nav.results": {"en": "Results", "it": "Risultati"},
     "ui.nav.guide": {"en": "Guide", "it": "Guida"},
+    "ui.nav.settings": {"en": "Settings", "it": "Impostazioni"},
     "ui.nav.credits": {
         "en": "Fork of [Polymer](https://github.com/hygeos/polymer) by HYGEOS · Docker & UI by Francesco Tarini ([@frabolla](https://github.com/frabolla))",
         "it": "Fork di [Polymer](https://github.com/hygeos/polymer) di HYGEOS · Docker e UI di Francesco Tarini ([@frabolla](https://github.com/frabolla))",
@@ -1721,6 +1734,20 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.page.activity_sub": {"en": "Live progress of running jobs and the history of past runs", "it": "Avanzamento in tempo reale dei job e storico delle elaborazioni"},
     "ui.page.results_sub": {"en": "Browse, preview and export the corrected Level-2 files", "it": "Sfoglia, visualizza ed esporta i file Level-2 corretti"},
     "ui.page.guide_sub": {"en": "How the workflow fits together", "it": "Come funziona il flusso di lavoro"},
+    "ui.page.settings_sub": {"en": "Interface theme and language preferences", "it": "Preferenze di tema e lingua dell'interfaccia"},
+
+    "ui.settings.theme_title": {"en": "Interface theme", "it": "Tema della GUI"},
+    "ui.settings.theme_sub": {"en": "Choose light, dark, or follow your operating system automatically.", "it": "Scegli chiaro, scuro oppure automatico in base al sistema operativo."},
+    "ui.settings.theme_light": {"en": "Light", "it": "Chiaro"},
+    "ui.settings.theme_light_desc": {"en": "Bright background with high daylight readability.", "it": "Sfondo chiaro ad alta leggibilità diurna."},
+    "ui.settings.theme_dark": {"en": "Dark", "it": "Scuro"},
+    "ui.settings.theme_dark_desc": {"en": "Low-glare dark palette for dimly lit environments.", "it": "Palette scura riposante per ambienti poco illuminati."},
+    "ui.settings.theme_auto": {"en": "Automatic", "it": "Automatico"},
+    "ui.settings.theme_auto_desc": {"en": "Follows your system appearance setting.", "it": "Segue automaticamente il tema del sistema operativo."},
+    "ui.settings.lang_title": {"en": "Language", "it": "Lingua"},
+    "ui.settings.lang_sub": {"en": "Select the language used throughout the interface (saved in data/config).", "it": "Seleziona la lingua dell'interfaccia (salvata in data/config)."},
+    "ui.settings.lang_en_desc": {"en": "Use English for menus, messages and guide.", "it": "Usa l'inglese per menu, messaggi e guida."},
+    "ui.settings.lang_it_desc": {"en": "Use Italian for menus, messages and guide.", "it": "Usa l'italiano per menu, messaggi e guida."},
 
     "ui.status.ready": {"en": "Ready", "it": "Pronto"},
     "ui.status.todo": {"en": "To do", "it": "Da fare"},
@@ -1849,7 +1876,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.mask.bitmask_sub": {"en": "Which Level-2 flags make a pixel invalid (skipped) or rejected. Defaults suit most cases.", "it": "Quali flag Level-2 rendono un pixel non valido (saltato) o scartato. I valori predefiniti vanno bene nella maggior parte dei casi."},
 
     "ui.tune.intro": {"en": "Everything on this page is optional: Polymer's defaults are used unless you change something. Modified values are marked with a dot and can be reset one by one.", "it": "Tutto in questa pagina è facoltativo: Polymer usa i valori predefiniti finché non cambi qualcosa. I valori modificati sono segnati da un punto e si possono ripristinare uno per uno."},
-    "ui.tune.crop_sub": {"en": "CPU cores per job and an optional pixel window (rows / columns).", "it": "Core CPU per job e una finestra di pixel facoltativa (righe / colonne)."},
+    "ui.tune.crop_sub": {
+        "en": "Parallel CPU processes per job (default 2: increasing it also increases RAM usage; set 0 for minimum RAM) and an optional pixel window.",
+        "it": "Processi CPU in parallelo per job (predefinito 2: aumentandoli aumenta anche l'uso della RAM; imposta 0 per RAM minima) e ritaglio pixel facoltativo.",
+    },
     "ui.tune.groups_title": {"en": "Algorithm parameters", "it": "Parametri dell'algoritmo"},
     "ui.tune.groups_sub": {"en": "Grouped as in polymer/params.py. Groups with changes open automatically.", "it": "Raggruppati come in polymer/params.py. I gruppi con modifiche si aprono da soli."},
     "ui.tune.applies": {"en": "used with {api}", "it": "usato con {api}"},
@@ -1904,7 +1934,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.guide.masks_title": {"en": "Masks", "it": "Maschere"},
     "ui.guide.masks_body": {"en": "Decide how land and clouds are handled, optionally add an external mask or pixel regions.", "it": "Decidi come trattare terra e nubi, aggiungi se vuoi una maschera esterna o regioni di pixel."},
     "ui.guide.tuning_title": {"en": "Fine-tuning (optional)", "it": "Regolazioni (facoltative)"},
-    "ui.guide.tuning_body": {"en": "CPU cores, cropping, expert Polymer parameters and per-scene overrides.", "it": "Core CPU, ritaglio, parametri esperti di Polymer ed eccezioni per singola scena."},
+    "ui.guide.tuning_body": {
+        "en": "Parallel CPU processes (defaults to 2 — increasing the number of parallel processes also increases RAM usage; use 0 or 1 if Docker has 8 GB RAM), cropping, expert Polymer parameters and per-scene overrides.",
+        "it": "Processi CPU in parallelo (predefinito 2 — aumentando il numero di processi in parallelo aumenta anche l'uso della RAM; usa 0 o 1 se Docker ha 8 GB di RAM), ritaglio, parametri esperti di Polymer ed eccezioni per singola scena.",
+    },
     "ui.guide.review_title": {"en": "Check & launch", "it": "Verifica e avvio"},
     "ui.guide.review_body": {"en": "See exactly what will run, let the pre-run check open each product, choose serial or parallel, launch.", "it": "Guarda esattamente cosa verrà eseguito, lascia che la verifica apra ogni prodotto, scegli seriale o parallelo, avvia."},
     "ui.guide.activity_title": {"en": "Activity", "it": "Attività"},

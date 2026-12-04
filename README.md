@@ -22,20 +22,23 @@ command line.
 
 ---
 
-## First run (once)
+## Launch guide — First run & subsequent starts
 
-### Option A — One-line automatic setup (recommended)
+### First run (once)
+
+#### Option A — One-line automatic setup (recommended)
 
 Automatically detects your OS and CPU architecture (`arm64` / `amd64`), downloads
-this repository, installs Docker Desktop if missing, builds the container, and
-opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
-[`Install/LEGGIMI.md`](Install/LEGGIMI.md)):
+this repository (into `~/polymer-docker` on macOS/Linux, `%USERPROFILE%\polymer-docker`
+on Windows), installs Docker Desktop if missing, builds the container (**10–20 minutes**
+the first time), and opens the interface at **<http://localhost:8501>**
+(see [`Install/README.md`](Install/README.md) · 🇮🇹 [`Install/LEGGIMI.md`](Install/LEGGIMI.md)):
 
 - **Windows (PowerShell):**
   ```powershell
   irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
   ```
-- **Windows (Command Prompt / Terminal — also works in PowerShell):**
+- **Windows (Windows Terminal / Command Prompt `cmd.exe` — also works in PowerShell):**
   ```bat
   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex"
   ```
@@ -44,18 +47,23 @@ opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
   curl -fsSL https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-macOS-Linux.sh | bash
   ```
 
-### Option B — Manual download
+> **Note (Windows first-time WSL 2 / macOS password):** If Windows enables WSL 2
+> for the first time while installing Docker Desktop, restart your PC once and
+> re-run the command (or launch `start-polymer.bat`). On macOS, accept Docker's
+> terms and enter your Mac password once when Docker Desktop opens.
+
+#### Option B — Manual download
 
 1. Install **Docker Desktop** and wait until it shows *Engine running*.
    - Windows: <https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe>
    - macOS (Apple Silicon): <https://desktop.docker.com/mac/main/arm64/Docker.dmg>
    - macOS (Intel): <https://desktop.docker.com/mac/main/amd64/Docker.dmg>
    - Linux: <https://docs.docker.com/desktop/setup/install/linux/>
-2. Download this repository: green **Code → Download ZIP**, then unzip it.
-3. Launch the interactive **TUI** (or CLI) launcher for your system:
+2. Download this repository: green **Code → Download ZIP** (then unzip it) or `git clone https://github.com/frabolla/polymer-docker.git`.
+3. Launch the interactive **TUI** for your system:
    - **Windows** → double-click `start-polymer.bat` (or run `start-polymer.bat` in
-     Command Prompt / Terminal, or `.\start-polymer.ps1` / `.\start-polymer.bat` in
-     PowerShell; first time: *"Windows protected your PC"* → **More info → Run anyway**).
+     **Windows Terminal** / Command Prompt, or `.\start-polymer.ps1` / `.\start-polymer.bat` in
+     **PowerShell**; first time: *"Windows protected your PC"* → **More info → Run anyway**).
    - **macOS** → double-click `start-polymer.command` (or `docker/launchers/Start-Polymer-macOS-Linux.command`).
      **macOS from a ZIP** needs a one-time unlock in Terminal:
      `xattr -dr com.apple.quarantine <folder>` then
@@ -105,6 +113,37 @@ opens the interface (see [`Install/README.md`](Install/README.md) · 🇮🇹
    **Results** lets you preview an RGB/variable map or the **quality flags**,
    download the Level-2 file (HDF in v4, NetCDF in v5), export a georeferenced
    **GeoTIFF**, or save the preview as PNG. A chime confirms finished runs.
+
+### Subsequent starts (daily use)
+
+After the first build, you do **not** need the install script again and startup
+takes only a few seconds (Docker Desktop is started automatically if closed).
+
+#### Windows (10 / 11)
+- **File Explorer:** open the `polymer-docker` folder (default: `%USERPROFILE%\polymer-docker`) and **double-click `start-polymer.bat`**.
+- **Windows Terminal (Command Prompt tab):**
+  ```bat
+  cd %USERPROFILE%\polymer-docker
+  start-polymer.bat
+  ```
+- **PowerShell (or Windows Terminal PowerShell tab):**
+  ```powershell
+  cd $HOME\polymer-docker
+  .\start-polymer.ps1
+  ```
+  *(If Windows blocks `.ps1` scripts due to `ExecutionPolicy`, run `.\start-polymer.bat` instead — it invokes PowerShell with `-ExecutionPolicy Bypass` automatically.)*
+
+#### macOS
+- **Finder:** open the `polymer-docker` folder (default: `~/polymer-docker`) and **double-click `start-polymer.command`**.
+- **Terminal:**
+  ```bash
+  cd ~/polymer-docker
+  ./start-polymer.command
+  ```
+
+#### Inside the TUI (or direct start)
+- In the TUI menu, press **`1`** (*Start Polymer and open browser*) to start the container and open **<http://localhost:8501>** (or skip the menu completely by passing `start`: `start-polymer.bat start`, `.\start-polymer.ps1 start`, or `./start-polymer.command start`).
+- To **stop** cleanly when finished: click **Quit Polymer** at the bottom of the Web UI sidebar, or press **`3`** (*Stop container*) in the TUI.
 
 ## After an update (no full rebuild)
 

@@ -24,7 +24,7 @@ Structure of job.json:
     "external_mask_path": "",    # optional: path inside /data/ to an .nc/.hdf mask file
     "preset": "none" | "v3_5" | "minabs2_OLCI" | "minabs2_MSI",
     "l1_kwargs":     {"sline": 0, "eline": -1, "scol": 0, "ecol": -1},
-    "polymer_kwargs": {"multiprocessing": -1, "normalize": 3, ...},
+    "polymer_kwargs": {"multiprocessing": 2, "normalize": 3, ...},
     "v5_kwargs":     {"dem": "", "split_bands": true, "outputs": "tags",
                       "outputs_tags": ["level2"], "chunks": null}
 }

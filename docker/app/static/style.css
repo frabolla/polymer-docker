@@ -622,6 +622,9 @@ section[id^="setup-sec"] { scroll-margin-top: 90px; }
 .tile.is-dim { opacity: 0.7; }
 .tile-ico { width: 32px; height: 32px; flex: none; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--surface-3); color: var(--accent); }
 .tile.selected .tile-ico { background: var(--accent); color: var(--accent-ink); }
+.tile-btn { font: inherit; color: var(--ink); text-align: left; width: 100%; }
+.tile-ico.tile-flag { background: var(--surface-3); }
+.tile.selected .tile-ico.tile-flag { background: rgba(255, 255, 255, 0.2); }
 .tile-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13.5px; }
 .tile-body .small { line-height: 1.4; }
 .tiles + .form-grid, .tiles + .callout + .form-grid { margin-top: 16px; }

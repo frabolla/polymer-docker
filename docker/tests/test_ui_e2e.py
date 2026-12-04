@@ -204,6 +204,31 @@ def test_theme_cycles_and_persists(page):
     assert page.evaluate("localStorage.getItem('polymer_theme')") == "auto"
 
 
+def test_settings_page_theme_and_language_flags(page):
+    page.locator('a.nav-item[href="#/settings"]').click()
+    page.wait_for_function("location.hash === '#/settings'")
+    assert page.locator(".page-settings [data-action='set-theme']").count() == 3
+    assert page.locator(".page-settings [data-action='lang'] svg.flag").count() == 2
+
+    page.locator('.page-settings [data-action="set-theme"][data-theme="dark"]').click()
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    assert page.evaluate("localStorage.getItem('polymer_theme')") == "dark"
+
+    page.locator('.page-settings [data-action="set-theme"][data-theme="light"]').click()
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+
+    page.locator('.page-settings [data-action="set-theme"][data-theme="auto"]').click()
+    assert page.evaluate("document.documentElement.dataset.theme") == "auto"
+
+    page.locator('.page-settings [data-action="lang"][data-lang="it"]').click()
+    page.wait_for_function("document.documentElement.lang === 'it'")
+    assert page.locator(".nav-item.active .nav-label").inner_text() == "Impostazioni"
+
+    page.locator('.page-settings [data-action="lang"][data-lang="en"]').click()
+    page.wait_for_function("document.documentElement.lang === 'en'")
+    assert page.locator(".nav-item.active .nav-label").inner_text() == "Settings"
+
+
 def test_setup_credentials_survive_rerender_and_roundtrip(page):
     _go(page, "#/setup")
     page.fill("#nasa-user", "e2e_user")
@@ -374,10 +399,14 @@ def test_profiles_roundtrip_after_reset(page):
 
 def test_quit_writes_shutdown_request(page, app):
     page.locator('[data-action="shutdown-open"]').click()
+    assert page.locator('[data-ui="shutdown-desktop"]').count() == 1
+    assert page.locator('[data-ui="shutdown-close-tab"]').count() == 1
     page.locator('[data-action="shutdown-confirm"]').click()
     page.wait_for_selector(".shutdown-card")
     flag = app["root"] / "config" / ".polymer_shutdown_request"
-    assert json.loads(flag.read_text())["quit_docker_desktop"] is False
+    data = json.loads(flag.read_text())
+    assert data["quit_docker_desktop"] is False
+    assert data["close_browser_tab"] is False
 
 
 def test_no_javascript_errors(page):

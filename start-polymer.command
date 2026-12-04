@@ -718,35 +718,103 @@ do_stop() {
 quit_docker_desktop() {
   case "$HOST_OS" in
     macos)
-      # Wait briefly for compose teardown before asking Docker Desktop's menu-bar app to quit.
+      # Wait briefly for compose teardown before shutting down Docker Desktop / core.
       sleep 1
+      if command -v docker >/dev/null 2>&1 && docker desktop status >/dev/null 2>&1; then
+        docker desktop stop --timeout 20 >/dev/null 2>&1 || true
+      fi
       if command -v osascript >/dev/null 2>&1; then
-        if pgrep -x "Docker Desktop" >/dev/null 2>&1; then
-          osascript -e 'tell application "Docker Desktop" to quit' >/dev/null 2>&1 || true
-        else
-          osascript -e 'tell application "Docker" to quit' >/dev/null 2>&1 || true
+        if pgrep -f "Docker\.app" >/dev/null 2>&1 || pgrep -x "Docker Desktop" >/dev/null 2>&1 || pgrep -x "Docker" >/dev/null 2>&1; then
+          osascript -e 'tell application id "com.docker.docker" to quit' >/dev/null 2>&1 || true
         fi
-        # Wait up to 20s for the VM / backend to shut down cleanly.
-        local w=0
-        while [ "$w" -lt 20 ]; do
-          if ! pgrep -x "com.docker.virtualization" >/dev/null 2>&1 && ! pgrep -x "Docker" >/dev/null 2>&1; then
-            break
-          fi
-          sleep 1
-          w=$((w + 1))
-        done
+        if pgrep -x "OrbStack" >/dev/null 2>&1; then
+          command -v orb >/dev/null 2>&1 && orb stop >/dev/null 2>&1 || true
+          osascript -e 'tell application "OrbStack" to quit' >/dev/null 2>&1 || true
+        fi
+        if pgrep -f "Rancher Desktop" >/dev/null 2>&1; then
+          osascript -e 'tell application "Rancher Desktop" to quit' >/dev/null 2>&1 || true
+        fi
+      fi
+      if command -v colima >/dev/null 2>&1 && colima status >/dev/null 2>&1; then
+        colima stop >/dev/null 2>&1 || true
+      fi
+      # Wait up to 20s for the VM / backend to shut down cleanly.
+      local w=0
+      while [ "$w" -lt 20 ]; do
+        if ! pgrep -x "com.docker.backend" >/dev/null 2>&1 \
+           && ! pgrep -x "com.docker.virtualization" >/dev/null 2>&1 \
+           && ! pgrep -x "Docker Desktop" >/dev/null 2>&1 \
+           && ! pgrep -x "Docker" >/dev/null 2>&1; then
+          break
+        fi
+        sleep 1
+        w=$((w + 1))
+      done
+      if pgrep -x "com.docker.backend" >/dev/null 2>&1; then
+        command -v docker >/dev/null 2>&1 && docker desktop stop --force >/dev/null 2>&1 || true
+        pkill -TERM -x "com.docker.backend" >/dev/null 2>&1 || true
       fi
       ;;
     linux)
+      if command -v docker >/dev/null 2>&1; then
+        docker desktop stop --timeout 20 >/dev/null 2>&1 || true
+      fi
       if command -v systemctl >/dev/null 2>&1; then
         systemctl --user stop docker-desktop >/dev/null 2>&1 || true
       fi
       pkill -f docker-desktop >/dev/null 2>&1 || true
       ;;
     wsl|windows)
-      if command -v powershell.exe >/dev/null 2>&1; then
-        powershell.exe -NoProfile -Command "Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue | Stop-Process" >/dev/null 2>&1 || true
+      if command -v docker.exe >/dev/null 2>&1; then
+        docker.exe desktop stop --timeout 20 >/dev/null 2>&1 || true
+      elif command -v docker >/dev/null 2>&1; then
+        docker desktop stop --timeout 20 >/dev/null 2>&1 || true
       fi
+      if command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command "foreach (\$p in @('Docker Desktop','com.docker.backend','com.docker.build','com.docker.proxy','vpnkit')) { Get-Process -Name \$p -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+      fi
+      if command -v wsl.exe >/dev/null 2>&1; then
+        wsl.exe --terminate docker-desktop >/dev/null 2>&1 || true
+      fi
+      ;;
+  esac
+}
+
+_close_browser_tabs() {
+  local alt_url="${URL/localhost/127.0.0.1}"
+  case "$HOST_OS" in
+    macos)
+      command -v osascript >/dev/null 2>&1 || return 0
+      if pgrep -x "Safari" >/dev/null 2>&1; then
+        osascript - "$URL" "$alt_url" >/dev/null 2>&1 <<'EOF' || true
+on run argv
+  set u1 to item 1 of argv
+  set u2 to item 2 of argv
+  tell application "Safari"
+    repeat with w in windows
+      close (every tab of w whose URL starts with u1 or URL starts with u2)
+    end repeat
+  end tell
+end run
+EOF
+      fi
+      local app
+      for app in "Google Chrome" "Microsoft Edge" "Brave Browser" "Arc" "Vivaldi" "Chromium" "Opera"; do
+        if pgrep -x "$app" >/dev/null 2>&1; then
+          osascript - "$app" "$URL" "$alt_url" >/dev/null 2>&1 <<'EOF' || true
+on run argv
+  set appName to item 1 of argv
+  set u1 to item 2 of argv
+  set u2 to item 3 of argv
+  tell application appName
+    repeat with w in windows
+      close (every tab of w whose URL starts with u1 or URL starts with u2)
+    end repeat
+  end tell
+end run
+EOF
+        fi
+      done
       ;;
   esac
 }
@@ -754,16 +822,23 @@ quit_docker_desktop() {
 handle_web_shutdown() {
   local raw=""
   local quit_desktop=0
+  local close_tab=0
   if [ -f "$SHUTDOWN_REQ_FILE" ]; then
     raw="$(cat "$SHUTDOWN_REQ_FILE" 2>/dev/null || true)"
     rm -f "$SHUTDOWN_REQ_FILE"
     case "$raw" in
       *'"quit_docker_desktop": true'*|*'"quit_docker_desktop":true'*) quit_desktop=1 ;;
     esac
+    case "$raw" in
+      *'"close_browser_tab": true'*|*'"close_browser_tab":true'*) close_tab=1 ;;
+    esac
   fi
 
   tput cnorm 2>/dev/null || printf '\033[?25h'
   printf '\033[2J\033[H'
+  if [ "$close_tab" -eq 1 ]; then
+    _close_browser_tabs
+  fi
   do_stop || true
   if [ "$quit_desktop" -eq 1 ]; then
     echo "${C_TEAL}▸ $(msg "Quitting Docker Desktop..." "Chiusura di Docker Desktop...")${C_RESET}"

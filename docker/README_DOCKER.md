@@ -34,40 +34,52 @@ Install it, start **Docker Desktop** and wait until the whale icon is steady
 - Green **Code → Download ZIP** button on GitHub, then extract the folder;
 - or, if you have git: `git clone <repository-url>`.
 
-## 3. Start Polymer (Interactive TUI)
+## 3. Start Polymer (First run & subsequent starts)
 
-Run the launcher for your system (opens an interactive **TUI** to start, stop,
-restart, rebuild, inspect logs/RAM, pick folders, or view fork credits):
+### First launch (build & initial setup)
 
-- **Windows** → double-click `start-polymer.bat` in the project root (or
-  `docker/launchers/Start-Polymer-Windows.bat`), or run `start-polymer.bat`
-  from Command Prompt / Terminal, or `.\start-polymer.ps1` / `.\start-polymer.bat`
-  from PowerShell.
-  (First time: on the *"Windows protected your PC"* box, **More info → Run anyway**)
-- **macOS** → double-click `start-polymer.command` in the project root (or
-  `docker/launchers/Start-Polymer-macOS-Linux.command`).
-- **Linux** → in a terminal in the project folder run `./start-polymer.command`
-  (or `bash start-polymer.command`). Works with both Docker Desktop and Docker
-  Engine + `docker-compose-plugin`.
+1. Run the launcher for your system (opens an interactive **TUI** to start, stop,
+   restart, rebuild, inspect logs/RAM, pick folders, or view fork credits):
+   - **Windows** → double-click `start-polymer.bat` in the project root (or
+     `docker/launchers/Start-Polymer-Windows.bat`), or run `start-polymer.bat`
+     from **Windows Terminal** / Command Prompt, or `.\start-polymer.ps1` / `.\start-polymer.bat`
+     from **PowerShell** (if PowerShell blocks `.ps1` scripts via `ExecutionPolicy`, use `.\start-polymer.bat`).
+     (First time: on the *"Windows protected your PC"* box, **More info → Run anyway**.)
+   - **macOS** → double-click `start-polymer.command` in the project root (or
+     `docker/launchers/Start-Polymer-macOS-Linux.command`), or run `./start-polymer.command` in **Terminal**.
+   - **Linux** → in a terminal in the project folder run `./start-polymer.command`
+     (or `bash start-polymer.command`). Works with both Docker Desktop and Docker
+     Engine + `docker-compose-plugin`.
 
-**macOS, one-time unlock.** A launcher from a downloaded ZIP is quarantined by
-Gatekeeper and loses its runnable flag. In **Terminal**, run once (drag the files
-in so you don't type paths):
+2. **macOS, one-time unlock (ZIP download only).** A launcher from a downloaded ZIP is quarantined by
+   Gatekeeper and loses its runnable flag. In **Terminal**, run once (drag the files
+   in so you don't type paths):
 
-```bash
-xattr -dr com.apple.quarantine  <the unzipped project folder>
-chmod +x  <the unzipped project folder>/start-polymer.command  <the unzipped project folder>/docker/launchers/Start-Polymer-macOS-Linux.command
-```
+   ```bash
+   xattr -dr com.apple.quarantine  <the unzipped project folder>
+   chmod +x  <the unzipped project folder>/start-polymer.command  <the unzipped project folder>/docker/launchers/Start-Polymer-macOS-Linux.command
+   ```
 
-Then double-click it. If macOS still blocks it, right-click → **Open** → **Open**,
-or **System Settings → Privacy & Security → Open Anyway**. (With `git clone`
-instead of a ZIP this is not needed.)
+   Then double-click it. If macOS still blocks it, right-click → **Open** → **Open**,
+   or **System Settings → Privacy & Security → Open Anyway**. (With `git clone`
+   instead of a ZIP this is not needed.)
 
-In the TUI, select **1 Start Polymer and open browser**. The **first run** takes
-**10–20 minutes** (it downloads ~4 GB of scientific libraries and compiles the
-compute modules). Later starts are almost instant.
+3. In the TUI, select **1 Start Polymer and open browser**. The **first run** takes
+   **10–20 minutes** (it downloads ~4 GB of scientific libraries and compiles the
+   compute modules).
 
-When it is ready, the browser opens by itself at **<http://localhost:8501>**.
+4. When it is ready, the browser opens by itself at **<http://localhost:8501>**.
+
+### Subsequent starts (daily use)
+
+After the first build, starting Polymer takes only a few seconds (the launcher
+automatically starts Docker Desktop if it is closed):
+
+- **Windows (File Explorer / Windows Terminal / CMD):** double-click `start-polymer.bat` or run `start-polymer.bat` inside the project folder.
+- **Windows (PowerShell / Windows Terminal PowerShell tab):** run `.\start-polymer.ps1` (or `.\start-polymer.bat`) inside the project folder.
+- **macOS (Finder / Terminal):** double-click `start-polymer.command` or run `./start-polymer.command` inside the project folder.
+- **Direct start (skip TUI menu):** add `start` (`start-polymer.bat start`, `.\start-polymer.ps1 start`, `./start-polymer.command start`).
+- **Clean shutdown:** click **Quit Polymer** at the bottom of the Web UI sidebar, or press **`3`** (*Stop container*) in the TUI.
 
 > Alternatively, from a terminal in the repository folder:
 > ```bash
@@ -114,9 +126,10 @@ On the **Setup** page (once):
    3. **Masks** — land handling (mask / correct land too / GSW with threshold &
       aggregation), cloud mask, external mask files (auto-cropped), rectangular
       regions and quality bitmasks.
-   4. **Fine-tuning** (optional) — CPU cores, crop, all Polymer parameters
-      (changed values are marked and can be reset one by one) and per-scene
-      overrides.
+   4. **Fine-tuning** (optional) — CPU cores (`multiprocessing`, default `2`;
+      increasing parallel processes increases RAM usage), crop, all Polymer
+      parameters (changed values are marked and can be reset one by one) and
+      per-scene overrides.
    5. **Check & launch** — the list of jobs that will run, serial or parallel
       execution (with CPU balancing), an automatic pre-run check, then
       **Launch correction**.
@@ -172,7 +185,7 @@ mounted read-write into the container.
 | "port 8501 already in use" | change `127.0.0.1:8501:8501` to `127.0.0.1:8502:8501` in `docker/docker-compose.yml` and open `http://localhost:8502` |
 | Build failed halfway | `docker compose -f docker/docker-compose.yml build --no-cache` |
 | Processing slower than expected on Apple Silicon | a native `arm64` image is built automatically. If your Docker is set to force `linux/amd64`, disable that so it builds native. |
-| "out of memory" during processing | in Docker Desktop → *Settings → Resources* raise the RAM (≥ 8 GB recommended) |
+| "out of memory" during processing | lower **Number of CPU cores** (`multiprocessing`, default `2`) to `0` or `1` in *Fine-tuning* (more parallel processes use more RAM), or raise Docker Desktop → *Settings → Resources* RAM (> 8 GB) |
 | Need more disk space | the image + auxiliary data take ~6–7 GB |
 
 ## Known limits
