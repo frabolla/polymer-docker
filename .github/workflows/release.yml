@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Create tag and release
         env:
@@ -37,13 +39,24 @@ jobs:
             v[0-9]*.[0-9]*.[0-9]*) ;;
             *) echo "::error::version must look like v1.2.3, got '$TAG'"; exit 1 ;;
           esac
-          if [ "v$(cat VERSION)" != "$TAG" ]; then
-            echo "::error::VERSION file says $(cat VERSION), not ${TAG#v}"; exit 1
+          VER="$(tr -d '[:space:]' < VERSION)"
+          if [ "v${VER}" != "$TAG" ]; then
+            echo "::error::VERSION file says ${VER}, not ${TAG#v}"; exit 1
           fi
           notes=".github/release-notes/$TAG.md"
           [ -f "$notes" ] || { echo "::error::missing $notes"; exit 1; }
+
+          prev_tag="$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)"
+          rebuild_tier="full"
+          if [ -n "$prev_tag" ]; then
+            if ! git diff --name-only "$prev_tag" "$GITHUB_SHA" | grep -qE '^(docker/Dockerfile|docker/conda-linux-aarch64\.lock|docker/environment\.arm64\.yml|environment\.yml|polymer/|meson\.build|makefile|pyproject\.toml|tools/)'; then
+              rebuild_tier="fast"
+            fi
+          fi
+          printf '{"version":"%s","tag":"%s","rebuild_tier":"%s"}\n' "$VER" "$TAG" "$rebuild_tier" > update-manifest.json
+
           gh release create "$TAG" \
             --target "$GITHUB_SHA" \
             --title "$TAG — $TITLE" \
             --notes-file "$notes" \
-            docker/HOWTO.md docker/HOWTO.it.md
+            docker/HOWTO.md docker/HOWTO.it.md update-manifest.json

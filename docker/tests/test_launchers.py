@@ -476,3 +476,64 @@ def test_shell_scripts_use_portable_mktemp_templates():
 def test_dockerfile_cli_wrapper_uses_earthdata_runtime_env():
     dockerfile = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
     assert "run_with_earthdata" in dockerfile
+
+
+def test_launchers_expose_update_command_and_tui_entry():
+    for tui in (UNIX_TUI, WIN_TUI):
+        text = tui.read_text(encoding="utf-8")
+        assert "update" in text.lower()
+        assert "aggiorna" in text.lower()
+        assert "releases/latest" in text
+    win_text = WIN_TUI.read_text(encoding="utf-8")
+    assert "Do-Update" in win_text
+    assert "Invoke-GitUpdate" in win_text
+    assert "Invoke-ZipUpdate" in win_text
+    unix_text = UNIX_TUI.read_text(encoding="utf-8")
+    assert "do_update" in unix_text
+    assert "_apply_git_update" in unix_text
+    assert "_apply_zip_update" in unix_text
+
+
+def test_unix_tui_box_with_update_notice_uniform_width():
+    """TUI box remains perfectly aligned when an update notice is shown."""
+    for lang in ("en", "it"):
+        cmd = (
+            f'POLYMER_TUI_LANG={lang} bash -c \''
+            f'eval "$(sed -n "1,/^# ---* Dispatch/p" "{UNIX_TUI}")"; '
+            f'TUI_DOCKER_INSTALLED=1 TUI_DOCKER_OK=1 TUI_RUNNING=1 '
+            f'TUI_STATS="123.4MiB / 7.77GiB (1.55%)"; '
+            f'TUI_UPDATE_AVAIL="0.3.0"; '
+            f'tui_draw 0\''
+        )
+        res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+        box_lines = [
+            ln.replace("\x1b[H", "").replace("\x1b[K", "").replace("\x1b[J", "").replace("\x1b[?2026h", "").replace("\x1b[?2026l", "")
+            for ln in res.stdout.splitlines()
+            if ln.strip() and any(ch in ln for ch in ("╭", "│", "├", "╰"))
+        ]
+        widths = {len(ln) for ln in box_lines}
+        assert len(widths) == 1, f"Misaligned TUI box with update ({lang}): {[(len(l), l) for l in box_lines]}"
+        assert any("0.3.0" in ln for ln in box_lines)
+
+
+def test_unix_semver_and_cached_update_detection(tmp_path):
+    """_semver_gt compares versions properly and _refresh_cached_update reads cache safely."""
+    cache = tmp_path / ".polymer_update_cache.json"
+    cache.write_text('{"latest_version":"0.10.0"}', encoding="utf-8")
+    script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+VERSION="0.2.0"
+UPDATE_CACHE_FILE="{cache}"
+_refresh_cached_update
+echo "AVAIL=$TUI_UPDATE_AVAIL"
+if _semver_gt "v0.10.0" "0.2.0"; then echo "GT_OK"; fi
+if _semver_gt "0.2.0" "0.2.0"; then echo "EQ_BAD"; else echo "EQ_OK"; fi
+if _semver_gt "0.3.0" "dev"; then echo "DEV_BAD"; else echo "DEV_OK"; fi
+"""
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert "AVAIL=0.10.0" in res.stdout
+    assert "GT_OK" in res.stdout
+    assert "EQ_OK" in res.stdout
+    assert "DEV_OK" in res.stdout

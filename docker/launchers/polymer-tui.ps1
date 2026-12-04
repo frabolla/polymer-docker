@@ -33,6 +33,8 @@ $OpenFolderAckFile = Join-Path $RepoRoot "data\config\.polymer_open_folder_ack"
 $BaseImage = "mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
 $UpstreamRepo = "https://github.com/hygeos/polymer"
 $ForkRepo = "https://github.com/frabolla/polymer-docker"
+$ReleasesApiUrl = "https://api.github.com/repos/frabolla/polymer-docker/releases/latest"
+$UpdateCacheFile = Join-Path $RepoRoot "data\config\.polymer_update_cache.json"
 $VersionFile = Join-Path $RepoRoot "VERSION"
 $Version = if (Test-Path $VersionFile) { (Get-Content -Path $VersionFile -Raw).Trim() } else { "dev" }
 if (-not $Version) { $Version = "dev" }
@@ -46,7 +48,7 @@ for ($i = 0; $i -lt $CliArgs.Count; $i++) {
     $low = $tok.ToLower()
     if (-not $Command) {
         $Command = $tok
-        if ($low -eq "cli" -or $low -eq "--cli") {
+        if ($low -eq "cli" -or $low -eq "--cli" -or $low -eq "update" -or $low -eq "--update" -or $low -eq "aggiorna") {
             if ($i + 1 -lt $CliArgs.Count) {
                 for ($j = $i + 1; $j -lt $CliArgs.Count; $j++) {
                     $Script:SubCliArgs += [string]$CliArgs[$j]
@@ -171,6 +173,7 @@ function Show-Help {
         Write-Host "  ${C_TEAL}status${C_RESET}  | stato    Mostra stato del container e uso RAM/CPU"
         Write-Host "  ${C_TEAL}logs${C_RESET}               Mostra i log del container in tempo reale"
         Write-Host "  ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output"
+        Write-Host "  ${C_TEAL}update${C_RESET}  | aggiorna Controlla e installa aggiornamenti di Polymer-GUI"
         Write-Host "  ${C_TEAL}cli${C_RESET} <comando>      Esegue i comandi CLI ufficiali di Polymer (cli help)"
         Write-Host "  ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza"
         Write-Host "  ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito)"
@@ -191,6 +194,7 @@ function Show-Help {
         Write-Host "  ${C_TEAL}status${C_RESET}             Show container status and live RAM/CPU usage"
         Write-Host "  ${C_TEAL}logs${C_RESET}               Follow container logs in real time"
         Write-Host "  ${C_TEAL}folders${C_RESET}            Choose Input/Output folders"
+        Write-Host "  ${C_TEAL}update${C_RESET}             Check and install Polymer-GUI updates (--check)"
         Write-Host "  ${C_TEAL}cli${C_RESET} <cmd>          Run official Polymer CLI in container (cli help for details)"
         Write-Host "  ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info"
         Write-Host "  ${C_TEAL}tui${C_RESET}                Open interactive TUI (default)"
@@ -439,6 +443,7 @@ function Get-ComposeArgs {
         }
     }
     $env:POLYMER_HOST_DIR = Join-Path $RepoRoot "data"
+    $env:POLYMER_GUI_VERSION = if ($Version) { $Version } else { "dev" }
     # Avoid Docker Compose / BuildKit TTY console probing failures on Windows Terminal / ConPTY
     if (-not $env:BUILDKIT_PROGRESS) { $env:BUILDKIT_PROGRESS = "plain" }
     if (-not $env:COMPOSE_PROGRESS) { $env:COMPOSE_PROGRESS = "plain" }
@@ -563,6 +568,267 @@ function Do-Restart {
     if (-not (Wait-Healthy)) { return $false }
     Open-Browser
     return $true
+}
+
+function ConvertTo-SemverTuple {
+    param([string]$Raw)
+    if (-not $Raw) { return $null }
+    $v = $Raw.Trim() -replace '^[vV]', ''
+    $v = ($v -split '[-+]', 2)[0]
+    if ($v -match '^(\d+)\.(\d+)(?:\.(\d+))?$') {
+        $p3 = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+        return @([int]$Matches[1], [int]$Matches[2], $p3)
+    }
+    return $null
+}
+
+function Test-SemverGreater {
+    param([string]$Latest, [string]$Current)
+    $l = ConvertTo-SemverTuple $Latest
+    $c = ConvertTo-SemverTuple $Current
+    if ($null -eq $l -or $null -eq $c) { return $false }
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($l[$i] -ne $c[$i]) { return ($l[$i] -gt $c[$i]) }
+    }
+    return $false
+}
+
+function Update-CachedUpdateStatus {
+    $Script:TuiUpdateAvail = ""
+    if (-not (Test-Path $UpdateCacheFile)) { return }
+    try {
+        $raw = Get-Content -Path $UpdateCacheFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        $lat = [string]$raw.latest_version
+        if ($lat -and (Test-SemverGreater $lat $Version)) {
+            $Script:TuiUpdateAvail = $lat
+        }
+    } catch {}
+}
+
+function Get-LatestReleaseTag {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $headers = @{
+        "Accept"     = "application/vnd.github+json"
+        "User-Agent" = "polymer-launcher/$Version"
+    }
+    $resp = Invoke-RestMethod -UseBasicParsing -Uri $ReleasesApiUrl -Headers $headers -TimeoutSec 8 -ErrorAction Stop
+    $tag = [string]$resp.tag_name
+    if (-not $tag) { throw "Empty tag_name from GitHub Releases" }
+    return $tag.Trim()
+}
+
+function Test-ActiveJobsRunning {
+    if (-not (Test-ContainerRunning)) { return $false }
+    try {
+        $st = Invoke-RestMethod -UseBasicParsing -Uri "$Url/api/jobs/state" -TimeoutSec 2 -ErrorAction Stop
+        if (($st.active -and $st.active.Count -gt 0) -or ($st.queue -and $st.queue.Count -gt 0)) {
+            return $true
+        }
+    } catch {}
+    try {
+        $sys = Invoke-RestMethod -UseBasicParsing -Uri "$Url/api/status" -TimeoutSec 2 -ErrorAction Stop
+        if ($sys.aux_job -and $sys.aux_job.running) {
+            return $true
+        }
+    } catch {}
+    return $false
+}
+
+function Invoke-GitUpdate {
+    param([string]$Tag)
+    $dirty = (& git -C $RepoRoot status --porcelain --untracked-files=no 2>$null)
+    if ($dirty) {
+        Write-Host "${C_RED}x $(Msg "Local tracked changes found in $RepoRoot. Commit or stash them before updating." "Trovate modifiche locali ai file tracciati in $RepoRoot. Esegui commit o stash prima di aggiornare.")${C_RESET}"
+        return $false
+    }
+    $prevHead = (& git -C $RepoRoot rev-parse HEAD 2>$null | Out-String).Trim()
+    $prevBranch = (& git -C $RepoRoot symbolic-ref --short -q HEAD 2>$null | Out-String).Trim()
+
+    Write-Host "${C_TEAL}> $(Msg "Fetching release $Tag from GitHub..." "Download release $Tag da GitHub...")${C_RESET}"
+    & git -C $RepoRoot fetch origin --tags
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "${C_RED}x $(Msg 'git fetch failed.' 'git fetch fallito.')${C_RESET}"
+        return $false
+    }
+    $null = & git -C $RepoRoot rev-parse -q --verify "refs/tags/$Tag" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "${C_RED}x $(Msg "Tag $Tag not found after fetch." "Tag $Tag non trovato dopo fetch.")${C_RESET}"
+        return $false
+    }
+
+    if (Test-ContainerRunning) {
+        $null = Do-Stop
+    }
+
+    $switched = $false
+    if ($prevBranch) {
+        & git -C $RepoRoot merge --ff-only "refs/tags/$Tag" 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $switched = $true }
+        else {
+            & git -C $RepoRoot checkout -q "refs/tags/$Tag"
+            if ($LASTEXITCODE -eq 0) { $switched = $true }
+        }
+    } else {
+        & git -C $RepoRoot checkout -q "refs/tags/$Tag"
+        if ($LASTEXITCODE -eq 0) { $switched = $true }
+    }
+
+    if (-not $switched) {
+        Write-Host "${C_RED}x $(Msg "Could not switch repository to $Tag. Restoring previous revision..." "Impossibile portare il repository a $Tag. Ripristino revisione precedente...")${C_RESET}"
+        if ($prevBranch) {
+            & git -C $RepoRoot checkout -q $prevBranch 2>$null
+            & git -C $RepoRoot reset --hard $prevHead 2>$null | Out-Null
+        } else {
+            & git -C $RepoRoot checkout -q $prevHead 2>$null
+        }
+        return $false
+    }
+
+    if (Test-Path $VersionFile) {
+        $newVer = (Get-Content -Path $VersionFile -Raw).Trim()
+        if ($newVer) { $Script:Version = $newVer; $Version = $newVer }
+    }
+    $env:POLYMER_GUI_VERSION = $Version
+
+    Write-Host "${C_TEAL}> $(Msg "Rebuilding and starting Polymer v$Version (data\ is preserved)..." "Ricostruzione e avvio di Polymer v$Version (data\ rimane intatta)...")${C_RESET}"
+    if (Do-Start "auto") {
+        & docker image prune -f 2>$null | Out-Null
+        Write-Host "${C_GREEN}v $(Msg "Updated to Polymer-GUI v$Version." "Aggiornato a Polymer-GUI v$Version.")${C_RESET}"
+        return $true
+    }
+
+    Write-Host "${C_YELLOW}! $(Msg 'Rebuild failed, rolling back to previous revision...' 'Rebuild fallito, ripristino della versione precedente...')${C_RESET}"
+    if ($prevBranch) {
+        & git -C $RepoRoot checkout -q $prevBranch 2>$null
+        & git -C $RepoRoot reset --hard $prevHead 2>$null | Out-Null
+    } else {
+        & git -C $RepoRoot checkout -q $prevHead 2>$null
+    }
+    return $false
+}
+
+function Invoke-ZipUpdate {
+    param([string]$Tag)
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $zipUrl = "https://github.com/frabolla/polymer-docker/archive/refs/tags/$Tag.zip"
+    $tmpWork = Join-Path $env:TEMP ("polymer-update-" + [Guid]::NewGuid().ToString("N"))
+    $tmpZip = Join-Path $tmpWork "release.zip"
+    $tmpExtract = Join-Path $tmpWork "extract"
+    $backupDir = Join-Path $tmpWork "backup"
+    New-Item -ItemType Directory -Path $tmpExtract, $backupDir -Force | Out-Null
+
+    try {
+        Write-Host "${C_TEAL}> $(Msg "Downloading $Tag archive..." "Download archivio $Tag...")${C_RESET}"
+        Invoke-WebRequest -UseBasicParsing -Uri $zipUrl -OutFile $tmpZip -ErrorAction Stop
+        Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
+        $srcDir = Get-ChildItem -Path $tmpExtract -Directory | Select-Object -First 1
+        if (-not $srcDir -or -not (Test-Path (Join-Path $srcDir.FullName "docker\docker-compose.yml")) -or -not (Test-Path (Join-Path $srcDir.FullName "VERSION"))) {
+            throw (Msg "Downloaded archive is incomplete or invalid." "Archivio scaricato incompleto o non valido.")
+        }
+        $srcData = Join-Path $srcDir.FullName "data"
+        if (Test-Path $srcData) { Remove-Item -Path $srcData -Recurse -Force }
+
+        if (Test-ContainerRunning) {
+            $null = Do-Stop
+        }
+
+        Get-ChildItem -Path $RepoRoot -Force | ForEach-Object {
+            if ($_.Name -notin @("data", ".git")) {
+                Copy-Item -Path $_.FullName -Destination (Join-Path $backupDir $_.Name) -Recurse -Force
+            }
+        }
+
+        foreach ($dirName in @("docker", "Install", "polymer", "tools", "tests", ".github", ".claude")) {
+            $oldDir = Join-Path $RepoRoot $dirName
+            if (Test-Path $oldDir) { Remove-Item -Path $oldDir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        Get-ChildItem -Path $srcDir.FullName -Force | ForEach-Object {
+            if ($_.Name -ne "data") {
+                Copy-Item -Path $_.FullName -Destination (Join-Path $RepoRoot $_.Name) -Recurse -Force
+            }
+        }
+        try { Get-ChildItem -Path $RepoRoot -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}
+
+        $psCmd = Get-Command powershell.exe -ErrorAction SilentlyContinue
+        $psExe = if ($psCmd) { $psCmd.Source } else { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
+        $newTui = Join-Path $RepoRoot "docker\launchers\polymer-tui.ps1"
+        & $psExe -NoProfile -ExecutionPolicy Bypass -File $newTui start
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "${C_YELLOW}! $(Msg 'Rebuild failed, restoring previous files...' 'Rebuild fallito, ripristino file precedenti...')${C_RESET}"
+            foreach ($dirName in @("docker", "Install", "polymer", "tools", "tests", ".github", ".claude")) {
+                $curDir = Join-Path $RepoRoot $dirName
+                if (Test-Path $curDir) { Remove-Item -Path $curDir -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+            Get-ChildItem -Path $backupDir -Force | ForEach-Object {
+                Copy-Item -Path $_.FullName -Destination (Join-Path $RepoRoot $_.Name) -Recurse -Force
+            }
+            return $false
+        }
+        & docker image prune -f 2>$null | Out-Null
+        return $true
+    } catch {
+        Write-Host "${C_RED}x $($_.Exception.Message)${C_RESET}"
+        return $false
+    } finally {
+        Remove-Item -Path $tmpWork -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Do-Update {
+    param([string[]]$ExtraArgs = @())
+    $checkOnly = $false
+    $autoYes = $false
+    $forceUpdate = $false
+    foreach ($a in $ExtraArgs) {
+        switch ($a) {
+            "--check" { $checkOnly = $true }
+            "--yes"   { $autoYes = $true }
+            "-y"      { $autoYes = $true }
+            "--force" { $forceUpdate = $true }
+        }
+    }
+
+    if (-not $checkOnly -and (Test-ActiveJobsRunning)) {
+        Write-Host "${C_RED}x $(Msg 'Active or queued Polymer jobs are running. Wait for them to finish or cancel them in Activity before updating.' 'Ci sono job Polymer attivi o in coda. Attendi il completamento o annullali in Attivita prima di aggiornare.')${C_RESET}"
+        return $false
+    }
+
+    Write-Host "${C_TEAL}> $(Msg 'Checking GitHub Releases for updates...' 'Controllo aggiornamenti su GitHub Releases...')${C_RESET}"
+    $tag = ""
+    try {
+        $tag = Get-LatestReleaseTag
+    } catch {
+        Write-Host "${C_RED}x $(Msg 'Could not check GitHub Releases (check internet connection).' 'Impossibile contattare GitHub Releases (controlla la connessione).')${C_RESET}"
+        return $false
+    }
+    $latest = ($tag -replace '^[vV]', '')
+
+    if (-not $forceUpdate -and -not (Test-SemverGreater $latest $Version)) {
+        if ($null -eq (ConvertTo-SemverTuple $Version)) {
+            Write-Host "${C_YELLOW}! $(Msg "Running development version ($Version); latest release is $tag." "Versione di sviluppo in uso ($Version); ultima release $tag.")${C_RESET}"
+            return $true
+        }
+        Write-Host "${C_GREEN}v $(Msg "Polymer-GUI is already up to date (v$Version)." "Polymer-GUI e' gia' aggiornato (v$Version).")${C_RESET}"
+        return $true
+    }
+
+    Write-Host "${C_BTEAL}* $(Msg 'Update available:' 'Aggiornamento disponibile:') v$Version -> $tag${C_RESET}"
+    if ($checkOnly) { return $true }
+
+    if (-not $autoYes -and -not [Console]::IsInputRedirected) {
+        $ans = Read-Host (Msg "Proceed with update? Your data\ folder will be preserved [Y/n]" "Procedere con l'aggiornamento? La cartella data\ restera' intatta [S/n]")
+        if ($ans -match '^(n|no)$') {
+            Write-Host (Msg "Update cancelled." "Aggiornamento annullato.")
+            return $true
+        }
+    }
+
+    if (-not (Ensure-Docker)) { return $false }
+
+    if ((Test-Path (Join-Path $RepoRoot ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        return (Invoke-GitUpdate $tag)
+    }
+    return (Invoke-ZipUpdate $tag)
 }
 
 function Do-Status {
@@ -1153,12 +1419,14 @@ $Script:TuiDockerInstalled = $true
 $Script:TuiDockerOk = $false
 $Script:TuiRunning = $false
 $Script:TuiStats = ""
+$Script:TuiUpdateAvail = ""
 
 function Update-TuiStatus {
     $Script:TuiDockerInstalled = (Test-DockerInstalled) -and (Test-DockerCompose)
     $Script:TuiDockerOk = $false
     $Script:TuiRunning = $false
     $Script:TuiStats = ""
+    Update-CachedUpdateStatus
     if ($Script:TuiDockerInstalled -and (Test-DockerReady)) {
         $Script:TuiDockerOk = $true
         if (Test-ContainerRunning) {
@@ -1258,6 +1526,11 @@ function Draw-Tui {
         Msg "default (.\data)" "predefinite (.\data)"
     }
     $lines.Add("$C_TEAL$vt$C_RESET  $lblDirs : $C_DIM$(Pad-RightExact $dirsTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    if ($Script:TuiUpdateAvail) {
+        $lblUpd = Msg "Update        " "Aggiornamento "
+        $updTxt = Msg "v$($Script:TuiUpdateAvail) available (press u)" "v$($Script:TuiUpdateAvail) disponibile (premi u)"
+        $lines.Add("$C_TEAL$vt$C_RESET  $lblUpd : $C_YELLOW$(Pad-RightExact $updTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+    }
     $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
 
     $firstLabel = if ($Script:TuiRunning) {
@@ -1282,6 +1555,7 @@ function Draw-Tui {
         "8  $(Msg 'About, credits & original repo' 'Informazioni, crediti e repo originale')",
         "9  $langLabel",
         "c  $(Msg 'Official Polymer CLI (terminal)' 'Polymer CLI ufficiale (terminale)')",
+        "u  $(Msg 'Check / update Polymer-GUI' 'Controlla / aggiorna Polymer-GUI')",
         "q  $(Msg 'Quit' 'Esci')"
     )
 
@@ -1304,7 +1578,7 @@ function Draw-Tui {
     } else {
         $lines.Add($clr)
     }
-    $hint = Msg "Up/Down Move  |  Enter Run  |  1-9,c Shortcut  |  q Quit" "Su/Giu Muovi  |  Invio Esegui  |  1-9,c Tasto rapido  |  q Esci"
+    $hint = Msg "Up/Down Move  |  Enter Run  |  1-9,c,u Shortcut  |  q Quit" "Su/Giu Muovi  |  Invio Esegui  |  1-9,c,u Tasto rapido  |  q Esci"
     $lines.Add("  $C_DIM$hint$C_RESET$clr")
 
     $tail = if ($Script:UseAnsi) { "$ESC[J$ESC[?2026l" } else { "" }
@@ -1818,6 +2092,16 @@ function Invoke-TuiAction {
             $Script:TuiMsg = ""
         }
         10 {
+            if (Do-Update @()) {
+                $Script:TuiMsg = "v $(Msg 'Update check finished' 'Controllo aggiornamenti completato')"
+                $Script:TuiMsgKind = "ok"
+            } else {
+                $Script:TuiMsg = "x $(Msg 'Update failed' 'Aggiornamento fallito')"
+                $Script:TuiMsgKind = "err"
+            }
+            Pause-Prompt
+        }
+        11 {
             return $false
         }
     }
@@ -1951,7 +2235,7 @@ function Do-Tui {
     }
 
     $selected = 0
-    $count = 11
+    $count = 12
     $needDraw = $true
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
@@ -2001,6 +2285,11 @@ function Do-Tui {
                 $null = Invoke-TuiAction 9
                 if ($Script:WebShutdownTriggered) { break }
                 Update-TuiStatus
+            } elseif ($ch -eq 'u' -or $ch -eq 'U') {
+                $selected = 10
+                $null = Invoke-TuiAction 10
+                if ($Script:WebShutdownTriggered) { break }
+                Update-TuiStatus
             } elseif ($ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
                 break
             } else {
@@ -2037,6 +2326,9 @@ switch ($Command.ToLower()) {
     "folders" { $null = Do-PickFolders }
     "--folders" { $null = Do-PickFolders }
     "cartelle" { $null = Do-PickFolders }
+    "update"  { if (-not (Do-Update $Script:SubCliArgs)) { Pause-Prompt; exit 1 } }
+    "--update" { if (-not (Do-Update $Script:SubCliArgs)) { Pause-Prompt; exit 1 } }
+    "aggiorna" { if (-not (Do-Update $Script:SubCliArgs)) { Pause-Prompt; exit 1 } }
     "cli"     { Do-Cli $Script:SubCliArgs; exit $Script:LastCliExitCode }
     "--cli"   { Do-Cli $Script:SubCliArgs; exit $Script:LastCliExitCode }
     "about"   { Do-About }

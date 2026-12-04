@@ -38,6 +38,7 @@ import job_runner
 import params_schema
 import quicklook
 import setup_status as status
+import updater
 import uploads
 from polymer_job import (
     detect_sensor_label,
@@ -463,6 +464,10 @@ class ResourceSettingsReq(BaseModel):
     default_multiprocessing: int | None = None
 
 
+class UpdatePrefsReq(BaseModel):
+    auto_check: bool
+
+
 class CancelReq(BaseModel):
     run_id: str | None = None
 
@@ -622,6 +627,7 @@ def bootstrap():
         "jobs": job_runner.state(),
         "resource_settings": job_runner.get_resource_settings(),
         "profiles": _list_profiles(),
+        "update": updater.get_cached_status(status.app_version()),
     }
 
 
@@ -675,6 +681,17 @@ def update_resource_settings(req: ResourceSettingsReq):
 @app.get("/api/status")
 def get_status():
     return _setup_snapshot()
+
+
+@app.get("/api/update")
+async def get_update_status(force: bool = Query(default=False)):
+    return await asyncio.to_thread(updater.check_for_updates, status.app_version(), force=force)
+
+
+@app.post("/api/update/prefs")
+def set_update_prefs(req: UpdatePrefsReq):
+    updater.save_prefs(req.auto_check)
+    return updater.get_cached_status(status.app_version())
 
 
 # -- auxdata

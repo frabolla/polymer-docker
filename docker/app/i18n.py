@@ -1734,7 +1734,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.page.activity_sub": {"en": "Live progress of running jobs and the history of past runs", "it": "Avanzamento in tempo reale dei job e storico delle elaborazioni"},
     "ui.page.results_sub": {"en": "Browse, preview and export the corrected Level-2 files", "it": "Sfoglia, visualizza ed esporta i file Level-2 corretti"},
     "ui.page.guide_sub": {"en": "How the workflow fits together", "it": "Come funziona il flusso di lavoro"},
-    "ui.page.settings_sub": {"en": "Compute resources, theme and interface language", "it": "Risorse di calcolo, tema e lingua dell'interfaccia"},
+    "ui.page.settings_sub": {"en": "Compute resources, updates, theme and interface language", "it": "Risorse di calcolo, aggiornamenti, tema e lingua dell'interfaccia"},
 
     "ui.settings.res_title": {"en": "Compute resources & defaults", "it": "Risorse di calcolo e predefiniti"},
     "ui.settings.res_sub": {"en": "Limit the CPU cores and RAM Polymer can use and set the default multiprocessing value.", "it": "Limita i core CPU e la RAM utilizzabili da Polymer e imposta il valore predefinito di multiprocessing."},
@@ -1964,4 +1964,65 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "1. Accept the terms below (once).\n2. **Setup**: download the reference data (~1 GB) and add a meteo account.\n3. **New correction**: pick the scenes, check the settings, launch.\n4. **Results**: preview and download the corrected files.",
         "it": "1. Accetta i termini qui sotto (una volta).\n2. **Preparazione**: scarica i dati di riferimento (~1 GB) e aggiungi un account meteo.\n3. **Nuova correzione**: scegli le scene, controlla le impostazioni, avvia.\n4. **Risultati**: visualizza e scarica i file corretti.",
     },
+
+    "update.nav_pill": {"en": "Update {v}", "it": "Aggiorna {v}"},
+    "update.avail_title": {
+        "en": "Polymer-GUI {v} is available — click for update instructions",
+        "it": "È disponibile Polymer-GUI {v} — clicca per le istruzioni di aggiornamento",
+    },
+    "update.banner_title": {"en": "Update available: {v}", "it": "Aggiornamento disponibile: {v}"},
+    "update.banner_body": {
+        "en": "You are running {cur}. Follow the update guide in Settings to rebuild safely while keeping all files in data/.",
+        "it": "Stai usando {cur}. Segui la guida all'aggiornamento in Impostazioni per ricostruire in sicurezza conservando tutti i file in data/.",
+    },
+    "update.banner_action": {"en": "How to update", "it": "Come aggiornare"},
+    "update.banner_dismiss": {"en": "Dismiss", "it": "Nascondi"},
+
+    "ui.settings.upd_title": {"en": "Updates", "it": "Aggiornamenti"},
+    "ui.settings.upd_sub": {
+        "en": "Check GitHub Releases for newer versions of Polymer-GUI.",
+        "it": "Controlla su GitHub Releases la disponibilità di nuove versioni di Polymer-GUI.",
+    },
+    "ui.settings.upd_current": {"en": "Installed version", "it": "Versione installata"},
+    "ui.settings.upd_latest": {"en": "Latest release", "it": "Ultima release"},
+    "ui.settings.upd_checked": {"en": "Last checked", "it": "Ultimo controllo"},
+    "ui.settings.upd_never": {"en": "Not checked yet", "it": "Mai controllato"},
+    "ui.settings.upd_status_up_to_date": {"en": "Up to date", "it": "Aggiornato"},
+    "ui.settings.upd_status_update_available": {"en": "Update available", "it": "Aggiornamento disponibile"},
+    "ui.settings.upd_status_dev": {"en": "Development build", "it": "Versione di sviluppo"},
+    "ui.settings.upd_status_offline": {"en": "Offline / unreachable", "it": "Offline / non raggiungibile"},
+    "ui.settings.upd_status_disabled": {"en": "Auto-check disabled", "it": "Controllo automatico disattivo"},
+    "ui.settings.upd_status_unchecked": {"en": "Not checked", "it": "Non controllato"},
+    "ui.settings.upd_auto_label": {"en": "Check automatically for updates", "it": "Controlla automaticamente gli aggiornamenti"},
+    "ui.settings.upd_auto_help": {
+        "en": "Performs a lightweight GitHub check at most once every 12 hours; sends no personal data.",
+        "it": "Esegue un controllo leggero su GitHub al massimo ogni 12 ore; non invia alcun dato personale.",
+    },
+    "ui.settings.upd_env_disabled": {
+        "en": "Automatic update checks are disabled via POLYMER_DISABLE_UPDATE_CHECK.",
+        "it": "Il controllo automatico è disabilitato tramite POLYMER_DISABLE_UPDATE_CHECK.",
+    },
+    "ui.settings.upd_check_btn": {"en": "Check for updates", "it": "Controlla aggiornamenti"},
+    "ui.settings.upd_checking": {"en": "Checking…", "it": "Controllo in corso…"},
+    "ui.settings.upd_release_notes": {"en": "Release notes", "it": "Note di rilascio"},
+    "ui.settings.upd_how_title": {"en": "Update with the Polymer launcher", "it": "Aggiorna tramite il launcher Polymer"},
+    "ui.settings.upd_how_desc": {
+        "en": "Because Polymer's licence requires building locally, updates are applied by the host launcher (all products, results, credentials and settings in data/ are preserved):",
+        "it": "Poiché la licenza di Polymer richiede la compilazione locale, gli aggiornamenti vengono eseguiti dal launcher sull'host (prodotti, risultati, credenziali e impostazioni in data/ restano intatti):",
+    },
+    "ui.settings.upd_how_tui": {
+        "en": "Or open the launcher TUI and choose \"Update Polymer-GUI\" (key u).",
+        "it": "Oppure apri la TUI del launcher e scegli \"Aggiorna Polymer-GUI\" (tasto u).",
+    },
+    "ui.settings.upd_tier_fast": {
+        "en": "Estimated rebuild: fast (app/UI changes only, Docker cache reused).",
+        "it": "Rebuild stimato: rapido (solo modifiche app/UI, cache Docker riutilizzata).",
+    },
+    "ui.settings.upd_tier_full": {
+        "en": "Estimated rebuild: full (dependencies or Polymer core changed, ~10–20 min).",
+        "it": "Rebuild stimato: completo (dipendenze o core Polymer modificati, ~10–20 min).",
+    },
+    "ui.settings.upd_toast_avail": {"en": "Polymer-GUI {v} is available.", "it": "È disponibile Polymer-GUI {v}."},
+    "ui.settings.upd_toast_ok": {"en": "You are running the latest version ({v}).", "it": "Stai già usando l'ultima versione ({v})."},
+    "ui.settings.upd_toast_err": {"en": "Could not reach GitHub: {err}", "it": "Impossibile contattare GitHub: {err}"},
 }

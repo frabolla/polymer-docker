@@ -156,7 +156,10 @@ Nella pagina **Preparazione** (una volta sola):
 - Fermare: clicca **Chiudi Polymer** in fondo al menu a sinistra (può
   chiudere anche la scheda del browser, Docker Desktop e il launcher), oppure esegui
   `docker compose -f docker/docker-compose.yml down`.
-- Aggiornare dopo un `git pull`: riavvia con il launcher (ricostruisce se serve) o
+- Aggiornare dal launcher: esegui `./start-polymer.command update`
+  (macOS/Linux) o `start-polymer.bat update` (Windows), oppure premi **`u`**
+  nella TUI del launcher (conserva `data/` e riusa la cache Docker).
+- Aggiornare dopo un `git pull` manuale: riavvia con il launcher (ricostruisce se serve) o
   `docker compose -f docker/docker-compose.yml up --build`.
 
 ## Dove finiscono i dati

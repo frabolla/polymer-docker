@@ -354,6 +354,15 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .nav-credits { font-size: 11px; color: var(--nav-muted); padding: 8px 10px 0; line-height: 1.45; }
 .nav-credits p { margin: 0; }
 .nav-credits a { color: var(--nav-ink); text-decoration: underline; text-underline-offset: 2px; }
+.nav-version {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px 2px; font-size: 11px; color: var(--nav-muted);
+}
+.nav-update-pill {
+  display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 10px; border: 0;
+  background: #f5c869; color: #2a1c00; font: inherit; font-size: 10.5px; font-weight: 700; cursor: pointer;
+}
+.nav-update-pill:hover { filter: brightness(1.06); text-decoration: none; color: #2a1c00; }
 .nav-scrim { display: none; }
 
 .workspace { flex: 1; min-width: 0; margin-left: var(--nav-w); display: flex; flex-direction: column; }
@@ -778,6 +787,17 @@ section[id^="setup-sec"] { scroll-margin-top: 90px; }
   .summary-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); column-gap: 18px; }
   .telemetry span:first-child { display: none; }
 }
+
+.update-banner { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+.update-banner-body { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 240px; }
+.update-banner-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.upd-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.upd-meta-item { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); }
+.upd-meta-label { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+.upd-meta-val { font-size: 13.5px; font-weight: 650; }
+.upd-commands { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.upd-cmd-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); }
+.upd-cmd-row code { font-family: var(--mono); font-size: 12px; }
 
 @media (max-width: 980px) {
   .flow { grid-template-columns: 1fr; }

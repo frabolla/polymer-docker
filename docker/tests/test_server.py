@@ -11,6 +11,7 @@ import i18n  # noqa: E402
 import job_runner  # noqa: E402
 import server  # noqa: E402
 import setup_status as status  # noqa: E402
+import updater  # noqa: E402
 import uploads  # noqa: E402
 
 
@@ -48,6 +49,8 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(uploads, "INPUT_DIR", inp_dir)
     monkeypatch.setattr(i18n, "_LANG_FILE", cfg_dir / ".polymer_lang")
+    monkeypatch.setattr(updater, "CONFIG_DIR", cfg_dir)
+    monkeypatch.setenv(updater.DISABLE_ENV_VAR, "1")
     aux_job.configure(out_dir / "_run", aux_dir)
 
     # Mock subprocess spawning in job_runner so enqueue/cancel never launch real jobs.

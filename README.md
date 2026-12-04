@@ -151,14 +151,17 @@ takes only a few seconds (Docker Desktop is started automatically if closed).
 
 ## After an update (no full rebuild)
 
-When a new version of this project is released you do **not** rebuild from
-scratch:
+When a new version of this project is released, the web interface notifies you in
+the sidebar footer and **Settings** (with a periodic GitHub Releases check). You
+do **not** rebuild from scratch:
 
-1. Stop the container: Docker Desktop → **Containers** → **Stop** on `polymer-gui`.
-2. Overwrite the project folder with the new version (new ZIP, or `git pull`),
-   **keeping the `data/` folder**.
-3. Run the launcher again. Docker reuses the cached layers and rebuilds only what
-   changed — usually under a minute.
+1. Run **`./start-polymer.command update`** (macOS / Linux) or **`start-polymer.bat update`**
+   (Windows), or open the launcher TUI and choose **Check / update Polymer-GUI** (`u`).
+   It checks for active jobs, stops the container, updates the repository or ZIP
+   files while **preserving `data/`**, and rebuilds using Docker's cached layers
+   (usually under a minute for UI/app updates).
+2. Or update manually: stop the container, run `git pull` (or unzip the new
+   archive over the folder keeping `data/`), and restart with the launcher.
 
 Your auxiliary data, credentials, language and history all live in `data/` and
 are kept across updates. Re-download the auxiliary data only if the app says it

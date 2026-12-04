@@ -33,6 +33,8 @@ OPEN_FOLDER_ACK_FILE="data/config/.polymer_open_folder_ack"
 BASE_IMAGE="mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
 UPSTREAM_REPO="https://github.com/hygeos/polymer"
 FORK_REPO="https://github.com/frabolla/polymer-docker"
+RELEASES_API_URL="https://api.github.com/repos/frabolla/polymer-docker/releases/latest"
+UPDATE_CACHE_FILE="data/config/.polymer_update_cache.json"
 VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "dev")"
 
 # Detect a working UTF-8 locale for wc/awk character-length calculations.
@@ -224,6 +226,7 @@ ${C_BOLD}Comandi:${C_RESET}
   ${C_TEAL}status${C_RESET}  | stato    Mostra stato del container e uso RAM/CPU
   ${C_TEAL}logs${C_RESET}               Mostra i log del container in tempo reale
   ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output
+  ${C_TEAL}update${C_RESET}  | aggiorna Controlla e installa aggiornamenti di Polymer-GUI
   ${C_TEAL}cli${C_RESET} <comando>      Esegue i comandi CLI ufficiali di Polymer (cli help)
   ${C_TEAL}about${C_RESET}   | crediti  Mostra info sul fork, crediti e licenza
   ${C_TEAL}tui${C_RESET}                Apre il pannello interattivo (predefinito senza argomenti)
@@ -247,6 +250,7 @@ ${C_BOLD}Commands:${C_RESET}
   ${C_TEAL}status${C_RESET}             Show container status and live RAM/CPU usage
   ${C_TEAL}logs${C_RESET}               Follow container logs in real time
   ${C_TEAL}folders${C_RESET}            Choose Input/Output folders
+  ${C_TEAL}update${C_RESET}             Check and install Polymer-GUI updates (--check)
   ${C_TEAL}cli${C_RESET} <cmd>          Run official Polymer CLI in container (cli help for details)
   ${C_TEAL}about${C_RESET}              Show fork notice, credits & licence info
   ${C_TEAL}tui${C_RESET}                Open interactive TUI (default with no arguments)
@@ -591,6 +595,7 @@ setup_compose_env() {
            data/auxdata/masks data/ancillary/METEO data/ancillary/ERA5 data/config
 
   export POLYMER_HOST_DIR="$REPO_ROOT/data"
+  export POLYMER_GUI_VERSION="${VERSION:-dev}"
   if [ "$HOST_OS" = "linux" ]; then
     export POLYMER_UID="$(id -u)"
     export POLYMER_GID="$(id -g)"
@@ -969,6 +974,324 @@ do_restart() {
   fi
   wait_healthy || return 1
   open_browser
+}
+
+_normalize_semver() {
+  local v="${1:-}"
+  v="${v#v}"; v="${v#V}"
+  v="${v%%-*}"; v="${v%%+*}"
+  case "$v" in
+    [0-9]*.[0-9]*.[0-9]*)
+      printf '%s' "$v"
+      ;;
+    [0-9]*.[0-9]*)
+      printf '%s.0' "$v"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+_semver_gt() {
+  local lat cur
+  lat="$(_normalize_semver "$1" 2>/dev/null)" || return 1
+  cur="$(_normalize_semver "$2" 2>/dev/null)" || return 1
+  local l1 l2 l3 c1 c2 c3
+  IFS='.' read -r l1 l2 l3 <<< "$lat"
+  IFS='.' read -r c1 c2 c3 <<< "$cur"
+  if [ "$l1" -ne "$c1" ]; then [ "$l1" -gt "$c1" ]; return $?; fi
+  if [ "$l2" -ne "$c2" ]; then [ "$l2" -gt "$c2" ]; return $?; fi
+  [ "$l3" -gt "$c3" ]
+}
+
+_refresh_cached_update() {
+  TUI_UPDATE_AVAIL=""
+  [ -f "$UPDATE_CACHE_FILE" ] || return 0
+  local raw="" latest=""
+  raw="$(cat "$UPDATE_CACHE_FILE" 2>/dev/null || true)"
+  latest="$(_json_field "$raw" "latest_version")"
+  if [ -n "$latest" ] && _semver_gt "$latest" "$VERSION"; then
+    TUI_UPDATE_AVAIL="$latest"
+  fi
+}
+
+_fetch_latest_release_tag() {
+  local json=""
+  if command -v curl >/dev/null 2>&1; then
+    json="$(curl -fsSL --max-time 8 -H "Accept: application/vnd.github+json" -H "User-Agent: polymer-launcher/${VERSION:-dev}" "$RELEASES_API_URL" 2>/dev/null || true)"
+  elif command -v wget >/dev/null 2>&1; then
+    json="$(wget -qO- --timeout=8 --header="Accept: application/vnd.github+json" "$RELEASES_API_URL" 2>/dev/null || true)"
+  fi
+  [ -n "$json" ] || return 1
+  local tag=""
+  tag="$(_json_field "$json" "tag_name")"
+  [ -n "$tag" ] || return 1
+  printf '%s' "$tag"
+}
+
+_active_jobs_running() {
+  container_running || return 1
+  local state_json="" status_json=""
+  if command -v curl >/dev/null 2>&1; then
+    state_json="$(curl -sf --max-time 2 "$URL/api/jobs/state" 2>/dev/null || true)"
+    status_json="$(curl -sf --max-time 2 "$URL/api/status" 2>/dev/null || true)"
+  fi
+  if command -v python3 >/dev/null 2>&1 && [ -n "$state_json" ]; then
+    if python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=json.loads(sys.argv[2]) if sys.argv[2] else {}; busy=bool(d.get("active") or d.get("queue") or (s.get("aux_job") or {}).get("running")); sys.exit(0 if busy else 1)' "$state_json" "$status_json" 2>/dev/null; then
+      return 0
+    fi
+    return 1
+  fi
+  case "$state_json" in
+    *'"active":['*'{'*|*'"queue":['*'{'*) return 0 ;;
+  esac
+  case "$status_json" in
+    *'"aux_job":{'*'"running":true'*) return 0 ;;
+  esac
+  return 1
+}
+
+_apply_git_update() {
+  local tag="$1"
+  if [ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no 2>/dev/null || true)" ]; then
+    echo "${C_RED}× $(msg "Local tracked changes found in $REPO_ROOT. Commit or stash them before updating." "Trovate modifiche locali ai file tracciati in $REPO_ROOT. Esegui commit o stash prima di aggiornare.")${C_RESET}" >&2
+    return 1
+  fi
+
+  local prev_head prev_branch
+  prev_head="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+  prev_branch="$(git -C "$REPO_ROOT" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+
+  echo "${C_TEAL}▸ $(msg "Fetching release $tag from GitHub..." "Download release $tag da GitHub...")${C_RESET}"
+  if ! git -C "$REPO_ROOT" fetch origin --tags; then
+    echo "${C_RED}× $(msg "git fetch failed." "git fetch fallito.")${C_RESET}" >&2
+    return 1
+  fi
+  if ! git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1; then
+    echo "${C_RED}× $(msg "Tag $tag not found after fetch." "Tag $tag non trovato dopo fetch.")${C_RESET}" >&2
+    return 1
+  fi
+
+  if container_running; then
+    do_stop || true
+  fi
+
+  local updated_ok=0
+  if [ -n "$prev_branch" ]; then
+    if git -C "$REPO_ROOT" merge --ff-only "refs/tags/$tag" >/dev/null 2>&1; then
+      updated_ok=1
+    elif git -C "$REPO_ROOT" checkout -q "refs/tags/$tag"; then
+      updated_ok=1
+    fi
+  else
+    if git -C "$REPO_ROOT" checkout -q "refs/tags/$tag"; then
+      updated_ok=1
+    fi
+  fi
+
+  if [ "$updated_ok" -ne 1 ]; then
+    echo "${C_RED}× $(msg "Could not switch repository to $tag. Restoring previous revision..." "Impossibile portare il repository a $tag. Ripristino revisione precedente...")${C_RESET}" >&2
+    if [ -n "$prev_branch" ]; then
+      git -C "$REPO_ROOT" checkout -q "$prev_branch" 2>/dev/null || true
+      git -C "$REPO_ROOT" reset --hard "$prev_head" >/dev/null 2>&1 || true
+    else
+      git -C "$REPO_ROOT" checkout -q "$prev_head" 2>/dev/null || true
+    fi
+    return 1
+  fi
+
+  VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "dev")"
+  export POLYMER_GUI_VERSION="$VERSION"
+
+  echo "${C_TEAL}▸ $(msg "Rebuilding and starting Polymer v$VERSION (data/ is preserved)..." "Ricostruzione e avvio di Polymer v$VERSION (data/ rimane intatta)...")${C_RESET}"
+  if do_start auto; then
+    docker image prune -f >/dev/null 2>&1 || true
+    echo "${C_GREEN}✓ $(msg "Updated to Polymer-GUI v$VERSION." "Aggiornato a Polymer-GUI v$VERSION.")${C_RESET}"
+    return 0
+  fi
+
+  echo "${C_YELLOW}! $(msg "Rebuild failed, rolling back to previous revision..." "Rebuild fallito, ripristino della versione precedente...")${C_RESET}" >&2
+  if [ -n "$prev_branch" ]; then
+    git -C "$REPO_ROOT" checkout -q "$prev_branch" 2>/dev/null || true
+    git -C "$REPO_ROOT" reset --hard "$prev_head" >/dev/null 2>&1 || true
+  else
+    git -C "$REPO_ROOT" checkout -q "$prev_head" 2>/dev/null || true
+  fi
+  return 1
+}
+
+_apply_zip_update() {
+  local tag="$1" from_tui="${2:-0}"
+  local zip_url="https://github.com/frabolla/polymer-docker/archive/refs/tags/${tag}.zip"
+  local tmp_work tmp_zip tmp_extract src_dir helper
+  tmp_work="$(mktemp -d "${TMPDIR:-/tmp}/polymer-update.XXXXXX")"
+  tmp_zip="$tmp_work/release.zip"
+  tmp_extract="$tmp_work/extract"
+  mkdir -p "$tmp_extract"
+
+  echo "${C_TEAL}▸ $(msg "Downloading $tag archive..." "Download archivio $tag...")${C_RESET}"
+  if command -v curl >/dev/null 2>&1; then
+    if ! curl -fL --progress-bar "$zip_url" -o "$tmp_zip"; then
+      rm -rf "$tmp_work"
+      return 1
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    if ! wget -O "$tmp_zip" "$zip_url"; then
+      rm -rf "$tmp_work"
+      return 1
+    fi
+  else
+    echo "${C_RED}× $(msg "curl or wget is required." "Sono richiesti curl o wget.")${C_RESET}" >&2
+    rm -rf "$tmp_work"
+    return 1
+  fi
+
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$tmp_zip" -d "$tmp_extract"
+  elif command -v ditto >/dev/null 2>&1; then
+    ditto -xk "$tmp_zip" "$tmp_extract"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -m zipfile -e "$tmp_zip" "$tmp_extract"
+  else
+    echo "${C_RED}× $(msg "unzip, ditto, or python3 is required." "Sono richiesti unzip, ditto o python3.")${C_RESET}" >&2
+    rm -rf "$tmp_work"
+    return 1
+  fi
+
+  src_dir="$(find "$tmp_extract" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  if [ -z "$src_dir" ] || [ ! -f "$src_dir/docker/docker-compose.yml" ] || [ ! -f "$src_dir/VERSION" ]; then
+    echo "${C_RED}× $(msg "Downloaded archive is incomplete or invalid." "Archivio scaricato incompleto o non valido.")${C_RESET}" >&2
+    rm -rf "$tmp_work"
+    return 1
+  fi
+  rm -rf "$src_dir/data"
+
+  if container_running; then
+    do_stop || true
+  fi
+
+  helper="$tmp_work/apply-update.sh"
+  cat > "$helper" <<'APPLY_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+REPO_ROOT="$1"
+SRC_DIR="$2"
+TMP_WORK="$3"
+HOST_OS="$4"
+FROM_TUI="$5"
+UI_LANG="$6"
+
+BACKUP="$TMP_WORK/backup"
+mkdir -p "$BACKUP"
+for entry in "$REPO_ROOT"/* "$REPO_ROOT"/.[!.]* "$REPO_ROOT"/..?*; do
+  [ -e "$entry" ] || continue
+  base="$(basename "$entry")"
+  case "$base" in
+    .|..|data|.git|.DS_Store) continue ;;
+  esac
+  cp -R "$entry" "$BACKUP/" 2>/dev/null || true
+done
+
+for dir_name in docker Install polymer tools tests .github .claude; do
+  rm -rf "$REPO_ROOT/$dir_name"
+done
+cp -R "$SRC_DIR"/. "$REPO_ROOT"/
+
+if [ "$HOST_OS" = "macos" ] && command -v xattr >/dev/null 2>&1; then
+  xattr -dr com.apple.quarantine "$REPO_ROOT" 2>/dev/null || true
+fi
+chmod +x "$REPO_ROOT/start-polymer.command" "$REPO_ROOT/docker/launchers/Start-Polymer-macOS-Linux.command" "$REPO_ROOT/docker/entrypoint.sh" 2>/dev/null || true
+
+set +e
+POLYMER_TUI_LANG="$UI_LANG" "$REPO_ROOT/start-polymer.command" start
+rc=$?
+set -e
+
+if [ "$rc" -ne 0 ]; then
+  echo "Rebuild failed (exit $rc). Restoring previous files..." >&2
+  for dir_name in docker Install polymer tools tests .github .claude; do
+    rm -rf "$REPO_ROOT/$dir_name"
+  done
+  cp -R "$BACKUP"/. "$REPO_ROOT"/
+  rm -rf "$TMP_WORK"
+  if [ "$FROM_TUI" = "1" ] && [ -t 0 ]; then
+    read -r -n 1 -s -p "Press any key to continue..." || true
+    echo
+    exec "$REPO_ROOT/start-polymer.command" tui
+  fi
+  exit "$rc"
+fi
+
+docker image prune -f >/dev/null 2>&1 || true
+rm -rf "$TMP_WORK"
+if [ "$FROM_TUI" = "1" ]; then
+  exec "$REPO_ROOT/start-polymer.command" tui
+fi
+exit 0
+APPLY_EOF
+  chmod +x "$helper"
+  exec bash "$helper" "$REPO_ROOT" "$src_dir" "$tmp_work" "$HOST_OS" "$from_tui" "$UI_LANG"
+}
+
+do_update() {
+  local check_only=0 auto_yes=0 force_update=0 from_tui=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --check) check_only=1 ;;
+      --yes|-y) auto_yes=1 ;;
+      --force) force_update=1 ;;
+      --from-tui) from_tui=1 ;;
+    esac
+    shift
+  done
+
+  if [ "$check_only" -eq 0 ] && _active_jobs_running; then
+    echo "${C_RED}× $(msg "Active or queued Polymer jobs are running. Wait for them to finish or cancel them in Activity before updating." "Ci sono job Polymer attivi o in coda. Attendi il completamento o annullali in Attivita prima di aggiornare.")${C_RESET}" >&2
+    return 1
+  fi
+
+  echo "${C_TEAL}▸ $(msg "Checking GitHub Releases for updates..." "Controllo aggiornamenti su GitHub Releases...")${C_RESET}"
+  local tag latest
+  if ! tag="$(_fetch_latest_release_tag)"; then
+    echo "${C_RED}× $(msg "Could not check GitHub Releases (check internet connection)." "Impossibile contattare GitHub Releases (controlla la connessione).")${C_RESET}" >&2
+    return 1
+  fi
+  latest="${tag#v}"; latest="${latest#V}"
+
+  if [ "$force_update" -eq 0 ] && ! _semver_gt "$latest" "$VERSION"; then
+    if [ "$(_normalize_semver "$VERSION" 2>/dev/null || echo "")" = "" ]; then
+      echo "${C_YELLOW}! $(msg "Running development version ($VERSION); latest release is $tag." "Versione di sviluppo in uso ($VERSION); ultima release $tag.")${C_RESET}"
+      return 0
+    fi
+    echo "${C_GREEN}✓ $(msg "Polymer-GUI is already up to date (v$VERSION)." "Polymer-GUI e' gia' aggiornato (v$VERSION).")${C_RESET}"
+    return 0
+  fi
+
+  echo "${C_BTEAL}• $(msg "Update available:" "Aggiornamento disponibile:") v${VERSION} -> ${tag}${C_RESET}"
+  if [ "$check_only" -eq 1 ]; then
+    return 0
+  fi
+
+  if [ "$auto_yes" -eq 0 ] && [ -t 0 ]; then
+    local ans=""
+    printf "%s" "$(msg "Proceed with update? Your data/ folder will be preserved [Y/n]: " "Procedere con l'aggiornamento? La cartella data/ restera' intatta [S/n]: ")"
+    IFS= read -r ans || true
+    case "$ans" in
+      n|N|no|NO)
+        echo "$(msg "Update cancelled." "Aggiornamento annullato.")"
+        return 0
+        ;;
+    esac
+  fi
+
+  ensure_docker || return 1
+
+  if [ -d "$REPO_ROOT/.git" ] && command -v git >/dev/null 2>&1; then
+    _apply_git_update "$tag"
+  else
+    _apply_zip_update "$tag" "$from_tui"
+  fi
 }
 
 do_status() {
@@ -1589,12 +1912,14 @@ TUI_DOCKER_OK=0
 TUI_DOCKER_INSTALLED=1
 TUI_RUNNING=0
 TUI_STATS=""
+TUI_UPDATE_AVAIL=""
 
 tui_collect_status() {
   TUI_DOCKER_OK=0
   TUI_DOCKER_INSTALLED=1
   TUI_RUNNING=0
   TUI_STATS=""
+  _refresh_cached_update
   if ! docker_installed || ! docker_compose_ok; then
     TUI_DOCKER_INSTALLED=0
     return
@@ -1718,6 +2043,14 @@ tui_draw() {
   buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
     "$C_TEAL" "$C_RESET" "$lbl_dirs" "$C_DIM" \
     "$(_pad_right "$dirs_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+  if [ -n "$TUI_UPDATE_AVAIL" ]; then
+    local lbl_upd upd_txt
+    lbl_upd="$(msg "Update        " "Aggiornamento ")"
+    upd_txt="$(msg "v${TUI_UPDATE_AVAIL} available (press u)" "v${TUI_UPDATE_AVAIL} disponibile (premi u)")"
+    buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
+      "$C_TEAL" "$C_RESET" "$lbl_upd" "$C_YELLOW" \
+      "$(_pad_right "$upd_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+  fi
 
   buf+="$(printf "%s├%s┤%s\033[K" "$C_TEAL" "$bar" "$C_RESET")"$'\n'
 
@@ -1745,6 +2078,7 @@ tui_draw() {
     "8  $(msg "About, credits & original repo" "Informazioni, crediti e repo originale")"
     "9  $lang_label"
     "c  $(msg "Official Polymer CLI (terminal)" "Polymer CLI ufficiale (terminale)")"
+    "u  $(msg "Check / update Polymer-GUI" "Controlla / aggiorna Polymer-GUI")"
     "q  $(msg "Quit" "Esci")"
   )
 
@@ -1771,7 +2105,7 @@ tui_draw() {
     buf+="$(printf "\033[K")"$'\n'
   fi
   buf+="$(printf "  %s%s%s\033[K" "$C_DIM" \
-    "$(msg "↑/↓ Move  •  Enter Run  •  1-9,c Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9,c Tasto rapido  •  q Esci")" \
+    "$(msg "↑/↓ Move  •  Enter Run  •  1-9,c,u Shortcut  •  q Quit" "↑/↓ Muovi  •  Invio Esegui  •  1-9,c,u Tasto rapido  •  q Esci")" \
     "$C_RESET")"$'\n'
   buf+=$'\033[J\033[?2026l'
   printf '%s' "$buf"
@@ -2353,6 +2687,16 @@ tui_run_action() {
       TUI_MSG=""
       ;;
     10)
+      if do_update --from-tui; then
+        TUI_MSG="✓ $(msg "Update check finished" "Controllo aggiornamenti completato")"
+        TUI_MSG_KIND="ok"
+      else
+        TUI_MSG="× $(msg "Update failed" "Aggiornamento fallito")"
+        TUI_MSG_KIND="err"
+      fi
+      pause_prompt
+      ;;
+    11)
       exit 0
       ;;
   esac
@@ -2368,7 +2712,7 @@ do_tui() {
   fi
 
   local selected=0
-  local count=11
+  local count=12
   local need_draw=1
   printf '\033[?1049h' 2>/dev/null || true
   _tui_echo_off
@@ -2415,6 +2759,7 @@ do_tui() {
       8) selected=7; tui_run_action 7; tui_collect_status ;;
       9) selected=8; tui_run_action 8 ;;
       c|C) selected=9; tui_run_action 9; tui_collect_status ;;
+      u|U) selected=10; tui_run_action 10; tui_collect_status ;;
       q|Q) exit 0 ;;
       *) need_draw=0 ;;
     esac
@@ -2426,8 +2771,8 @@ CMD=""
 CLI_SUB_ARGS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    cli|--cli)
-      CMD="cli"
+    cli|--cli|update|--update|aggiorna)
+      CMD="$1"
       shift
       CLI_SUB_ARGS=("$@")
       break
@@ -2454,6 +2799,7 @@ case "$CMD" in
   status|--status|stato)        do_status ;;
   logs|--logs)                  do_logs ;;
   folders|--folders|cartelle)   do_pick_folders ;;
+  update|--update|aggiorna)     do_update ${CLI_SUB_ARGS[@]+"${CLI_SUB_ARGS[@]}"} || { pause_prompt; exit 1; } ;;
   cli|--cli)                    do_cli ${CLI_SUB_ARGS[@]+"${CLI_SUB_ARGS[@]}"} || exit 1 ;;
   about|--about|crediti)        do_about ;;
   help|-h|--help)               print_help ;;

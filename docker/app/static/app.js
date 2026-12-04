@@ -137,6 +137,9 @@
     history: [],
     licenceText: "",
     licenceChecked: false,
+    update: null,
+    updateChecking: false,
+    updateDismissed: false,
 
     route: { view: "overview", step: "scenes", tab: "live" },
     navOpen: false,
@@ -337,6 +340,15 @@
   function fmtWhen(iso) {
     if (!iso) return "";
     return String(iso).replace("T", " ").slice(0, 16);
+  }
+
+  function fmtCheckedTs(ts) {
+    if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return t("ui.settings.upd_never");
+    try {
+      return new Date(ts * 1000).toLocaleString();
+    } catch (_) {
+      return t("ui.settings.upd_never");
+    }
   }
 
   function baseName(p) {
@@ -1074,6 +1086,7 @@
       default_multiprocessing: effectiveDefaultMp(),
     };
     state.profiles = boot.profiles || [];
+    state.update = boot.update || null;
     document.documentElement.lang = state.lang;
     initParamDefaults();
 
@@ -1145,6 +1158,33 @@
       return;
     }
     if (state.route.view === "activity" && state.route.tab === "history") renderHistoryRows();
+  }
+
+  async function refreshUpdateStatus(force = false, notify = false) {
+    if (state.updateChecking) return;
+    state.updateChecking = true;
+    if (force && state.route.view === "settings") renderPage();
+    try {
+      const res = await api(`/api/update${force ? "?force=1" : ""}`);
+      state.update = res;
+      if (res && res.update_available) state.updateDismissed = false;
+      const verMount = document.getElementById("nav-version-mount");
+      if (verMount) verMount.innerHTML = renderNavVersion();
+      if (notify) {
+        if (res.update_available) {
+          toast("ok", t("ui.settings.upd_toast_avail", { v: `v${res.latest_version}` }));
+        } else if (res.error) {
+          toast("warn", t("ui.settings.upd_toast_err", { err: res.error }));
+        } else {
+          toast("ok", t("ui.settings.upd_toast_ok", { v: `v${res.current_version}` }));
+        }
+      }
+    } catch (err) {
+      if (notify) toast("err", errText(err));
+    } finally {
+      state.updateChecking = false;
+      if (state.route.view === "overview" || state.route.view === "settings") renderPage();
+    }
   }
 
   async function refreshStatus() {
@@ -1427,6 +1467,15 @@
     ];
   }
 
+  function renderNavVersion() {
+    const v = (state.setup && state.setup.version) || "dev";
+    const u = state.update;
+    const pill = u && u.update_available
+      ? `<button type="button" class="nav-update-pill" data-action="open-updates" title="${esc(t("update.avail_title", { v: `v${u.latest_version}` }))}">${esc(t("update.nav_pill", { v: `v${u.latest_version}` }))}</button>`
+      : "";
+    return `<span>${esc(t("sidebar.version", { v }))}</span>${pill}`;
+  }
+
   function renderNav() {
     const mount = document.getElementById("nav-mount");
     if (!mount) return;
@@ -1435,7 +1484,7 @@
         ${LOGO}
         <div class="nav-brand-text">
           <div class="nav-title">Polymer</div>
-          <div class="nav-sub">${esc(t("app.caption"))} · ${esc(t("sidebar.version", { v: state.setup.version || "dev" }))}</div>
+          <div class="nav-sub">${esc(t("app.caption"))}</div>
         </div>
       </div>
       <nav class="nav-list">
@@ -1452,6 +1501,7 @@
         <a href="#/settings" class="nav-link nav-settings${state.route.view === "settings" ? " active" : ""}" ${state.route.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings", 15)}<span>${esc(t("ui.nav.settings"))}</span></a>
         <button type="button" class="nav-link nav-quit" data-action="shutdown-open">${icon("power", 15)}<span>${esc(t("shutdown.btn"))}</span></button>
         <div class="nav-credits">${md(t("ui.nav.credits"))}</div>
+        <div class="nav-version" id="nav-version-mount">${renderNavVersion()}</div>
       </div>
     `;
   }
@@ -1752,8 +1802,22 @@
     ];
 
     const recent = state.outputs.slice(0, 5);
+    const upd = state.update;
+    const updBanner = upd && upd.update_available && !state.updateDismissed
+      ? `<div class="callout callout-info update-banner">
+           <div class="update-banner-body">
+             <strong>${esc(t("update.banner_title", { v: `v${upd.latest_version}` }))}</strong>
+             <span>${esc(t("update.banner_body", { cur: `v${upd.current_version}` }))}</span>
+           </div>
+           <div class="update-banner-actions">
+             <a class="btn btn-primary btn-sm" href="#/settings">${esc(t("update.banner_action"))}</a>
+             <button type="button" class="btn btn-ghost btn-sm" data-action="update-dismiss">${esc(t("update.banner_dismiss"))}</button>
+           </div>
+         </div>`
+      : "";
 
     return `
+      ${updBanner}
       <section class="hero">
         <div class="hero-text">
           <h2>${esc(t("ui.ov.title"))}</h2>
@@ -3283,6 +3347,35 @@
       default_multiprocessing: effectiveDefaultMp(),
     };
     const draftCores = Math.max(1, Math.min(hwCpus, parseInt(draft.max_cores, 10) || hwCpus));
+    const upd = state.update || {
+      current_version: (state.setup && state.setup.version) || "dev",
+      latest_version: "",
+      update_available: false,
+      auto_check: true,
+      disabled_by_env: false,
+      checked_at: null,
+      release_url: "https://github.com/frabolla/polymer-docker/releases/latest",
+      rebuild_tier: "unknown",
+      status: "unchecked",
+      error: "",
+    };
+    const updStatusInfo = {
+      up_to_date: [t("ui.settings.upd_status_up_to_date"), "ok"],
+      update_available: [t("ui.settings.upd_status_update_available"), "warn"],
+      dev: [t("ui.settings.upd_status_dev"), "muted"],
+      offline: [t("ui.settings.upd_status_offline"), "muted"],
+      disabled: [t("ui.settings.upd_status_disabled"), "muted"],
+      unchecked: [t("ui.settings.upd_status_unchecked"), "muted"],
+    }[upd.status || "unchecked"] || [t("ui.settings.upd_status_unchecked"), "muted"];
+    const curVerDisplay = upd.current_version && upd.current_version !== "dev" ? `v${upd.current_version}` : "dev";
+    const latVerDisplay = upd.latest_version ? `v${upd.latest_version}` : "–";
+    const unixCmd = "./start-polymer.command update";
+    const winCmd = "start-polymer.bat update";
+    const tierNote = upd.rebuild_tier === "fast"
+      ? `<p class="small">${esc(t("ui.settings.upd_tier_fast"))}</p>`
+      : upd.rebuild_tier === "full"
+        ? `<p class="small">${esc(t("ui.settings.upd_tier_full"))}</p>`
+        : "";
     return `
       <section class="card">
         ${sectionHead("cpu", t("ui.settings.res_title"), esc(t("ui.settings.res_sub")))}
@@ -3305,6 +3398,55 @@
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-primary" data-action="res-save"${state.resSaving ? " disabled" : ""}>${icon("save", 15)} ${esc(t("ui.settings.save_res"))}</button>
+        </div>
+      </section>
+      <section class="card">
+        ${sectionHead("refresh", t("ui.settings.upd_title"), esc(t("ui.settings.upd_sub")), badge(updStatusInfo[0], updStatusInfo[1]))}
+        <div class="upd-meta">
+          <div class="upd-meta-item">
+            <div class="upd-meta-label">${esc(t("ui.settings.upd_current"))}</div>
+            <div class="upd-meta-val mono">${esc(curVerDisplay)}</div>
+          </div>
+          <div class="upd-meta-item">
+            <div class="upd-meta-label">${esc(t("ui.settings.upd_latest"))}</div>
+            <div class="upd-meta-val mono">${esc(latVerDisplay)}</div>
+          </div>
+          <div class="upd-meta-item">
+            <div class="upd-meta-label">${esc(t("ui.settings.upd_checked"))}</div>
+            <div class="upd-meta-val">${esc(fmtCheckedTs(upd.checked_at))}</div>
+          </div>
+        </div>
+        ${upd.update_available ? `
+          <div class="callout callout-info" style="margin-bottom:14px">
+            <strong>${esc(t("ui.settings.upd_how_title"))}</strong>
+            <p class="small">${esc(t("ui.settings.upd_how_desc"))}</p>
+            ${tierNote}
+            <div class="upd-commands">
+              <div class="upd-cmd-row">
+                <span><strong>macOS / Linux:</strong> <code>${esc(unixCmd)}</code></span>
+                <button type="button" class="btn btn-ghost btn-sm" data-action="copy-path" data-key="upd-unix" data-path="${esc(unixCmd)}">${icon(state.copiedKey === "upd-unix" ? "check" : "copy", 14)} ${esc(state.copiedKey === "upd-unix" ? t("folders.copied") : t("folders.copy"))}</button>
+              </div>
+              <div class="upd-cmd-row">
+                <span><strong>Windows:</strong> <code>${esc(winCmd)}</code></span>
+                <button type="button" class="btn btn-ghost btn-sm" data-action="copy-path" data-key="upd-win" data-path="${esc(winCmd)}">${icon(state.copiedKey === "upd-win" ? "check" : "copy", 14)} ${esc(state.copiedKey === "upd-win" ? t("folders.copied") : t("folders.copy"))}</button>
+              </div>
+            </div>
+            <p class="muted small" style="margin-top:8px">${esc(t("ui.settings.upd_how_tui"))}</p>
+          </div>
+        ` : ""}
+        ${upd.disabled_by_env ? callout("info", esc(t("ui.settings.upd_env_disabled"))) : `
+          <div class="field" style="margin-bottom:12px">
+            <label class="switch">
+              <input type="checkbox" data-ui="update-auto-check"${upd.auto_check ? " checked" : ""}>
+              <span class="switch-track"></span>
+              <span>${esc(t("ui.settings.upd_auto_label"))}</span>
+            </label>
+            <span class="help">${esc(t("ui.settings.upd_auto_help"))}</span>
+          </div>
+        `}
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary" data-action="update-check"${state.updateChecking ? " disabled" : ""}>${icon("refresh", 15)} ${esc(state.updateChecking ? t("ui.settings.upd_checking") : t("ui.settings.upd_check_btn"))}</button>
+          ${upd.release_url ? `<a class="btn btn-ghost" href="${esc(upd.release_url)}" target="_blank" rel="noopener noreferrer">${icon("external", 14)} ${esc(t("ui.settings.upd_release_notes"))}</a>` : ""}
         </div>
       </section>
       <section class="card">
@@ -3849,6 +3991,20 @@
       case "shutdown-close-tab":
         state.shutdownCloseTab = el.checked;
         break;
+      case "update-auto-check": {
+        const nextAuto = Boolean(el.checked);
+        api("/api/update/prefs", {
+          method: "POST",
+          body: JSON.stringify({ auto_check: nextAuto }),
+        })
+          .then((res) => {
+            state.update = res;
+            if (nextAuto) refreshUpdateStatus(false, false);
+            else if (state.route.view === "settings") renderPage();
+          })
+          .catch((err) => toast("err", errText(err)));
+        break;
+      }
       case "res-draft": {
         if (!state.resDraft) {
           state.resDraft = {
@@ -4157,6 +4313,15 @@
       }
     },
     lang: (el) => changeLanguage(el.dataset.lang),
+    "update-check": () => refreshUpdateStatus(true, true),
+    "update-dismiss": () => {
+      state.updateDismissed = true;
+      renderPage();
+    },
+    "open-updates": () => {
+      if (state.navOpen) ACTIONS["nav-close"]();
+      location.hash = "#/settings";
+    },
     "licence-accept": async (el) => {
       el.disabled = true;
       try {
@@ -4165,6 +4330,7 @@
         state.route = parseHash();
         renderAll();
         connectSSE();
+        refreshUpdateStatus(false, false);
       } catch (err) {
         el.disabled = false;
         toast("err", errText(err));
@@ -4901,6 +5067,7 @@
     renderAll();
     connectSSE();
     if (state.setup.licence_accepted) {
+      refreshUpdateStatus(false, false);
       if (state.route.view === "run" && state.route.step === "review") autoPreflight();
       if (state.route.view === "results" && state.selectedOutput) loadOutputVars(state.selectedOutput);
       if (state.route.view === "setup") refreshStorage();

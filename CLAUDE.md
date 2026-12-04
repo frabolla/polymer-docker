@@ -154,6 +154,8 @@ docker/
                              scheme or forced with html[data-theme]).
     i18n.py                  t() + EN/IT string table (_STRINGS); saved in
                              /data/config/.polymer_lang
+    updater.py               Passive GitHub Releases checker + semver compare +
+                             cache/prefs in /data/config/.polymer_update_*.json
     sound.py                 chime_wav_bytes(): short success WAV in memory
     params_schema.py         Sensors (v4+v5), APIs, formats, masks, L2_FLAGS,
                              PARAM_GROUPS exposed via /api/bootstrap.
@@ -298,6 +300,8 @@ docker exec polymer-gui sh -lc 'cd /app && micromamba run -n polymer python poly
 - **Work directly on `master`** (no feature branches / PRs unless asked).
 - **Ask the user before every `git commit` or `git push`** (`AGENTS.md` rule)
   unless already explicitly authorized in the current request.
+- **Ask the user to bump `VERSION` after significant changes** (`AGENTS.md` rule)
+  so end users can detect the new release via the in-app/launcher update checker.
 - Do NOT open PRs against `upstream` (`hygeos/polymer`).
 - `data/` contents are git-ignored while the folder skeleton (`data/README.md`
   + `.gitkeep`s) is tracked. Never `git add` real data or credentials.

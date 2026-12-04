@@ -33,6 +33,7 @@ import i18n  # noqa: E402
 import job_runner  # noqa: E402
 import server  # noqa: E402
 import setup_status as status  # noqa: E402
+import updater  # noqa: E402
 import uploads  # noqa: E402
 
 FAKE_JOB = '''
@@ -112,6 +113,21 @@ def app(tmp_path_factory):
         mp.setattr(status, "free_space_mb", lambda path="/data": 50_000.0)
         mp.setattr(uploads, "INPUT_DIR", inp)
         mp.setattr(i18n, "_LANG_FILE", cfg_dir / ".polymer_lang")
+        mp.setattr(updater, "CONFIG_DIR", cfg_dir)
+        mp.delenv(updater.DISABLE_ENV_VAR, raising=False)
+        mp.setattr(status, "app_version", lambda: "0.2.0")
+        mp.setattr(
+            updater,
+            "_fetch_latest_release",
+            lambda cur: {
+                "tag": "v0.3.0",
+                "latest_version": "0.3.0",
+                "release_url": "https://github.com/frabolla/polymer-docker/releases/tag/v0.3.0",
+                "release_title": "v0.3.0",
+                "published_at": "",
+                "rebuild_tier": "fast",
+            },
+        )
         mp.setattr(job_runner.subprocess, "Popen", fake_popen)
         job_runner.configure(out)
         aux_job.configure(out / "_run", aux)
@@ -183,6 +199,12 @@ def test_licence_gate_then_overview(page):
     assert page.locator(".nav-item.active .nav-label").inner_text() == "Overview"
     assert "BETA" not in page.content()
     assert page.locator(".flow-card").count() == 3
+    # Version must live in the sidebar footer, not under the brand subtitle.
+    assert "Version" not in page.locator(".nav-brand .nav-sub").inner_text()
+    assert "Version 0.2.0" in page.locator(".nav-foot .nav-version").inner_text()
+    page.wait_for_selector(".nav-foot .nav-update-pill")
+    assert "Update v0.3.0" in page.locator(".nav-foot .nav-update-pill").inner_text()
+    assert page.locator(".update-banner").count() == 1
 
 
 def test_language_switch_only_in_settings_and_shows_flags(page):
@@ -218,6 +240,13 @@ def test_settings_page_theme_language_and_resources(page):
     assert page.locator("#res-max-ram").count() == 1
     assert page.locator("#res-default-mp").count() == 1
     assert page.locator(".page-settings [data-action='set-theme']").count() == 3
+    assert page.locator(".page-settings [data-action='update-check']").count() == 1
+    assert page.locator(".page-settings [data-ui='update-auto-check']").count() == 1
+    assert "v0.3.0" in page.locator(".page-settings").inner_text()
+    _go(page, "#/overview")
+    page.locator(".nav-foot .nav-update-pill").click()
+    page.wait_for_function("location.hash === '#/settings'")
+    page.wait_for_selector(".page-settings")
     assert page.locator(".page-settings [data-action='lang'] svg.flag").count() == 2
 
     page.locator('.page-settings [data-action="set-theme"][data-theme="dark"]').click()

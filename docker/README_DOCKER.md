@@ -153,7 +153,10 @@ On the **Setup** page (once):
 - Stop: click **Quit Polymer** at the bottom of the left menu (can also close the
   browser tab, quit Docker Desktop and exit the launcher), or run
   `docker compose -f docker/docker-compose.yml down`.
-- Update after a `git pull`: restart with the launcher (it rebuilds if needed) or
+- Update automatically via the launcher: run `./start-polymer.command update`
+  (macOS/Linux) or `start-polymer.bat update` (Windows), or press **`u`** in the
+  launcher TUI (preserves `data/` and rebuilds cached layers).
+- Update after a manual `git pull`: restart with the launcher (it rebuilds if needed) or
   `docker compose -f docker/docker-compose.yml up --build`.
 
 ## Where the data goes

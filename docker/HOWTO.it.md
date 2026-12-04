@@ -301,11 +301,17 @@ alto.
 
 ## Parte 9 — Aggiornare a una nuova versione
 
-1. In Docker Desktop → **Containers** → premi **■ (Stop)** su `polymer-gui`.
-2. Scarica il nuovo **ZIP** da GitHub e decomprimilo sopra la vecchia cartella
-   (sostituisci quando richiesto), tenendo la tua cartella `data/`.
-3. Fai di nuovo doppio clic sul launcher. Ricostruisce solo ciò che è cambiato,
-   quindi è veloce.
+Quando è disponibile una nuova versione, in fondo alla barra laterale sinistra e
+in **Impostazioni** compare un avviso:
+
+1. Assicurati che non ci siano elaborazioni in corso.
+2. Apri il launcher e scegli **`u · Controlla / aggiorna Polymer-GUI`** (oppure
+   esegui `./start-polymer.command update` su macOS/Linux o
+   `start-polymer.bat update` su Windows). La cartella `data/` non viene mai
+   toccata e Docker ricostruisce solo ciò che è cambiato.
+3. In alternativa, ferma `polymer-gui` in Docker Desktop, decomprimi il nuovo
+   **ZIP** sopra la cartella esistente conservando `data/`, e fai doppio clic
+   sul launcher.
 
 ---
 

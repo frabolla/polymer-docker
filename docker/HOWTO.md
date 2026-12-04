@@ -287,11 +287,16 @@ Open **Docker Desktop**, then click the **gear icon ⚙ (Settings)** at the top.
 
 ## Part 9 — Update to a new version
 
-1. In Docker Desktop → **Containers** → press **■ (Stop)** on `polymer-gui`.
-2. Download the new **ZIP** from GitHub and unzip it over the old folder
-   (replace when asked), keeping your `data/` folder.
-3. Double-click the launcher again. It rebuilds only what changed, which is
-   quick.
+When a new version is available, the left sidebar footer and **Settings** show an
+update notice:
+
+1. Make sure no correction jobs are running.
+2. Open the launcher and choose **`u · Check / update Polymer-GUI`** (or run
+   `./start-polymer.command update` on macOS/Linux, `start-polymer.bat update`
+   on Windows). Your `data/` folder is never touched and Docker rebuilds only
+   what changed.
+3. Alternatively, stop `polymer-gui` in Docker Desktop, unzip the new release
+   archive over the old folder keeping `data/`, and double-click the launcher.
 
 ---
 
