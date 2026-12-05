@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Add the STREAK flag to OLCI by post-processing.
+Add the STREAK and CLOUD_EDGE flags to OLCI by post-processing.
 """
 
 from argparse import ArgumentParser
@@ -14,7 +14,7 @@ import numpy as np
 import xarray as xr
 from scipy import ndimage
 
-from polymer.common import L2FLAGS_POLYMER
+from polymer.common import L2FLAGS, L2FLAGS_POLYMER
 
 
 def kmeans1d(values, k=8):
@@ -108,7 +108,7 @@ def kmeans1d(values, k=8):
 
 try:
     # compiled version of kmeans1d (bit-identical, much faster) ; used by
-    # streak_mask below when the extension is built
+    # olci_streak_mask below when the extension is built
     from polymer.kmeans1d import kmeans1d_c as _kmeans1d
 except ImportError:  # source checkout without the compiled extensions
     _kmeans1d = kmeans1d
@@ -175,12 +175,12 @@ def _false_detection_box(flat_idx, inval, ny, nx):
     return 0.2*edge.sum() > (edge & inval[y0:y1, x0:x1]).sum()
 
 
-def streak_mask(logchl,
-                mask=None,
-                size=50,
-                ):
+def olci_streak_mask(logchl,
+                     mask=None,
+                     size=50,
+                     ):
     """
-    Compute streak mask from `logchl`
+    Compute the OLCI streak mask from `logchl`
 
     `mask` indicates invalid pixels.
 
@@ -257,6 +257,71 @@ def streak_mask(logchl,
     return mask_out
 
 
+def olci_cloud_edge_mask(flags,
+                         kernel=(13, 13),
+                         ):
+    """
+    OLCI cloud-edge mask from the product flags
+
+    Computes:
+
+        cloud_edge = ANOMALY_RWMOD_BLUE & dilate(CLOUD_BASE, kernel)
+
+    i.e. pixels flagged as an anomaly in the blue band (Rw - Rwmod > 0.005 at
+    the solver level) that lie within `kernel` of a CLOUD_BASE pixel. No other
+    L2 quality flag is used.
+
+    - flags: product flag values (integer array)
+    - kernel: dilation kernel size HxW applied to CLOUD_BASE (default
+      (13, 13), i.e. 6 px on each side). Use odd sizes: an even size can not be
+      centered and extends one pixel further on one side.
+
+    The box dilation is computed as two separable line dilations (the
+    Minkowski sum of a vertical and a horizontal line is the box), which gives
+    the same result as a single dilation with the HxW box, much faster.
+    """
+    cloud_base = (flags & L2FLAGS['CLOUD_BASE']) != 0
+    anomaly = (flags & L2FLAGS_POLYMER['ANOMALY_RWMOD_BLUE']) != 0
+    kh, kw = kernel
+    halo = ndimage.binary_dilation(cloud_base,
+                                   structure=np.ones((kh, 1), dtype=bool))
+    halo = ndimage.binary_dilation(halo,
+                                   structure=np.ones((1, kw), dtype=bool))
+    return anomaly & halo
+
+
+# OLCI full-swath width in pixels, per resolution
+OLCI_WIDTH = {'RR': 1217, 'FR': 4865}
+
+# CLOUD_EDGE halo kernel per resolution: 6 px on each side at reduced
+# resolution (RR, 1.2 km) and 24 px at full resolution (FR, 300 m), i.e. the
+# same physical half-width of ~7.2 km
+OLCI_CLOUD_EDGE_KERNEL = {'RR': (13, 13), 'FR': (49, 49)}
+
+
+def _olci_kernel(filename: Path,
+                 shape: tuple[int, int] | None = None) -> tuple[int, int]:
+    """
+    CLOUD_EDGE halo kernel size for the OLCI resolution of a product
+
+    The resolution is detected from the scene name (_ERR / _EFR) or, if the
+    name does not tell, from the image width `shape[1]` (full swath: 1217 px
+    in RR, 4865 px in FR). See OLCI_CLOUD_EDGE_KERNEL.
+    """
+    name = Path(filename).name.upper()
+    if '_ERR' in name:
+        return OLCI_CLOUD_EDGE_KERNEL['RR']
+    if '_EFR' in name:
+        return OLCI_CLOUD_EDGE_KERNEL['FR']
+    if shape is not None:
+        for res, width in OLCI_WIDTH.items():
+            if shape[1] == width:
+                return OLCI_CLOUD_EDGE_KERNEL[res]
+    raise ValueError(
+        f'cannot determine the OLCI resolution of {name!r} (shape {shape}) ; '
+        'pass the CLOUD_EDGE kernel explicitly')
+
+
 def _flag_varname(ds: xr.Dataset) -> str:
     """Name of the product flag variable ('flags' or legacy 'bitmask')"""
     if 'flags' in ds.data_vars:
@@ -330,51 +395,85 @@ def _netcdf_encoding(ds: xr.Dataset, compress: bool) -> dict | None:
     return encoding
 
 
-def olci_streak_mask_postprocess(filename: Path, dir_out: Path,
-                                 size: int = 50,
-                                 datasets: list[str] | None = None,
-                                 compress: bool = True) -> None:
+def olci_postprocess(filename: Path, dir_out: Path,
+                     size: int | None = 50,
+                     kernel: str | tuple[int, int] | None = 'auto',
+                     datasets: list[str] | None = None,
+                     compress: bool = True) -> None:
     """
-    Add the OLCI streak mask to `filename` and write it back to `dir_out`.
+    Add the OLCI STREAK and CLOUD_EDGE flags to `filename` and write it back
+    to `dir_out`.
 
-    The mask (see streak_mask) is computed from the `logchl` variable of the
-    product, which is stored as the STREAK bit (value 8192) of the product
-    flag variable; the variable attributes are updated accordingly.
+    - STREAK (value 8192): chlorophyll-a streak mask computed from the
+      `logchl` variable of the product (see olci_streak_mask). The input
+      product must therefore contain logchl ; it has to be generated with
+      logchl in the outputs, e.g.::
 
-    The input product must contain `logchl` ; it therefore has to be generated
-    with logchl in the outputs, e.g.::
+          run_polymer(file, dir_out=..., outputs='named',
+                      outputs_names=['logchl', 'flags'])
 
-        run_polymer(file, dir_out=..., outputs='named',
-                    outputs_names=['logchl', 'flags'])
+    - CLOUD_EDGE (value 8): pixels flagged ANOMALY_RWMOD_BLUE that lie within
+      `kernel` of a CLOUD_BASE pixel (see olci_cloud_edge_mask). Only the
+      flag variable is needed.
+
+    The flags are stored in the product flag variable ('flags', or legacy
+    'bitmask'); the variable attributes are updated accordingly.
 
     - filename: input Polymer OLCI L2 product
     - dir_out: output directory (created if needed)
-    - size: streak edge dilation half-size, passed to streak_mask (default 50)
+    - size: streak edge dilation half-size, passed to olci_streak_mask ; None
+      disables STREAK (default 50)
+    - kernel: CLOUD_EDGE halo dilation kernel size HxW applied to CLOUD_BASE ;
+      'auto' selects 13x13 for reduced resolution (RR) and 49x49 for full
+      resolution (FR), detected from the scene name or the image width (see
+      OLCI_CLOUD_EDGE_KERNEL) ; None disables CLOUD_EDGE (default 'auto')
     - datasets: list of output datasets. Default: all datasets.
     - compress: activate file compression
     """
-    bit = L2FLAGS_POLYMER['STREAK']
+    bit_streak = L2FLAGS_POLYMER['STREAK']
+    bit_ce = L2FLAGS_POLYMER['CLOUD_EDGE']
 
     dir_out.mkdir(parents=True, exist_ok=True)
     target = dir_out/filename.name
     if target.exists():
         raise IOError(f'Error: file {target} exists')
 
-    print('Applying OLCI streak mask:', filename)
-    print('                       -->', target)
+    print('Applying OLCI post-processing:', filename)
+    print('                           -->', target)
 
     ds = xr.open_dataset(str(filename))
 
-    if 'logchl' not in ds.data_vars:
-        raise ValueError(
-            'product does not contain "logchl" ; regenerate it with '
-            "run_polymer(..., outputs='named', "
-            "outputs_names=['logchl', 'flags'])")
+    varname = _flag_varname(ds)
+    vals = ds[varname].values
+    if np.issubdtype(vals.dtype, np.floating):
+        # CF decoding: integer values as float, NaN where _FillValue
+        flags = np.where(np.isnan(vals), 0, vals).astype('int16')
+    else:
+        flags = vals.astype('int16', copy=False)
 
-    smask = streak_mask(ds['logchl'].values, size=size)
-    print(f'STREAK: {int(smask.sum())} px')
+    if size is None:
+        smask = None
+    else:
+        if 'logchl' not in ds.data_vars:
+            raise ValueError(
+                'product does not contain "logchl" ; regenerate it with '
+                "run_polymer(..., outputs='named', "
+                "outputs_names=['logchl', 'flags'])")
+        smask = olci_streak_mask(ds['logchl'].values, size=size)
+        print(f'STREAK: {int(smask.sum())} px')
 
-    _set_flag_bit(ds, _flag_varname(ds), bit, 'STREAK', smask)
+    if kernel == 'auto':
+        kernel = _olci_kernel(filename, flags.shape)
+    if kernel is None:
+        ceflag = None
+    else:
+        ceflag = olci_cloud_edge_mask(flags, kernel=kernel)
+        print(f'CLOUD_EDGE: {int(ceflag.sum())} px')
+
+    if smask is not None:
+        _set_flag_bit(ds, varname, bit_streak, 'STREAK', smask)
+    if ceflag is not None:
+        _set_flag_bit(ds, varname, bit_ce, 'CLOUD_EDGE', ceflag)
 
     if datasets is not None:
         ds = ds[datasets]
@@ -387,25 +486,40 @@ def olci_streak_mask_postprocess(filename: Path, dir_out: Path,
 
 
 if __name__ == '__main__':
+    def _pair(s: str) -> tuple[int, int] | None:
+        if s.lower() == 'none':
+            return None
+        h, w = s.lower().split('x')
+        return int(h), int(w)
+
     ap = ArgumentParser(
-        description='Add the OLCI streak mask (STREAK bit) to a Polymer L2 '
-                    'product')
+        description='Add the OLCI STREAK and CLOUD_EDGE flags to a Polymer '
+                    'L2 product')
     ap.add_argument('filename', type=Path, help='input Polymer L2 product')
     ap.add_argument('dir_out', type=Path, help='output directory (created if needed)')
-    ap.add_argument('--size', type=int, default=50,
-                    help='streak edge dilation half-size (default: 50)')
+    ap.add_argument('--size', default='50',
+                    help='streak edge dilation half-size ; "none" disables '
+                         'STREAK (default: 50)')
+    ap.add_argument('--kernel', default='auto',
+                    help='CLOUD_EDGE halo kernel size HxW applied to CLOUD_BASE '
+                         '; "auto" selects 13x13 for RR and 49x49 for FR from '
+                         'the scene name or image width, "none" disables '
+                         'CLOUD_EDGE (default: auto)')
     ap.add_argument('--datasets', default=None,
                     help='comma-separated list of output datasets (default: all)')
     ap.add_argument('--no-compress', action='store_true',
                     help='disable netCDF compression (on by default)')
     args = ap.parse_args()
 
+    size = None if args.size.lower() == 'none' else int(args.size)
+    kernel = 'auto' if args.kernel.lower() == 'auto' else _pair(args.kernel)
     datasets = [d.strip() for d in args.datasets.split(',')] if args.datasets is not None else None
 
-    olci_streak_mask_postprocess(
+    olci_postprocess(
         args.filename,
         args.dir_out,
-        size=args.size,
+        size=size,
+        kernel=kernel,
         datasets=datasets,
         compress=not args.no_compress,
     )

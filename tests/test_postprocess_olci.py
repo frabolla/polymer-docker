@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 import xarray as xr
 
+from scipy import ndimage
+
 from polymer import postprocess_olci as pp
 
 
@@ -102,7 +104,7 @@ def test_write_keeps_fill_value(tmp_path, compress):
 
 def test_streak_postprocess_roundtrip(tmp_path):
     src = _legacy_product(tmp_path/'in.nc')
-    pp.olci_streak_mask_postprocess(src, tmp_path/'out', size=5)
+    pp.olci_postprocess(src, tmp_path/'out', size=5, kernel=None)
     out = tmp_path/'out'/src.name
     with netCDF4.Dataset(out) as nc:
         nc.set_auto_mask(False)
@@ -117,3 +119,60 @@ def test_streak_postprocess_roundtrip(tmp_path):
     assert (vals[:5] == -32767).all()
     with xr.open_dataset(out) as d, xr.open_dataset(src) as s:
         np.testing.assert_array_equal(d['Rw443'].values, s['Rw443'].values)
+
+
+@pytest.mark.parametrize('kernel', [(13, 13), (49, 49), (12, 12), (5, 9)])
+def test_cloud_edge_separable_equals_box(kernel):
+    rng = np.random.default_rng(1)
+    flags = np.where(rng.random((300, 260)) < 0.002, 2, 0).astype('int16')
+    flags |= np.where(rng.random(flags.shape) < 0.5, 4096, 0).astype('int16')
+    ref = ((flags & 4096) != 0) & ndimage.binary_dilation(
+        (flags & 2) != 0, structure=np.ones(kernel, dtype=bool))
+    np.testing.assert_array_equal(pp.olci_cloud_edge_mask(flags, kernel), ref)
+
+
+def test_cloud_edge_centered():
+    flags = np.full((41, 41), 4096, dtype='int16')    # ANOMALY everywhere
+    flags[20, 20] |= 2                                # one CLOUD_BASE pixel
+    ce = pp.olci_cloud_edge_mask(flags, kernel=(13, 13))
+    rows, cols = np.nonzero(ce)
+    assert (rows.min(), rows.max(), cols.min(), cols.max()) == (14, 26, 14, 26)
+    # no ANOMALY: no CLOUD_EDGE
+    assert not pp.olci_cloud_edge_mask(flags & 2, kernel=(13, 13)).any()
+
+
+def test_olci_kernel():
+    RR, FR = pp.OLCI_CLOUD_EDGE_KERNEL['RR'], pp.OLCI_CLOUD_EDGE_KERNEL['FR']
+    assert RR == (13, 13) and FR == (49, 49)
+    assert pp._olci_kernel('S3A_OL_1_ERR____2025_xxx.SEN3.polymer.nc') == RR
+    assert pp._olci_kernel('/a/S3B_OL_1_EFR____2025_xxx.polymer.nc') == FR
+    assert pp._olci_kernel('renamed.nc', (15000, 1217)) == RR
+    assert pp._olci_kernel('renamed.nc', (4091, 4865)) == FR
+    with pytest.raises(ValueError):
+        pp._olci_kernel('renamed.nc', (100, 200))
+    with pytest.raises(ValueError):
+        pp._olci_kernel('renamed.nc')
+
+
+def test_postprocess_cloud_edge_cf(tmp_path):
+    src = _cf_product(tmp_path/'in.nc')
+    with xr.open_dataset(src) as d:
+        fl = d['flags'].values.copy()
+    fl[8:16, 20:30] |= 4096           # ANOMALY, partly near the cloud
+    fl[50:55, 40:45] |= 4096          # ANOMALY far from the cloud
+    ds = xr.open_dataset(src).load()
+    ds['flags'].values = fl
+    ds.to_netcdf(tmp_path/'in2.nc')
+    ds.close()
+
+    pp.olci_postprocess(tmp_path/'in2.nc', tmp_path/'out', kernel=(5, 5))
+    with xr.open_dataset(tmp_path/'out'/'in2.nc') as d:
+        out = d['flags']
+        assert out.dtype == np.uint16
+        ce = (out.values & 8) != 0
+        assert out.attrs['flag_meanings'].split()[-2:] == ['STREAK', 'CLOUD_EDGE']
+        assert out.attrs['flag_masks'].dtype == np.uint16
+    halo = np.zeros(ce.shape, dtype=bool)
+    halo[8:16, 8:16] = True           # cloud 10:14 dilated by 2 px
+    np.testing.assert_array_equal(ce, halo & ((fl & 4096) != 0))
+    assert not ce[50:55, 40:45].any()
