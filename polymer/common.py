@@ -21,5 +21,6 @@ L2FLAGS_POLYMER = {
         'CASE2'         : 1024,
         'INCONSISTENCY' : 2048,
         'ANOMALY_RWMOD_BLUE' : 4096,
+        'STREAK'            : 8192,  # OLCI-specific: chlorophyll-a streaks (postprocess_olci)
         }
 

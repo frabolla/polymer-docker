@@ -64,6 +64,10 @@ extension_modules = {
         'source': 'polymer/water.pyx',
         'link_with': [libfresnel],
     },
+    'kmeans1d': {
+        'source': 'polymer/kmeans1d.pyx',
+        'link_with': [],
+    },
 }
 
 # Build extension modules
