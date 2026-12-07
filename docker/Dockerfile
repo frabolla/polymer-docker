@@ -21,7 +21,6 @@
 FROM mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4 AS builder
 
 ARG TARGETARCH
-ARG POLYMER_GUI_VERSION=dev
 
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -75,8 +74,6 @@ RUN micromamba run -n polymer make \
 # =========================================================================
 FROM mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4
 
-ARG POLYMER_GUI_VERSION=dev
-
 # wget: polymer.ancillary.Ancillary_NASA fetches meteo/ozone data.
 # curl: container healthcheck. tini: PID 1.
 USER root
@@ -92,8 +89,7 @@ ENV MAMBA_DEFAULT_ENV=polymer \
     ENV_NAME=polymer \
     PATH=/opt/conda/envs/polymer/bin:$PATH \
     PYTHONPATH=/opt/polymer \
-    PYTHONUNBUFFERED=1 \
-    POLYMER_GUI_VERSION=$POLYMER_GUI_VERSION
+    PYTHONUNBUFFERED=1
 
 # The data (input/output/auxdata/ancillary/config) lives here, on mounted volumes.
 # The variables and the folders must already exist at build time: importing
@@ -119,6 +115,8 @@ RUN mkdir -p /data/input /data/output /data/auxdata/static /data/auxdata/gsw \
     && micromamba run -n polymer python -c "import polymer.polymer_main, polymer.water, epr, netCDF4, osgeo.gdal, fastapi, uvicorn; from polymer.main import run_atm_corr; from polymer.main_v5 import run_polymer; print('Polymer v4+v5 & runtime OK')"
 
 # --- lightweight web GUI + licence + version (shown inside the app) ---
+ARG POLYMER_GUI_VERSION=dev
+ENV POLYMER_GUI_VERSION=$POLYMER_GUI_VERSION
 COPY docker/app/  /app/
 COPY LICENCE.TXT  /app/LICENCE.TXT
 COPY VERSION      /app/VERSION

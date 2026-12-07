@@ -485,6 +485,22 @@ def test_dockerfile_cli_wrapper_uses_earthdata_runtime_env():
     assert "run_with_earthdata" in dockerfile
 
 
+def test_dockerfile_gui_version_arg_does_not_invalidate_conda_layers():
+    """ARG POLYMER_GUI_VERSION must appear only after COPY --from=builder so version bumps stay fast."""
+    dockerfile = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    copy_builder_idx = dockerfile.rindex("COPY --from=builder")
+    arg_indices = [
+        idx for idx in range(len(dockerfile))
+        if dockerfile.startswith("ARG POLYMER_GUI_VERSION", idx)
+    ]
+    assert arg_indices, "ARG POLYMER_GUI_VERSION missing from Dockerfile"
+    assert all(idx > copy_builder_idx for idx in arg_indices), (
+        "ARG POLYMER_GUI_VERSION placed before COPY --from=builder invalidates the 3 GB conda build cache"
+    )
+    for tui in (UNIX_TUI, WIN_TUI):
+        assert "docker builder prune" in tui.read_text(encoding="utf-8")
+
+
 def test_launchers_expose_update_command_and_tui_entry():
     for tui in (UNIX_TUI, WIN_TUI):
         text = tui.read_text(encoding="utf-8")

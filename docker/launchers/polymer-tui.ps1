@@ -532,14 +532,30 @@ function Do-Start {
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         & docker compose @cArgs up -d --build
         if ($LASTEXITCODE -eq 0) { $ok = $true; break }
-        Write-Host "${C_YELLOW}! $(Msg "Attempt $attempt failed, retrying in 15 s..." "Tentativo $attempt fallito, riprovo tra 15 s...")${C_RESET}"
-        Start-Sleep -Seconds 15
+        if ($attempt -eq 1) {
+            Write-Host "${C_YELLOW}! $(Msg 'Attempt 1 failed; freeing unused Docker build cache and retrying in 5 s...' 'Tentativo 1 fallito; pulizia cache di build Docker inutilizzata e nuovo tentativo tra 5 s...')${C_RESET}"
+            & docker image prune -f 2>$null | Out-Null
+            & docker builder prune -af 2>$null | Out-Null
+            try {
+                $dfOut = (& docker run --rm --entrypoint df $BaseImage -Pk / 2>$null)
+                if ($LASTEXITCODE -eq 0 -and $dfOut.Count -ge 2) {
+                    $cols = ($dfOut[1].Trim() -split '\s+')
+                    if ($cols.Count -ge 4 -and ([int64]$cols[3]) -lt 8388608) {
+                        & docker compose @cArgs down 2>$null | Out-Null
+                        & docker image rm -f "polymer-gui:local" 2>$null | Out-Null
+                        & docker builder prune -af 2>$null | Out-Null
+                    }
+                }
+            } catch {}
+            Start-Sleep -Seconds 5
+        }
     }
     if (-not $ok) {
-        Write-Host "${C_RED}x $(Msg 'docker compose up failed.' 'docker compose up fallito.')${C_RESET}"
+        Write-Host "${C_RED}x $(Msg "docker compose up failed. If you saw 'No space left on device', increase Docker Desktop's Virtual disk limit (Settings -> Resources)." "docker compose up fallito. Se hai visto 'No space left on device', aumenta il limite disco virtuale di Docker Desktop (Settings -> Resources).")${C_RESET}"
         return $false
     }
 
+    & docker image prune -f 2>$null | Out-Null
     if (-not (Wait-Healthy)) { return $false }
     Open-Browser
     return $true
