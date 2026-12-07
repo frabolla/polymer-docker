@@ -302,6 +302,8 @@ The Polymer flags are the following:
 | LAND               | 1           | Land mask                                  |
 | CLOUD_BASE         | 2           | Polymer's basic cloud mask                 |
 | L1_INVALID         | 4           | Invalid level1 pixel                       |
+| CLOUD_EDGE         | 8           | ANOMALY_RWMOD_BLUE pixels close to a       |
+|                    |             | cloud base ; set by postprocess_olci.py    |
 | OUT_OF_BOUNDS      | 16          | Retrieved marine parameters are outside    |
 |                    |             | valid bounds                               |
 | EXCEPTION          | 32          | A processing error was encountered         |
@@ -313,6 +315,8 @@ The Polymer flags are the following:
 |                    |             | (atmospheric reflectance out of bounds     |
 | ANOMALY_RWMOD_BLUE | 4096        | Excessive difference was found at 412nm    |
 |                    |             | between Rw and Rwmod                       |
+| STREAK             | 8192        | Chlorophyll-a streaks ; set by             |
+|                    |             | postprocess_olci.py                        |
 --------------------------------------------------------------------------------|
 ```
 
@@ -320,28 +324,29 @@ The recommended flagging of output pixels is the following ('&' represents
 the bitwise AND operator):
 
 ```
-------------------------------------------------------------------------------
-| Sensor   | Recommended flagging         | Notes                            |
-|          | (valid pixels)               |                                  |
-|----------|------------------------------|----------------------------------|
-| OLCI     | bitmask & 1023 == 0          |                                  |
-|          |                              |                                  |
-| MSI      | bitmask & 1023 == 0          |                                  |
-|          |                              |                                  |
-| MERIS    | bitmask & 1023 == 0          |                                  |
-|          |                              |                                  |
-| VIIRS    | bitmask & 1023+4096 == 0     | Sun glint and bright (cloudy)    |
-|          | (see postprocess_viirs.py)   | pixels are discarded             |
-|          |                              | ANOMALY_RWMOD_BLUE (4096)        |
-|          |                              | removes some outliers.           |
-|          |                              |                                  |
-| SeaWiFS  | bitmask & 1023+2048 == 0     | The INCONSISTENCY flag           |
-|          |                              | cleans up most noisy pixels      |
-|          |                              |                                  |
-| MODIS    | bitmask & 1023+4096 == 0     | The ANOMALY_RWMOD_BLUE removes   |
-|          | (see postprocess_modis.py)   | outliers appearing on MODIS      |
-|          |                              | results at high SZA              |
------------------------------------------------------------------------------|
+-------------------------------------------------------------------------------
+| Sensor   | Recommended flagging          | Notes                            |
+|          | (valid pixels)                |                                  |
+|----------|-------------------------------|----------------------------------|
+| OLCI     | bitmask & 1023+2048+8192 == 0 | Run postprocess_olci.py first    |
+|          |                               | (sets CLOUD_EDGE and STREAK).    |
+|          |                               |                                  |
+| MSI      | bitmask & 1023 == 0           |                                  |
+|          |                               |                                  |
+| MERIS    | bitmask & 1023 == 0           |                                  |
+|          |                               |                                  |
+| VIIRS    | bitmask & 1023+4096 == 0      | Sun glint and bright (cloudy)    |
+|          | (see postprocess_viirs.py)    | pixels are discarded             |
+|          |                               | ANOMALY_RWMOD_BLUE (4096)        |
+|          |                               | removes some outliers.           |
+|          |                               |                                  |
+| SeaWiFS  | bitmask & 1023+2048 == 0      | The INCONSISTENCY flag           |
+|          |                               | cleans up most noisy pixels      |
+|          |                               |                                  |
+| MODIS    | bitmask & 1023+4096 == 0      | The ANOMALY_RWMOD_BLUE removes   |
+|          | (see postprocess_modis.py)    | outliers appearing on MODIS      |
+|          |                               | results at high SZA              |
+------------------------------------------------------------------------------|
 ```
 Note: additional cloud masking using IdePix (https://github.com/bcdev/snap-idepix) is recommended.
 
