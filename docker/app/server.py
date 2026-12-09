@@ -711,11 +711,39 @@ def apply_benchmark_recommendation():
     if not cached or not isinstance(cached.get("recommendation"), dict):
         raise HTTPException(status_code=404, detail="No benchmark results available yet")
     rec = cached["recommendation"]
+    hw = job_runner.system_resources()
+    hw_cpus = max(1, int(hw.get("cpu_count") or 1))
+    hw_ram_gb = hw.get("mem_total_gb")
+
     try:
+        raw_cores = rec.get("max_cores")
+        clamped_cores = (
+            max(1, min(int(raw_cores), hw_cpus))
+            if raw_cores is not None
+            else None
+        )
+
+        raw_ram = rec.get("max_ram_gb")
+        clamped_ram: float | None = None
+        if raw_ram is not None:
+            r = round(float(raw_ram), 1)
+            if hw_ram_gb is not None:
+                if float(hw_ram_gb) >= 1.0:
+                    clamped_ram = max(1.0, min(r, float(hw_ram_gb)))
+            else:
+                clamped_ram = max(1.0, r)
+
+        raw_mp = rec.get("default_multiprocessing")
+        eff_cap = clamped_cores if clamped_cores is not None else hw_cpus
+        clamped_mp: int | None = None
+        if raw_mp is not None:
+            mp_val = int(raw_mp)
+            clamped_mp = 0 if mp_val < -1 else min(mp_val, eff_cap)
+
         updated = job_runner.set_resource_settings(
-            max_cores=rec.get("max_cores"),
-            max_ram_gb=rec.get("max_ram_gb"),
-            default_multiprocessing=rec.get("default_multiprocessing"),
+            max_cores=clamped_cores,
+            max_ram_gb=clamped_ram,
+            default_multiprocessing=clamped_mp,
         )
         bw = (rec.get("parallel_batch") or {}).get("max_workers")
         if bw is not None:
@@ -1109,17 +1137,39 @@ async def jobs_stream(request: Request, batch_id: str | None = Query(default=Non
     )
 
 
+def _effective_output_required_mb(spaces: dict[str, Any], disk_batch: dict[str, float]) -> float:
+    """Include ancillary/GSW cache in output requirement when output and data share a volume."""
+    if (
+        disk_batch["cache_mb"] > 0
+        and spaces.get("shared_output_data")
+        and abs(float(spaces["output_free_mb"]) - float(spaces["data_free_mb"])) < 1.0
+    ):
+        return round(
+            disk_batch["estimated_output_mb"]
+            + disk_batch["cache_mb"]
+            + disk_batch["safety_margin_mb"],
+            1,
+        )
+    return disk_batch["required_output_mb"]
+
+
 def _check_batch_disk_or_raise(cfgs: list[dict[str, Any]]) -> None:
     """Verify output (and data cache) mounts have enough free space for the whole batch."""
     spaces = status.disk_spaces()
     disk_batch = estimate_batch_disk_mb(cfgs)
-    if spaces["output_free_mb"] < disk_batch["required_output_mb"]:
+    req_out_mb = _effective_output_required_mb(spaces, disk_batch)
+    if spaces["output_free_mb"] < req_out_mb:
+        cache_part = (
+            f" + ~{disk_batch['cache_mb']:.0f} MB cache"
+            if req_out_mb > disk_batch["required_output_mb"]
+            else ""
+        )
         raise HTTPException(
             status_code=400,
             detail=(
                 f"Insufficient free disk space in output folder ({OUTPUT_DIR}): "
-                f"{spaces['output_free_mb']:.0f} MB available, at least ~{disk_batch['required_output_mb']:.0f} MB required "
-                f"(~{disk_batch['estimated_output_mb']:.0f} MB estimated output + {disk_batch['safety_margin_mb']:.0f} MB margin)."
+                f"{spaces['output_free_mb']:.0f} MB available, at least ~{req_out_mb:.0f} MB required "
+                f"(~{disk_batch['estimated_output_mb']:.0f} MB estimated output{cache_part} + {disk_batch['safety_margin_mb']:.0f} MB margin)."
             ),
         )
     if disk_batch["cache_mb"] > 0 and spaces["data_free_mb"] < disk_batch["required_data_mb"]:
@@ -1222,6 +1272,9 @@ def preflight_jobs(req: PreflightReq):
         "required_output_mb": status.DISK_SAFETY_MARGIN_MB,
         "required_data_mb": status.DISK_SAFETY_MARGIN_MB,
     }
+    eff_req_out_mb = _effective_output_required_mb(spaces, disk_batch)
+    if eff_req_out_mb > disk_batch["required_output_mb"]:
+        disk_batch = {**disk_batch, "required_output_mb": eff_req_out_mb}
     disk_out_ok = spaces["output_free_mb"] >= disk_batch["required_output_mb"]
     disk_data_ok = disk_batch["cache_mb"] <= 0 or spaces["data_free_mb"] >= disk_batch["required_data_mb"]
     disk_ok = bool(disk_out_ok and disk_data_ok)

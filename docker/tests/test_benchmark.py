@@ -140,10 +140,27 @@ def test_run_benchmark_persists_and_tracks_staleness(tmp_path, monkeypatch):
     assert stale_cached["stale"] is True
 
 
-def test_run_benchmark_rejects_concurrent_run(monkeypatch):
+def test_run_benchmark_rejects_concurrent_run_or_active_jobs(monkeypatch):
     assert benchmark._BENCH_LOCK.acquire(blocking=False)
     try:
         with pytest.raises(benchmark.BenchmarkBusyError):
             benchmark.run_benchmark(io_size_mb=1)
     finally:
         benchmark._BENCH_LOCK.release()
+
+    monkeypatch.setattr(job_runner, "has_active_jobs", lambda: True)
+    with pytest.raises(benchmark.BenchmarkBusyError, match="active or queued"):
+        benchmark.run_benchmark(io_size_mb=1)
+
+
+def test_single_thread_blas_env_restores_previous_values(monkeypatch):
+    monkeypatch.setenv("OMP_NUM_THREADS", "4")
+    monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
+    prev = benchmark._single_thread_blas_env()
+    try:
+        assert benchmark.os.environ["OMP_NUM_THREADS"] == "1"
+        assert benchmark.os.environ["OPENBLAS_NUM_THREADS"] == "1"
+    finally:
+        benchmark._restore_blas_env(prev)
+    assert benchmark.os.environ["OMP_NUM_THREADS"] == "4"
+    assert "OPENBLAS_NUM_THREADS" not in benchmark.os.environ

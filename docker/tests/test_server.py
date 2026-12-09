@@ -911,6 +911,20 @@ def test_benchmark_endpoints_and_apply(client, monkeypatch):
     assert rs["default_multiprocessing"] == 4
     assert r_apply.json()["jobs"]["max_workers"] == 2
 
+    # If Docker CPU/RAM limits are lowered after the benchmark (stale recommendation),
+    # applying must clamp cleanly to current hardware instead of failing with HTTP 400.
+    monkeypatch.setattr(
+        job_runner,
+        "system_resources",
+        lambda: {"cpu_count": 3, "mem_total_mb": 8192, "mem_available_mb": 6000, "mem_total_gb": 8.0},
+    )
+    r_apply_stale = client.post("/api/settings/benchmark/apply")
+    assert r_apply_stale.status_code == 200
+    rs_stale = r_apply_stale.json()["resource_settings"]
+    assert rs_stale["max_cores"] == 3
+    assert rs_stale["max_ram_gb"] == 8.0
+    assert rs_stale["default_multiprocessing"] == 3
+
     # Busy lock returns 409 Conflict.
     def raise_busy():
         raise benchmark.BenchmarkBusyError("Benchmark already in progress")

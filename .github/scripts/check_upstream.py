@@ -1052,7 +1052,17 @@ def send_report_email(
     recipient = os.environ.get("REPORT_EMAIL_TO", "").strip() or username
     sender = os.environ.get("REPORT_EMAIL_FROM", "").strip() or username
     host = os.environ.get("SMTP_HOST", "").strip() or "smtp.gmail.com"
-    port = int(os.environ.get("SMTP_PORT", "").strip() or "465")
+    raw_port = os.environ.get("SMTP_PORT", "").strip() or "465"
+    try:
+        port = int(raw_port)
+        if not (1 <= port <= 65535):
+            raise ValueError("port out of range")
+    except ValueError:
+        msg = f"SMTP_PORT non valido ({raw_port!r}): uso porta predefinita 465."
+        if require_config:
+            raise RuntimeError(f"SMTP_PORT non valido: {raw_port!r}")
+        print(msg, file=sys.stderr)
+        port = 465
 
     email_msg = EmailMessage()
     email_msg["Subject"] = build_email_subject(status)

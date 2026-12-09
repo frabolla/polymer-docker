@@ -3793,12 +3793,14 @@
       `;
     }
 
+    const jobsActive = Boolean(state.jobs && (state.jobs.running || (state.jobs.queued || 0) > 0));
     return `
       <section class="card" id="bench-card">
         ${sectionHead("activity", t("ui.bench.title"), esc(t("ui.bench.sub")), badgeHtml)}
         ${bodyHtml}
+        ${jobsActive ? `<p class="muted small" style="margin-top:10px">${esc(t("ui.bench.jobs_active"))}</p>` : ""}
         <div class="btn-row" style="margin-top:14px">
-          <button type="button" class="btn btn-primary" data-action="benchmark-run"${state.benchmarkBusy ? " disabled" : ""}>${icon("activity", 15)} ${esc(runLabel)}</button>
+          <button type="button" class="btn btn-primary" data-action="benchmark-run"${(state.benchmarkBusy || jobsActive) ? " disabled" : ""}>${icon("activity", 15)} ${esc(runLabel)}</button>
           ${rec ? `<button type="button" class="btn btn-ghost" data-action="benchmark-apply"${(state.benchmarkApplying || state.benchmarkBusy) ? " disabled" : ""}>${icon("check", 15)} ${esc(t("ui.bench.apply"))}</button>` : ""}
         </div>
       </section>
@@ -4717,13 +4719,20 @@
           default_multiprocessing: rs.default_multiprocessing,
         };
         const rec = state.benchmark.recommendation || {};
-        const bw = (rec.parallel_batch && rec.parallel_batch.max_workers) || 1;
+        const capCores = effectiveMaxCores();
+        const rawBw = Number((rec.parallel_batch && rec.parallel_batch.max_workers) || 1);
+        const bw = Math.max(1, Math.min(capCores, Number.isFinite(rawBw) ? rawBw : 1));
         if (!state.f.dirtyParams.has("multiprocessing")) {
           state.f.paramValues.multiprocessing = effectiveDefaultMp();
-        } else if (Number(state.f.paramValues.multiprocessing) > effectiveMaxCores()) {
-          state.f.paramValues.multiprocessing = effectiveMaxCores();
+        } else if (Number(state.f.paramValues.multiprocessing) > capCores) {
+          state.f.paramValues.multiprocessing = capCores;
         }
-        state.f.maxWorkers = Math.max(2, Math.min(effectiveMaxCores(), Number(bw) || 2));
+        if (bw <= 1) {
+          state.f.execMode = "serial";
+          state.f.maxWorkers = Math.min(2, Math.max(1, capCores));
+        } else {
+          state.f.maxWorkers = bw;
+        }
         saveFormDraft();
         toast("ok", t("ui.bench.applied", {
           cores: rs.max_cores,

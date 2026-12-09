@@ -162,26 +162,55 @@ def free_space_mb(path: str | Path = "/data") -> float:
         return 0.0
 
 
-def path_size_bytes(path: str | Path) -> int:
-    """Total byte size of a file or directory tree (tolerates missing/vanishing files)."""
-    p = Path(path)
+def same_filesystem(path_a: str | Path, path_b: str | Path) -> bool:
+    """Return True when `path_a` and `path_b` reside on the same underlying filesystem."""
     try:
-        if not p.exists():
-            return 0
-        if p.is_file():
-            return p.stat().st_size
+        a = Path(path_a)
+        while not a.exists() and a != a.parent:
+            a = a.parent
+        b = Path(path_b)
+        while not b.exists() and b != b.parent:
+            b = b.parent
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
+
+
+def path_size_bytes(path: str | Path) -> int:
+    """Total byte size of a file or directory tree using fast non-symlink-following scandir."""
+    p = str(path)
+    try:
+        st = os.lstat(p)
     except OSError:
         return 0
+    import stat as _stat
+
+    if _stat.S_ISLNK(st.st_mode):
+        try:
+            st = os.stat(p)
+        except OSError:
+            return 0
+    if _stat.S_ISREG(st.st_mode):
+        return st.st_size
+    if not _stat.S_ISDIR(st.st_mode):
+        return 0
+
     total = 0
-    try:
-        for entry in p.rglob("*"):
-            try:
-                if entry.is_file():
-                    total += entry.stat().st_size
-            except OSError:
-                continue
-    except OSError:
-        pass
+    stack = [p]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return total
 
 
@@ -197,7 +226,7 @@ def product_size_bytes(path: str | Path) -> int:
     return total
 
 
-def disk_spaces() -> dict[str, float]:
+def disk_spaces() -> dict[str, float | bool]:
     """Free space (MiB) reported separately for input, output, and cache/ancillary mounts."""
     in_path = INPUT_DIR if INPUT_DIR.exists() else Path("/data")
     out_path = OUTPUT_DIR if OUTPUT_DIR.exists() else Path("/data")
@@ -211,6 +240,7 @@ def disk_spaces() -> dict[str, float]:
         "input_free_mb": round(free_space_mb(in_path), 1),
         "output_free_mb": round(free_space_mb(out_path), 1),
         "data_free_mb": round(free_space_mb(data_path), 1),
+        "shared_output_data": same_filesystem(out_path, data_path),
     }
 
 

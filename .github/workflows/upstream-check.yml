@@ -75,12 +75,27 @@ jobs:
           json.dump({"status": "failed", "summary": "Merge effimero fallito", "details": out[-2000:]}, open("/tmp/test-result.json", "w"))
           EOF
           else
-            pip install -q pytest numpy fastapi httpx python-multipart
-            node --check docker/app/static/app.js > /tmp/test-out.txt 2>&1
-            js_rc=$?
-            pytest docker/tests -q >> /tmp/test-out.txt 2>&1
-            py_rc=$?
-            python - "$js_rc" "$py_rc" << 'EOF'
+            pip install -q pytest numpy fastapi httpx python-multipart > /tmp/pip-out.txt 2>&1
+            pip_rc=$?
+            if [ "$pip_rc" -ne 0 ]; then
+              python - "$pip_rc" << 'EOF'
+          import json, sys
+          pip_rc = int(sys.argv[1])
+          out = open("/tmp/pip-out.txt", encoding="utf-8").read()
+          tail = "\n".join(out.splitlines()[-30:])
+          res = {
+              "status": "error",
+              "summary": f"Installazione dipendenze CI non riuscita (pip_rc={pip_rc})",
+              "details": tail,
+          }
+          json.dump(res, open("/tmp/test-result.json", "w"))
+          EOF
+            else
+              node --check docker/app/static/app.js > /tmp/test-out.txt 2>&1
+              js_rc=$?
+              pytest docker/tests -q >> /tmp/test-out.txt 2>&1
+              py_rc=$?
+              python - "$js_rc" "$py_rc" << 'EOF'
           import json, sys
           js_rc, py_rc = int(sys.argv[1]), int(sys.argv[2])
           out = open("/tmp/test-out.txt", encoding="utf-8").read()
@@ -91,6 +106,7 @@ jobs:
               res = {"status": "failed", "summary": f"Test falliti (js_rc={js_rc}, pytest_rc={py_rc})", "details": tail}
           json.dump(res, open("/tmp/test-result.json", "w"))
           EOF
+            fi
           fi
           cd "${{ github.workspace }}"
           git worktree remove --force /tmp/merge-test || true

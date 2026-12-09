@@ -283,6 +283,8 @@ def test_product_size_bytes_and_disk_spaces(tmp_path, monkeypatch):
     sen3.mkdir()
     (sen3 / "a.nc").write_bytes(b"a" * 100)
     (sen3 / "b.nc").write_bytes(b"b" * 250)
+    # Symlink loop inside directory must not cause infinite recursion or double-counting.
+    (sen3 / "loop").symlink_to(sen3, target_is_directory=True)
     assert status.product_size_bytes(sen3) == 350
 
     l1 = inp / "PRS_L1_STD_OFFL_2024_0001.he5"
@@ -291,6 +293,8 @@ def test_product_size_bytes_and_disk_spaces(tmp_path, monkeypatch):
     l2c.write_bytes(b"2" * 600)
     assert status.product_size_bytes(l1) == 1000
 
+    assert status.same_filesystem(inp, out) is True
     ds = status.disk_spaces()
     assert ds["input_free_mb"] > 0
     assert ds["output_free_mb"] > 0
+    assert ds["shared_output_data"] is True

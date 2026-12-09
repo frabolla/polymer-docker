@@ -251,6 +251,12 @@ def test_send_report_email_sends_with_smtp_ssl(monkeypatch):
     assert msg["To"] == "user@example.com"
     assert "+2 commit" in msg["Subject"]
 
+    # Invalid SMTP_PORT falls back to 465 when optional, or raises RuntimeError when require_config=True.
+    monkeypatch.setenv("SMTP_PORT", "not-a-port")
+    assert cu.send_report_email("# Test\n", status={"ahead_count": 0}) is True
+    with pytest.raises(RuntimeError, match="SMTP_PORT"):
+        cu.send_report_email("# Test\n", require_config=True)
+
 
 def test_analyze_repository_detects_merge_conflicts(tmp_path: Path):
     repo = tmp_path / "repo_conflict"

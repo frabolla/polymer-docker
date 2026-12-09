@@ -2110,6 +2110,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.bench.run": {"en": "Run performance test", "it": "Avvia test prestazioni"},
     "ui.bench.rerun": {"en": "Re-run test", "it": "Ripeti test"},
     "ui.bench.running": {"en": "Running benchmark (~3 s)...", "it": "Test in corso (~3 s)..."},
+    "ui.bench.jobs_active": {
+        "en": "Wait for running or queued jobs to finish before starting the performance test.",
+        "it": "Attendi il completamento dei job in esecuzione o in coda prima di avviare il test prestazioni.",
+    },
     "ui.bench.empty": {
         "en": "No benchmark run yet. Run the test to measure single-core speed, multi-core scaling, worker RAM and output disk throughput.",
         "it": "Nessun test ancora eseguito. Avvia il test per misurare velocità single-core, scalabilità multi-core, RAM per worker e velocità del disco di output.",

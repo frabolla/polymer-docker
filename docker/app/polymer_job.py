@@ -1365,6 +1365,18 @@ def _preflight(cfg: dict) -> str | None:
                 f"Insufficient free disk space in data folder ({cache_dir}) for ancillary/GSW cache: "
                 f"{data_free_mb:.0f} MB available, at least ~{disk_est['required_data_mb']:.0f} MB required."
             )
+        if _status.same_filesystem(out_dir, cache_dir) and abs(out_free_mb - data_free_mb) < 1.0:
+            combined_req_mb = (
+                disk_est["estimated_output_mb"]
+                + disk_est["cache_mb"]
+                + disk_est["safety_margin_mb"]
+            )
+            if out_free_mb < combined_req_mb:
+                return (
+                    f"Insufficient combined free disk space on shared volume ({out_dir}): "
+                    f"{out_free_mb:.0f} MB available, at least ~{combined_req_mb:.0f} MB required "
+                    f"(~{disk_est['estimated_output_mb']:.0f} MB output + ~{disk_est['cache_mb']:.0f} MB cache + {disk_est['safety_margin_mb']:.0f} MB safety margin)."
+                )
 
     return None
 

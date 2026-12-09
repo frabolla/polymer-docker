@@ -48,10 +48,19 @@ MIN_MARGINAL_GAIN = 0.15
 DEFAULT_IO_SIZE_MB = 16
 
 _BENCH_LOCK = threading.Lock()
+_BLAS_THREAD_VARS = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
+_WORKER_BARRIER: Any = None
+_WORKER_NM_TEST: Any = None
 
 
 class BenchmarkBusyError(RuntimeError):
-    """Raised when a performance benchmark is already running."""
+    """Raised when a performance benchmark is already running or Polymer jobs are active."""
 
 
 def _read_proc_mem_mb(pid: int) -> float | None:
@@ -100,6 +109,27 @@ def _detect_engine() -> str:
         return "numpy_kernel"
 
 
+def _load_nm_test() -> Any:
+    global _WORKER_NM_TEST
+    if _WORKER_NM_TEST is not None:
+        return _WORKER_NM_TEST
+    from polymer.neldermead import test as nm_test
+
+    _WORKER_NM_TEST = nm_test
+    return nm_test
+
+
+def _init_pool_worker(engine: str, barrier: Any) -> None:
+    """Initializer run once by every spawned worker before taking tasks."""
+    global _WORKER_BARRIER
+    _WORKER_BARRIER = barrier
+    if engine == "polymer_cython":
+        try:
+            _load_nm_test()
+        except Exception:
+            pass
+
+
 def _run_compute_chunk(args: tuple[int, int, str]) -> dict[str, Any]:
     """
     Worker unit: run `iterations` optimization + spectral reflectance math passes.
@@ -122,9 +152,8 @@ def _run_compute_chunk(args: tuple[int, int, str]) -> dict[str, Any]:
 
     if engine == "polymer_cython":
         try:
-            from polymer.neldermead import test as nm_test
+            nm_test = _load_nm_test()
         except Exception:
-            engine = "numpy_kernel"
             nm_test = None
     else:
         nm_test = None
@@ -145,7 +174,14 @@ def _run_compute_chunk(args: tuple[int, int, str]) -> dict[str, Any]:
     }
 
 
-def _warmup_worker(_idx: int) -> dict[str, Any]:
+def _warmup_worker(engine: str) -> dict[str, Any]:
+    """Run one untimed kernel pass and synchronize across all `k` pool workers."""
+    _run_compute_chunk((42, 1, engine))
+    if _WORKER_BARRIER is not None:
+        try:
+            _WORKER_BARRIER.wait(timeout=5.0)
+        except Exception:
+            pass
     return {"pid": os.getpid(), "mem_mb": _self_rss_mb()}
 
 
@@ -439,12 +475,35 @@ def run_benchmark(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, Any]:
     Execute the full 4-phase performance benchmark inside the container, compute
     core/worker recommendations, and persist them to `RUN_DIR/benchmark.json`.
     """
+    import job_runner
+
     if not _BENCH_LOCK.acquire(blocking=False):
         raise BenchmarkBusyError("Benchmark already in progress")
     try:
+        if job_runner.has_active_jobs():
+            raise BenchmarkBusyError(
+                "Cannot run performance benchmark while Polymer jobs are active or queued"
+            )
         return _run_benchmark_impl(io_size_mb=io_size_mb)
     finally:
         _BENCH_LOCK.release()
+
+
+def _single_thread_blas_env() -> dict[str, str | None]:
+    """Force 1 BLAS/OpenMP thread per spawned worker to avoid multi-core oversubscription."""
+    prev: dict[str, str | None] = {}
+    for var in _BLAS_THREAD_VARS:
+        prev[var] = os.environ.get(var)
+        os.environ[var] = "1"
+    return prev
+
+
+def _restore_blas_env(prev: dict[str, str | None]) -> None:
+    for var, val in prev.items():
+        if val is None:
+            os.environ.pop(var, None)
+        else:
+            os.environ[var] = val
 
 
 def _run_benchmark_impl(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, Any]:
@@ -474,43 +533,55 @@ def _run_benchmark_impl(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, An
     except ValueError:
         mp_ctx = mp.get_context()
 
-    for k in candidate_ks:
-        if k == 1:
-            t0 = time.perf_counter()
-            res = _run_compute_chunk((100, total_iters, engine))
-            elapsed = max(1e-4, time.perf_counter() - t0)
-            if res.get("mem_mb") is not None:
-                worker_mem_samples.append(float(res["mem_mb"]))
-            t_single = elapsed
-            speedup = 1.0
-        else:
-            # Split work into 2*k chunks so load is balanced across fast/slow cores.
-            n_chunks = k * 2
-            per_chunk = max(1, total_iters // n_chunks)
-            rem = total_iters - (per_chunk * n_chunks)
-            tasks = [
-                (200 + idx, per_chunk + (1 if idx < rem else 0), engine)
-                for idx in range(n_chunks)
-            ]
-            with mp_ctx.Pool(processes=k) as pool:
-                # Warm workers first so Python process startup does not distort scaling math.
-                pool.map(_warmup_worker, range(k))
+    prev_blas_env = _single_thread_blas_env()
+    try:
+        for k in candidate_ks:
+            if k == 1:
                 t0 = time.perf_counter()
-                results = pool.map(_run_compute_chunk, tasks)
+                res = _run_compute_chunk((100, total_iters, engine))
                 elapsed = max(1e-4, time.perf_counter() - t0)
-            mem_vals = [float(r["mem_mb"]) for r in results if r.get("mem_mb") is not None]
-            if mem_vals:
-                worker_mem_samples.append(sum(mem_vals) / len(mem_vals))
-            speedup = round((t_single or elapsed) / elapsed, 2)
+                if res.get("mem_mb") is not None:
+                    worker_mem_samples.append(float(res["mem_mb"]))
+                t_single = elapsed
+                speedup = 1.0
+            else:
+                # Split work into up to 2*k chunks (never exceeding total_iters) for balanced scheduling.
+                n_chunks = min(max(1, total_iters), k * 2)
+                per_chunk = total_iters // n_chunks
+                rem = total_iters - (per_chunk * n_chunks)
+                tasks = [
+                    (200 + idx, per_chunk + (1 if idx < rem else 0), engine)
+                    for idx in range(n_chunks)
+                ]
+                try:
+                    barrier = mp_ctx.Barrier(k)
+                except Exception:
+                    barrier = None
+                with mp_ctx.Pool(
+                    processes=k,
+                    initializer=_init_pool_worker,
+                    initargs=(engine, barrier),
+                ) as pool:
+                    # Synchronously warm all k workers (including Cython imports) before starting timer.
+                    pool.map(_warmup_worker, [engine] * k, chunksize=1)
+                    t0 = time.perf_counter()
+                    results = pool.map(_run_compute_chunk, tasks, chunksize=1)
+                    elapsed = max(1e-4, time.perf_counter() - t0)
+                mem_vals = [float(r["mem_mb"]) for r in results if r.get("mem_mb") is not None]
+                if mem_vals:
+                    worker_mem_samples.append(sum(mem_vals) / len(mem_vals))
+                speedup = round((t_single or elapsed) / elapsed, 2)
 
-        throughput_kpix_s = round((total_virtual_pixels / elapsed) / 1000.0, 1)
-        scaling.append({
-            "workers": k,
-            "elapsed_s": round(elapsed, 3),
-            "speedup": speedup,
-            "efficiency": round(speedup / k, 2),
-            "throughput_kpix_s": throughput_kpix_s,
-        })
+            throughput_kpix_s = round((total_virtual_pixels / elapsed) / 1000.0, 1)
+            scaling.append({
+                "workers": k,
+                "elapsed_s": round(elapsed, 3),
+                "speedup": speedup,
+                "efficiency": round(speedup / k, 2),
+                "throughput_kpix_s": throughput_kpix_s,
+            })
+    finally:
+        _restore_blas_env(prev_blas_env)
 
     measured_worker_mb = (
         round(sum(worker_mem_samples) / len(worker_mem_samples), 1)

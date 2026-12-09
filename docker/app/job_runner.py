@@ -997,6 +997,15 @@ def _apply_fallback_eta(view: dict, fallback_dur_s: float | None) -> dict:
     return view
 
 
+def has_active_jobs() -> bool:
+    """Return True if any Polymer job is currently running or queued."""
+    poll()
+    with _Lock():
+        active = _read_active_unlocked()
+        q = _read_json(QUEUE, [])
+    return bool(active or q)
+
+
 def state() -> dict:
     """Snapshot for the UI. Call poll() first."""
     with _Lock():
