@@ -52,6 +52,16 @@ AUTODETECT_SAMPLES = [
 ]
 
 
+def test_polymer_has_no_direct_numpy_trapz_calls():
+    """Ensure polymer/ does not call removed np.trapz() directly under NumPy 2.x."""
+    offenders = [
+        str(p.relative_to(REPO_ROOT))
+        for p in (REPO_ROOT / "polymer").rglob("*.py")
+        if "np.trapz(" in p.read_text(encoding="utf-8", errors="ignore")
+    ]
+    assert offenders == []
+
+
 @pytest.mark.parametrize("filename,expected_sensor", AUTODETECT_SAMPLES)
 def test_level1_autodetect_all_sensors(filename: str, expected_sensor: str):
     l1 = Level1(filename)
@@ -171,12 +181,7 @@ def test_v4_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str):
     l1 = _SyntheticLevel1(sensor=sensor, height=6, width=6)
     l2 = Level2_NETCDF(outdir=str(tmp_path), overwrite=True)
 
-    try:
-        res = run_atm_corr(l1, l2, multiprocessing=0, verbose=False)
-    except AttributeError as exc:
-        if sensor == "OLI" and "trapz" in str(exc):
-            pytest.xfail("Upstream polymer/params.py defaults_oli() uses removed numpy.trapz under NumPy 2.x")
-        raise
+    res = run_atm_corr(l1, l2, multiprocessing=0, verbose=False)
     out_path = Path(res.filename)
     assert out_path.exists() and out_path.stat().st_size > 0
 

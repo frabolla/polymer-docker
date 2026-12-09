@@ -923,7 +923,8 @@ class Params(object):
 
             wav, srf = np.array(wav), np.array(srf)
 
-            self.K_OZ[b] = np.trapz(k_oz(wav)*srf*F0(wav))/np.trapz(srf*F0(wav))
+            _trapz = getattr(np, "trapezoid", None) or np.trapz
+            self.K_OZ[b] = _trapz(k_oz(wav)*srf*F0(wav))/_trapz(srf*F0(wav))
 
         self.K_NO2 = {
                 440: 0.,

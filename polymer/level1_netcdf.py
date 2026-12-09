@@ -204,10 +204,11 @@ class Level1_NETCDF(Level1_base):
             wav = srf_data.SR_WL
 
             self.wav = OrderedDict()
+            _trapz = getattr(np, "trapezoid", None) or np.trapz
             for b, bn in band_names.items():
                 col = self.platform + '_SR_AV_' + bn.replace('B0', 'B')
                 srf = srf_data[col]
-                wav_eq = np.trapz(wav*srf)/np.trapz(srf)
+                wav_eq = _trapz(wav*srf)/_trapz(srf)
                 self.wav[b] = wav_eq
 
         elif self.sensor == 'OLCI':
