@@ -444,6 +444,10 @@ function Get-ComposeArgs {
     }
     $env:POLYMER_HOST_DIR = Join-Path $RepoRoot "data"
     $env:POLYMER_GUI_VERSION = if ($Version) { $Version } else { "dev" }
+    $hostRamMb = Get-HostRamMb
+    if ($hostRamMb -gt 0) {
+        $env:POLYMER_HOST_RAM_MB = "$hostRamMb"
+    }
     # Avoid Docker Compose / BuildKit TTY console probing failures on Windows Terminal / ConPTY
     if (-not $env:BUILDKIT_PROGRESS) { $env:BUILDKIT_PROGRESS = "plain" }
     if (-not $env:COMPOSE_PROGRESS) { $env:COMPOSE_PROGRESS = "plain" }
@@ -510,15 +514,140 @@ function Wait-Healthy {
     return $true
 }
 
+$Script:MinReqRamMb = 7400
+$Script:RecReqRamMb = 15000
+
+function Get-HostRamMb {
+    try {
+        $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+        if ($cs -and $cs.TotalPhysicalMemory -gt 0) {
+            return [int][math]::Floor($cs.TotalPhysicalMemory / 1MB)
+        }
+    } catch {}
+    try {
+        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+        $ci = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+        if ($ci.TotalPhysicalMemory -gt 0) {
+            return [int][math]::Floor($ci.TotalPhysicalMemory / 1MB)
+        }
+    } catch {}
+    return 0
+}
+
+function Get-DockerRamMb {
+    try {
+        $raw = ((& docker info --format "{{.MemTotal}}" 2>$null) -join "").Trim()
+        if ($LASTEXITCODE -eq 0 -and $raw -match '^\d+$') {
+            $bytes = [int64]$raw
+            if ($bytes -gt 0) { return [int][math]::Floor($bytes / 1MB) }
+        }
+    } catch {}
+    return 0
+}
+
+function Confirm-LowRequirement {
+    param([string]$PromptEn, [string]$PromptIt)
+    if ($env:POLYMER_IGNORE_REQS -eq "1") { return $true }
+    if (-not [Console]::IsInputRedirected) {
+        $ans = Read-Host (Msg "$PromptEn [y/N]" "$PromptIt [s/N]")
+        return ($ans -match '^(y|yes|s|si)$')
+    }
+    Write-Host "  $(Msg 'Set POLYMER_IGNORE_REQS=1 to bypass this check in non-interactive mode.' 'Imposta POLYMER_IGNORE_REQS=1 per ignorare il controllo in modalita non interattiva.')" -ForegroundColor Yellow
+    return $false
+}
+
+function Test-HostRequirements {
+    $hostMb = Get-HostRamMb
+    if ($hostMb -le 0) { return $true }
+    $hostGb = [math]::Round($hostMb / 1024.0, 1)
+    if ($hostMb -lt $Script:MinReqRamMb) {
+        Write-Host "${C_RED}x $(Msg "Host RAM is $hostGb GB -- Polymer requires at least 8 GB of RAM (16+ GB recommended)." "La RAM del computer e'' $hostGb GB -- Polymer richiede almeno 8 GB di RAM (16+ GB consigliati).")${C_RESET}"
+        return (Confirm-LowRequirement "Continue anyway (processing will likely fail)?" "Continuare comunque (l'elaborazione potrebbe fallire)?")
+    } elseif ($hostMb -lt $Script:RecReqRamMb) {
+        Write-Host "${C_YELLOW}* $(Msg "Host RAM: $hostGb GB (8 GB minimum met; 16+ GB recommended for large scenes)." "RAM del computer: $hostGb GB (minimo 8 GB soddisfatto; 16+ GB consigliati per scene grandi).")${C_RESET}"
+    } else {
+        Write-Host "${C_GREEN}v $(Msg "Host RAM: $hostGb GB" "RAM del computer: $hostGb GB")${C_RESET}"
+    }
+    return $true
+}
+
+function Test-DockerRequirements {
+    param([string]$ForceBuild = "auto")
+    $dockerMb = Get-DockerRamMb
+    if ($dockerMb -gt 0) {
+        $dockerGb = [math]::Round($dockerMb / 1024.0, 1)
+        $rtOs = ((& docker info --format "{{.OperatingSystem}}" 2>$null) -join "").Trim()
+        if ($dockerMb -lt $Script:MinReqRamMb) {
+            Write-Host "${C_RED}x $(Msg "Docker can only allocate $dockerGb GB of RAM to Polymer (at least 8 GB required, 16+ GB recommended)." "Docker puo'' assegnare solo $dockerGb GB di RAM a Polymer (servono almeno 8 GB, meglio 16+ GB).")${C_RESET}"
+            if ($rtOs -match 'Docker Desktop|OrbStack|Colima|Rancher') {
+                Write-Host "  $(Msg 'Increase memory to at least 8 GB in Docker Desktop -> Settings -> Resources (or %USERPROFILE%\.wslconfig).' 'Aumenta la memoria ad almeno 8 GB in Docker Desktop -> Settings -> Resources (o %USERPROFILE%\.wslconfig).')"
+            } else {
+                Write-Host "  $(Msg "Docker Engine reports $dockerGb GB available. Ensure >= 8 GB host/cgroup RAM is available." "Docker Engine segnala $dockerGb GB disponibili. Assicurati che Docker abbia almeno 8 GB di RAM.")"
+            }
+            if (-not (Confirm-LowRequirement "Start Polymer anyway with < 8 GB Docker RAM?" "Avviare comunque Polymer con meno di 8 GB di RAM in Docker?")) {
+                return $false
+            }
+        } elseif ($dockerMb -lt $Script:RecReqRamMb) {
+            Write-Host "${C_YELLOW}* $(Msg "Docker RAM: $dockerGb GB (8 GB minimum met; 16+ GB recommended)." "RAM Docker: $dockerGb GB (minimo 8 GB soddisfatto; 16+ GB consigliati).")${C_RESET}"
+        } else {
+            Write-Host "${C_GREEN}v $(Msg "Docker RAM: $dockerGb GB" "RAM Docker: $dockerGb GB")${C_RESET}"
+        }
+    }
+
+    try {
+        $dataDir = Join-Path $RepoRoot "data"
+        $rootDrive = ([System.IO.Path]::GetPathRoot($dataDir)).TrimEnd('\', ':')
+        $drv = Get-PSDrive -Name $rootDrive -ErrorAction SilentlyContinue
+        if ($drv -and $drv.Free -lt 1536MB) {
+            $freeGb = [math]::Round($drv.Free / 1GB, 1)
+            Write-Host "${C_YELLOW}! $(Msg "Low free disk space on host ($freeGb GB on ${rootDrive}:)." "Poco spazio libero su disco host ($freeGb GB su ${rootDrive}:).")${C_RESET}"
+        }
+    } catch {}
+
+    $null = & docker image inspect "polymer-gui:local" 2>$null
+    $imgExists = ($LASTEXITCODE -eq 0)
+    if ($ForceBuild -eq "always" -or -not $imgExists) {
+        try {
+            $dfOut = (& docker run --rm --entrypoint df $BaseImage -Pk / 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $dfOut.Count -ge 2) {
+                $cols = ($dfOut[1].Trim() -split '\s+')
+                if ($cols.Count -ge 4 -and $cols[3] -match '^\d+$') {
+                    $vmKb = [int64]$cols[3]
+                    if ($vmKb -lt 6291456) {
+                        Write-Host "${C_YELLOW}! $(Msg "Low free space inside Docker storage ($([int]($vmKb/1024)) MB); pruning unused build cache before building..." "Poco spazio libero nello storage Docker ($([int]($vmKb/1024)) MB); pulizia cache di build prima di iniziare...")${C_RESET}"
+                        & docker image prune -f 2>$null | Out-Null
+                        & docker builder prune -af 2>$null | Out-Null
+                        $dfOut = (& docker run --rm --entrypoint df $BaseImage -Pk / 2>$null)
+                        if ($LASTEXITCODE -eq 0 -and $dfOut.Count -ge 2) {
+                            $cols = ($dfOut[1].Trim() -split '\s+')
+                            if ($cols.Count -ge 4 -and $cols[3] -match '^\d+$') { $vmKb = [int64]$cols[3] }
+                        }
+                    }
+                    if ($vmKb -lt 5242880) {
+                        Write-Host "${C_RED}x $(Msg "Docker storage has only $([int]($vmKb/1024)) MB free (~5.5+ GB needed to build the image)." "Lo storage Docker ha solo $([int]($vmKb/1024)) MB liberi (servono ~5.5+ GB per costruire l'immagine).")${C_RESET}"
+                        Write-Host "  $(Msg 'Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free disk space.' 'Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources o libera spazio.')"
+                        if (-not (Confirm-LowRequirement "Attempt build anyway?" "Provare comunque la build?")) {
+                            return $false
+                        }
+                    }
+                }
+            }
+        } catch {}
+    }
+    return $true
+}
+
 # ------------------------------------------------------------------ Actions
 function Do-Start {
     param([string]$ForceBuild = "auto")
     if (Test-Path $ShutdownReqFile) { Remove-Item -Path $ShutdownReqFile -Force -ErrorAction SilentlyContinue }
     if (Test-Path $OpenFolderReqFile) { Remove-Item -Path $OpenFolderReqFile -Force -ErrorAction SilentlyContinue }
     if (Test-Path $OpenFolderAckFile) { Remove-Item -Path $OpenFolderAckFile -Force -ErrorAction SilentlyContinue }
+    if (-not (Test-HostRequirements)) { return $false }
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
     if (-not (Prepull-Base)) { return $false }
+    if (-not (Test-DockerRequirements $ForceBuild)) { return $false }
 
     $null = & docker image inspect "polymer-gui:local" 2>$null
     $imgExists = ($LASTEXITCODE -eq 0)

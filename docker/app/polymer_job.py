@@ -43,11 +43,13 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import traceback
 from pathlib import Path
 
 import credentials as cred
+import setup_status as _status
 
 DATA_ROOT = Path(os.environ.get("DIR_DATA", "/data"))
 GSW_DIR = DATA_ROOT / "auxdata" / "gsw"
@@ -73,6 +75,311 @@ _V4_DATASET_PRESETS = {
 _V5_ONLY_SENSORS = {"pace_oci", "hypso"}
 _V5_SUPPORTED_SENSORS = {"olci", "pace_oci", "hypso"}
 _KEEP = object()  # sentinel: leave the reader's own landmask default alone
+
+
+def _dir_free_mb(path: str | Path) -> float:
+    return _status.free_space_mb(path)
+
+
+def _product_size_mb(src: str | Path) -> float:
+    return _status.product_size_bytes(src) / (1024 * 1024)
+
+
+def _crop_scale_factor(cfg: dict, sensor: str, res_m: str = "60") -> float:
+    """Approximate fraction of scene pixels kept when crop bounds (sline/eline/scol/ecol) are set."""
+    l1_kw = dict(cfg.get("l1_kwargs") or {})
+    if not _is_crop_active(l1_kw):
+        return 1.0
+    try:
+        sline = _opt_int(l1_kw.get("sline"), 0)
+        eline = _opt_int(l1_kw.get("eline"), -1)
+        scol = _opt_int(l1_kw.get("scol"), 0)
+        ecol = _opt_int(l1_kw.get("ecol"), -1)
+    except (TypeError, ValueError):
+        return 1.0
+
+    ref_pixels = {
+        ("msi", "10"): 10980 * 10980,
+        ("msi", "20"): 5490 * 5490,
+        ("msi", "60"): 1830 * 1830,
+    }.get((sensor, res_m))
+    if ref_pixels is None:
+        ref_pixels = {
+            "olci": 4090 * 4865,
+            "meris": 2241 * 4481,
+            "landsat8": 7700 * 7600,
+            "prisma": 1000 * 1000,
+            "hico": 2000 * 512,
+        }.get(sensor, 3000 * 3000)
+
+    if eline > sline >= 0 and ecol > scol >= 0:
+        area = (eline - sline) * (ecol - scol)
+        return max(0.15, min(1.0, area / float(ref_pixels)))
+    return 0.65
+
+
+def estimate_job_disk_mb(cfg: dict) -> dict[str, float]:
+    """Estimate output and cache disk requirements (MiB) for a single Polymer job."""
+    src = Path(cfg.get("input", ""))
+    api = resolve_api(cfg)
+    sensor = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
+    res_m = str(cfg.get("resolution") or "60")
+    crop_scale = _crop_scale_factor(cfg, sensor, res_m)
+    input_mb = _product_size_mb(src) if src.exists() else 0.0
+
+    pk = dict(cfg.get("polymer_kwargs") or {})
+    v5 = dict(cfg.get("v5_kwargs") or {})
+    fmt = "netcdf4" if api == "v5" else str(cfg.get("fmt") or "netcdf4").lower()
+    compress = pk.get("compress") if "compress" in pk else cfg.get("compress", True)
+    export_envi = bool(cfg.get("export_envi", False))
+
+    if input_mb < 1.0:
+        # Empty/placeholder files in unit tests or missing input: keep minimal estimate.
+        est_out_mb = 5.0
+    else:
+        if api == "v5":
+            outputs_mode = str(v5.get("outputs") or "tags")
+            tags = v5.get("outputs_tags") or ["level2"]
+            base_ratio = 1.35 if (outputs_mode == "all" or "debug" in tags) else 0.70
+        else:
+            if sensor == "msi":
+                base_ratio = {"10": 1.25, "20": 0.75, "60": 0.45}.get(res_m, 0.55)
+            elif sensor in ("prisma", "hico"):
+                base_ratio = 0.65
+            else:
+                base_ratio = 0.50
+
+            preset = str(pk.get("v4_dataset_preset") or cfg.get("v4_dataset_preset") or "default").lower()
+            if preset == "all":
+                base_ratio *= 1.65
+            elif preset == "default+analysis+ancillary":
+                base_ratio *= 1.45
+            elif preset in ("default+analysis", "default+ancillary"):
+                base_ratio *= 1.25
+            elif pk.get("datasets"):
+                base_ratio *= 1.3
+
+            try:
+                want_unc = bool(int(pk.get("uncertainties", 0))) if pk.get("uncertainties") is not None else False
+            except (TypeError, ValueError):
+                want_unc = bool(pk.get("uncertainties"))
+            if want_unc:
+                base_ratio *= 1.20
+            if fmt == "hdf4" or compress is False:
+                base_ratio *= 1.75
+
+        est_out_mb = max(25.0, input_mb * base_ratio * crop_scale)
+        if export_envi:
+            # Lossless float32 ENVI cube adds ~1.25x uncompressed output footprint.
+            envi_factor = 1.8 if sensor in ("prisma", "hico") else (1.5 if sensor == "msi" and res_m == "10" else 1.1)
+            est_out_mb += max(30.0, input_mb * envi_factor * crop_scale)
+
+    kind = (cfg.get("ancillary") or "auto").lower()
+    cache_mb = 0.0
+    if kind in ("nasa", "era5", "auto"):
+        cache_mb += 150.0
+    if _land_mode(cfg) == "gsw":
+        has_gsw = GSW_DIR.is_dir() and any(p for p in GSW_DIR.iterdir() if not p.name.startswith("."))
+        if not has_gsw:
+            cache_mb += 180.0
+
+    safety_mb = _status.DISK_SAFETY_MARGIN_MB
+    return {
+        "input_mb": round(input_mb, 1),
+        "estimated_output_mb": round(est_out_mb, 1),
+        "cache_mb": round(cache_mb, 1),
+        "safety_margin_mb": round(safety_mb, 1),
+        "required_output_mb": round(est_out_mb + safety_mb, 1),
+        "required_data_mb": round(cache_mb + safety_mb, 1),
+    }
+
+
+def estimate_batch_disk_mb(cfgs: list[dict]) -> dict[str, float]:
+    """Aggregate estimated output and cache disk space (MiB) across a job batch."""
+    per_job = [estimate_job_disk_mb(c) for c in cfgs]
+    total_input = sum(x["input_mb"] for x in per_job)
+    total_out = sum(x["estimated_output_mb"] for x in per_job)
+    max_cache = max((x["cache_mb"] for x in per_job), default=0.0)
+    safety = _status.DISK_SAFETY_MARGIN_MB
+    return {
+        "input_mb": round(total_input, 1),
+        "estimated_output_mb": round(total_out, 1),
+        "cache_mb": round(max_cache, 1),
+        "safety_margin_mb": round(safety, 1),
+        "required_output_mb": round(total_out + safety, 1),
+        "required_data_mb": round(max_cache + safety, 1),
+    }
+
+
+def estimate_job_ram_mb(
+    cfg: dict,
+    *,
+    max_cores: int | None = None,
+    mp_override: int | None = None,
+) -> dict[str, float | int]:
+    """Estimate peak physical RAM (MiB) for one Polymer subprocess."""
+    api = resolve_api(cfg)
+    sensor = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
+    res_m = str(cfg.get("resolution") or "60")
+    crop_scale = _crop_scale_factor(cfg, sensor, res_m)
+    hw_cpus = max(1, os.cpu_count() or 1)
+    cap_cores = max(1, int(max_cores or cfg.get("max_cores") or hw_cpus))
+
+    pk = dict(cfg.get("polymer_kwargs") or {})
+    v5 = dict(cfg.get("v5_kwargs") or {})
+    raw_mp = mp_override if mp_override is not None else pk.get("multiprocessing", 0)
+    try:
+        mp_val = int(raw_mp if raw_mp is not None else 0)
+    except (TypeError, ValueError):
+        mp_val = 0
+    if mp_val < 0:
+        eff_mp = cap_cores
+    elif mp_val == 0:
+        eff_mp = 0
+    else:
+        eff_mp = min(mp_val, cap_cores)
+
+    base_mb = 620.0 if api == "v5" else 480.0
+    if sensor == "msi":
+        scene_mb = {"10": 2200.0, "20": 950.0, "60": 380.0}.get(res_m, 450.0)
+    elif sensor in ("prisma", "hico", "pace_oci", "hypso"):
+        scene_mb = 1100.0
+    elif sensor in ("olci", "meris", "landsat8"):
+        scene_mb = 500.0
+    else:
+        scene_mb = 350.0
+    scene_mb *= crop_scale
+
+    # Active solver working set increases when land or cloud masking is turned off.
+    if _land_mode(cfg) == "process" or bool(cfg.get("process_land")):
+        scene_mb *= 1.15
+    if cfg.get("cloudmask_enabled") is False:
+        scene_mb *= 1.10
+
+    # Child worker memory per parallel core inside the job.
+    if eff_mp > 0:
+        per_worker = (420.0 if api == "v5" else 310.0) + 0.25 * scene_mb
+        if api == "v5" and isinstance(v5.get("chunks"), dict):
+            ch_y = int(v5["chunks"].get("y", 200) or 200)
+            ch_x = int(v5["chunks"].get("x", 200) or 200)
+            if ch_y * ch_x > 250_000:
+                per_worker *= 1.2
+            elif ch_y * ch_x <= 40_000:
+                per_worker *= 0.85
+        workers_mb = eff_mp * per_worker
+    else:
+        workers_mb = 0.0
+
+    extra_mb = 0.0
+    if _land_mode(cfg) == "gsw":
+        try:
+            agg = max(1, int(cfg.get("gsw_agg", 1)))
+        except (TypeError, ValueError):
+            agg = 1
+        gsw_base = 520.0 if (sensor == "msi" and res_m == "10") else 360.0
+        extra_mb += max(120.0, (gsw_base / math.sqrt(agg)) * max(0.35, crop_scale))
+
+    if (cfg.get("external_mask_path") or "").strip():
+        extra_mb += (320.0 if (sensor == "msi" and res_m == "10") else 160.0) * max(0.35, crop_scale)
+
+    try:
+        want_unc = bool(int(pk.get("uncertainties", 0))) if pk.get("uncertainties") is not None else False
+    except (TypeError, ValueError):
+        want_unc = bool(pk.get("uncertainties"))
+    if want_unc:
+        extra_mb += 240.0
+
+    if api == "v4":
+        preset = str(pk.get("v4_dataset_preset") or cfg.get("v4_dataset_preset") or "default").lower()
+        if preset == "all":
+            extra_mb += 280.0
+        elif preset != "default":
+            extra_mb += 140.0
+    else:
+        outputs_mode = str(v5.get("outputs") or "tags")
+        tags = v5.get("outputs_tags") or ["level2"]
+        if outputs_mode == "all" or "debug" in tags:
+            extra_mb += 300.0
+
+    if bool(cfg.get("export_envi", False)):
+        extra_mb += 220.0
+
+    est_mb = base_mb + scene_mb + workers_mb + extra_mb
+    return {
+        "estimated_mb": round(est_mb, 0),
+        "min_mb": round(est_mb * 0.80, 0),
+        "max_mb": round(est_mb * 1.25, 0),
+        "effective_mp": eff_mp,
+    }
+
+
+def estimate_batch_ram_mb(
+    cfgs: list[dict],
+    *,
+    max_workers: int = 1,
+    balance_cores: bool = True,
+    max_cores: int | None = None,
+    docker_ram_mb: float | None = None,
+    max_ram_gb: float | None = None,
+) -> dict:
+    """Estimate total concurrent peak RAM (MiB / GiB) across parallel job slots."""
+    hw_cpus = max(1, os.cpu_count() or 1)
+    cap_cores = max(1, int(max_cores or hw_cpus))
+    slots = max(1, min(int(max_workers or 1), max(1, len(cfgs))))
+
+    job_ests: list[dict] = []
+    for c in cfgs:
+        pk = dict(c.get("polymer_kwargs") or {})
+        raw_mp = pk.get("multiprocessing", 0)
+        try:
+            req_mp = int(raw_mp if raw_mp is not None else 0)
+        except (TypeError, ValueError):
+            req_mp = 0
+        mp_override = None
+        if slots > 1 and balance_cores:
+            per_job = cap_cores // slots
+            balanced = 0 if per_job <= 1 else per_job
+            if req_mp < 0 or req_mp > max(1, per_job):
+                mp_override = balanced
+        job_ests.append(estimate_job_ram_mb(c, max_cores=cap_cores, mp_override=mp_override))
+
+    heaviest = sorted(job_ests, key=lambda x: x["estimated_mb"], reverse=True)[:slots]
+    server_overhead_mb = 140.0
+    total_mb = server_overhead_mb + sum(float(x["estimated_mb"]) for x in heaviest)
+    min_mb = server_overhead_mb + sum(float(x["min_mb"]) for x in heaviest)
+    max_mb = server_overhead_mb + sum(float(x["max_mb"]) for x in heaviest)
+
+    limit_mb: float | None = None
+    if docker_ram_mb is not None and docker_ram_mb > 0:
+        limit_mb = float(docker_ram_mb)
+    if max_ram_gb is not None and max_ram_gb > 0:
+        cfg_mb = float(max_ram_gb) * 1024.0
+        limit_mb = cfg_mb if limit_mb is None else min(limit_mb, cfg_mb)
+
+    pct = round((total_mb / limit_mb) * 100.0, 1) if limit_mb else None
+    if limit_mb is None:
+        status = "unknown"
+    elif total_mb > limit_mb * 0.95:
+        status = "critical"
+    elif total_mb > limit_mb * 0.72:
+        status = "warn"
+    else:
+        status = "ok"
+
+    return {
+        "estimated_mb": round(total_mb, 0),
+        "min_mb": round(min_mb, 0),
+        "max_mb": round(max_mb, 0),
+        "estimated_gb": round(total_mb / 1024.0, 1),
+        "min_gb": round(min_mb / 1024.0, 1),
+        "max_gb": round(max_mb / 1024.0, 1),
+        "limit_mb": round(limit_mb, 0) if limit_mb is not None else None,
+        "limit_gb": round(limit_mb / 1024.0, 1) if limit_mb is not None else None,
+        "pct": pct,
+        "status": status,
+        "active_slots": slots,
+        "effective_mp_per_job": heaviest[0]["effective_mp"] if heaviest else 0,
+    }
 
 
 def _is_crop_active(l1_kw: dict) -> bool:
@@ -1040,6 +1347,25 @@ def _preflight(cfg: dict) -> str | None:
             ):
                 return "Polymer API v5 output mode 'named' requires a non-empty list of variable names in 'outputs_names'."
 
+    # Verify the destination filesystem has enough free space before starting.
+    disk_est = estimate_job_disk_mb(cfg)
+    out_dir = Path(cfg.get("output_dir") or "/data/output")
+    out_free_mb = _dir_free_mb(out_dir)
+    if out_free_mb < disk_est["required_output_mb"]:
+        return (
+            f"Insufficient free disk space in output folder ({out_dir}): "
+            f"{out_free_mb:.0f} MB available, at least ~{disk_est['required_output_mb']:.0f} MB required "
+            f"(~{disk_est['estimated_output_mb']:.0f} MB output + {disk_est['safety_margin_mb']:.0f} MB safety margin)."
+        )
+    if disk_est["cache_mb"] > 0:
+        cache_dir = (DATA_ROOT / "ancillary") if (DATA_ROOT / "ancillary").exists() else DATA_ROOT
+        data_free_mb = _dir_free_mb(cache_dir)
+        if data_free_mb < disk_est["required_data_mb"]:
+            return (
+                f"Insufficient free disk space in data folder ({cache_dir}) for ancillary/GSW cache: "
+                f"{data_free_mb:.0f} MB available, at least ~{disk_est['required_data_mb']:.0f} MB required."
+            )
+
     return None
 
 
@@ -1191,6 +1517,15 @@ def inspect_job_preflight(cfg: dict) -> dict:
             warnings.append("A custom mask region has non-integer bounds.")
             break
 
+    disk_est = estimate_job_disk_mb(cfg)
+    ram_est = estimate_job_ram_mb(cfg)
+    if disk_est["input_mb"] > 0:
+        info.append(
+            f"Input: {disk_est['input_mb']:.1f} MB · Est. output: ~{disk_est['estimated_output_mb']:.0f} MB · Est. peak RAM: ~{ram_est['estimated_mb'] / 1024:.1f} GB"
+        )
+    else:
+        info.append(f"Est. peak RAM: ~{ram_est['estimated_mb'] / 1024:.1f} GB")
+
     return {
         "input": str(src),
         "input_name": src.name,
@@ -1200,6 +1535,8 @@ def inspect_job_preflight(cfg: dict) -> dict:
         "errors": errors,
         "warnings": warnings,
         "info": info,
+        "disk": disk_est,
+        "ram": ram_est,
     }
 
 

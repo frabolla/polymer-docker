@@ -560,3 +560,73 @@ if _semver_gt "0.3.0" "dev"; then echo "DEV_BAD"; else echo "DEV_OK"; fi
     assert "GT_OK" in res.stdout
     assert "EQ_OK" in res.stdout
     assert "DEV_OK" in res.stdout
+
+
+def test_launchers_and_entrypoint_enforce_ram_and_disk_requirements(tmp_path):
+    """Startup scripts check host RAM, Docker RAM (Desktop/Engine), and build disk space."""
+    for path in (UNIX_TUI, WIN_TUI, ROOT / "docker" / "entrypoint.sh", ROOT / "docker" / "docker-compose.yml"):
+        txt = path.read_text(encoding="utf-8")
+        if path != ROOT / "docker" / "docker-compose.yml":
+            assert "7400" in txt, f"Missing 8 GB RAM threshold in {path.name}"
+    assert "POLYMER_HOST_RAM_MB" in (ROOT / "docker" / "docker-compose.yml").read_text(encoding="utf-8")
+
+    # Verify Unix check_host_requirements & check_docker_requirements reject < 8 GB non-interactively
+    # unless POLYMER_IGNORE_REQS=1, and accept >= 8 GB.
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    mock_docker = mock_bin / "docker"
+    mock_docker.write_text(
+        """#!/usr/bin/env bash
+case "$1:$2" in
+  info:--format)
+    if [ "$3" = "{{.MemTotal}}" ]; then
+      echo "${MOCK_DOCKER_MEM_BYTES:-4294967296}"
+    elif [ "$3" = "{{.OperatingSystem}}" ]; then
+      echo "Docker Desktop"
+    fi
+    exit 0
+    ;;
+  image:inspect) exit 0 ;;
+esac
+exit 0
+""",
+        encoding="utf-8",
+    )
+    mock_docker.chmod(0o755)
+
+    def _run_req(fn_call: str, host_mb: str, docker_bytes: str, ignore: str = "0"):
+        script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+detect_host_ram_mb() {{ echo "{host_mb}"; }}
+{fn_call}
+"""
+        return subprocess.run(
+            ["bash", "-c", script],
+            env={
+                "PATH": f"{mock_bin}:/usr/bin:/bin:/usr/local/bin",
+                "POLYMER_TUI_LANG": "en",
+                "MOCK_DOCKER_MEM_BYTES": docker_bytes,
+                "POLYMER_IGNORE_REQS": ignore,
+            },
+            input="",
+            capture_output=True,
+            text=True,
+        )
+
+    # Host 4 GB -> rejected non-interactively, allowed with POLYMER_IGNORE_REQS=1
+    bad_host = _run_req("check_host_requirements", "4096", "8589934592", "0")
+    assert bad_host.returncode != 0
+    assert "at least 8 GB" in bad_host.stdout
+    ok_host_override = _run_req("check_host_requirements", "4096", "8589934592", "1")
+    assert ok_host_override.returncode == 0
+
+    # Host 16 GB -> accepted
+    good_host = _run_req("check_host_requirements", "16384", "17179869184", "0")
+    assert good_host.returncode == 0
+
+    # Docker 4 GB -> rejected non-interactively; Docker ~8 GB (8164 MiB) -> accepted
+    bad_docker = _run_req("check_docker_requirements auto", "16384", str(4096 * 1048576), "0")
+    assert bad_docker.returncode != 0
+    assert "at least 8 GB" in bad_docker.stdout
+    good_docker = _run_req("check_docker_requirements auto", "16384", str(8164 * 1048576), "0")
+    assert good_docker.returncode == 0

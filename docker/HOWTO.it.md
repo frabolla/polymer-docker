@@ -13,6 +13,12 @@ Userai solo tre cose:
 
 Le Parti 1–3 si fanno una volta sola. Dopo, usare Polymer è un doppio clic.
 
+> **Prima di iniziare — Requisiti di sistema:** Polymer richiede un computer con
+> almeno **8 GB di RAM** (**16 GB o più consigliati**) e almeno **8 GB**
+> assegnati a Docker Desktop (oltre a ~10 GB liberi su disco per l'installazione
+> e spazio per i file satellitari). Il launcher e l'interfaccia web verificano
+> questi requisiti in automatico e ti avvisano se memoria o disco non bastano.
+
 ---
 
 ## Parte 1 — Installare Docker Desktop
@@ -156,9 +162,10 @@ accetto i Termini d'uso di Polymer"**, poi clicca **Continua**.
 L'interfaccia si apre sulla pagina **Panoramica**. A sinistra c'è il menu —
 **Panoramica**, **Preparazione**, **Nuova correzione**, **Attività**,
 **Risultati**, **Guida** — e in fondo **Impostazioni** (dove puoi cambiare lingua,
-tema e limiti CPU/RAM in qualsiasi momento) e **Chiudi Polymer**. Il pulsante
+tema, limiti CPU/RAM ed eseguire il **Test prestazioni di sistema** di ~3 secondi
+per sapere quanti core CPU usare) e **Chiudi Polymer**. Il pulsante
 rotondo in alto a destra cambia anche il tema (automatico / chiaro / scuro). La
-scheda **Stato di preparazione** della Panoramica dice cosa manca ancora.
+scheda **Stato di preparazione** della Panoramica dice cosa manca ancora (inclusi i controlli sulla RAM).
 
 ### 5.2 Scaricare i dati ausiliari
 
@@ -223,12 +230,14 @@ non vuoi un account, clicca **Salta le credenziali meteo per ora**.
       I valori predefiniti vanno bene nella maggior parte dei casi.
    4. **Regolazioni** — facoltative: core CPU (`multiprocessing`, predefinito `2`
       per contenere il consumo di RAM; aumentando i processi in parallelo
-      aumenta anche l'uso della RAM), ritaglio della scena, tutti i parametri
+      aumenta anche l'uso della RAM — il riquadro **RAM prevista** nel Riepilogo
+      si aggiorna in tempo reale mentre cambi le opzioni), ritaglio della scena, tutti i parametri
       di Polymer (un valore modificato ha un punto arancione e un pulsante di
       ripristino) e, con più scene, le eccezioni per singola scena.
    5. **Verifica e avvio** — una tabella mostra esattamente cosa verrà
       eseguito. Scegli esecuzione **Sequenziale** o **Parallela**. Una
-      **verifica pre-avvio** parte da sola ed elenca eventuali problemi. Poi
+      **verifica pre-avvio** controlla ogni prodotto, la RAM prevista e lo spazio
+      libero su disco nella cartella di output prima di far partire il job. Poi
       clicca **Avvia correzione**.
 
    Suggerimento: il pulsante **Profili** (in alto a destra dei passi) salva
@@ -284,12 +293,12 @@ alto.
 
 - **Regolare quanta memoria riserva Docker:** **Resources** → cursore **Memory**.
   Docker Desktop riserva questa quantità di RAM dal computer mentre è in
-  esecuzione, *sia che Polymer stia lavorando o no* — quindi se il computer va a
-  corto di memoria, **abbassalo** (**4 GB** bastano per un'immagine alla volta).
-  Rialzalo verso **8 GB** solo se l'elaborazione si ferma con un messaggio
-  "out of memory". Il container di Polymer da solo usa circa **250 MB** da fermo.
+  esecuzione, *sia che Polymer stia lavorando o no* — imposta almeno **8 GB**
+  (**16 GB o più consigliati** se il computer ha 16+ GB di RAM, soprattutto per
+  Sentinel-2 MSI a 10 m, PRISMA o elaborazioni parallele).
+  Il container di Polymer da solo usa circa **250 MB** da fermo.
   Su Windows puoi impostarlo anche in `C:\Users\<tu>\.wslconfig`:
-  `[wsl2]` su una riga, `memory=4GB` sulla successiva; poi esegui `wsl --shutdown`.
+  `[wsl2]` su una riga, `memory=8GB` (o `16GB`) sulla successiva; poi esegui `wsl --shutdown`.
 - **Ripartire da zero se qualcosa è rotto:** clicca l'**icona a coleottero 🐞
   (Troubleshoot)** in alto → **"Clean / Purge data"** (oppure **"Reset to
   factory defaults"**). Poi rifai la Parte 4 (ricostruirà).
@@ -325,7 +334,7 @@ in **Impostazioni** compare un avviso:
 | Messaggio **"port 8501 already in use"** | Un altro programma sta usando quel numero. Chiudilo, oppure apri `docker/docker-compose.yml` con un editor di testo (Blocco note / TextEdit), cambia `127.0.0.1:8501:8501` in `127.0.0.1:8502:8501`, salva, riavvia Polymer e usa <http://localhost:8502>. |
 | La build si ferma con **"load metadata for docker.io/mambaorg/micromamba …"** o un errore di rete / TLS | Docker non è riuscito a raggiungere Docker Hub. Verifica di essere online; se usi una **VPN o un proxy aziendale**, disconnettila (o fai autorizzare `hub.docker.com` / `registry-1.docker.io`); aspetta un minuto e rifai doppio clic sul launcher. Il launcher ora riprova il download da solo. |
 | Il download dei dati ausiliari o la verifica delle credenziali fallisce con **"Name or service not known"** / **"Temporary failure in name resolution"** | Il container non riesce a risolvere gli indirizzi internet. Verifica che il computer sia online; se usi una VPN o una rete Wi-Fi pubblica, Polymer ora usa automaticamente i DNS del computer. Se la tua rete richiede comunque un server DNS specifico, imposta `POLYMER_DNS=<ip>` in `docker/docker-compose.yml` (oppure riavvia Docker Desktop: tasto destro sulla balena → **Restart**). |
-| L'elaborazione si ferma con **"out of memory"** | In **Nuova correzione → Regolazioni**, riduci **Numero di core CPU** (`multiprocessing`, predefinito `2` — imposta `0` o `1` per ridurre al minimo la RAM; valori più alti aumentano l'uso della RAM). In alternativa, in Docker Desktop → ⚙ **Settings → Resources** → alza **Memory** oltre 8 GB → **Apply & restart**. |
+| L'elaborazione si ferma con **"out of memory"** | In **Impostazioni**, avvia **Avvia test prestazioni** e clicca **Applica impostazioni consigliate** per calibrare automaticamente core CPU e worker paralleli sulla RAM di Docker. Oppure in **Nuova correzione → Regolazioni**, riduci **Numero di core CPU** (`multiprocessing`) a `0` o `1`, e in Docker Desktop → ⚙ **Settings → Resources** → imposta **Memory** ad almeno **8 GB** (**16+ GB** consigliati) → **Apply & restart**. |
 | L'elaborazione è **più lenta del previsto su un Mac Apple Silicon** | Viene costruita in automatico una versione nativa Apple Silicon. Se sembra ancora emulata, controlla che Docker Desktop non stia forzando "Rosetta" / `linux/amd64` per questa immagine. |
 | Non funziona niente, vuoi ripartire pulito | Docker Desktop → 🐞 **Troubleshoot → Clean / Purge data**, poi rifai la Parte 4. |
 

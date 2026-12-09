@@ -29,6 +29,42 @@ AUXDATA_REQUIRED: list[tuple[str, int]] = [
 
 AUXDATA_SENTINEL = AUXDATA_DIR / "generic" / "LUT.hdf"
 
+# System requirement thresholds (MB = MiB). Using 7400 MiB for the "8 GB" tier
+# accounts for hypervisor/kernel reservations on 8 GB hosts & Docker VMs (~7.6-8.0 GiB).
+MIN_RAM_MB = 7400
+RECOMMENDED_RAM_MB = 15000
+MIN_RUN_DISK_MB = 250.0
+DISK_SAFETY_MARGIN_MB = 250.0
+
+
+def ram_tier(mem_total_mb: int | float | None) -> str:
+    """Classify memory capacity into 'low' (<8 GB), 'minimal' (8-15 GB), 'optimal' (16+ GB), or 'unknown'."""
+    if mem_total_mb is None:
+        return "unknown"
+    try:
+        val = float(mem_total_mb)
+    except (TypeError, ValueError):
+        return "unknown"
+    if val <= 0:
+        return "unknown"
+    if val < MIN_RAM_MB:
+        return "low"
+    if val < RECOMMENDED_RAM_MB:
+        return "minimal"
+    return "optimal"
+
+
+def host_ram_mb() -> int | None:
+    """Optional host physical RAM (MiB) forwarded by the launcher via POLYMER_HOST_RAM_MB."""
+    raw = os.environ.get("POLYMER_HOST_RAM_MB", "").strip()
+    if not raw:
+        return None
+    try:
+        val = int(float(raw))
+        return val if val > 0 else None
+    except (TypeError, ValueError):
+        return None
+
 
 def cython_modules_ok() -> bool:
     try:
@@ -118,9 +154,64 @@ def overall_ready() -> bool:
 def free_space_mb(path: str | Path = "/data") -> float:
     """Free space on the filesystem holding `path`, in MB (0 on error)."""
     try:
-        return shutil.disk_usage(str(path)).free / (1024 * 1024)
+        target = Path(path)
+        while not target.exists() and target != target.parent:
+            target = target.parent
+        return shutil.disk_usage(str(target)).free / (1024 * 1024)
     except Exception:
         return 0.0
+
+
+def path_size_bytes(path: str | Path) -> int:
+    """Total byte size of a file or directory tree (tolerates missing/vanishing files)."""
+    p = Path(path)
+    try:
+        if not p.exists():
+            return 0
+        if p.is_file():
+            return p.stat().st_size
+    except OSError:
+        return 0
+    total = 0
+    try:
+        for entry in p.rglob("*"):
+            try:
+                if entry.is_file():
+                    total += entry.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return total
+
+
+def product_size_bytes(path: str | Path) -> int:
+    """Byte size of a Level-1 product, including PRISMA L2C companion when present."""
+    p = Path(path)
+    total = path_size_bytes(p)
+    comp = prisma_l2c_name(p.name)
+    if comp:
+        comp_path = p.parent / comp
+        if comp_path.exists():
+            total += path_size_bytes(comp_path)
+    return total
+
+
+def disk_spaces() -> dict[str, float]:
+    """Free space (MiB) reported separately for input, output, and cache/ancillary mounts."""
+    in_path = INPUT_DIR if INPUT_DIR.exists() else Path("/data")
+    out_path = OUTPUT_DIR if OUTPUT_DIR.exists() else Path("/data")
+    if ANCILLARY_DIR.exists():
+        data_path = ANCILLARY_DIR
+    elif AUXDATA_DIR.exists():
+        data_path = AUXDATA_DIR
+    else:
+        data_path = out_path
+    return {
+        "input_free_mb": round(free_space_mb(in_path), 1),
+        "output_free_mb": round(free_space_mb(out_path), 1),
+        "data_free_mb": round(free_space_mb(data_path), 1),
+    }
 
 
 # PRISMA needs BOTH files: the L1 the user selects AND the matching L2C product
@@ -263,6 +354,7 @@ _PROTECTED_RUN_FILES = {
     "settings.json",
     "active.json",
     "queue.json",
+    "benchmark.json",
     "auxdata.json",
     "auxdata.lock",
     "auxdata.result.json",
@@ -276,12 +368,14 @@ def storage_summary() -> dict:
     anc_mb, anc_n = _folder_stats(ANCILLARY_DIR)
     gsw_mb, gsw_n = _folder_stats(gsw_dir)
     run_mb, run_n = _folder_stats(run_dir, skip_names=_PROTECTED_RUN_FILES)
-    space_path = "/data" if Path("/data").exists() else OUTPUT_DIR
+    spaces = disk_spaces()
     return {
         "ancillary": {"size_mb": anc_mb, "files": anc_n},
         "gsw_cache": {"size_mb": gsw_mb, "files": gsw_n},
         "run_logs": {"size_mb": run_mb, "files": run_n},
-        "free_space_mb": round(free_space_mb(space_path), 1),
+        "free_space_mb": spaces["output_free_mb"],
+        "input_free_space_mb": spaces["input_free_mb"],
+        "output_free_space_mb": spaces["output_free_mb"],
     }
 
 

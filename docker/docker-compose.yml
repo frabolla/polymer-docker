@@ -34,6 +34,9 @@ services:
       # (Docker Desktop on macOS / Windows maps file ownership itself).
       POLYMER_UID: ${POLYMER_UID:-}
       POLYMER_GID: ${POLYMER_GID:-}
+      # Host physical RAM in MiB (forwarded by the launchers so the UI can warn
+      # if the host or Docker VM has less than the 8 GB minimum).
+      POLYMER_HOST_RAM_MB: ${POLYMER_HOST_RAM_MB:-}
       # Optional comma-separated DNS servers (e.g. "8.8.8.8,1.1.1.1" or a
       # corporate DNS IP). Left empty by default so Docker Desktop / Engine uses
       # your host's DNS (which works behind public Wi-Fi and VPNs); entrypoint.sh

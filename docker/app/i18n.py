@@ -249,10 +249,14 @@ _STRINGS: dict[str, dict[str, str]] = {
     "guide.intro": {
         "en": "Polymer runs entirely on your computer, inside a Docker container. "
               "You drive it from this page; there is nothing to type on a command "
-              "line.",
+              "line.\n\n"
+              "**System requirements**: at least **8 GB RAM** on the host and allocated to Docker (**16 GB or more recommended**), plus enough free disk space for input scenes, intermediate caches and output files. "
+              "You can run the 3-second **System performance test** in **Settings** to calibrate the recommended core counts.",
         "it": "Polymer gira interamente sul tuo computer, dentro un container "
               "Docker. Lo comandi da questa pagina; non c'è nulla da digitare a "
-              "riga di comando.",
+              "riga di comando.\n\n"
+              "**Requisiti di sistema**: almeno **8 GB di RAM** sul computer e assegnati a Docker (**16 GB o più consigliati**), più spazio libero sufficiente su disco per scene di input, cache temporanee e file di output. "
+              "Puoi eseguire il **Test prestazioni di sistema** (~3 s) in **Impostazioni** per calibrare i core consigliati.",
     },
     "guide.first_header": {"en": "First time you start it", "it": "La prima volta che lo avvii"},
     "guide.first_body": {
@@ -1946,7 +1950,15 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Processi CPU in parallelo (predefinito 2 — aumentando il numero di processi in parallelo aumenta anche l'uso della RAM; usa 0 o 1 se Docker ha 8 GB di RAM), ritaglio, parametri esperti di Polymer ed eccezioni per singola scena.",
     },
     "ui.guide.review_title": {"en": "Check & launch", "it": "Verifica e avvio"},
-    "ui.guide.review_body": {"en": "See exactly what will run, let the pre-run check open each product, choose serial or parallel, launch.", "it": "Guarda esattamente cosa verrà eseguito, lascia che la verifica apra ogni prodotto, scegli seriale o parallelo, avvia."},
+    "ui.guide.review_body": {
+        "en": "See predicted RAM and required output disk space, let the pre-run check verify each product and free space, choose serial or parallel, and launch.",
+        "it": "Controlla la RAM prevista e lo spazio su disco richiesto, lascia che la verifica pre-avvio controlli ogni prodotto e lo spazio libero, scegli seriale o parallelo e avvia.",
+    },
+    "ui.guide.settings_title": {"en": "Settings & performance test", "it": "Impostazioni e test prestazioni"},
+    "ui.guide.settings_body": {
+        "en": "Run the built-in performance test to measure CPU speed, core scaling, worker RAM and disk I/O, and apply the recommended core counts with one click.",
+        "it": "Esegui il test di prestazioni integrato per misurare velocità CPU, scalabilità dei core, RAM per processo e disco, e applica i core consigliati con un clic.",
+    },
     "ui.guide.activity_title": {"en": "Activity", "it": "Attività"},
     "ui.guide.activity_body": {
         "en": "Follow progress and logs live, cancel jobs, re-run failures, reload any past configuration from History.",
@@ -2023,4 +2035,146 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.settings.upd_toast_avail": {"en": "Polymer-GUI {v} is available.", "it": "È disponibile Polymer-GUI {v}."},
     "ui.settings.upd_toast_ok": {"en": "You are running the latest version ({v}).", "it": "Stai già usando l'ultima versione ({v})."},
     "ui.settings.upd_toast_err": {"en": "Could not reach GitHub: {err}", "it": "Impossibile contattare GitHub: {err}"},
+
+    # -- system requirements, live RAM prediction & pre-run disk checks
+    "ui.ram.docker_low": {
+        "en": "Docker RAM: {gb} GB — minimum 8 GB required (16+ GB recommended).",
+        "it": "RAM Docker: {gb} GB — minimo 8 GB richiesti (16+ GB consigliati).",
+    },
+    "ui.ram.docker_low_hint": {
+        "en": "Increase memory in Docker Desktop -> Settings -> Resources (or host/cgroup limit for Docker Engine).",
+        "it": "Aumenta la memoria in Docker Desktop -> Settings -> Resources (o sul sistema/cgroup per Docker Engine).",
+    },
+    "ui.ram.host_low": {
+        "en": "Host RAM: {gb} GB — minimum 8 GB required (16+ GB recommended).",
+        "it": "RAM computer: {gb} GB — minimo 8 GB richiesti (16+ GB consigliati).",
+    },
+    "ui.ram.minimal": {
+        "en": "System RAM: {docker} GB Docker ({host_note}8 GB minimum met; 16+ GB recommended).",
+        "it": "RAM di sistema: {docker} GB Docker ({host_note}minimo 8 GB soddisfatto; 16+ GB consigliati).",
+    },
+    "ui.ram.optimal": {
+        "en": "System RAM: {docker} GB Docker ({host_note}16+ GB).",
+        "it": "RAM di sistema: {docker} GB Docker ({host_note}16+ GB).",
+    },
+    "ui.ram.host_part": {"en": "{host} GB host, ", "it": "{host} GB host, "},
+    "ui.ram.est_label": {"en": "Estimated RAM", "it": "RAM prevista"},
+    "ui.ram.est_range": {"en": "~{est} GB ({min}–{max} GB)", "it": "~{est} GB ({min}–{max} GB)"},
+    "ui.ram.est_of_limit": {"en": "of {limit} GB available ({pct}%)", "it": "su {limit} GB disponibili ({pct}%)"},
+    "ui.ram.status_ok": {"en": "OK", "it": "OK"},
+    "ui.ram.status_warn": {"en": "High", "it": "Alta"},
+    "ui.ram.status_critical": {"en": "Exceeds RAM", "it": "Oltre la RAM"},
+    "ui.ram.est_note": {
+        "en": "Indicative estimate based on sensor, resolution, cores and parallel workers; updates live.",
+        "it": "Stima indicativa in base a sensore, risoluzione, core e worker paralleli; si aggiorna in tempo reale.",
+    },
+    "ui.ram.est_tip_warn": {
+        "en": "Near Docker RAM capacity ({pct}%). Consider fewer parallel workers, lower multiprocessing, or 20/60 m resolution.",
+        "it": "Vicino al limite RAM di Docker ({pct}%). Valuta meno worker paralleli, multiprocessing più basso o risoluzione 20/60 m.",
+    },
+    "ui.ram.est_tip_critical": {
+        "en": "Predicted RAM (~{est} GB) may exceed available Docker RAM ({limit} GB) and cause a crash. Lower parallel workers, multiprocessing, or enable crop.",
+        "it": "La RAM prevista (~{est} GB) può superare quella disponibile in Docker ({limit} GB) e causare blocchi. Riduci worker paralleli, multiprocessing o attiva un ritaglio.",
+    },
+    "ui.disk.space_bar": {
+        "en": "Free disk: {in_gb} in input · {out_gb} in output",
+        "it": "Spazio libero: {in_gb} in input · {out_gb} in output",
+    },
+    "ui.disk.est_label": {"en": "Estimated output space", "it": "Spazio output previsto"},
+    "ui.disk.est_value": {
+        "en": "~{req} MB (~{out} MB output + {margin} MB margin)",
+        "it": "~{req} MB (~{out} MB output + {margin} MB margine)",
+    },
+    "ui.disk.insufficient": {
+        "en": "Insufficient free space in output folder ({avail} MB free, ~{req} MB required). Free space or change the Output folder before running.",
+        "it": "Spazio insufficiente nella cartella di output ({avail} MB liberi, richiesti ~{req} MB). Libera spazio o cambia la cartella Output prima di avviare.",
+    },
+    "ui.disk.tight": {
+        "en": "Tight free space in output folder ({avail} MB free, ~{req} MB estimated).",
+        "it": "Spazio libero ridotto nella cartella di output ({avail} MB liberi, stimati ~{req} MB).",
+    },
+    "ui.disk.data_insufficient": {
+        "en": "Insufficient free space in data/ for meteo/GSW cache (~{req} MB required).",
+        "it": "Spazio insufficiente in data/ per la cache meteo/GSW (richiesti ~{req} MB).",
+    },
+    "ui.disk.ok": {
+        "en": "Disk space OK: {avail} MB free in output (~{req} MB required).",
+        "it": "Spazio su disco OK: {avail} MB liberi in output (richiesti ~{req} MB).",
+    },
+
+    "ui.bench.title": {"en": "System performance test & core advisor", "it": "Test prestazioni di sistema e core consigliati"},
+    "ui.bench.sub": {
+        "en": "Runs a quick 3-second local test (no satellite images needed) to recommend how many cores and parallel workers fit your CPU and Docker RAM.",
+        "it": "Esegue un rapido test locale di ~3 secondi (senza immagini satellitari) per consigliare quanti core e worker paralleli usare in base a CPU e RAM di Docker.",
+    },
+    "ui.bench.run": {"en": "Run performance test", "it": "Avvia test prestazioni"},
+    "ui.bench.rerun": {"en": "Re-run test", "it": "Ripeti test"},
+    "ui.bench.running": {"en": "Running benchmark (~3 s)...", "it": "Test in corso (~3 s)..."},
+    "ui.bench.empty": {
+        "en": "No benchmark run yet. Run the test to measure single-core speed, multi-core scaling, worker RAM and output disk throughput.",
+        "it": "Nessun test ancora eseguito. Avvia il test per misurare velocità single-core, scalabilità multi-core, RAM per worker e velocità del disco di output.",
+    },
+    "ui.bench.badge_none": {"en": "Not tested", "it": "Non testato"},
+    "ui.bench.badge_stale": {"en": "Re-run needed", "it": "Da ripetere"},
+    "ui.bench.badge_done": {"en": "Calibrated", "it": "Calibrato"},
+    "ui.bench.stale_msg": {
+        "en": "Docker CPU or RAM limits changed since this test was run. Re-run to refresh recommendations.",
+        "it": "I limiti CPU o RAM di Docker sono cambiati rispetto a questo test. Ripetilo per aggiornare i consigli.",
+    },
+    "ui.bench.last_run": {"en": "Last tested {ts} ({dur} s · {engine})", "it": "Ultimo test {ts} ({dur} s · {engine})"},
+    "ui.bench.engine_cython": {"en": "Polymer Cython", "it": "Polymer Cython"},
+    "ui.bench.engine_numpy": {"en": "NumPy kernel", "it": "Kernel NumPy"},
+    "ui.bench.m_single": {"en": "Single-core speed", "it": "Velocità single-core"},
+    "ui.bench.m_single_sub": {"en": "{kpix} kpix/s ({sec} s)", "it": "{kpix} kpix/s ({sec} s)"},
+    "ui.bench.m_peak": {"en": "Peak multi-core scaling", "it": "Picco scalabilità multi-core"},
+    "ui.bench.m_peak_sub": {"en": "{sp}x faster at {k} core(s)", "it": "{sp}x più veloce a {k} core"},
+    "ui.bench.m_mem": {"en": "Measured worker RAM", "it": "RAM worker misurata"},
+    "ui.bench.m_mem_sub": {"en": "{mb} MB test kernel (budget ~450–950 MB)", "it": "{mb} MB kernel test (budget ~450–950 MB)"},
+    "ui.bench.m_disk": {"en": "Output disk speed", "it": "Velocità disco output"},
+    "ui.bench.m_disk_sub": {"en": "Write {w} MB/s · Read {r} MB/s", "it": "Scrittura {w} MB/s · Lettura {r} MB/s"},
+    "ui.bench.m_disk_skipped": {"en": "Skipped (low free space)", "it": "Saltato (poco spazio libero)"},
+    "ui.bench.scaling_title": {"en": "Multi-core scaling curve", "it": "Curva di scalabilità multi-core"},
+    "ui.bench.col_cores": {"en": "Cores", "it": "Core"},
+    "ui.bench.col_time": {"en": "Time", "it": "Tempo"},
+    "ui.bench.col_speedup": {"en": "Speedup", "it": "Accelerazione"},
+    "ui.bench.col_eff": {"en": "Efficiency", "it": "Efficienza"},
+    "ui.bench.rec_title": {"en": "Recommended settings for your system", "it": "Impostazioni consigliate per questo sistema"},
+    "ui.bench.rec_std": {"en": "Single scene — Standard sensors (OLCI, MODIS, VIIRS, MERIS)", "it": "Scena singola — Sensori standard (OLCI, MODIS, VIIRS, MERIS)"},
+    "ui.bench.rec_heavy": {"en": "Single scene — Heavy scenes (MSI 10m, PRISMA, v5)", "it": "Scena singola — Scene pesanti (MSI 10m, PRISMA, v5)"},
+    "ui.bench.rec_batch": {"en": "Parallel batch (multiple files at once)", "it": "Elaborazione parallela (più file insieme)"},
+    "ui.bench.rec_mp_val": {"en": "multiprocessing = {mp}", "it": "multiprocessing = {mp}"},
+    "ui.bench.rec_mp_zero": {"en": "multiprocessing = 0 (single process)", "it": "multiprocessing = 0 (processo singolo)"},
+    "ui.bench.rec_batch_val": {
+        "en": "{workers} concurrent file(s) × {mp} core(s)/file",
+        "it": "{workers} file simultanei × {mp} core/file",
+    },
+    "ui.bench.apply": {"en": "Apply recommended settings", "it": "Applica impostazioni consigliate"},
+    "ui.bench.applied": {
+        "en": "Applied recommended defaults: max {cores} cores, default multiprocessing = {mp}, parallel workers = {workers}.",
+        "it": "Impostazioni consigliate applicate: max {cores} core, multiprocessing predefinito = {mp}, worker paralleli = {workers}.",
+    },
+    "ui.bench.note_low_docker_ram": {
+        "en": "Docker RAM is {ram_gb} GB (< 8 GB minimum). Multiprocessing is capped aggressively to avoid crashes; allocate at least 8–16 GB in Docker.",
+        "it": "La RAM di Docker è {ram_gb} GB (< 8 GB minimi). Il multiprocessing è limitato per evitare crash; assegna almeno 8–16 GB in Docker.",
+    },
+    "ui.bench.note_minimal_docker_ram": {
+        "en": "Docker RAM is {ram_gb} GB{host_note}. Good for single scenes with moderate cores; 16+ GB is recommended for parallel MSI 10m / PRISMA runs.",
+        "it": "La RAM di Docker è {ram_gb} GB{host_note}. Adatta a singole scene con core moderati; per elaborazioni parallele MSI 10m / PRISMA si consigliano 16+ GB.",
+    },
+    "ui.bench.note_heavy_ram_capped": {
+        "en": "Heavy high-res scenes (MSI 10m / PRISMA / v5) are capped at multiprocessing = {heavy_mp} (vs {std_mp} for standard sensors) to stay within Docker RAM.",
+        "it": "Le scene pesanti ad alta risoluzione (MSI 10m / PRISMA / v5) sono limitate a multiprocessing = {heavy_mp} (contro {std_mp} per i sensori standard) per restare nella RAM di Docker.",
+    },
+    "ui.bench.note_scaling_saturated": {
+        "en": "CPU scaling flattened past {best_k} cores (at {saturated_at} cores); adding more cores yields diminishing returns.",
+        "it": "La scalabilità CPU si appiattisce oltre {best_k} core (a {saturated_at} core); aggiungere altri core porta benefici minimi.",
+    },
+    "ui.bench.note_slow_disk": {
+        "en": "Output disk throughput is slow (write {write_mb_s} MB/s, read {read_mb_s} MB/s); avoid high concurrent file counts.",
+        "it": "Il disco di output è lento (scrittura {write_mb_s} MB/s, lettura {read_mb_s} MB/s); evita troppi file in parallelo.",
+    },
+    "ui.bench.note_optimal": {
+        "en": "CPU scaling, memory headroom and disk I/O look healthy (recommended standard multiprocessing = {std_mp}).",
+        "it": "Scalabilità CPU, margine RAM e disco I/O sono ottimali (multiprocessing standard consigliato = {std_mp}).",
+    },
 }

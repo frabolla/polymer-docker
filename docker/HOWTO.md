@@ -13,6 +13,12 @@ You use only three things:
 
 Parts 1–3 are done once. After that, using Polymer is a double-click.
 
+> **Before you start — System requirements:** Polymer needs a computer with at
+> least **8 GB of RAM** (**16 GB or more recommended**) and at least **8 GB**
+> assigned to Docker Desktop (plus ~10 GB free disk space for setup and room
+> for your satellite files). The launcher and web interface check these limits
+> automatically and warn you if memory or disk space is too low.
+
 ---
 
 ## Part 1 — Install Docker Desktop
@@ -152,9 +158,10 @@ Polymer's Terms of use"**, then click **Continue**.
 The interface then opens on the **Overview** page. On the left there is the
 menu — **Overview**, **Setup**, **New correction**, **Activity**, **Results**,
 **Guide** — and at its bottom **Settings** (where you can change language, theme,
-and CPU/RAM limits at any time) and **Quit Polymer**. The round button at the
+CPU/RAM limits, and run the 3-second **System performance test** to see how many
+CPU cores fit your computer) and **Quit Polymer**. The round button at the
 top-right also switches the theme (automatic / light / dark).
-The **Readiness** card on the Overview tells you what is still missing.
+The **Readiness** card on the Overview tells you what is still missing (including system RAM checks).
 
 ### 5.2 Download the auxiliary data
 
@@ -215,12 +222,13 @@ an account now, click **Skip meteorological credentials for now**.
       regions, and (folded) the pixel quality bitmasks. Defaults are fine for
       most uses.
    4. **Fine-tuning** — optional: CPU cores (`multiprocessing`, defaults to `2` to
-      keep RAM usage low; increasing parallel processes increases RAM usage), a
+      keep RAM usage low; increasing parallel processes increases RAM usage — the
+      **Estimated RAM** box in the Summary panel updates live as you change options), a
       crop of the scene, every Polymer parameter (a changed value gets an orange
       dot and a reset button) and, with several scenes, per-scene overrides.
    5. **Check & launch** — a table shows exactly what will run. Choose
-      **Serial** or **Parallel** execution. A **pre-run check** runs by itself
-      and lists any problem. Then click **Launch correction**.
+      **Serial** or **Parallel** execution. A **pre-run check** verifies every scene,
+      estimated RAM, and free disk space on your output folder before allowing launch. Then click **Launch correction**.
 
    Tip: the **Profiles** button (top-right of the steps) saves the whole
    configuration under a name and reloads it later.
@@ -271,12 +279,12 @@ Open **Docker Desktop**, then click the **gear icon ⚙ (Settings)** at the top.
 
 - **Adjust how much memory Docker reserves:** **Resources** → the **Memory**
   slider. Docker Desktop reserves this much RAM from your computer while it is
-  running, *whether Polymer is busy or not* — so if the machine feels short on
-  memory, lower it (**4 GB** is enough for one image at a time). Raise it back
-  toward **8 GB** only if processing stops with an "out of memory" message.
+  running, *whether Polymer is busy or not* — set at least **8 GB** (**16 GB
+  or more recommended** when your computer has 16+ GB of RAM, especially for
+  Sentinel-2 MSI at 10 m, PRISMA, or parallel jobs).
   The Polymer container itself uses about **250 MB** when idle.
   On Windows you can also set this in `C:\Users\<you>\.wslconfig`:
-  `[wsl2]` on one line, `memory=4GB` on the next; then run `wsl --shutdown`.
+  `[wsl2]` on one line, `memory=8GB` (or `16GB`) on the next; then run `wsl --shutdown`.
 - **Start fresh if something is broken:** click the **bug icon 🐞 (Troubleshoot)**
   at the top → **"Clean / Purge data"** (or **"Reset to factory defaults"**).
   Then do Part 4 again (it will rebuild).
@@ -310,7 +318,7 @@ update notice:
 | Message **"port 8501 already in use"** | Another program is using that number. Close it, or open `docker/docker-compose.yml` with a text editor (Notepad / TextEdit), change `127.0.0.1:8501:8501` to `127.0.0.1:8502:8501`, save, restart Polymer, and use <http://localhost:8502>. |
 | Build stops with **"load metadata for docker.io/mambaorg/micromamba …"** or a network / TLS error | Docker could not reach Docker Hub. Check you are online; if you use a **VPN or a company proxy**, disconnect it (or have IT allow `hub.docker.com` / `registry-1.docker.io`); wait a minute and double-click the launcher again. The launcher now retries the download automatically. |
 | Auxiliary-data download or credential check fails with **"Name or service not known"** / **"Temporary failure in name resolution"** | The container cannot resolve internet addresses. Make sure your host has internet access; if you are behind a VPN or public Wi-Fi, Polymer now uses the host's DNS automatically. If your network still needs a specific DNS server, set `POLYMER_DNS=<ip>` in `docker/docker-compose.yml` (or restart Docker Desktop: right-click the whale → **Restart**). |
-| Processing stops with **"out of memory"** | In **New correction → Fine-tuning**, reduce **Number of CPU cores** (`multiprocessing`, default `2` — set `0` or `1` to minimize RAM usage; higher values use more RAM). Alternatively, in Docker Desktop → ⚙ **Settings → Resources** → raise **Memory** above 8 GB → **Apply & restart**. |
+| Processing stops with **"out of memory"** | In **Settings**, click **Run performance test** and click **Apply recommended settings** to automatically calibrate CPU cores and parallel workers to your Docker RAM. Or in **New correction → Fine-tuning**, reduce **Number of CPU cores** (`multiprocessing`) to `0` or `1`, and in Docker Desktop → ⚙ **Settings → Resources** → set **Memory** to at least **8 GB** (**16+ GB** recommended) → **Apply & restart**. |
 | Processing is **slower than expected on an Apple Silicon Mac** | A native Apple-Silicon version is built automatically. If it still feels emulated, check Docker Desktop is not forcing "Rosetta" / `linux/amd64` for this image. |
 | Nothing works, you want a clean slate | Docker Desktop → 🐞 **Troubleshoot → Clean / Purge data**, then redo Part 4. |
 

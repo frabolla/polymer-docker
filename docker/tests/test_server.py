@@ -812,3 +812,108 @@ def test_resource_settings_validation_and_job_caps(client, monkeypatch):
     # Explicit multiprocessing exceeding max_cores is capped.
     cfg_capped = server._build_job_cfg({"input": "scene.SEN3", "polymer_kwargs": {"multiprocessing": 16}})
     assert cfg_capped["polymer_kwargs"]["multiprocessing"] == 4
+
+
+def test_preflight_and_enqueue_enforce_disk_space_and_return_ram_estimate(client, monkeypatch):
+    s2 = server.INPUT_DIR / "S2A_MSIL1C_2024.SAFE"
+    s2.mkdir(exist_ok=True)
+    (s2 / "tile.jp2").write_bytes(b"x" * 2048)
+
+    r_in = client.get("/api/inputs")
+    assert r_in.status_code == 200
+    in_body = r_in.json()
+    assert "input_free_space_mb" in in_body and "output_free_space_mb" in in_body
+    assert any(p["name"] == "S2A_MSIL1C_2024.SAFE" and "size_mb" in p for p in in_body["products"])
+
+    # Simulate low output disk space (< 250 MB safety margin).
+    monkeypatch.setattr(
+        status,
+        "disk_spaces",
+        lambda: {"input_free_mb": 5000.0, "output_free_mb": 120.0, "data_free_mb": 5000.0},
+    )
+    r_pf = client.post(
+        "/api/jobs/preflight",
+        json={"jobs": [{"input": "S2A_MSIL1C_2024.SAFE", "sensor": "MSI", "resolution": "10"}]},
+    )
+    assert r_pf.status_code == 200
+    pf = r_pf.json()
+    assert pf["disk_ok"] is False
+    assert pf["disk_out_ok"] is False
+    assert pf["ok"] is False
+    assert pf["ram_estimate"]["estimated_gb"] > 1.0
+
+    r_enq = client.post(
+        "/api/jobs/enqueue",
+        json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "S2A_MSIL1C_2024.SAFE"}]},
+    )
+    assert r_enq.status_code == 400
+    assert "Insufficient free disk space" in r_enq.json()["detail"]
+
+
+def test_benchmark_endpoints_and_apply(client, monkeypatch):
+    import benchmark
+
+    monkeypatch.setattr(
+        job_runner,
+        "system_resources",
+        lambda: {"cpu_count": 6, "mem_total_mb": 16384, "mem_available_mb": 12000, "mem_total_gb": 16.0},
+    )
+
+    assert client.get("/api/settings/benchmark").json() == {"benchmark": None}
+    assert client.post("/api/settings/benchmark/apply").status_code == 404
+
+    sample_payload = {
+        "schema_version": 1,
+        "timestamp": "2026-12-09T12:00:00+00:00",
+        "duration_s": 1.2,
+        "engine": "numpy_kernel",
+        "system": {"arch": "arm64", "cpu_count": 6, "mem_total_mb": 16384, "mem_total_gb": 16.0},
+        "compute": {
+            "single_core_s": 0.25,
+            "single_core_kpix_s": 120.0,
+            "peak_speedup": 4.2,
+            "peak_workers": 6,
+            "measured_worker_mb": 65.0,
+            "scaling": [{"workers": 1, "elapsed_s": 0.25, "speedup": 1.0, "efficiency": 1.0}],
+        },
+        "disk": {"skipped": False, "write_mb_s": 350.0, "read_mb_s": 900.0, "slow": False},
+        "recommendation": {
+            "max_cores": 5,
+            "max_ram_gb": 16.0,
+            "default_multiprocessing": 4,
+            "single_scene": {"standard_mp": 4, "heavy_mp": 3},
+            "parallel_batch": {"max_workers": 2, "multiprocessing_per_job": 2},
+            "notes": [{"code": "optimal", "severity": "ok", "params": {"std_mp": 4}}],
+        },
+        "stale": False,
+    }
+
+    def fake_run():
+        with job_runner._Lock():
+            job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+            job_runner._write_json(job_runner.RUN_DIR / "benchmark.json", sample_payload)
+        return sample_payload
+
+    monkeypatch.setattr(benchmark, "run_benchmark", fake_run)
+
+    r_run = client.post("/api/settings/benchmark/run")
+    assert r_run.status_code == 200
+    assert r_run.json()["benchmark"]["recommendation"]["default_multiprocessing"] == 4
+
+    boot = client.get("/api/bootstrap").json()
+    assert boot["benchmark"]["recommendation"]["max_cores"] == 5
+
+    r_apply = client.post("/api/settings/benchmark/apply")
+    assert r_apply.status_code == 200
+    rs = r_apply.json()["resource_settings"]
+    assert rs["max_cores"] == 5
+    assert rs["max_ram_gb"] == 16.0
+    assert rs["default_multiprocessing"] == 4
+    assert r_apply.json()["jobs"]["max_workers"] == 2
+
+    # Busy lock returns 409 Conflict.
+    def raise_busy():
+        raise benchmark.BenchmarkBusyError("Benchmark already in progress")
+
+    monkeypatch.setattr(benchmark, "run_benchmark", raise_busy)
+    assert client.post("/api/settings/benchmark/run").status_code == 409

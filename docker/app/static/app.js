@@ -140,6 +140,9 @@
     update: null,
     updateChecking: false,
     updateDismissed: false,
+    benchmark: null,
+    benchmarkBusy: false,
+    benchmarkApplying: false,
 
     route: { view: "overview", step: "scenes", tab: "live" },
     navOpen: false,
@@ -679,6 +682,283 @@
     };
   }
 
+  function ramInfo() {
+    const res = (state.jobs && state.jobs.resources) || {};
+    const rs = state.resourceSettings || {};
+    const dockerMb = res.mem_total_mb != null ? Number(res.mem_total_mb) : (rs.hw_ram_gb != null ? Number(rs.hw_ram_gb) * 1024 : null);
+    const hostMb = res.host_mem_total_mb != null ? Number(res.host_mem_total_mb) : null;
+    const tier = (mb, explicit) => {
+      if (explicit && explicit !== "unknown") return explicit;
+      if (mb == null || !(mb > 0)) return "unknown";
+      if (mb < 7400) return "low";
+      if (mb < 15000) return "minimal";
+      return "optimal";
+    };
+    return {
+      dockerMb,
+      dockerGb: dockerMb != null ? (dockerMb / 1024).toFixed(1) : null,
+      hostMb,
+      hostGb: hostMb != null ? (hostMb / 1024).toFixed(1) : null,
+      dockerStatus: tier(dockerMb, res.docker_ram_status),
+      hostStatus: tier(hostMb, res.host_ram_status),
+    };
+  }
+
+  function estimateCropScale(sensor, resM) {
+    const f = state.f;
+    const sline = Number(f.paramValues.sline ?? 0);
+    const eline = Number(f.paramValues.eline ?? -1);
+    const scol = Number(f.paramValues.scol ?? 0);
+    const ecol = Number(f.paramValues.ecol ?? -1);
+    const active = (Number.isFinite(sline) && sline > 0)
+      || (Number.isFinite(scol) && scol > 0)
+      || (Number.isFinite(eline) && eline >= 0)
+      || (Number.isFinite(ecol) && ecol >= 0);
+    if (!active) return 1.0;
+    let refPx = 3000 * 3000;
+    if (sensor === "msi") refPx = resM === "10" ? 10980 * 10980 : resM === "20" ? 5490 * 5490 : 1830 * 1830;
+    else if (sensor === "olci") refPx = 4090 * 4865;
+    else if (sensor === "meris") refPx = 2241 * 4481;
+    else if (sensor === "landsat8") refPx = 7700 * 7600;
+    else if (sensor === "prisma") refPx = 1000 * 1000;
+    else if (sensor === "hico") refPx = 2000 * 512;
+    if (eline > sline && sline >= 0 && ecol > scol && scol >= 0) {
+      const area = (eline - sline) * (ecol - scol);
+      return Math.max(0.15, Math.min(1.0, area / refPx));
+    }
+    return 0.65;
+  }
+
+  function estimateRunResources() {
+    const f = state.f;
+    const prodMap = productMap();
+    const ri = ramInfo();
+    const capCores = effectiveMaxCores();
+    const rs = state.resourceSettings || {};
+    const cfgRamGb = rs.max_ram_gb != null ? Number(rs.max_ram_gb) : null;
+    const maxWorkers = f.execMode === "parallel" ? Math.max(2, Math.min(Number(f.maxWorkers || 2), capCores)) : 1;
+    const selected = f.selectedProducts.length ? f.selectedProducts : [];
+    const slots = selected.length ? Math.min(maxWorkers, selected.length) : (f.execMode === "parallel" ? maxWorkers : 1);
+
+    const rawMp = parseInt(f.paramValues.multiprocessing ?? effectiveDefaultMp(), 10);
+    let reqMp = Number.isFinite(rawMp) ? rawMp : effectiveDefaultMp();
+    if (reqMp > capCores) reqMp = capCores;
+    let effMp = reqMp < 0 ? capCores : Math.max(0, reqMp);
+    if (slots > 1 && f.balanceCores) {
+      const perJob = Math.floor(capCores / slots);
+      const balanced = perJob <= 1 ? 0 : perJob;
+      if (reqMp < 0 || reqMp > Math.max(1, perJob)) effMp = balanced;
+    }
+
+    const targets = selected.length ? selected : ["__preview__"];
+    const jobRams = [];
+    let diskOutMb = 0;
+    let diskCacheMb = 0;
+    const seenDrivers = new Set();
+
+    for (const name of targets) {
+      const p = prodMap.get(name);
+      const ov = name === "__preview__" ? {} : (f.overrides[name] || {});
+      const rawSensor = ov.sensor || f.sensor;
+      const sensor = (rawSensor && rawSensor !== "auto" ? rawSensor : (p && p.detected_sensor) || "auto").toLowerCase();
+      const rawApi = ov.api || f.api;
+      const api = (rawApi === "v4" || rawApi === "v5") ? rawApi : (v5OnlySet().has(sensor.toUpperCase()) ? "v5" : "v4");
+      const resM = String(f.resolution || "60");
+      const cropScale = estimateCropScale(sensor, resM);
+
+      const baseMb = api === "v5" ? 620 : 480;
+      let sceneMb = 350;
+      if (sensor === "msi") sceneMb = resM === "10" ? 2200 : resM === "20" ? 950 : 380;
+      else if (["prisma", "hico", "pace_oci", "hypso"].includes(sensor)) sceneMb = 1100;
+      else if (["olci", "meris", "landsat8"].includes(sensor)) sceneMb = 500;
+      sceneMb *= cropScale;
+
+      const landmode = ov.landmask || f.landmask || "mask";
+      if (landmode === "process" || f.processLandExtra) sceneMb *= 1.15;
+      if (!f.cloudmaskEnabled) sceneMb *= 1.10;
+
+      let workersMb = 0;
+      if (effMp > 0) {
+        let perW = (api === "v5" ? 420 : 310) + 0.25 * sceneMb;
+        if (api === "v5" && f.paramValues.chunks) {
+          try {
+            const ch = JSON.parse(String(f.paramValues.chunks));
+            if (ch && typeof ch === "object") {
+              const px = Number(ch.y || 200) * Number(ch.x || 200);
+              if (px > 250000) perW *= 1.2;
+              else if (px > 0 && px <= 40000) perW *= 0.85;
+            }
+          } catch (_) {}
+        }
+        workersMb = effMp * perW;
+      }
+
+      let extraMb = 0;
+      if (landmode === "gsw") {
+        const agg = Math.max(1, Number(f.gswAgg || 1));
+        const gswBase = (sensor === "msi" && resM === "10") ? 520 : 360;
+        extraMb += Math.max(120, (gswBase / Math.sqrt(agg)) * Math.max(0.35, cropScale));
+        seenDrivers.add("GSW");
+      }
+      if ((f.externalMaskPath || "").trim()) {
+        extraMb += ((sensor === "msi" && resM === "10") ? 320 : 160) * Math.max(0.35, cropScale);
+      }
+      if (Number(f.paramValues.uncertainties || 0)) extraMb += 240;
+      if (api === "v4") {
+        const dsPreset = String(f.paramValues.v4_dataset_preset || "default").toLowerCase();
+        if (dsPreset === "all") extraMb += 280;
+        else if (dsPreset !== "default") extraMb += 140;
+      } else {
+        const outMode = String(f.paramValues.outputs || "tags");
+        const tags = Array.isArray(f.paramValues.outputs_tags) ? f.paramValues.outputs_tags : [];
+        if (outMode === "all" || tags.includes("debug")) extraMb += 300;
+      }
+      if (f.exportEnvi) {
+        extraMb += 220;
+        seenDrivers.add("ENVI");
+      }
+      if (sensor === "msi") seenDrivers.add(`MSI ${resM} m`);
+      else if (sensor && sensor !== "auto") seenDrivers.add(sensor.toUpperCase());
+      if (cropScale < 0.99) seenDrivers.add("crop");
+
+      const jobMb = baseMb + sceneMb + workersMb + extraMb;
+      jobRams.push(jobMb);
+
+      const inMb = p && p.size_mb != null ? Number(p.size_mb) : 0;
+      if (selected.length) {
+        if (inMb < 1) {
+          diskOutMb += 5;
+        } else {
+          let ratio = 0.50;
+          if (api === "v5") {
+            const outMode = String(f.paramValues.outputs || "tags");
+            const tags = Array.isArray(f.paramValues.outputs_tags) ? f.paramValues.outputs_tags : [];
+            ratio = (outMode === "all" || tags.includes("debug")) ? 1.35 : 0.70;
+          } else {
+            if (sensor === "msi") ratio = resM === "10" ? 1.25 : resM === "20" ? 0.75 : 0.45;
+            else if (sensor === "prisma" || sensor === "hico") ratio = 0.65;
+            const dsPreset = String(f.paramValues.v4_dataset_preset || "default").toLowerCase();
+            if (dsPreset === "all") ratio *= 1.65;
+            else if (dsPreset === "default+analysis+ancillary") ratio *= 1.45;
+            else if (dsPreset === "default+analysis" || dsPreset === "default+ancillary") ratio *= 1.25;
+            else if ((f.paramValues.datasets || "").trim()) ratio *= 1.3;
+            if (Number(f.paramValues.uncertainties || 0)) ratio *= 1.2;
+            if (f.fmt === "hdf4" || f.paramValues.compress === false) ratio *= 1.75;
+          }
+          let oneOut = Math.max(25, inMb * ratio * cropScale);
+          if (f.exportEnvi) {
+            const enviFac = (sensor === "prisma" || sensor === "hico") ? 1.8 : (sensor === "msi" && resM === "10" ? 1.5 : 1.1);
+            oneOut += Math.max(30, inMb * enviFac * cropScale);
+          }
+          diskOutMb += oneOut;
+        }
+        const anc = String(ov.ancillary || f.ancillary || "auto").toLowerCase();
+        if (["nasa", "era5", "auto", ""].includes(anc)) diskCacheMb = Math.max(diskCacheMb, 150);
+      }
+    }
+
+    jobRams.sort((a, b) => b - a);
+    const estMb = 140 + jobRams.slice(0, slots).reduce((a, b) => a + b, 0);
+    const minMb = 140 + jobRams.slice(0, slots).reduce((a, b) => a + b * 0.80, 0);
+    const maxMb = 140 + jobRams.slice(0, slots).reduce((a, b) => a + b * 1.25, 0);
+
+    let limitMb = ri.dockerMb;
+    if (cfgRamGb != null && cfgRamGb > 0) {
+      const cfgMb = cfgRamGb * 1024;
+      limitMb = limitMb != null ? Math.min(limitMb, cfgMb) : cfgMb;
+    }
+    const pct = limitMb ? Math.round((estMb / limitMb) * 100) : null;
+    let ramStatus = "unknown";
+    if (limitMb) {
+      if (estMb > limitMb * 0.95) ramStatus = "critical";
+      else if (estMb > limitMb * 0.72) ramStatus = "warn";
+      else ramStatus = "ok";
+    }
+
+    const drivers = [];
+    if (slots > 1) drivers.push(`${slots}× parallel`);
+    drivers.push(effMp === 0 ? "1 thread" : `${effMp} cores/job`);
+    for (const d of seenDrivers) if (drivers.length < 4) drivers.push(d);
+
+    const diskMarginMb = 250;
+    const diskReqMb = Math.round(diskOutMb + diskMarginMb);
+    const outFreeMb = Number((state.inputs && state.inputs.output_free_space_mb) ?? (state.setup && state.setup.output_free_space_mb) ?? (state.inputs && state.inputs.free_space_mb) ?? (state.setup && state.setup.free_space_mb) ?? 0);
+    const inFreeMb = Number((state.inputs && state.inputs.input_free_space_mb) ?? (state.setup && state.setup.input_free_space_mb) ?? outFreeMb);
+    let diskStatus = "ok";
+    if (selected.length && outFreeMb < diskReqMb) diskStatus = "critical";
+    else if (selected.length && (outFreeMb < diskReqMb * 1.5 || outFreeMb < 500)) diskStatus = "tight";
+
+    return {
+      hasSelection: selected.length > 0,
+      estMb: Math.round(estMb),
+      estGb: (estMb / 1024).toFixed(1),
+      minGb: (minMb / 1024).toFixed(1),
+      maxGb: (maxMb / 1024).toFixed(1),
+      limitMb,
+      limitGb: limitMb != null ? (limitMb / 1024).toFixed(1) : null,
+      pct,
+      ramStatus,
+      slots,
+      mpPerJob: effMp,
+      drivers,
+      diskOutMb: Math.round(diskOutMb),
+      diskCacheMb: Math.round(diskCacheMb),
+      diskMarginMb,
+      diskReqMb,
+      outputFreeMb: Math.round(outFreeMb),
+      inputFreeMb: Math.round(inFreeMb),
+      diskStatus,
+    };
+  }
+
+  function renderRamEstimateBox(compact = false) {
+    const e = estimateRunResources();
+    const badgeKind = e.ramStatus === "critical" ? "err" : e.ramStatus === "warn" ? "warn" : "ok";
+    const statusLabel = e.ramStatus === "critical"
+      ? t("ui.ram.status_critical")
+      : e.ramStatus === "warn"
+        ? t("ui.ram.status_warn")
+        : t("ui.ram.status_ok");
+    const limitLine = e.limitGb != null && e.pct != null
+      ? t("ui.ram.est_of_limit", { limit: e.limitGb, pct: e.pct })
+      : "";
+    const tip = e.ramStatus === "critical"
+      ? t("ui.ram.est_tip_critical", { est: e.estGb, limit: e.limitGb || "–" })
+      : e.ramStatus === "warn"
+        ? t("ui.ram.est_tip_warn", { pct: e.pct || 0 })
+        : "";
+    if (compact) {
+      return `
+        <div class="ram-pill ram-${esc(e.ramStatus)}">
+          <div class="ram-pill-main">
+            <strong>${esc(t("ui.ram.est_label"))}: ${esc(t("ui.ram.est_range", { est: e.estGb, min: e.minGb, max: e.maxGb }))}</strong>
+            ${limitLine ? `<span class="muted small">${esc(limitLine)}</span>` : ""}
+            ${e.ramStatus !== "unknown" ? badge(statusLabel, badgeKind) : ""}
+          </div>
+          <div class="ram-drivers">${e.drivers.map((d) => `<span class="ram-chip">${esc(d)}</span>`).join("")}</div>
+          ${tip ? `<div class="ram-tip">${esc(tip)}</div>` : ""}
+        </div>`;
+    }
+    return `
+      <div class="ram-box ram-${esc(e.ramStatus)}">
+        <div class="ram-box-head">
+          <span class="ram-box-title">${icon("cpu", 14)} ${esc(t("ui.ram.est_label"))}</span>
+          ${e.ramStatus !== "unknown" ? badge(statusLabel, badgeKind) : ""}
+        </div>
+        <div class="ram-box-val">${esc(t("ui.ram.est_range", { est: e.estGb, min: e.minGb, max: e.maxGb }))}</div>
+        ${limitLine ? `<div class="muted small">${esc(limitLine)}</div>` : ""}
+        ${e.pct != null ? `<div class="ram-meter"><span style="width:${Math.min(100, e.pct)}%"></span></div>` : ""}
+        <div class="ram-drivers">${e.drivers.map((d) => `<span class="ram-chip">${esc(d)}</span>`).join("")}</div>
+        ${tip ? `<div class="ram-tip">${esc(tip)}</div>` : `<div class="muted small">${esc(t("ui.ram.est_note"))}</div>`}
+      </div>`;
+  }
+
+  function updateLiveRamDisplays() {
+    document.querySelectorAll("[data-live-ram-mount]").forEach((el) => {
+      el.innerHTML = renderRamEstimateBox(el.dataset.liveRamMount === "compact");
+    });
+  }
+
   function canProcess() {
     const s = state.setup || {};
     return Boolean(s.modules_ok && s.auxdata_ok);
@@ -931,7 +1211,12 @@
     if (requireAncillary && !f.ancillary) errs.push(t("process.ancillary_need_choice"));
 
     const freeMb = (state.inputs && state.inputs.free_space_mb) ?? (state.setup && state.setup.free_space_mb) ?? 0;
-    if (requireAncillary && freeMb < 500) errs.push(t("process.low_disk", { mb: freeMb }));
+    const est = estimateRunResources();
+    if (requireAncillary && est.hasSelection && est.diskStatus === "critical") {
+      errs.push(t("ui.disk.insufficient", { avail: est.outputFreeMb, req: est.diskReqMb }));
+    } else if (requireAncillary && freeMb < 500) {
+      errs.push(t("process.low_disk", { mb: freeMb }));
+    }
 
     const creds = (state.setup && state.setup.credentials) || {};
     const prodMap = productMap();
@@ -1092,6 +1377,7 @@
     };
     state.profiles = boot.profiles || [];
     state.update = boot.update || null;
+    state.benchmark = boot.benchmark || null;
     document.documentElement.lang = state.lang;
     initParamDefaults();
 
@@ -1571,14 +1857,22 @@
     const mount = document.getElementById("telemetry-mount");
     if (!mount) return;
     const res = (state.jobs && state.jobs.resources) || {};
+    const ri = ramInfo();
     const cpus = res.cpu_count || "–";
     const avail = res.mem_available_mb != null ? (res.mem_available_mb / 1024).toFixed(1) : "–";
-    const total = res.mem_total_mb != null ? (res.mem_total_mb / 1024).toFixed(1) : "–";
-    const freeMb = (state.setup && state.setup.free_space_mb) || 0;
+    const total = ri.dockerGb || "–";
+    const outFreeMb = (state.setup && (state.setup.output_free_space_mb ?? state.setup.free_space_mb)) || 0;
+    const inFreeMb = (state.setup && (state.setup.input_free_space_mb ?? outFreeMb)) || 0;
+    const minFreeMb = Math.min(outFreeMb, inFreeMb);
+    const ramWarnCls = (ri.dockerStatus === "low" || ri.hostStatus === "low") ? "tele-warn" : "";
+    const ramTitle = ri.hostGb
+      ? `Host ${ri.hostGb} GB · Docker ${total} GB`
+      : t("sidebar.resources");
+    const diskTitle = t("ui.disk.space_bar", { in_gb: fmtSizeMb(inFreeMb), out_gb: fmtSizeMb(outFreeMb) });
     mount.innerHTML = `
       <span title="${esc(t("sidebar.resources"))}">${icon("cpu", 14)} ${esc(String(cpus))} CPU</span>
-      <span>RAM ${esc(avail)}/${esc(total)} GB</span>
-      <span class="${freeMb < 1500 ? "tele-warn" : ""}">${esc(t("sidebar.disk"))} ${esc(fmtSizeMb(freeMb))}</span>
+      <span class="${ramWarnCls}" title="${esc(ramTitle)}">RAM ${esc(avail)}/${esc(total)} GB</span>
+      <span class="${minFreeMb < 1500 ? "tele-warn" : ""}" title="${esc(diskTitle)}">${esc(t("sidebar.disk"))} ${esc(fmtSizeMb(outFreeMb))}</span>
     `;
   }
 
@@ -1803,6 +2097,18 @@
       },
     ];
 
+    const ri = ramInfo();
+    const hostNote = ri.hostGb ? t("ui.ram.host_part", { host: ri.hostGb }) : "";
+    let ramCheck = null;
+    if (ri.dockerStatus === "low") {
+      ramCheck = { ok: false, label: t("ui.ram.docker_low", { gb: ri.dockerGb || "?" }), hint: t("ui.ram.docker_low_hint") };
+    } else if (ri.hostStatus === "low") {
+      ramCheck = { ok: false, label: t("ui.ram.host_low", { gb: ri.hostGb || "?" }), hint: "" };
+    } else if (ri.dockerStatus === "minimal") {
+      ramCheck = { ok: true, soft: true, label: t("ui.ram.minimal", { docker: ri.dockerGb || "?", host_note: hostNote }), hint: "" };
+    } else if (ri.dockerStatus === "optimal") {
+      ramCheck = { ok: true, label: t("ui.ram.optimal", { docker: ri.dockerGb || "?", host_note: hostNote }), hint: "" };
+    }
     const checks = [
       { ok: s.modules_ok, label: t("status.modules"), hint: "" },
       { ok: s.auxdata_ok, label: t("status.auxdata", { size: s.auxdata_size_mb || 0 }), hint: s.auxdata_ok ? "" : t("ui.check.aux_hint") },
@@ -1811,6 +2117,7 @@
         label: t("ui.check.meteo"),
         hint: meteoSummary(),
       },
+      ...(ramCheck ? [ramCheck] : []),
       { ok: products.length > 0, label: t("ui.check.inputs", { n: products.length }), hint: products.length ? "" : t("ui.check.inputs_hint"), soft: true },
     ];
 
@@ -2216,6 +2523,7 @@
           ${rows.map(([k, v, st]) => `<div><dt>${esc(k)}</dt><dd><a href="#/run/${st}">${esc(v)}</a></dd></div>`).join("")}
         </dl>
         ${errs.length ? `<ul class="issue-list">${errs.slice(0, 5).map((e) => `<li>${inlineMd(esc(e))}</li>`).join("")}${errs.length > 5 ? `<li class="muted">+${errs.length - 5}</li>` : ""}</ul>` : ""}
+        <div data-live-ram-mount="box">${renderRamEstimateBox(false)}</div>
       </div>
     `;
   }
@@ -2223,6 +2531,7 @@
   function renderSummaryOnly() {
     const mount = document.getElementById("summary-mount");
     if (mount) mount.innerHTML = renderSummary();
+    updateLiveRamDisplays();
     const stepper = document.querySelector(".stepper");
     if (stepper) {
       STEPS.forEach((st, i) => {
@@ -2255,9 +2564,11 @@
       ? callout("warn", `${esc(t("process.explicit_sensor", { sensor: eff }))} <a href="#/run/essentials">${esc(t("ui.step.essentials"))}</a>`)
       : "";
 
+    const est = estimateRunResources();
+    const spaceNote = t("ui.disk.space_bar", { in_gb: fmtSizeMb(est.inputFreeMb), out_gb: fmtSizeMb(est.outputFreeMb) });
     return `
       <section class="card">
-        ${sectionHead("layers", t("ui.scenes.title"), esc(t("ui.scenes.sub")),
+        ${sectionHead("layers", t("ui.scenes.title"), `${esc(t("ui.scenes.sub"))} <span class="muted">(${esc(spaceNote)})</span>`,
           `<button type="button" class="icon-btn" data-action="inputs-refresh" title="${esc(t("process.refresh"))}" aria-label="${esc(t("process.refresh"))}">${icon("refresh", 16)}</button>`)}
         ${products.length ? `
           <div class="list-tools">
@@ -2289,6 +2600,7 @@
       <label class="scene${sel.has(p.name) ? " selected" : ""}">
         <input type="checkbox" data-product="${esc(p.name)}"${sel.has(p.name) ? " checked" : ""}>
         <span class="scene-name mono">${esc(p.name)}</span>
+        ${p.size_mb > 0 ? `<span class="muted small">${esc(fmtSizeMb(p.size_mb))}</span>` : ""}
         ${p.detected_sensor ? badge(p.detected_sensor, "accent") : badge(t("ui.scenes.unknown"), "muted")}
         ${p.missing_companion ? `<span class="scene-warn md">${md(t("process.prisma_needs_pair", { product: baseName(p.name), companion: p.missing_companion }))}</span>` : ""}
       </label>
@@ -2409,6 +2721,7 @@
           <span><strong>${esc(t("process.export_envi"))}</strong><br><span class="help">${esc(t("process.export_envi_help"))}</span></span>
         </label>
       </section>
+      <div data-live-ram-mount="compact">${renderRamEstimateBox(true)}</div>
     `;
   }
 
@@ -2587,6 +2900,7 @@
 
     return `
       ${callout("info", esc(t("ui.tune.intro")))}
+      <div data-live-ram-mount="compact">${renderRamEstimateBox(true)}</div>
       <section class="card">
         ${sectionHead("cpu", t("group.crop"), esc(t("ui.tune.crop_sub")))}
         <div class="form-grid">${crop ? crop.params.map(paramField).join("") : ""}</div>
@@ -2740,7 +3054,9 @@
     const cfgRamGb = state.resourceSettings && state.resourceSettings.max_ram_gb;
     const availGb = availMb != null ? (availMb / 1024).toFixed(1) : "–";
     const totalGb = cfgRamGb != null ? Number(cfgRamGb).toFixed(1) : (res.mem_total_mb != null ? (res.mem_total_mb / 1024).toFixed(1) : "–");
-    const ramWarn = f.execMode === "parallel" && availMb != null && f.maxWorkers * 2048 > availMb;
+    const est = estimateRunResources();
+    const ri = ramInfo();
+    const ramWarn = (f.execMode === "parallel" && est.ramStatus === "warn") || est.ramStatus === "critical";
     const { errs } = buildJobsPayload({ requireAncillary: true });
     const multi = f.selectedProducts.length > 1;
 
@@ -2795,7 +3111,11 @@
               <span><strong>${esc(t("exec.balance_cores"))}</strong><br><span class="help">${esc(t("exec.balance_cores_help"))}</span></span>
             </label>
           </div>
-          ${ramWarn ? callout("warn", esc(t("exec.ram_warn", { n: f.maxWorkers }))) : ""}` : ""}
+          ` : ""}
+        ${ri.dockerStatus === "low" ? callout("err", `<strong>${esc(t("ui.ram.docker_low", { gb: ri.dockerGb || "?" }))}</strong><br><span class="small">${esc(t("ui.ram.docker_low_hint"))}</span>`) : ""}
+        ${ri.hostStatus === "low" ? callout("warn", esc(t("ui.ram.host_low", { gb: ri.hostGb || "?" }))) : ""}
+        <div data-live-ram-mount="compact" style="margin-top:12px">${renderRamEstimateBox(true)}</div>
+        ${ramWarn ? callout("warn", esc(t("exec.ram_warn", { n: f.execMode === "parallel" ? f.maxWorkers : 1 }))) : ""}
       </section>
 
       <section class="card">
@@ -2820,7 +3140,18 @@
     const headline = hasErr ? t("preflight.has_errors") : hasWarn ? t("preflight.has_warnings") : t("preflight.ok_all", { n: pf.results.length });
     const sys = [];
     if (pf.auxdata_ok === false) sys.push(`<li class="pf-err">${esc(t("preflight.auxdata_bad", { problems: (pf.auxdata_problems || []).join(", ") || "?" }))}</li>`);
-    if (pf.low_disk) sys.push(`<li class="pf-warn">${esc(t("process.low_disk", { mb: pf.free_space_mb ?? 0 }))}</li>`);
+    const diskEst = pf.disk_estimate || {};
+    const outAvail = Math.round(pf.output_free_space_mb ?? pf.free_space_mb ?? 0);
+    const reqOut = Math.round(diskEst.required_output_mb ?? 500);
+    if (pf.disk_out_ok === false) {
+      sys.push(`<li class="pf-err">${esc(t("ui.disk.insufficient", { avail: outAvail, req: reqOut }))}</li>`);
+    } else if (pf.disk_data_ok === false) {
+      sys.push(`<li class="pf-err">${esc(t("ui.disk.data_insufficient", { req: Math.round(diskEst.required_data_mb ?? 400) }))}</li>`);
+    } else if (pf.disk_tight || pf.low_disk) {
+      sys.push(`<li class="pf-warn">${esc(t("ui.disk.tight", { avail: outAvail, req: reqOut }))}</li>`);
+    } else {
+      sys.push(`<li class="pf-info">${esc(t("ui.disk.ok", { avail: outAvail, req: reqOut }))}</li>`);
+    }
     return `
       ${callout(kind, `<strong>${esc(headline)}</strong>`)}
       ${sys.length ? `<ul class="pf-list">${sys.join("")}</ul>` : ""}
@@ -2858,7 +3189,16 @@
     if (state.route.view === "run") renderPage();
     let result;
     try {
-      const pf = await api("/api/jobs/preflight", { method: "POST", body: JSON.stringify({ jobs }) });
+      const f = state.f;
+      const pf = await api("/api/jobs/preflight", {
+        method: "POST",
+        body: JSON.stringify({
+          jobs,
+          mode: f.execMode,
+          max_workers: f.execMode === "serial" ? 1 : f.maxWorkers,
+          balance_cores: Boolean(f.balanceCores),
+        }),
+      });
       if (pf && Array.isArray(pf.results)) {
         pf.results.forEach((r, idx) => {
           // "auto" is what buildJobsPayload sends when no meteo source was chosen.
@@ -3316,7 +3656,7 @@
 
   // ============================================================ GUIDE
   function renderGuide() {
-    const steps = ["setup", "scenes", "essentials", "masks", "tuning", "review", "activity", "results"];
+    const steps = ["setup", "scenes", "essentials", "masks", "tuning", "review", "activity", "results", "settings"];
     return `
       <section class="card">
         ${sectionHead("guide", t("ui.guide.flow_title"), esc(t("ui.guide.flow_sub")))}
@@ -3343,6 +3683,128 @@
   }
 
   // ============================================================ SETTINGS
+  function renderBenchmarkCard() {
+    const b = state.benchmark;
+    const rec = b && b.recommendation;
+    const badgeHtml = !b
+      ? badge(t("ui.bench.badge_none"), "muted")
+      : b.stale
+        ? badge(t("ui.bench.badge_stale"), "warn")
+        : badge(t("ui.bench.badge_done"), "ok");
+    const runLabel = state.benchmarkBusy
+      ? t("ui.bench.running")
+      : (b ? t("ui.bench.rerun") : t("ui.bench.run"));
+
+    let bodyHtml = "";
+    if (!b) {
+      bodyHtml = `<p class="muted small">${esc(t("ui.bench.empty"))}</p>`;
+    } else {
+      const c = b.compute || {};
+      const d = b.disk || {};
+      const engineLabel = b.engine === "polymer_cython" ? t("ui.bench.engine_cython") : t("ui.bench.engine_numpy");
+      const scaling = Array.isArray(c.scaling) ? c.scaling : [];
+      const maxSp = Math.max(1, ...scaling.map((r) => Number(r.speedup || 1)));
+
+      const stdMp = rec && rec.single_scene ? Number(rec.single_scene.standard_mp ?? 1) : 1;
+      const heavyMp = rec && rec.single_scene ? Number(rec.single_scene.heavy_mp ?? 0) : 0;
+      const bw = rec && rec.parallel_batch ? Number(rec.parallel_batch.max_workers ?? 1) : 1;
+      const bmp = rec && rec.parallel_batch ? Number(rec.parallel_batch.multiprocessing_per_job ?? 0) : 0;
+      const notes = rec && Array.isArray(rec.notes) ? rec.notes : [];
+
+      bodyHtml = `
+        ${b.stale ? callout("warn", esc(t("ui.bench.stale_msg"))) : ""}
+        <p class="muted small" style="margin-bottom:12px">${esc(t("ui.bench.last_run", {
+          ts: fmtCheckedTs(b.timestamp),
+          dur: b.duration_s ?? "–",
+          engine: engineLabel,
+        }))}</p>
+        <div class="bench-metrics">
+          <div class="bench-metric">
+            <div class="bench-metric-label">${esc(t("ui.bench.m_single"))}</div>
+            <div class="bench-metric-val">${esc(c.single_core_kpix_s != null ? `${c.single_core_kpix_s} kpix/s` : "–")}</div>
+            <div class="bench-metric-sub">${esc(t("ui.bench.m_single_sub", { kpix: c.single_core_kpix_s ?? "–", sec: c.single_core_s ?? "–" }))}</div>
+          </div>
+          <div class="bench-metric">
+            <div class="bench-metric-label">${esc(t("ui.bench.m_peak"))}</div>
+            <div class="bench-metric-val">${esc(c.peak_speedup != null ? `${c.peak_speedup}x` : "–")}</div>
+            <div class="bench-metric-sub">${esc(t("ui.bench.m_peak_sub", { sp: c.peak_speedup ?? 1, k: c.peak_workers ?? 1 }))}</div>
+          </div>
+          <div class="bench-metric">
+            <div class="bench-metric-label">${esc(t("ui.bench.m_mem"))}</div>
+            <div class="bench-metric-val">${esc(c.measured_worker_mb != null ? `${c.measured_worker_mb} MB` : "–")}</div>
+            <div class="bench-metric-sub">${esc(t("ui.bench.m_mem_sub", { mb: c.measured_worker_mb != null ? c.measured_worker_mb : "–" }))}</div>
+          </div>
+          <div class="bench-metric">
+            <div class="bench-metric-label">${esc(t("ui.bench.m_disk"))}</div>
+            <div class="bench-metric-val">${esc(d.skipped ? t("ui.bench.m_disk_skipped") : (d.write_mb_s != null ? `${d.write_mb_s} MB/s` : "–"))}</div>
+            <div class="bench-metric-sub">${esc(d.skipped ? (d.reason || "") : t("ui.bench.m_disk_sub", { w: d.write_mb_s ?? "–", r: d.read_mb_s ?? "–" }))}</div>
+          </div>
+        </div>
+        ${scaling.length ? `
+          <div class="bench-block">
+            <div class="bench-block-title">${esc(t("ui.bench.scaling_title"))}</div>
+            <div class="bench-scale">
+              <div class="bench-scale-head">
+                <span>${esc(t("ui.bench.col_cores"))}</span>
+                <span>${esc(t("ui.bench.col_speedup"))}</span>
+                <span>${esc(t("ui.bench.col_time"))}</span>
+                <span>${esc(t("ui.bench.col_eff"))}</span>
+              </div>
+              ${scaling.map((pt) => {
+                const wPct = Math.max(8, Math.min(100, Math.round((Number(pt.speedup || 1) / maxSp) * 100)));
+                const effPct = Math.round(Number(pt.efficiency || 0) * 100);
+                return `
+                  <div class="bench-scale-row">
+                    <span class="mono">${esc(String(pt.workers))}</span>
+                    <span class="bench-bar-cell">
+                      <span class="bench-bar-track"><span class="bench-bar-fill" style="width:${wPct}%"></span></span>
+                      <span class="mono">${esc(String(pt.speedup))}x</span>
+                    </span>
+                    <span class="mono muted">${esc(String(pt.elapsed_s))} s</span>
+                    <span class="mono muted">${esc(String(effPct))}%</span>
+                  </div>`;
+              }).join("")}
+            </div>
+          </div>
+        ` : ""}
+        ${rec ? `
+          <div class="bench-block">
+            <div class="bench-block-title">${esc(t("ui.bench.rec_title"))}</div>
+            <div class="bench-recs">
+              <div class="bench-rec-row">
+                <span>${esc(t("ui.bench.rec_std"))}</span>
+                <span class="badge badge-accent mono">${esc(stdMp === 0 ? t("ui.bench.rec_mp_zero") : t("ui.bench.rec_mp_val", { mp: stdMp }))}</span>
+              </div>
+              <div class="bench-rec-row">
+                <span>${esc(t("ui.bench.rec_heavy"))}</span>
+                <span class="badge ${heavyMp === 0 ? "badge-warn" : "badge-accent"} mono">${esc(heavyMp === 0 ? t("ui.bench.rec_mp_zero") : t("ui.bench.rec_mp_val", { mp: heavyMp }))}</span>
+              </div>
+              <div class="bench-rec-row">
+                <span>${esc(t("ui.bench.rec_batch"))}</span>
+                <span class="badge badge-muted mono">${esc(t("ui.bench.rec_batch_val", { workers: bw, mp: bmp }))}</span>
+              </div>
+            </div>
+            ${notes.length ? `<div class="bench-notes">${notes.map((n) => {
+              const kind = n.severity === "warn" ? "warn" : n.severity === "ok" ? "ok" : "info";
+              return callout(kind, esc(t(`ui.bench.note_${n.code}`, n.params || {})));
+            }).join("")}</div>` : ""}
+          </div>
+        ` : ""}
+      `;
+    }
+
+    return `
+      <section class="card" id="bench-card">
+        ${sectionHead("activity", t("ui.bench.title"), esc(t("ui.bench.sub")), badgeHtml)}
+        ${bodyHtml}
+        <div class="btn-row" style="margin-top:14px">
+          <button type="button" class="btn btn-primary" data-action="benchmark-run"${state.benchmarkBusy ? " disabled" : ""}>${icon("activity", 15)} ${esc(runLabel)}</button>
+          ${rec ? `<button type="button" class="btn btn-ghost" data-action="benchmark-apply"${(state.benchmarkApplying || state.benchmarkBusy) ? " disabled" : ""}>${icon("check", 15)} ${esc(t("ui.bench.apply"))}</button>` : ""}
+        </div>
+      </section>
+    `;
+  }
+
   function renderSettings() {
     const curTheme = ["light", "dark"].includes(state.theme) ? state.theme : "auto";
     const themeOptions = [
@@ -3413,6 +3875,7 @@
           <button type="button" class="btn btn-primary" data-action="res-save"${state.resSaving ? " disabled" : ""}>${icon("save", 15)} ${esc(t("ui.settings.save_res"))}</button>
         </div>
       </section>
+      ${renderBenchmarkCard()}
       <section class="card">
         ${sectionHead("refresh", t("ui.settings.upd_title"), esc(t("ui.settings.upd_sub")), badge(updStatusInfo[0], updStatusInfo[1]))}
         <div class="upd-meta">
@@ -3791,6 +4254,12 @@
     if (isRange && !isChange) {
       const lbl = el.closest(".field") && el.closest(".field").querySelector("label strong");
       if (lbl) lbl.textContent = el.value;
+      if (el.dataset && el.dataset.bind === "maxWorkers") {
+        state.f.maxWorkers = Math.max(2, parseInt(el.value, 10) || 2);
+        updateLiveRamDisplays();
+        const sm = document.getElementById("summary-mount");
+        if (sm) sm.innerHTML = renderSummary();
+      }
       return;
     }
 
@@ -4209,51 +4678,6 @@
       if (mount) mount.innerHTML = themeButton();
       if (state.route.view === "settings") renderPage();
     },
-    "res-save": async () => {
-      if (state.resSaving) return;
-      const d = state.resDraft || {};
-      const rs = state.resourceSettings || {};
-      const hwCpus = Math.max(1, Number(rs.hw_cpus || 2));
-      const hwRam = rs.hw_ram_gb != null ? Number(rs.hw_ram_gb) : null;
-      const maxCores = Math.max(1, Math.min(hwCpus, parseInt(d.max_cores, 10) || hwCpus));
-      const rawRam = d.max_ram_gb !== "" && d.max_ram_gb != null ? parseFloat(d.max_ram_gb) : null;
-      const maxRam = rawRam != null && Number.isFinite(rawRam) ? Math.max(1.0, hwRam != null ? Math.min(hwRam, rawRam) : rawRam) : null;
-      let defMp = parseInt(d.default_multiprocessing, 10);
-      if (!Number.isFinite(defMp)) defMp = Math.min(2, maxCores);
-      if (defMp < -1) defMp = 0;
-      if (defMp > maxCores) defMp = maxCores;
-
-      state.resSaving = true;
-      renderPage();
-      try {
-        const res = await api("/api/settings/resources", {
-          method: "POST",
-          body: JSON.stringify({
-            max_cores: maxCores,
-            max_ram_gb: maxRam,
-            default_multiprocessing: defMp,
-          }),
-        });
-        state.resourceSettings = res.resource_settings;
-        if (res.jobs) state.jobs = res.jobs;
-        state.resDraft = {
-          max_cores: res.resource_settings.max_cores,
-          max_ram_gb: res.resource_settings.max_ram_gb ?? "",
-          default_multiprocessing: res.resource_settings.default_multiprocessing,
-        };
-        if (!state.f.dirtyParams.has("multiprocessing")) {
-          state.f.paramValues.multiprocessing = effectiveDefaultMp();
-        } else if (Number(state.f.paramValues.multiprocessing) > maxCores) {
-          state.f.paramValues.multiprocessing = maxCores;
-        }
-        toast("ok", t("ui.settings.res_saved"));
-      } catch (err) {
-        toast("err", errText(err));
-      } finally {
-        state.resSaving = false;
-        renderPage();
-      }
-    },
     "set-theme": (el) => {
       const next = el.dataset.theme;
       state.theme = ["light", "dark", "auto"].includes(next) ? next : "auto";
@@ -4262,6 +4686,56 @@
       const mount = document.getElementById("theme-mount");
       if (mount) mount.innerHTML = themeButton();
       if (state.route.view === "settings") renderPage();
+    },
+    "benchmark-run": async () => {
+      if (state.benchmarkBusy) return;
+      state.benchmarkBusy = true;
+      renderPage();
+      try {
+        const res = await api("/api/settings/benchmark/run", { method: "POST", body: "{}" });
+        if (res && res.benchmark) state.benchmark = res.benchmark;
+      } catch (err) {
+        toast("err", errText(err));
+      } finally {
+        state.benchmarkBusy = false;
+        renderPage();
+      }
+    },
+    "benchmark-apply": async () => {
+      if (state.benchmarkApplying || state.benchmarkBusy || !state.benchmark || !state.benchmark.recommendation) return;
+      state.benchmarkApplying = true;
+      renderPage();
+      try {
+        const res = await api("/api/settings/benchmark/apply", { method: "POST", body: "{}" });
+        if (res.resource_settings) state.resourceSettings = res.resource_settings;
+        if (res.jobs) state.jobs = res.jobs;
+        if (res.benchmark) state.benchmark = res.benchmark;
+        const rs = state.resourceSettings || {};
+        state.resDraft = {
+          max_cores: rs.max_cores,
+          max_ram_gb: rs.max_ram_gb ?? "",
+          default_multiprocessing: rs.default_multiprocessing,
+        };
+        const rec = state.benchmark.recommendation || {};
+        const bw = (rec.parallel_batch && rec.parallel_batch.max_workers) || 1;
+        if (!state.f.dirtyParams.has("multiprocessing")) {
+          state.f.paramValues.multiprocessing = effectiveDefaultMp();
+        } else if (Number(state.f.paramValues.multiprocessing) > effectiveMaxCores()) {
+          state.f.paramValues.multiprocessing = effectiveMaxCores();
+        }
+        state.f.maxWorkers = Math.max(2, Math.min(effectiveMaxCores(), Number(bw) || 2));
+        saveFormDraft();
+        toast("ok", t("ui.bench.applied", {
+          cores: rs.max_cores,
+          mp: rs.default_multiprocessing,
+          workers: bw,
+        }));
+      } catch (err) {
+        toast("err", errText(err));
+      } finally {
+        state.benchmarkApplying = false;
+        renderPage();
+      }
     },
     "res-save": async () => {
       if (state.resSaving) return;

@@ -22,6 +22,14 @@ command line.
 
 ---
 
+## System requirements
+
+- **RAM:** at least **8 GB** on the host computer **and** allocated to Docker Desktop / Docker Engine (**16 GB or higher recommended**, especially for Sentinel-2 MSI at 10 m, PRISMA, or parallel jobs).
+  - The launcher and **Overview** page automatically verify host and Docker RAM at startup.
+  - Before starting a correction, **New correction** shows a **live predicted RAM indicator** that updates as you change sensor, resolution, crop, `multiprocessing`, or parallel workers.
+- **Disk space:** at least **8–10 GB free** for the Docker image and auxiliary tables (~1 GB), plus enough space in your input/output folders for Level-1 and Level-2 products. Polymer GUI automatically checks available space on `data/output/` and `data/ancillary/` before any job starts.
+- **Performance test & core advisor:** open **Settings → System performance test & core advisor** and click **Run performance test** (~3 s, no satellite files required) to benchmark single-core throughput, multi-core scaling efficiency, worker RAM, and disk I/O speed, and apply the recommended core/worker counts with one click.
+
 ## Launch guide — First run & subsequent starts
 
 ### First run (once)
@@ -82,7 +90,7 @@ the first time), and opens the interface at **<http://localhost:8501>**
    use** once; the interface then opens on the **Overview** page, which shows
    the three-step flow (*Prepare → Correct → Review*) and what is still missing.
    Language (**English** / **Italiano**, with flags), theme (auto / light / dark),
-   and CPU/RAM limits can be changed at any time from **Settings** (bottom-left;
+   CPU/RAM limits, and the built-in **System performance test & core advisor** can be used at any time from **Settings** (bottom-left;
    the top-bar icon also cycles the theme).
 5. **Setup** page (once): **Download auxiliary data** (~1 GB) and save a
    **NASA Earthdata** or **Copernicus CDS** account so Polymer can fetch weather
@@ -103,9 +111,9 @@ the first time), and opens the interface at **<http://localhost:8501>**
       aggregation), cloud mask, external mask files (auto-cropped),
       rectangular regions, quality bitmasks;
    4. **Fine-tuning** (optional) — CPU cores, crop, every Polymer parameter
-      (modified values are marked and resettable), per-scene overrides;
+      (modified values are marked and resettable), per-scene overrides (live predicted RAM updates as you tune settings);
    5. **Check & launch** — what will run, serial or parallel execution with
-      CPU balancing, an automatic pre-run check, then **Launch**.
+      CPU balancing, automatic pre-run product, RAM & disk-space checks, then **Launch**.
 
    Settings can be saved as **profiles**; the form is kept as a draft if you
    reload the page.

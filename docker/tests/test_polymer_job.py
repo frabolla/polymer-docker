@@ -1170,3 +1170,81 @@ def test_optional_envi_export_records_result_and_tolerates_failure(tmp_path, mon
     res_file = tmp_path / "res.json"
     pj._write_result(str(res_file), "r1", 0, str(out_nc), "", envi=envi_out)
     assert json.loads(res_file.read_text())["envi"] == envi_out
+
+
+def test_preflight_blocks_insufficient_output_and_data_disk_space(tmp_path, monkeypatch):
+    inp = tmp_path / "in"
+    out = tmp_path / "out"
+    inp.mkdir()
+    out.mkdir()
+    scene = inp / "S3A_OL_1_EFR.SEN3"
+    scene.mkdir()
+    (scene / "band.nc").write_bytes(b"0" * (2 * 1024 * 1024))  # 2 MB
+
+    cfg = {
+        "input": str(scene),
+        "sensor": "OLCI",
+        "output_dir": str(out),
+        "ancillary": "none",
+    }
+
+    # Enough space passes.
+    monkeypatch.setattr(pj, "_dir_free_mb", lambda p: 2000.0)
+    assert pj._preflight(cfg) is None
+
+    # Low free space in output folder blocks preflight.
+    monkeypatch.setattr(pj, "_dir_free_mb", lambda p: 100.0 if str(p) == str(out) else 5000.0)
+    err_out = pj._preflight(cfg)
+    assert err_out and "Insufficient free disk space in output folder" in err_out
+
+    # Low free space in /data when ancillary cache is needed blocks preflight.
+    monkeypatch.setattr(pj, "DATA_ROOT", tmp_path / "data")
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    cfg_nasa = {**cfg, "ancillary": "NASA"}
+    monkeypatch.setattr(pj, "_dir_free_mb", lambda p: 200.0 if str(p) == str(tmp_path / "data") else 5000.0)
+    err_data = pj._preflight(cfg_nasa)
+    assert err_data and "Insufficient free disk space in data folder" in err_data
+
+
+def test_estimate_ram_and_disk_reflect_settings(tmp_path):
+    msi_dir = tmp_path / "S2A_MSIL1C_2024.SAFE"
+    msi_dir.mkdir()
+    (msi_dir / "img.jp2").write_bytes(b"0" * (4 * 1024 * 1024))
+
+    cfg_60 = {
+        "input": str(msi_dir),
+        "sensor": "MSI",
+        "resolution": "60",
+        "polymer_kwargs": {"multiprocessing": 2},
+    }
+    cfg_10 = {
+        **cfg_60,
+        "resolution": "10",
+        "export_envi": True,
+        "landmask": "gsw",
+        "gsw_agg": 1,
+    }
+    cfg_crop = {
+        **cfg_10,
+        "l1_kwargs": {"sline": 0, "eline": 1000, "scol": 0, "ecol": 1000},
+    }
+
+    r_60 = pj.estimate_job_ram_mb(cfg_60, max_cores=8)
+    r_10 = pj.estimate_job_ram_mb(cfg_10, max_cores=8)
+    r_crop = pj.estimate_job_ram_mb(cfg_crop, max_cores=8)
+    assert r_10["estimated_mb"] > r_60["estimated_mb"]
+    assert r_crop["estimated_mb"] < r_10["estimated_mb"]
+
+    d_60 = pj.estimate_job_disk_mb(cfg_60)
+    d_10 = pj.estimate_job_disk_mb(cfg_10)
+    assert d_10["estimated_output_mb"] > d_60["estimated_output_mb"]
+
+    batch = pj.estimate_batch_ram_mb(
+        [cfg_10, cfg_10],
+        max_workers=2,
+        balance_cores=True,
+        max_cores=4,
+        docker_ram_mb=4096,
+    )
+    assert batch["active_slots"] == 2
+    assert batch["status"] in ("warn", "critical")

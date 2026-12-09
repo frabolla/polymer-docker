@@ -166,11 +166,20 @@ def system_resources() -> dict:
         except Exception:
             continue
 
+    import setup_status as _st
+
+    host_mb = _st.host_ram_mb()
     return {
         "cpu_count": cpus,
         "mem_total_mb": total_mb,
         "mem_available_mb": avail_mb,
         "mem_total_gb": round(total_mb / 1024, 1) if total_mb is not None else None,
+        "host_mem_total_mb": host_mb,
+        "host_mem_total_gb": round(host_mb / 1024, 1) if host_mb is not None else None,
+        "docker_ram_status": _st.ram_tier(total_mb),
+        "host_ram_status": _st.ram_tier(host_mb),
+        "min_ram_gb": 8.0,
+        "recommended_ram_gb": 16.0,
     }
 
 

@@ -17,6 +17,14 @@ default; Italian can be selected on the Terms screen or in **Settings** (bottom 
 
 ---
 
+## System requirements
+
+- **Memory (RAM):** at least **8 GB** on the computer **and** assigned to Docker Desktop / Docker Engine (**16 GB or more recommended**). Lower allocations risk out-of-memory failures on large scenes (MSI 10 m, PRISMA) or parallel batches.
+  - The launcher and Web UI **Overview** check both host RAM and Docker RAM on startup.
+  - Inside **New correction**, a **live predicted RAM indicator** shows the expected memory usage as you change sensor, resolution, crop, parallel workers, or CPU cores.
+- **Disk space:** ~8–10 GB free for the Docker image build and auxiliary data (~1 GB), plus enough room for your Level-1 inputs and Level-2 outputs. Free disk space on input/output/cache folders is checked automatically before every run.
+- **CPU core advisor:** in **Settings → System performance test & core advisor**, run the 3-second local benchmark (no scenes needed) to see your multi-core scaling curve and apply recommended single-scene / parallel worker settings in one click.
+
 ## 1. Install Docker Desktop (once)
 
 | System | Link |
@@ -93,7 +101,7 @@ automatically starts Docker Desktop if it is closed):
 After accepting **Polymer's Terms of use**, the interface opens on the
 **Overview** page: it shows the flow *Prepare → Correct → Review* and a
 readiness checklist. Language (**English** / **Italiano**), theme
-(automatic / light / dark), and CPU/RAM limits can be configured at any time in
+(automatic / light / dark), CPU/RAM limits and the **System performance test & core advisor** can be configured at any time in
 **Settings** (bottom of the left menu; the top bar also has a quick theme button).
 Everything you enter is saved in `data/config/` and reused on every later start.
 
@@ -133,7 +141,7 @@ On the **Setup** page (once):
       parameters (changed values are marked and can be reset one by one) and
       per-scene overrides.
    5. **Check & launch** — the list of jobs that will run, serial or parallel
-      execution (with CPU balancing), an automatic pre-run check, then
+      execution (with CPU balancing), automatic pre-run product, RAM & free disk space checks, then
       **Launch correction**.
 
    **Profiles** save and reload a whole configuration; the form is also kept as
@@ -191,8 +199,8 @@ mounted read-write into the container.
 | "port 8501 already in use" | change `127.0.0.1:8501:8501` to `127.0.0.1:8502:8501` in `docker/docker-compose.yml` and open `http://localhost:8502` |
 | Build failed halfway | `docker compose -f docker/docker-compose.yml build --no-cache` |
 | Processing slower than expected on Apple Silicon | a native `arm64` image is built automatically. If your Docker is set to force `linux/amd64`, disable that so it builds native. |
-| "out of memory" during processing | lower **Number of CPU cores** (`multiprocessing`, default `2`) to `0` or `1` in *Fine-tuning* (more parallel processes use more RAM), or raise Docker Desktop → *Settings → Resources* RAM (> 8 GB) |
-| Need more disk space | the image + auxiliary data take ~6–7 GB |
+| "out of memory" during processing | lower **Number of CPU cores** (`multiprocessing`, default `2`) to `0` or `1` in *Fine-tuning* (more parallel processes use more RAM), run **Settings → Run performance test** to calibrate safe cores, or raise Docker Desktop → *Settings → Resources* RAM (at least 8 GB, 16+ GB recommended) |
+| Need more disk space | the image + auxiliary data take ~6–7 GB; pre-run check blocks launches if `data/output` lacks space for the result + 250 MB safety margin |
 
 ## Known limits
 

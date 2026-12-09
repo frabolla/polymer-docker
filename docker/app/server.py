@@ -32,6 +32,7 @@ from starlette.background import BackgroundTask
 import uuid as _uuid
 
 import aux_job
+import benchmark
 import credentials as cred
 import i18n
 import job_runner
@@ -42,6 +43,8 @@ import updater
 import uploads
 from polymer_job import (
     detect_sensor_label,
+    estimate_batch_disk_mb,
+    estimate_batch_ram_mb,
     inspect_job_preflight,
     resolve_api,
     safe_output_name,
@@ -287,6 +290,7 @@ def _setup_snapshot() -> dict:
     modules_ok = status.cython_modules_ok()
     has_creds = bool(cs["earthdata"] or cs["cds"])
     skip_creds = SKIP_CREDS_FLAG.exists()
+    spaces = status.disk_spaces()
     return {
         "licence_accepted": LICENCE_FLAG.exists(),
         "modules_ok": modules_ok,
@@ -301,7 +305,9 @@ def _setup_snapshot() -> dict:
         },
         "skip_creds": skip_creds,
         "configured": bool(modules_ok and ok_aux and (has_creds or skip_creds)),
-        "free_space_mb": round(status.free_space_mb(), 1),
+        "free_space_mb": spaces["output_free_mb"],
+        "input_free_space_mb": spaces["input_free_mb"],
+        "output_free_space_mb": spaces["output_free_mb"],
         "version": status.app_version(),
         "polymer_version": status.polymer_version(),
         "workdirs": status.load_workdirs(),
@@ -480,6 +486,9 @@ class ShutdownReq(BaseModel):
 
 class PreflightReq(BaseModel):
     jobs: list[dict[str, Any]] = Field(min_length=1)
+    mode: str = Field(default="serial", pattern="^(serial|parallel)$")
+    max_workers: int = Field(default=1, ge=1, le=32)
+    balance_cores: bool = True
 
 
 class ProfileReq(BaseModel):
@@ -627,6 +636,7 @@ def bootstrap():
         "setup": _setup_snapshot(),
         "jobs": job_runner.state(),
         "resource_settings": job_runner.get_resource_settings(),
+        "benchmark": benchmark.get_cached(),
         "profiles": _list_profiles(),
         "update": updater.get_cached_status(status.app_version()),
     }
@@ -677,6 +687,42 @@ def update_resource_settings(req: ResourceSettingsReq):
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"resource_settings": updated, "jobs": job_runner.state()}
+
+
+@app.get("/api/settings/benchmark")
+def get_benchmark():
+    return {"benchmark": benchmark.get_cached()}
+
+
+@app.post("/api/settings/benchmark/run")
+async def run_benchmark_endpoint():
+    try:
+        result = await asyncio.to_thread(benchmark.run_benchmark)
+    except benchmark.BenchmarkBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    return {"benchmark": result}
+
+
+@app.post("/api/settings/benchmark/apply")
+def apply_benchmark_recommendation():
+    cached = benchmark.get_cached()
+    if not cached or not isinstance(cached.get("recommendation"), dict):
+        raise HTTPException(status_code=404, detail="No benchmark results available yet")
+    rec = cached["recommendation"]
+    try:
+        updated = job_runner.set_resource_settings(
+            max_cores=rec.get("max_cores"),
+            max_ram_gb=rec.get("max_ram_gb"),
+            default_multiprocessing=rec.get("default_multiprocessing"),
+        )
+        bw = (rec.get("parallel_batch") or {}).get("max_workers")
+        if bw is not None:
+            job_runner.set_max_workers(int(bw))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"resource_settings": updated, "jobs": job_runner.state(), "benchmark": cached}
 
 
 @app.get("/api/status")
@@ -989,19 +1035,24 @@ def list_inputs():
     for name in status.list_input_products():
         full = INPUT_DIR / name
         missing_comp = status.missing_prisma_companion(full)
+        size_mb = round(status.product_size_bytes(full) / (1024 * 1024), 1)
         products.append(
             {
                 "name": name,
                 "detected_sensor": _autodetect_sensor(full),
                 "is_prisma": Path(name).name.startswith("PRS_L1_STD_OFFL_"),
                 "missing_companion": missing_comp,
+                "size_mb": size_mb,
             }
         )
+    spaces = status.disk_spaces()
     return {
         "products": products,
         "mask_candidates": _mask_candidates(),
         "masks": _list_masks(),
-        "free_space_mb": round(status.free_space_mb(), 1),
+        "free_space_mb": spaces["output_free_mb"],
+        "input_free_space_mb": spaces["input_free_mb"],
+        "output_free_space_mb": spaces["output_free_mb"],
     }
 
 
@@ -1058,12 +1109,37 @@ async def jobs_stream(request: Request, batch_id: str | None = Query(default=Non
     )
 
 
+def _check_batch_disk_or_raise(cfgs: list[dict[str, Any]]) -> None:
+    """Verify output (and data cache) mounts have enough free space for the whole batch."""
+    spaces = status.disk_spaces()
+    disk_batch = estimate_batch_disk_mb(cfgs)
+    if spaces["output_free_mb"] < disk_batch["required_output_mb"]:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Insufficient free disk space in output folder ({OUTPUT_DIR}): "
+                f"{spaces['output_free_mb']:.0f} MB available, at least ~{disk_batch['required_output_mb']:.0f} MB required "
+                f"(~{disk_batch['estimated_output_mb']:.0f} MB estimated output + {disk_batch['safety_margin_mb']:.0f} MB margin)."
+            ),
+        )
+    if disk_batch["cache_mb"] > 0 and spaces["data_free_mb"] < disk_batch["required_data_mb"]:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Insufficient free disk space in /data for ancillary/GSW cache: "
+                f"{spaces['data_free_mb']:.0f} MB available, at least ~{disk_batch['required_data_mb']:.0f} MB required."
+            ),
+        )
+
+
 @app.post("/api/jobs/enqueue")
 def enqueue_jobs(req: EnqueueReq):
     try:
         cfgs = [_build_job_cfg(item) for item in req.jobs]
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+    _check_batch_disk_or_raise(cfgs)
 
     mw = 1 if req.mode == "serial" else max(2, req.max_workers)
     batch_id = job_runner.enqueue(
@@ -1093,6 +1169,7 @@ def rerun_failed(batch_id: str):
     failed = job_runner.failed_cfgs(batch_id)
     if not failed:
         raise HTTPException(status_code=404, detail="No failed jobs in this batch")
+    _check_batch_disk_or_raise(failed)
     new_bid = job_runner.enqueue(failed, version=status.app_version())
     return {"batch_id": new_bid, "count": len(failed), "state": job_runner.state()}
 
@@ -1113,8 +1190,10 @@ def get_job_config(run_id: str):
 @app.post("/api/jobs/preflight")
 def preflight_jobs(req: PreflightReq):
     ok_aux, aux_problems = status.verify_auxdata()
-    free_mb = round(status.free_space_mb(), 1)
+    spaces = status.disk_spaces()
+    free_mb = spaces["output_free_mb"]
     results: list[dict[str, Any]] = []
+    valid_cfgs: list[dict[str, Any]] = []
     for item in req.jobs:
         try:
             cfg = _build_job_cfg(item)
@@ -1132,13 +1211,55 @@ def preflight_jobs(req: PreflightReq):
                 }
             )
             continue
+        valid_cfgs.append(cfg)
         results.append(inspect_job_preflight(cfg))
+
+    disk_batch = estimate_batch_disk_mb(valid_cfgs) if valid_cfgs else {
+        "input_mb": 0.0,
+        "estimated_output_mb": 0.0,
+        "cache_mb": 0.0,
+        "safety_margin_mb": status.DISK_SAFETY_MARGIN_MB,
+        "required_output_mb": status.DISK_SAFETY_MARGIN_MB,
+        "required_data_mb": status.DISK_SAFETY_MARGIN_MB,
+    }
+    disk_out_ok = spaces["output_free_mb"] >= disk_batch["required_output_mb"]
+    disk_data_ok = disk_batch["cache_mb"] <= 0 or spaces["data_free_mb"] >= disk_batch["required_data_mb"]
+    disk_ok = bool(disk_out_ok and disk_data_ok)
+    disk_tight = bool(
+        disk_ok
+        and (
+            spaces["output_free_mb"] < disk_batch["required_output_mb"] * 1.5
+            or spaces["output_free_mb"] < 500
+        )
+    )
+
+    res = job_runner.system_resources()
+    rset = job_runner.get_resource_settings()
+    mw = 1 if req.mode == "serial" else max(2, req.max_workers)
+    ram_batch = estimate_batch_ram_mb(
+        valid_cfgs,
+        max_workers=mw,
+        balance_cores=req.balance_cores,
+        max_cores=rset.get("max_cores"),
+        docker_ram_mb=res.get("mem_total_mb"),
+        max_ram_gb=rset.get("max_ram_gb"),
+    ) if valid_cfgs else None
+
     return {
-        "ok": bool(ok_aux and all(r["ok"] for r in results)),
+        "ok": bool(ok_aux and disk_ok and all(r["ok"] for r in results)),
         "auxdata_ok": ok_aux,
         "auxdata_problems": aux_problems,
         "free_space_mb": free_mb,
-        "low_disk": free_mb < 500,
+        "input_free_space_mb": spaces["input_free_mb"],
+        "output_free_space_mb": spaces["output_free_mb"],
+        "disk_ok": disk_ok,
+        "disk_out_ok": disk_out_ok,
+        "disk_data_ok": disk_data_ok,
+        "disk_tight": disk_tight,
+        "low_disk": (not disk_ok) or disk_tight,
+        "disk_estimate": disk_batch,
+        "ram_estimate": ram_batch,
+        "resources": res,
         "results": results,
     }
 

@@ -254,3 +254,43 @@ def test_cleanup_preserves_active_auxdata_and_protected_batches(tmp_path, monkey
     assert (run_dir / "auxdata.lock").is_file()
     assert (run_dir / "batch_live1.json").is_file()
     assert not (run_dir / "batch_done2.json").exists()
+
+
+def test_ram_tier_and_host_ram_env(monkeypatch):
+    assert status.ram_tier(None) == "unknown"
+    assert status.ram_tier(0) == "unknown"
+    assert status.ram_tier(4096) == "low"
+    assert status.ram_tier(8164) == "minimal"
+    assert status.ram_tier(16384) == "optimal"
+
+    monkeypatch.delenv("POLYMER_HOST_RAM_MB", raising=False)
+    assert status.host_ram_mb() is None
+    monkeypatch.setenv("POLYMER_HOST_RAM_MB", "16384")
+    assert status.host_ram_mb() == 16384
+    monkeypatch.setenv("POLYMER_HOST_RAM_MB", "invalid")
+    assert status.host_ram_mb() is None
+
+
+def test_product_size_bytes_and_disk_spaces(tmp_path, monkeypatch):
+    inp = tmp_path / "input"
+    out = tmp_path / "output"
+    inp.mkdir()
+    out.mkdir()
+    monkeypatch.setattr(status, "INPUT_DIR", inp)
+    monkeypatch.setattr(status, "OUTPUT_DIR", out)
+
+    sen3 = inp / "S3A_OL_1.SEN3"
+    sen3.mkdir()
+    (sen3 / "a.nc").write_bytes(b"a" * 100)
+    (sen3 / "b.nc").write_bytes(b"b" * 250)
+    assert status.product_size_bytes(sen3) == 350
+
+    l1 = inp / "PRS_L1_STD_OFFL_2024_0001.he5"
+    l2c = inp / "PRS_L2C_STD_2024_0001.he5"
+    l1.write_bytes(b"1" * 400)
+    l2c.write_bytes(b"2" * 600)
+    assert status.product_size_bytes(l1) == 1000
+
+    ds = status.disk_spaces()
+    assert ds["input_free_mb"] > 0
+    assert ds["output_free_mb"] > 0

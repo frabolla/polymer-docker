@@ -596,6 +596,11 @@ setup_compose_env() {
 
   export POLYMER_HOST_DIR="$REPO_ROOT/data"
   export POLYMER_GUI_VERSION="${VERSION:-dev}"
+  local host_ram_mb=""
+  host_ram_mb="$(detect_host_ram_mb 2>/dev/null || true)"
+  if [ -n "$host_ram_mb" ]; then
+    export POLYMER_HOST_RAM_MB="$host_ram_mb"
+  fi
   if [ "$HOST_OS" = "linux" ]; then
     export POLYMER_UID="$(id -u)"
     export POLYMER_GID="$(id -g)"
@@ -605,6 +610,156 @@ setup_compose_env() {
   if [ -f data/config/dirs.env ]; then
     COMPOSE_ARGS=(--env-file data/config/dirs.env "${COMPOSE_ARGS[@]}")
   fi
+}
+
+MIN_REQ_RAM_MB=7400
+REC_REQ_RAM_MB=15000
+
+detect_host_ram_mb() {
+  local mb=""
+  case "$HOST_OS" in
+    macos)
+      if command -v sysctl >/dev/null 2>&1; then
+        local bytes=""
+        bytes="$(sysctl -n hw.memsize 2>/dev/null || true)"
+        if [ -n "$bytes" ] && [ "$bytes" -gt 0 ] 2>/dev/null; then
+          mb=$((bytes / 1048576))
+        fi
+      fi
+      ;;
+    linux)
+      if [ -r /proc/meminfo ]; then
+        mb="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || true)"
+      fi
+      ;;
+    wsl|windows)
+      if command -v powershell.exe >/dev/null 2>&1; then
+        mb="$(powershell.exe -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)" 2>/dev/null | tr -d '\r[:space:]' || true)"
+      fi
+      if [ -z "$mb" ] && [ -r /proc/meminfo ]; then
+        mb="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || true)"
+      fi
+      ;;
+  esac
+  case "$mb" in
+    ''|*[!0-9]*) return 1 ;;
+    *) [ "$mb" -gt 0 ] && printf '%s' "$mb" ;;
+  esac
+}
+
+detect_docker_ram_mb() {
+  local raw_bytes=""
+  raw_bytes="$(docker info --format '{{.MemTotal}}' 2>/dev/null | tr -d '[:space:]' || true)"
+  case "$raw_bytes" in
+    ''|*[!0-9]*) return 1 ;;
+    0) return 1 ;;
+    *) printf '%s' "$((raw_bytes / 1048576))" ;;
+  esac
+}
+
+_fmt_gb_from_mb() {
+  awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024.0 }'
+}
+
+_confirm_low_requirement() {
+  local prompt_en="$1" prompt_it="$2"
+  if [ "${POLYMER_IGNORE_REQS:-0}" = "1" ]; then
+    return 0
+  fi
+  if [ -t 0 ]; then
+    printf "%s" "${C_BOLD}$(msg "$prompt_en [y/N]: " "$prompt_it [s/N]: ")${C_RESET}"
+    local ans=""
+    IFS= read -r ans || true
+    case "$ans" in
+      y|Y|yes|YES|s|S|si|SI) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+  echo "  $(msg "Set POLYMER_IGNORE_REQS=1 to bypass this check in non-interactive mode." "Imposta POLYMER_IGNORE_REQS=1 per ignorare il controllo in modalita' non interattiva.")" >&2
+  return 1
+}
+
+check_host_requirements() {
+  local host_mb="" host_gb=""
+  host_mb="$(detect_host_ram_mb 2>/dev/null || true)"
+  [ -n "$host_mb" ] || return 0
+  host_gb="$(_fmt_gb_from_mb "$host_mb")"
+
+  if [ "$host_mb" -lt "$MIN_REQ_RAM_MB" ]; then
+    echo "${C_RED}× $(msg "Host RAM is ${host_gb} GB — Polymer requires at least 8 GB of RAM (16+ GB recommended)." "La RAM del computer e' ${host_gb} GB — Polymer richiede almeno 8 GB di RAM (16+ GB consigliati).")${C_RESET}"
+    _confirm_low_requirement "Continue anyway (processing will likely fail)?" "Continuare comunque (l'elaborazione potrebbe fallire)?" || return 1
+  elif [ "$host_mb" -lt "$REC_REQ_RAM_MB" ]; then
+    echo "${C_YELLOW}• $(msg "Host RAM: ${host_gb} GB (8 GB minimum met; 16+ GB recommended for large scenes)." "RAM del computer: ${host_gb} GB (minimo 8 GB soddisfatto; 16+ GB consigliati per scene grandi).")${C_RESET}"
+  else
+    echo "${C_GREEN}✓ $(msg "Host RAM: ${host_gb} GB" "RAM del computer: ${host_gb} GB")${C_RESET}"
+  fi
+  return 0
+}
+
+check_docker_requirements() {
+  local force_build="${1:-auto}"
+  local docker_mb="" docker_gb="" runtime_os=""
+  docker_mb="$(detect_docker_ram_mb 2>/dev/null || true)"
+  if [ -n "$docker_mb" ]; then
+    docker_gb="$(_fmt_gb_from_mb "$docker_mb")"
+    runtime_os="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
+    if [ "$docker_mb" -lt "$MIN_REQ_RAM_MB" ]; then
+      echo "${C_RED}× $(msg "Docker can only allocate ${docker_gb} GB of RAM to Polymer (at least 8 GB required, 16+ GB recommended)." "Docker puo' assegnare solo ${docker_gb} GB di RAM a Polymer (servono almeno 8 GB, meglio 16+ GB).")${C_RESET}"
+      case "$runtime_os" in
+        *Docker\ Desktop*|*OrbStack*|*Colima*|*Rancher*)
+          if [ "$HOST_OS" = "windows" ] || [ "$HOST_OS" = "wsl" ]; then
+            echo "  $(msg "Increase RAM in Docker Desktop -> Settings -> Resources (or %USERPROFILE%\\.wslconfig) to >= 8 GB." "Aumenta la RAM in Docker Desktop -> Settings -> Resources (o %USERPROFILE%\\.wslconfig) ad almeno 8 GB.")"
+          else
+            echo "  $(msg "Increase the Memory limit to at least 8 GB in Docker Desktop -> Settings -> Resources." "Aumenta il limite di memoria ad almeno 8 GB in Docker Desktop -> Settings -> Resources.")"
+          fi
+          ;;
+        *)
+          echo "  $(msg "Docker Engine reports ${docker_gb} GB available. Ensure >= 8 GB host/cgroup RAM is available to Docker." "Docker Engine segnala ${docker_gb} GB disponibili. Assicurati che Docker abbia almeno 8 GB di RAM (host/cgroup).")"
+          ;;
+      esac
+      _confirm_low_requirement "Start Polymer anyway with < 8 GB Docker RAM?" "Avviare comunque Polymer con meno di 8 GB di RAM in Docker?" || return 1
+    elif [ "$docker_mb" -lt "$REC_REQ_RAM_MB" ]; then
+      echo "${C_YELLOW}• $(msg "Docker RAM: ${docker_gb} GB (8 GB minimum met; 16+ GB recommended)." "RAM Docker: ${docker_gb} GB (minimo 8 GB soddisfatto; 16+ GB consigliati).")${C_RESET}"
+    else
+      echo "${C_GREEN}✓ $(msg "Docker RAM: ${docker_gb} GB" "RAM Docker: ${docker_gb} GB")${C_RESET}"
+    fi
+  fi
+
+  # Disk space check on host data mount and Docker VM before building/starting.
+  local host_free_mb=""
+  host_free_mb="$(df -Pm "$REPO_ROOT/data" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  case "$host_free_mb" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$host_free_mb" -lt 1536 ]; then
+        local host_free_gb=""
+        host_free_gb="$(_fmt_gb_from_mb "$host_free_mb")"
+        echo "${C_YELLOW}! $(msg "Low free disk space on host (${host_free_gb} GB in $REPO_ROOT/data)." "Poco spazio libero su disco host (${host_free_gb} GB in $REPO_ROOT/data).")${C_RESET}"
+      fi
+      ;;
+  esac
+
+  if [ "$force_build" = "always" ] || ! docker image inspect polymer-gui:local >/dev/null 2>&1; then
+    local vm_avail_kb=""
+    vm_avail_kb="$(docker run --rm --entrypoint df "$BASE_IMAGE" -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+    case "$vm_avail_kb" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$vm_avail_kb" -lt 6291456 ]; then
+          echo "${C_YELLOW}! $(msg "Low free space inside Docker storage ($((vm_avail_kb / 1024)) MB); pruning unused build cache before building..." "Poco spazio libero nello storage Docker ($((vm_avail_kb / 1024)) MB); pulizia cache di build prima di iniziare...")${C_RESET}"
+          docker image prune -f >/dev/null 2>&1 || true
+          docker builder prune -af >/dev/null 2>&1 || true
+          vm_avail_kb="$(docker run --rm --entrypoint df "$BASE_IMAGE" -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+        fi
+        if [ -n "$vm_avail_kb" ] && [ "$vm_avail_kb" -lt 5242880 ] 2>/dev/null; then
+          echo "${C_RED}× $(msg "Docker storage has only $((vm_avail_kb / 1024)) MB free (~5.5+ GB needed to build the image)." "Lo storage Docker ha solo $((vm_avail_kb / 1024)) MB liberi (servono ~5.5+ GB per costruire l'immagine).")${C_RESET}"
+          echo "  $(msg "Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free disk space." "Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources o libera spazio.")"
+          _confirm_low_requirement "Attempt build anyway?" "Provare comunque la build?" || return 1
+        fi
+        ;;
+    esac
+  fi
+  return 0
 }
 
 prepull_base() {
@@ -685,9 +840,11 @@ wait_healthy() {
 do_start() {
   local force_build="${1:-auto}"
   rm -f "$SHUTDOWN_REQ_FILE" "$OPEN_FOLDER_REQ_FILE" "$OPEN_FOLDER_ACK_FILE"
+  check_host_requirements || return 1
   ensure_docker || return 1
   setup_compose_env
   prepull_base || return 1
+  check_docker_requirements "$force_build" || return 1
 
   local up_flags=(-d --build)
   if [ "$force_build" = "always" ] || ! docker image inspect polymer-gui:local >/dev/null 2>&1; then

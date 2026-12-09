@@ -36,6 +36,35 @@ if ! micromamba run -n polymer python -c "import polymer.polymer_main" 2>/dev/nu
     exit 1
 fi
 
+# Check container/Docker RAM and /data free space at startup so users see
+# clear diagnostics in container logs even when starting without the TUI.
+_mem_total_mb="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
+for _cg_max in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+    if [ -r "$_cg_max" ]; then
+        _raw_max="$(tr -d '[:space:]' < "$_cg_max" 2>/dev/null || true)"
+        case "$_raw_max" in
+            ''|*[!0-9]*) ;;
+            *)
+                _lim_mb=$((_raw_max / 1048576))
+                if [ "$_lim_mb" -ge 64 ] && { [ "$_mem_total_mb" -eq 0 ] || [ "$_lim_mb" -lt "$_mem_total_mb" ]; }; then
+                    _mem_total_mb="$_lim_mb"
+                fi
+                break
+                ;;
+        esac
+    fi
+done
+_data_free_mb="$(df -Pm /data/output 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
+_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc --all 2>/dev/null || echo 1)"
+_mem_gb="$(awk -v m="$_mem_total_mb" 'BEGIN { printf "%.1f", m/1024 }')"
+_free_gb="$(awk -v m="$_data_free_mb" 'BEGIN { printf "%.1f", m/1024 }')"
+echo "==> System resources: ${_cpus} CPU, ${_mem_gb} GB container RAM, ${_free_gb} GB free in /data/output"
+if [ "$_mem_total_mb" -gt 0 ] && [ "$_mem_total_mb" -lt 7400 ]; then
+    echo "WARNING: Docker container RAM is ${_mem_gb} GB (< 8 GB minimum; 16+ GB recommended)." >&2
+    echo "         Polymer may fail with out-of-memory errors on real satellite scenes." >&2
+    echo "         Increase memory in Docker Desktop -> Settings -> Resources (or .wslconfig / Docker Engine host)." >&2
+fi
+
 # Use host/Docker default DNS when it works (required on public Wi-Fi and VPNs
 # that block direct UDP/53 to 8.8.8.8/1.1.1.1); fall back to public DNS only if
 # default resolution fails (e.g. broken WSL2 resolver), or honor POLYMER_DNS.

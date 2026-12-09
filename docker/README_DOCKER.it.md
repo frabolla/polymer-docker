@@ -17,6 +17,14 @@ default; l'italiano si seleziona nella schermata dei Termini d'uso o in **Impost
 
 ---
 
+## Requisiti di sistema
+
+- **Memoria (RAM):** almeno **8 GB** sul computer **e** assegnati a Docker Desktop / Docker Engine (**16 GB o più consigliati**). Allocazioni inferiori possono causare errori *out of memory* con scene pesanti (MSI 10 m, PRISMA) o più file in parallelo.
+  - Il launcher e la pagina **Panoramica** controllano automaticamente la RAM del computer e di Docker all'avvio.
+  - Dentro **Nuova correzione**, un **indicatore in tempo reale della RAM prevista** mostra il consumo stimato mentre modifichi sensore, risoluzione, ritaglio, worker paralleli o core CPU.
+- **Spazio su disco:** ~8–10 GB liberi per costruire l'immagine Docker e scaricare i dati ausiliari (~1 GB), più spazio sufficiente per input Level-1 e risultati Level-2. Lo spazio libero sulle cartelle di input/output/cache viene verificato automaticamente prima di ogni avvio.
+- **Test prestazioni e core consigliati:** in **Impostazioni → Test prestazioni di sistema e core consigliati**, avvia il test locale di ~3 secondi (senza immagini satellitari) per misurare la scalabilità dei core e applicare con un clic i parametri consigliati.
+
 ## 1. Installa Docker Desktop (una volta sola)
 
 | Sistema | Link |
@@ -94,7 +102,7 @@ Dopo la prima build, l'avvio richiede pochi secondi (il launcher avvia anche Doc
 Dopo aver accettato i **Termini d'uso** di Polymer, l'interfaccia si apre sulla
 pagina **Panoramica**: mostra il flusso *Prepara → Correggi → Controlla* e una
 lista di controllo. Lingua (**English** / **Italiano**), tema (automatico /
-chiaro / scuro) e limiti CPU/RAM si configurano in qualsiasi momento da
+chiaro / scuro), limiti CPU/RAM e il **Test prestazioni di sistema e core consigliati** si configurano in qualsiasi momento da
 **Impostazioni** (in fondo al menu a sinistra; nella barra in alto c'è anche il
 pulsante rapido per il tema). Tutto ciò che inserisci viene salvato in
 `data/config/` e riutilizzato a ogni avvio successivo.
@@ -136,7 +144,7 @@ Nella pagina **Preparazione** (una volta sola):
       tutti i parametri di Polymer (i valori modificati sono segnati e
       ripristinabili uno per uno) ed eccezioni per singola scena.
    5. **Verifica e avvio** — l'elenco dei job, esecuzione seriale o parallela
-      (con bilanciamento dei core), verifica pre-avvio automatica, poi **Avvia
+      (con bilanciamento dei core), verifica pre-avvio automatica su prodotti, RAM prevista e spazio libero su disco, poi **Avvia
       correzione**.
 
    I **profili** salvano e ricaricano un'intera configurazione; il modulo resta
@@ -194,8 +202,8 @@ cartella viene montata in lettura e scrittura nel container.
 | «porta 8501 già in uso» | cambia `127.0.0.1:8501:8501` in `127.0.0.1:8502:8501` in `docker/docker-compose.yml` e vai su `http://localhost:8502` |
 | Build fallita a metà | `docker compose -f docker/docker-compose.yml build --no-cache` |
 | Elaborazione più lenta del previsto su Apple Silicon | viene costruita automaticamente un'immagine `arm64` nativa. Se il tuo Docker è impostato per forzare `linux/amd64`, disattivalo così costruisce nativa. |
-| «out of memory» durante l'elaborazione | in *Regolazioni* riduci **Numero di core CPU** (`multiprocessing`, predefinito `2`) a `0` o `1` (più processi in parallelo aumentano l'uso della RAM), oppure aumenta la RAM in Docker Desktop → *Settings → Resources* (> 8 GB) |
-| Serve più spazio disco | l'immagine + dati ausiliari occupano ~6–7 GB |
+| «out of memory» durante l'elaborazione | in *Regolazioni* riduci **Numero di core CPU** (`multiprocessing`, predefinito `2`) a `0` o `1`, esegui **Impostazioni → Avvia test prestazioni** per calibrare i core sicuri, oppure aumenta la RAM in Docker Desktop → *Settings → Resources* (almeno 8 GB, 16+ GB consigliati) |
+| Serve più spazio disco | l'immagine + dati ausiliari occupano ~6–7 GB; la verifica pre-avvio blocca l'avvio se `data/output` non ha spazio per il risultato + 250 MB di margine |
 
 ## Limiti noti
 
