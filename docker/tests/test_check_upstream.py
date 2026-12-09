@@ -1,0 +1,288 @@
+"""Unit and integration tests for .github/scripts/check_upstream.py."""
+from __future__ import annotations
+
+import smtplib
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[2] / ".github" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import check_upstream as cu  # noqa: E402
+
+
+def test_diff_file_symbols_python_ast():
+    old_src = '''
+OLD_CONST = 1
+SHARED_CONST = 10
+
+def unchanged(x: int) -> int:
+    return x + 1
+
+def modified_body(a):
+    return a * 2
+
+def sig_changed(a, b=1):
+    return a + b
+
+def removed_fn():
+    pass
+
+class Processor:
+    def run(self, x):
+        return x
+'''
+    new_src = '''
+SHARED_CONST = 20
+NEW_CONST = "ok"
+
+def unchanged(x: int) -> int:
+    return x + 1
+
+def modified_body(a):
+    return a * 3
+
+def sig_changed(a, b=2, c=None):
+    return a + b
+
+def added_fn(sensor: str) -> bool:
+    """Detect whether the new sensor is supported."""
+    return sensor == "HAWKEYE"
+
+class Processor:
+    def run(self, x):
+        return x
+
+    def postprocess(self, arr):
+        """Apply cloud edge filter."""
+        return arr
+'''
+    diff = cu.diff_file_symbols("polymer/example.py", old_src, new_src)
+    assert diff is not None
+    assert diff.parser == "ast"
+
+    added_names = {s.qualname for s in diff.added}
+    assert added_names == {"added_fn", "Processor.postprocess"}
+    added_fn = next(s for s in diff.added if s.qualname == "added_fn")
+    assert "sensor: str" in added_fn.signature
+    assert "Detect whether the new sensor is supported." in added_fn.docstring
+
+    assert [s.qualname for s in diff.removed] == ["removed_fn"]
+    assert [c["qualname"] for c in diff.signature_changed] == ["sig_changed"]
+    assert "b=2" in diff.signature_changed[0]["after"]
+    assert [c["qualname"] for c in diff.body_changed] == ["modified_body"]
+    assert diff.constants_changed == ["+ NEW_CONST", "- OLD_CONST", "~ SHARED_CONST"]
+
+
+def test_diff_file_symbols_cython():
+    old_pyx = """
+cdef class WaterModel:
+    cpdef double eval(self, double x):
+        return x
+"""
+    new_pyx = """
+cdef class WaterModel:
+    cpdef double eval(self, double x, double y):
+        return x + y
+
+cdef double new_helper(double z):
+    return z * 2.0
+"""
+    diff = cu.diff_file_symbols("polymer/water.pyx", old_pyx, new_pyx)
+    assert diff is not None
+    assert diff.parser == "cython"
+    assert [s.qualname for s in diff.added] == ["new_helper"]
+    assert [c["qualname"] for c in diff.signature_changed] == ["WaterModel.eval"]
+
+
+def test_extract_hygeos_pins():
+    pixi_snippet = """
+    - pypi: git+https://github.com/hygeos/core#552e142aced6b7af70f13c32cee747350697011d
+    - pypi: git+https://github.com/hygeos/eoread#0892b312656ac28a3b9382db0de08f26f94ea76b
+    """
+    dockerfile_snippet = """
+    "core @ git+https://github.com/hygeos/core@552e142aced6b7af70f13c32cee747350697011d"
+    "luts @ git+https://github.com/hygeos/luts@1d6452697e65af60304cf49448a6ce336b498b69"
+    """
+    assert cu.extract_hygeos_pins(pixi_snippet) == {
+        "core": "552e142aced6b7af70f13c32cee747350697011d",
+        "eoread": "0892b312656ac28a3b9382db0de08f26f94ea76b",
+    }
+    assert cu.extract_hygeos_pins(dockerfile_snippet) == {
+        "core": "552e142aced6b7af70f13c32cee747350697011d",
+        "luts": "1d6452697e65af60304cf49448a6ce336b498b69",
+    }
+
+
+def test_compute_impact_map():
+    changes = [
+        cu.FileChange(status="M", path="polymer/params.py"),
+        cu.FileChange(status="M", path="environment.yml"),
+    ]
+    impacts = cu.compute_impact_map(changes)
+    targets = {t for item in impacts for t in item["docker_targets"]}
+    assert "docker/app/params_schema.py" in targets
+    assert "docker/Dockerfile" in targets
+
+
+def _git(cwd: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=str(cwd),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return proc.stdout.strip()
+
+
+def test_analyze_repository_end_to_end(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "master")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "tester@example.com")
+
+    (repo / "polymer").mkdir()
+    (repo / "docker").mkdir()
+    (repo / "VERSION").write_text("0.3.3\n", encoding="utf-8")
+    (repo / "polymer" / "params.py").write_text("def init():\n    return 1\n", encoding="utf-8")
+    (repo / "pixi.lock").write_text(
+        "- pypi: git+https://github.com/hygeos/core#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        encoding="utf-8",
+    )
+    (repo / "docker" / "Dockerfile").write_text(
+        '"core @ git+https://github.com/hygeos/core@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"\n',
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Base commit")
+    _git(repo, "tag", "v4.18")
+
+    # Simulate upstream branch moving ahead
+    _git(repo, "checkout", "-b", "upstream-sim")
+    (repo / "polymer" / "params.py").write_text(
+        "def init(mode='v5'):\n    return 1\n\ndef new_sensor():\n    \"\"\"Add sensor.\"\"\"\n    return True\n",
+        encoding="utf-8",
+    )
+    (repo / "pixi.lock").write_text(
+        "- pypi: git+https://github.com/hygeos/core#bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Add new_sensor and bump core")
+    _git(repo, "tag", "v4.19")
+
+    # Create remote-tracking ref refs/remotes/upstream/master
+    upstream_sha = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "update-ref", "refs/remotes/upstream/master", upstream_sha)
+
+    # Switch back to master and add a fork-only commit
+    _git(repo, "checkout", "master")
+    (repo / "docker" / "gui.py").write_text("print('gui')\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Fork GUI change")
+
+    status = cu.analyze_repository(
+        repo_dir=repo,
+        upstream_ref="upstream/master",
+        target_ref="HEAD",
+        do_fetch=False,
+        test_result={"status": "passed", "summary": "pytest OK"},
+    )
+    assert status["ahead_count"] == 1
+    assert status["fork_version"] == "0.3.3"
+    assert status["latest_upstream_tag"] == "v4.19"
+    assert "v4.19" in status["tags_since_base"]
+    assert len(status["hygeos_pin_diffs"]) == 1
+    assert status["hygeos_pin_diffs"][0]["repo"] == "hygeos/core"
+    assert status["symbol_diffs"][0]["added"][0]["qualname"] == "new_sensor"
+    assert status["symbol_diffs"][0]["signature_changed"][0]["qualname"] == "init"
+
+    report = cu.render_markdown_report(status)
+    assert "Report Upstream Polymer" in report
+    assert "new_sensor" in report
+    assert "hygeos/core" in report
+    assert "docker/app/params_schema.py" in report
+    assert "pytest OK" in report
+
+    html_out = cu.markdown_to_basic_html(report)
+    assert "<h1" in html_out
+    assert "<strong>" in html_out
+    assert "new_sensor" in html_out
+
+
+def test_send_report_email_skips_without_secrets(monkeypatch):
+    monkeypatch.delenv("SMTP_USERNAME", raising=False)
+    monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+    assert cu.send_report_email("# Report\n", status={"ahead_count": 0}) is False
+    with pytest.raises(RuntimeError):
+        cu.send_report_email("# Report\n", require_config=True)
+
+
+def test_send_report_email_sends_with_smtp_ssl(monkeypatch):
+    monkeypatch.setenv("SMTP_USERNAME", "bot@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "app-pass")
+    monkeypatch.setenv("REPORT_EMAIL_TO", "user@example.com")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_PORT", "465")
+
+    mock_server = MagicMock()
+    mock_ctx_mgr = MagicMock()
+    mock_ctx_mgr.__enter__.return_value = mock_server
+    mock_ctx_mgr.__exit__.return_value = False
+    mock_smtp_ssl = MagicMock(return_value=mock_ctx_mgr)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", mock_smtp_ssl)
+
+    sent = cu.send_report_email(
+        "# Test Report\n\n- item 1\n",
+        status={"ahead_count": 2, "merge_check": {"status": "clean"}},
+    )
+    assert sent is True
+    mock_smtp_ssl.assert_called_once()
+    mock_server.login.assert_called_once_with("bot@example.com", "app-pass")
+    mock_server.send_message.assert_called_once()
+    msg = mock_server.send_message.call_args[0][0]
+    assert msg["To"] == "user@example.com"
+    assert "+2 commit" in msg["Subject"]
+
+
+def test_analyze_repository_detects_merge_conflicts(tmp_path: Path):
+    repo = tmp_path / "repo_conflict"
+    repo.mkdir()
+    _git(repo, "init", "-b", "master")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "tester@example.com")
+
+    (repo / "polymer").mkdir()
+    (repo / "polymer" / "params.py").write_text("VALUE = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Base")
+
+    _git(repo, "checkout", "-b", "upstream-sim")
+    (repo / "polymer" / "params.py").write_text("VALUE = 2\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Upstream change")
+    _git(repo, "update-ref", "refs/remotes/upstream/master", _git(repo, "rev-parse", "HEAD"))
+
+    _git(repo, "checkout", "master")
+    (repo / "polymer" / "params.py").write_text("VALUE = 99\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "Local patch")
+
+    status = cu.analyze_repository(
+        repo_dir=repo,
+        upstream_ref="upstream/master",
+        target_ref="HEAD",
+        do_fetch=False,
+    )
+    assert status["ahead_count"] == 1
+    assert status["merge_check"]["status"] == "conflicts"
+    assert "polymer/params.py" in status["merge_check"]["conflicting_files"]
+    assert "polymer/params.py" in status["overlapping_patches"]
+

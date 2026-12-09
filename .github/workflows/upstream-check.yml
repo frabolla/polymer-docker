@@ -1,0 +1,190 @@
+# Monthly zero-token check of hygeos/polymer upstream changes.
+#
+# Never merges or pushes changes to master automatically: it only inspects
+# upstream commits, AST function diffs, dependency/Dockerfile SHA alignment,
+# dry-run merge conflicts, and (when clean) runs the existing test suite on an
+# ephemeral detached worktree before sending the report via email + GitHub Issue.
+name: upstream-check
+
+on:
+  schedule:
+    # 1st day of every month at 08:00 UTC
+    - cron: "0 8 1 * *"
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Upstream ref to compare against (default: upstream/master)"
+        required: false
+        default: "upstream/master"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Fetch upstream and analyze changes
+        id: analyze
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'upstream/master' }}
+        run: |
+          python .github/scripts/check_upstream.py \
+            --fetch \
+            --upstream-ref "$UPSTREAM_REF" \
+            --json-out /tmp/upstream-status.json \
+            --report-out /tmp/upstream-report.md
+
+          python - << 'EOF' >> "$GITHUB_OUTPUT"
+          import json
+          data = json.loads(open("/tmp/upstream-status.json", encoding="utf-8").read())
+          print(f"ahead_count={data['ahead_count']}")
+          print(f"merge_status={data['merge_check']['status']}")
+          EOF
+
+      - name: Test clean upstream merge in ephemeral worktree (no push)
+        if: steps.analyze.outputs.ahead_count != '0' && steps.analyze.outputs.merge_status == 'clean'
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'upstream/master' }}
+        run: |
+          set +e
+          git worktree add --detach /tmp/merge-test HEAD
+          cd /tmp/merge-test
+          git merge --no-commit --no-ff "$UPSTREAM_REF" > /tmp/merge-out.txt 2>&1
+          merge_rc=$?
+          if [ "$merge_rc" -ne 0 ]; then
+            python - << 'EOF'
+          import json
+          out = open("/tmp/merge-out.txt", encoding="utf-8").read()
+          json.dump({"status": "failed", "summary": "Merge effimero fallito", "details": out[-2000:]}, open("/tmp/test-result.json", "w"))
+          EOF
+          else
+            pip install -q pytest numpy fastapi httpx python-multipart
+            node --check docker/app/static/app.js > /tmp/test-out.txt 2>&1
+            js_rc=$?
+            pytest docker/tests -q >> /tmp/test-out.txt 2>&1
+            py_rc=$?
+            python - "$js_rc" "$py_rc" << 'EOF'
+          import json, sys
+          js_rc, py_rc = int(sys.argv[1]), int(sys.argv[2])
+          out = open("/tmp/test-out.txt", encoding="utf-8").read()
+          tail = "\n".join(out.splitlines()[-30:])
+          if js_rc == 0 and py_rc == 0:
+              res = {"status": "passed", "summary": "node --check e pytest docker/tests superati sul merge effimero", "details": tail}
+          else:
+              res = {"status": "failed", "summary": f"Test falliti (js_rc={js_rc}, pytest_rc={py_rc})", "details": tail}
+          json.dump(res, open("/tmp/test-result.json", "w"))
+          EOF
+          fi
+          cd "${{ github.workspace }}"
+          git worktree remove --force /tmp/merge-test || true
+
+          python .github/scripts/check_upstream.py \
+            --upstream-ref "$UPSTREAM_REF" \
+            --test-result-json /tmp/test-result.json \
+            --json-out /tmp/upstream-status.json \
+            --report-out /tmp/upstream-report.md
+
+      - name: Publish workflow summary
+        run: cat /tmp/upstream-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-report
+          path: |
+            /tmp/upstream-report.md
+            /tmp/upstream-status.json
+          retention-days: 90
+
+      - name: Create GitHub Issue report (triggers GitHub email notification)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const status = JSON.parse(fs.readFileSync("/tmp/upstream-status.json", "utf8"));
+            let report = fs.readFileSync("/tmp/upstream-report.md", "utf8");
+
+            const month = new Date().toISOString().slice(0, 7);
+            const ahead = status.ahead_count || 0;
+            const mstat = (status.merge_check && status.merge_check.status) || "unknown";
+            let title;
+            if (ahead === 0) {
+              title = `[Upstream Check] ${month} — Allineato (${status.latest_upstream_tag})`;
+            } else if (mstat === "conflicts") {
+              title = `[Upstream Check] ${month} — +${ahead} commit su upstream (conflitti rilevati)`;
+            } else {
+              title = `[Upstream Check] ${month} — +${ahead} commit su upstream (pronti da valutare)`;
+            }
+
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: "upstream-sync",
+                color: "0e8a16",
+                description: "Report periodico avanzamento hygeos/polymer",
+              });
+            } catch (_) {
+              // Label already exists or cannot be created; ignore.
+            }
+
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const header = `Report generato automaticamente per @${context.repo.owner} ([workflow run](${runUrl})).\n\n`;
+            let body = header + report;
+            if (body.length > 62000) {
+              body = body.slice(0, 61000) + `\n\n---\n_Report troncato per limite caratteri GitHub. Scarica l'artifact \`upstream-report\` dal [workflow run](${runUrl})._\n`;
+            }
+
+            const created = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body,
+              assignees: [context.repo.owner],
+              labels: ["upstream-sync"],
+            });
+
+            if (ahead === 0) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: created.data.number,
+                body: "Nessun nuovo commit rilevato su upstream: issue chiusa automaticamente per mantenere pulita la lista delle issue aperte.",
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: created.data.number,
+                state: "closed",
+              });
+            }
+
+      - name: Send direct email report (if SMTP secrets configured)
+        env:
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO || vars.REPORT_EMAIL_TO }}
+          REPORT_EMAIL_FROM: ${{ secrets.REPORT_EMAIL_FROM || vars.REPORT_EMAIL_FROM }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST || vars.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT || vars.SMTP_PORT }}
+        run: |
+          python .github/scripts/check_upstream.py \
+            --email-report /tmp/upstream-report.md \
+            --status-json /tmp/upstream-status.json
