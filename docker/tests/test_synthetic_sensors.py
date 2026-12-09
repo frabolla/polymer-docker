@@ -1,0 +1,337 @@
+"""Synthetic smoke tests for all supported Polymer sensors (v4 and v5).
+
+Two tiers of tests live here:
+1. Pure-Python contract tests (filename autodetection and polymer_job sensor
+   routing), which always run — including in the lean local/CI environment.
+2. Full atmospheric-correction smoke tests using synthetic in-memory/CSV/xarray
+   scenes for every supported v4 sensor (OLCI, MSI, MERIS, MODIS, VIIRS,
+   SeaWiFS, PRISMA, LANDSAT8/OLI, HICO) and v5 sensor (OLCI, PACE_OCI, HYPSO).
+   These skip cleanly when Polymer's compiled Cython extensions are absent
+   (outside the Docker image) and run in full inside the container.
+"""
+from __future__ import annotations
+
+from collections import OrderedDict
+from datetime import datetime
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+# Ensure repo root (for `polymer.*`) and `docker/app` (for `polymer_job`) are importable.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+APP_DIR = REPO_ROOT / "docker" / "app"
+for p in (str(REPO_ROOT), str(APP_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import polymer_job
+from polymer.level1 import Level1
+
+
+# ---------------------------------------------------------------------------
+# Tier 1: Pure-Python sensor autodetect & job routing (always runs)
+# ---------------------------------------------------------------------------
+
+AUTODETECT_SAMPLES = [
+    ("S3A_OL_1_EFR____20240101T100000_20240101T100300_20240101T120000_0179_100_001_1980_MAR_O_NT_003.SEN3", "olci"),
+    ("S3B_OL_1_ERR____20240101T100000_20240101T100300_20240101T120000_0179_100_001_1980_MAR_O_NT_003.SEN3", "olci"),
+    ("S2A_MSIL1C_20240101T100000_N0510_R051_T31UDS_20240101T120000.SAFE", "msi"),
+    ("S2B_MSIL1C_20240101T100000_N0510_R051_T31UDS_20240101T120000.SAFE", "msi"),
+    ("S2C_MSIL1C_20250101T100000_N0511_R051_T31UDS_20250101T120000.SAFE", "msi"),
+    ("MER_RR__1PRACR20050501_092849_000026372036_00480_16566_0000.N1", "meris"),
+    ("MER_FR__1PRACR20050501_092849_000026372036_00480_16566_0000.N1", "meris"),
+    ("A2004181120500.L1C", "modis"),
+    ("V2020001120000.L1C", "viirs"),
+    ("SNPP_VIIRS.20200101T120000.L1C.nc", "viirs"),
+    ("S2004181120500.L1C", "seawifs"),
+    ("LC08_L1TP_191030_20200101_20200101_01_T1", "landsat8"),
+]
+
+
+@pytest.mark.parametrize("filename,expected_sensor", AUTODETECT_SAMPLES)
+def test_level1_autodetect_all_sensors(filename: str, expected_sensor: str):
+    l1 = Level1(filename)
+    assert l1.sensor == expected_sensor
+
+
+@pytest.mark.parametrize(
+    "sensor,expected_api",
+    [
+        ("OLCI", "v4"),
+        ("MSI", "v4"),
+        ("MERIS", "v4"),
+        ("MODIS", "v4"),
+        ("VIIRS", "v4"),
+        ("SeaWiFS", "v4"),
+        ("PRISMA", "v4"),
+        ("LANDSAT8", "v4"),
+        ("HICO", "v4"),
+        ("PACE_OCI", "v5"),
+        ("HYPSO", "v5"),
+    ],
+)
+def test_polymer_job_supported_sensors_api_resolution(sensor: str, expected_api: str):
+    cfg = {"sensor": sensor, "api": "auto", "input": "/data/input/dummy"}
+    assert polymer_job.resolve_api(cfg) == expected_api
+
+
+# ---------------------------------------------------------------------------
+# Tier 2: Full Polymer v4 synthetic pipeline (requires compiled Cython)
+# ---------------------------------------------------------------------------
+
+V4_SENSORS = [
+    "OLCI",
+    "MSI",
+    "MERIS",
+    "MODIS",
+    "VIIRS",
+    "SeaWiFS",
+    "PRISMA",
+    "OLI",
+    "HICO",
+]
+
+
+def _synthetic_rtoa(bands: list[int | float], h: int, w: int) -> np.ndarray:
+    """Create a physically plausible clear-water TOA reflectance cube."""
+    wav = np.asarray(bands, dtype="float32")
+    # Rayleigh + water-like monotonic decay from blue to NIR/SWIR
+    spectrum = (0.06 * (443.0 / np.maximum(wav, 400.0)) ** 2.2 + 0.005).astype("float32")
+    cube = np.broadcast_to(spectrum, (h, w, len(bands))).copy()
+    return cube
+
+
+class _SyntheticLevel1:
+    """Minimal Level1_base-compatible reader yielding synthetic water blocks."""
+
+    def __init__(self, sensor: str, height: int = 6, width: int = 6):
+        self.sensor = sensor
+        self.height = height
+        self.width = width
+        self.sline = 0
+        self.scol = 0
+        self.filename = f"synthetic_{sensor}.dat"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+    def attributes(self, fmt: str = "%Y-%m-%d %H:%M:%S") -> OrderedDict:
+        return OrderedDict([
+            ("l1_filename", self.filename),
+            ("sensor", self.sensor),
+            ("start_time", datetime(2024, 6, 15, 10, 30, 0).strftime(fmt)),
+        ])
+
+    def blocks(self, bands: list[int | float]):
+        from polymer.block import Block
+        from polymer.bodhaine import rod
+
+        h, w = self.height, self.width
+        block = Block(size=(h, w), offset=(0, 0), bands=list(bands))
+        block.Rtoa = _synthetic_rtoa(bands, h, w)
+
+        tau_1d = np.asarray([rod(float(b)) for b in bands], dtype="float32")
+        block.tau_r = np.broadcast_to(tau_1d, (h, w, len(bands))).copy()
+
+        block.bitmask = np.zeros((h, w), dtype="int32")
+        block.latitude = np.full((h, w), 43.0, dtype="float32")
+        block.longitude = np.full((h, w), 12.0, dtype="float32")
+        block.sza = np.full((h, w), 30.0, dtype="float32")
+        block.vza = np.full((h, w), 15.0, dtype="float32")
+        block.saa = np.full((h, w), 150.0, dtype="float32")
+        block.vaa = np.full((h, w), 60.0, dtype="float32")
+        block.ozone = np.full((h, w), 300.0, dtype="float32")
+        block.wind = np.full((h, w), 5.0, dtype="float32")
+        block.surf_press = np.full((h, w), 1013.25, dtype="float32")
+        block.altitude = np.zeros((h, w), dtype="float32")
+        block.month = 6
+        yield block
+
+
+@pytest.mark.parametrize("sensor", V4_SENSORS)
+def test_v4_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str):
+    """Run Polymer v4 end-to-end on a 6x6 synthetic water block for every v4 sensor."""
+    pytest.importorskip("polymer.polymer_main")
+    netCDF4 = pytest.importorskip("netCDF4")
+
+    from polymer.level2_nc import Level2_NETCDF
+    from polymer.main import run_atm_corr
+
+    l1 = _SyntheticLevel1(sensor=sensor, height=6, width=6)
+    l2 = Level2_NETCDF(outdir=str(tmp_path), overwrite=True)
+
+    res = run_atm_corr(l1, l2, multiprocessing=0, verbose=False)
+    out_path = Path(res.filename)
+    assert out_path.exists() and out_path.stat().st_size > 0
+
+    with netCDF4.Dataset(out_path, "r") as ds:
+        assert "bitmask" in ds.variables
+        assert "logchl" in ds.variables
+        rw_vars = [v for v in ds.variables if v.startswith("Rw")]
+        assert len(rw_vars) > 0
+        rw0 = np.asarray(ds.variables[rw_vars[0]][:])
+        assert rw0.shape == (6, 6)
+        assert np.isfinite(rw0).any(), f"All Rw pixels are NaN for {sensor}"
+
+
+@pytest.mark.parametrize("sensor", ["OLCI", "MERIS", "MODIS", "VIIRS", "SeaWiFS"])
+def test_v4_synthetic_ascii_all_sensors(tmp_path: Path, sensor: str):
+    """Run Polymer v4 via Level1_ASCII on a synthetic CSV for each ASCII-supported sensor."""
+    pytest.importorskip("polymer.polymer_main")
+    netCDF4 = pytest.importorskip("netCDF4")
+
+    from polymer.level1_ascii import (
+        BANDS_MERIS,
+        BANDS_MODIS,
+        BANDS_OLCI,
+        BANDS_SEAWIFS,
+        BANDS_VIIRS,
+        Level1_ASCII,
+        headers_default,
+    )
+    from polymer.level2_nc import Level2_NETCDF
+    from polymer.main import run_atm_corr
+
+    bands_map = {
+        "OLCI": BANDS_OLCI,
+        "MERIS": BANDS_MERIS,
+        "MODIS": BANDS_MODIS,
+        "VIIRS": BANDS_VIIRS,
+        "SeaWiFS": BANDS_SEAWIFS,
+    }
+    bands = bands_map[sensor]
+
+    cols = [
+        "LAT",
+        "LON",
+        "TIME",
+        "OZONE_ECMWF",
+        "WINDM",
+        "PRESS_ECMWF",
+        "ALTITUDE",
+        "SUN_ZENITH",
+        "VIEW_ZENITH",
+        "DELTA_AZIMUTH",
+    ] + [f"Rtoa_{b}" for b in bands]
+
+    rtoa_vals = _synthetic_rtoa(bands, 1, 1)[0, 0]
+    row = [
+        "43.0",
+        "12.0",
+        "20240615T103000Z",
+        "300.0",
+        "5.0",
+        "1013.25",
+        "0.0",
+        "30.0",
+        "15.0",
+        "90.0",
+    ] + [f"{float(v):.6f}" for v in rtoa_vals]
+
+    csv_path = tmp_path / f"synthetic_{sensor}.csv"
+    csv_path.write_text(";".join(cols) + "\n" + ";".join(row) + "\n", encoding="utf-8")
+
+    headers = dict(headers_default)
+    headers["RTOA"] = lambda i, b: f"Rtoa_{b}"
+
+    l1 = Level1_ASCII(
+        str(csv_path),
+        sensor=sensor,
+        TOAR="reflectance",
+        headers=headers,
+        verbose=False,
+    )
+    l2 = Level2_NETCDF(outdir=str(tmp_path), overwrite=True)
+    res = run_atm_corr(l1, l2, multiprocessing=0, verbose=False)
+
+    out_path = Path(res.filename)
+    assert out_path.exists() and out_path.stat().st_size > 0
+    with netCDF4.Dataset(out_path, "r") as ds:
+        rw_vars = [v for v in ds.variables if v.startswith("Rw")]
+        assert len(rw_vars) > 0
+        assert np.isfinite(np.asarray(ds.variables[rw_vars[0]][:])).any()
+
+
+# ---------------------------------------------------------------------------
+# Tier 3: Full Polymer v5 synthetic pipeline (requires Cython + eoread/eotools)
+# ---------------------------------------------------------------------------
+
+V5_SENSORS = [
+    ("OLCI", "Sentinel-3A", [400, 412, 443, 490, 510, 560, 620, 665, 674, 681, 709, 754, 779, 865, 885, 1020]),
+    ("OCI", "PACE", [412, 442, 490, 510, 555, 665, 748, 865, 1040]),
+    (
+        "HYPSO",
+        "HYPSO-1",
+        [
+            401, 404, 408, 411, 415, 418, 422, 425, 429, 432, 436, 439, 443, 446, 450, 453,
+            457, 460, 464, 467, 471, 474, 478, 481, 485, 488, 492, 495, 499, 502, 506, 509,
+            513, 516, 520, 523, 526, 530, 533, 537, 540, 544, 547, 551, 554, 558, 561, 565,
+            568, 572, 575, 579, 582, 585, 589, 592, 596, 599, 603, 606, 610, 613, 617, 620,
+            623, 627, 630, 634, 637, 641, 644, 648, 651, 654, 658, 661, 665, 668, 672, 675,
+            678, 682, 685, 689, 692, 696, 699, 702, 706, 709, 713, 716, 719, 723, 726, 730,
+            733, 737, 740, 743, 747, 750, 754, 757, 760, 764, 767, 771, 774, 777, 781, 784,
+            787, 791,
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize("sensor,platform,bands", V5_SENSORS, ids=[s[0] for s in V5_SENSORS])
+def test_v5_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str, platform: str, bands: list[int]):
+    """Run Polymer v5 end-to-end on a 4x4 synthetic xarray.Dataset for every v5 sensor."""
+    pytest.importorskip("polymer.polymer_main")
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("eoread")
+    pytest.importorskip("eotools")
+
+    from polymer.main_v5 import run_polymer
+
+    h, w = 4, 4
+    rtoa = _synthetic_rtoa(bands, h, w)
+    # Transpose to (bands, y, x) as expected by eoread/v5
+    rtoa_byx = np.moveaxis(rtoa, -1, 0)
+
+    ds = xr.Dataset(
+        data_vars={
+            "Rtoa": (("bands", "y", "x"), rtoa_byx),
+            "cwav": (("bands",), np.asarray(bands, dtype="float32")),
+            "latitude": (("y", "x"), np.full((h, w), 43.0, dtype="float32")),
+            "longitude": (("y", "x"), np.full((h, w), 12.0, dtype="float32")),
+            "sza": (("y", "x"), np.full((h, w), 30.0, dtype="float32")),
+            "vza": (("y", "x"), np.full((h, w), 15.0, dtype="float32")),
+            "raa": (("y", "x"), np.full((h, w), 90.0, dtype="float32")),
+            "total_column_ozone": (("y", "x"), np.full((h, w), 300.0, dtype="float32")),
+            "horizontal_wind": (("y", "x"), np.full((h, w), 5.0, dtype="float32")),
+            "sea_level_pressure": (("y", "x"), np.full((h, w), 1013.25, dtype="float32")),
+            "l1_flags": (("y", "x"), np.zeros((h, w), dtype="uint16")),
+        },
+        coords={"bands": bands},
+        attrs={
+            "sensor": sensor,
+            "platform": platform,
+            "product_name": f"synthetic_{sensor}",
+            "datetime": "2024-06-15T10:30:00Z",
+            "_flag_reader": lambda x: np.zeros_like(x, dtype="uint16"),
+        },
+    )
+
+    out_file = run_polymer(
+        ds,
+        dir_out=tmp_path,
+        dem="zero",
+        ancillary=None,
+        split_bands=False,
+        multiprocessing=0,
+        verbose=False,
+        if_exists="overwrite",
+    )
+    assert out_file.exists() and out_file.stat().st_size > 0
+    with xr.open_dataset(out_file) as out_ds:
+        assert "rho_w" in out_ds
+        assert "logchl" in out_ds
+        assert np.isfinite(out_ds["rho_w"].values).any()
