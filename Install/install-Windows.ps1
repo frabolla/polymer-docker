@@ -35,6 +35,42 @@ Write-Host "======================================================" -ForegroundC
 Write-Host ""
 
 $ComposeCheck = Join-Path $Dest "docker\docker-compose.yml"
+$ReqMb = if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) { 2048 } else { 8704 }
+try {
+    $Probe = $Dest
+    while ($Probe -and -not (Test-Path -LiteralPath $Probe)) {
+        $ParentProbe = Split-Path -Parent $Probe
+        if (-not $ParentProbe -or $ParentProbe -eq $Probe) { break }
+        $Probe = $ParentProbe
+    }
+    if ($Probe -and (Test-Path -LiteralPath $Probe)) {
+        $DriveRoot = [System.IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $Probe).Path)
+        if ($DriveRoot) {
+            $Di = New-Object System.IO.DriveInfo($DriveRoot)
+            if ($Di.IsReady) {
+                $FreeMb = [int64][math]::Floor($Di.AvailableFreeSpace / 1MB)
+                $FreeGb = [math]::Round($FreeMb / 1024.0, 1)
+                $ReqGb  = [math]::Round($ReqMb / 1024.0, 1)
+                if ($FreeMb -lt $ReqMb -and $env:POLYMER_IGNORE_REQS -ne "1") {
+                    Write-Host "ERROR: Insufficient free disk space on ${DriveRoot}: $FreeGb GB available, at least $ReqGb GB required." -ForegroundColor Red
+                    if (-not [Console]::IsInputRedirected) {
+                        $Ans = Read-Host "Continue installation anyway? [y/N]"
+                        if ($Ans -notmatch '^(y|yes|s|si)$') {
+                            exit 1
+                        }
+                    } else {
+                        throw "Insufficient disk space ($FreeGb GB free < $ReqGb GB required). Set POLYMER_IGNORE_REQS=1 to bypass."
+                    }
+                } else {
+                    Write-Host "==> Disk space check OK: $FreeGb GB available (>= $ReqGb GB required)" -ForegroundColor Green
+                }
+            }
+        }
+    }
+} catch {
+    if ($_.Exception.Message -like "Insufficient disk space*") { throw }
+}
+
 if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) {
     Write-Host "==> Existing installation found in $Dest"
     if ((Test-Path (Join-Path $Dest ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {

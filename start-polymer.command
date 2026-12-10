@@ -12,7 +12,8 @@
 #   ./start-polymer.command start        Start Docker (if needed), container & browser
 #   ./start-polymer.command stop         Stop container
 #   ./start-polymer.command restart      Restart container & open browser
-#   ./start-polymer.command rebuild      Rebuild Docker image & start
+#   ./start-polymer.command rebuild      Rebuild Docker image (--no-cache) & start
+#   ./start-polymer.command check        Verify RAM, disk space for build & Docker status
 #   ./start-polymer.command status       Show live container status & RAM/CPU
 #   ./start-polymer.command logs         Follow container logs
 #   ./start-polymer.command folders      Pick Input/Output folders
@@ -25,11 +26,29 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$REPO_ROOT"
 
-URL="http://localhost:8501"
+_resolve_configured_port() {
+  local p="${POLYMER_PORT:-}"
+  if [ -z "$p" ] && [ -f "$REPO_ROOT/data/config/dirs.env" ]; then
+    p="$(awk -F= '/^POLYMER_PORT=/{print $2; exit}' "$REPO_ROOT/data/config/dirs.env" 2>/dev/null | tr -d '\r"'\''[:space:]' || true)"
+  fi
+  case "$p" in
+    ''|*[!0-9]*) p="8501" ;;
+    *)
+      if [ "$p" -lt 1024 ] || [ "$p" -gt 65535 ]; then
+        p="8501"
+      fi
+      ;;
+  esac
+  printf '%s' "$p"
+}
+PORT="$(_resolve_configured_port)"
+export POLYMER_PORT="$PORT"
+URL="http://localhost:${PORT}"
 CONTAINER="polymer-gui"
 SHUTDOWN_REQ_FILE="data/config/.polymer_shutdown_request"
 OPEN_FOLDER_REQ_FILE="data/config/.polymer_open_folder_request"
 OPEN_FOLDER_ACK_FILE="data/config/.polymer_open_folder_ack"
+BUILD_HASH_CACHE_FILE="data/config/.polymer_last_build_hash"
 BASE_IMAGE="mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
 UPSTREAM_REPO="https://github.com/hygeos/polymer"
 FORK_REPO="https://github.com/frabolla/polymer-docker"
@@ -130,10 +149,16 @@ else
   C_GREEN="" C_YELLOW="" C_RED="" C_SEL=""
 fi
 
+TUI_ALT_SCREEN=0
 cleanup_terminal() {
-  printf '\033[?1049l' 2>/dev/null || true
-  tput cnorm 2>/dev/null || printf '\033[?25h'
-  stty echo 2>/dev/null || true
+  if [ "$TUI_ALT_SCREEN" -eq 1 ]; then
+    printf '\033[?1049l' 2>/dev/null || true
+    TUI_ALT_SCREEN=0
+  fi
+  if [ -t 1 ]; then
+    tput cnorm 2>/dev/null || printf '\033[?25h'
+  fi
+  [ -t 0 ] && stty echo 2>/dev/null || true
 }
 trap cleanup_terminal EXIT INT TERM
 
@@ -192,6 +217,8 @@ _tui_read_key() {
       case "$seq" in
         "[A"|"OA"|"[1;"*A|"[5~"|"["*"A") TUI_KEY_TOKEN="UP" ;;
         "[B"|"OB"|"[1;"*B|"[6~"|"["*"B") TUI_KEY_TOKEN="DOWN" ;;
+        "[H"|"OH"|"[1~"|"[7~") TUI_KEY_TOKEN="HOME" ;;
+        "[F"|"OF"|"[4~"|"[8~") TUI_KEY_TOKEN="END" ;;
         "[<64;"*) TUI_KEY_TOKEN="UP" ;;
         "[<65;"*) TUI_KEY_TOKEN="DOWN" ;;
         *) TUI_KEY_TOKEN="IGNORE" ;;
@@ -222,7 +249,8 @@ ${C_BOLD}Comandi:${C_RESET}
   ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker (se chiuso), avvia Polymer e apre il browser
   ${C_TEAL}stop${C_RESET}    | ferma    Ferma il container Polymer
   ${C_TEAL}restart${C_RESET} | riavvia  Riavvia il container Polymer
-  ${C_TEAL}rebuild${C_RESET}            Ricostruisce l'immagine Docker e riavvia
+  ${C_TEAL}rebuild${C_RESET}            Ricostruisce l'immagine Docker (--no-cache opzionale) e riavvia
+  ${C_TEAL}check${C_RESET}   | verifica Verifica preventiva RAM, spazio disco per rebuild e Docker
   ${C_TEAL}status${C_RESET}  | stato    Mostra stato del container e uso RAM/CPU
   ${C_TEAL}logs${C_RESET}               Mostra i log del container in tempo reale
   ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output
@@ -246,7 +274,8 @@ ${C_BOLD}Commands:${C_RESET}
   ${C_TEAL}start${C_RESET}              Start Docker (if stopped), start Polymer & open browser
   ${C_TEAL}stop${C_RESET}               Stop the Polymer container
   ${C_TEAL}restart${C_RESET}            Restart the Polymer container
-  ${C_TEAL}rebuild${C_RESET}            Rebuild the Docker image and restart
+  ${C_TEAL}rebuild${C_RESET}            Rebuild the Docker image (optional --no-cache) and restart
+  ${C_TEAL}check${C_RESET}              Pre-flight check of RAM, disk space for build & Docker
   ${C_TEAL}status${C_RESET}             Show container status and live RAM/CPU usage
   ${C_TEAL}logs${C_RESET}               Follow container logs in real time
   ${C_TEAL}folders${C_RESET}            Choose Input/Output folders
@@ -335,8 +364,8 @@ _ensure_docker_in_path() {
   fi
   if [ "$HOST_OS" = "macos" ]; then
     local dbin
-    for dbin in "/Applications/Docker.app/Contents/Resources/bin" "$HOME/Applications/Docker.app/Contents/Resources/bin"; do
-      if [ -x "$dbin/docker" ]; then
+    for dbin in "/Applications/Docker.app/Contents/Resources/bin" "${HOME:+$HOME/Applications/Docker.app/Contents/Resources/bin}"; do
+      if [ -n "$dbin" ] && [ -x "$dbin/docker" ]; then
         export PATH="$dbin:$PATH"
         return 0
       fi
@@ -349,11 +378,21 @@ docker_installed() { _ensure_docker_in_path; }
 docker_compose_ok() { docker compose version >/dev/null 2>&1; }
 docker_ready()     { docker info >/dev/null 2>&1; }
 
+_macos_sysctl() {
+  if command -v sysctl >/dev/null 2>&1; then
+    sysctl "$@"
+  elif [ -x /usr/sbin/sysctl ]; then
+    /usr/sbin/sysctl "$@"
+  else
+    return 1
+  fi
+}
+
 detect_arch() {
   local m
   m="$(uname -m)"
-  if [ "$HOST_OS" = "macos" ] && [ "$m" = "x86_64" ] && command -v sysctl >/dev/null 2>&1; then
-    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
+  if [ "$HOST_OS" = "macos" ] && [ "$m" = "x86_64" ]; then
+    if [ "$(_macos_sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
       m="arm64"
     fi
   fi
@@ -412,7 +451,7 @@ container_running() {
 docker_can_autostart() {
   case "$HOST_OS" in
     macos)
-      [ -d "/Applications/Docker.app" ] || [ -d "$HOME/Applications/Docker.app" ]
+      [ -d "/Applications/Docker.app" ] || { [ -n "${HOME:-}" ] && [ -d "$HOME/Applications/Docker.app" ]; }
       ;;
     linux)
       command -v systemctl >/dev/null 2>&1 && systemctl --user list-unit-files docker-desktop.service >/dev/null 2>&1
@@ -544,7 +583,7 @@ ensure_docker() {
       local app_path=""
       if [ -d "/Applications/Docker.app" ]; then
         app_path="/Applications/Docker.app"
-      elif [ -d "$HOME/Applications/Docker.app" ]; then
+      elif [ -n "${HOME:-}" ] && [ -d "$HOME/Applications/Docker.app" ]; then
         app_path="$HOME/Applications/Docker.app"
       fi
       if [ -n "$app_path" ]; then
@@ -594,8 +633,14 @@ setup_compose_env() {
   mkdir -p data/input data/output data/auxdata/static data/auxdata/gsw \
            data/auxdata/masks data/ancillary/METEO data/ancillary/ERA5 data/config
 
+  PORT="$(_resolve_configured_port)"
+  export POLYMER_PORT="$PORT"
+  URL="http://localhost:${PORT}"
   export POLYMER_HOST_DIR="$REPO_ROOT/data"
   export POLYMER_GUI_VERSION="${VERSION:-dev}"
+  compute_build_hashes
+  export POLYMER_DEPS_HASH="${CURRENT_DEPS_HASH:-unknown}"
+  export POLYMER_BUILD_HASH="${CURRENT_BUILD_HASH:-unknown}"
   local host_ram_mb=""
   host_ram_mb="$(detect_host_ram_mb 2>/dev/null || true)"
   if [ -n "$host_ram_mb" ]; then
@@ -614,17 +659,543 @@ setup_compose_env() {
 
 MIN_REQ_RAM_MB=7400
 REC_REQ_RAM_MB=15000
+MIN_BUILD_NOCACHE_MB=8704
+MIN_BUILD_FULL_MB=8192
+MIN_BUILD_CACHED_MB=6144
+MIN_BUILD_LIGHT_MB=1536
+MIN_RUNTIME_DATA_MB=512
+WARN_RUNTIME_DATA_MB=2048
+
+CURRENT_DEPS_HASH=""
+CURRENT_BUILD_HASH=""
+
+_sha256_16() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print substr($1,1,16)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print substr($1,1,16)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 | awk '{print substr($NF,1,16)}'
+  else
+    cksum | awk '{printf "%016x", $1}'
+  fi
+}
+
+_compute_build_hashes_shell() {
+  local df="$REPO_ROOT/docker/Dockerfile"
+  if [ ! -f "$df" ]; then
+    CURRENT_DEPS_HASH="unknown"
+    CURRENT_BUILD_HASH="unknown"
+    return 0
+  fi
+  local f rel
+  CURRENT_DEPS_HASH="$(
+    {
+      printf 'docker/Dockerfile:head\n'
+      awk '/^ARG POLYMER_GUI_VERSION/{exit} {print}' "$df" | tr -d '\r'
+      printf '\n'
+      for rel in environment.yml docker/conda-linux-aarch64.lock meson.build makefile pyproject.toml; do
+        f="$REPO_ROOT/$rel"
+        if [ -f "$f" ]; then
+          printf '%s\n' "$rel"
+          tr -d '\r' < "$f"
+          printf '\n'
+        fi
+      done
+      for d in polymer tools; do
+        if [ -d "$REPO_ROOT/$d" ]; then
+          (cd "$REPO_ROOT" && find "$d" -type f \
+            ! -path '*/__pycache__/*' ! -path '*/.*' \
+            ! -name '*.pyc' ! -name '*.pyo' ! -name '*.so' \
+            ! -name '*.pyd' ! -name '*.o' ! -name '*.c.tmp' \
+            | LC_ALL=C sort) | while IFS= read -r rel; do
+              [ -n "$rel" ] || continue
+              printf '%s\n' "$rel"
+              tr -d '\r' < "$REPO_ROOT/$rel"
+              printf '\n'
+            done
+        fi
+      done
+    } | _sha256_16
+  )"
+
+  CURRENT_BUILD_HASH="$(
+    {
+      printf 'deps:%s\n' "$CURRENT_DEPS_HASH"
+      printf 'docker/Dockerfile:tail\n'
+      awk '
+        /^ARG POLYMER_GUI_VERSION/{flag=1}
+        /^ARG POLYMER_DEPS_HASH/{flag=0}
+        flag{print}
+      ' "$df" | tr -d '\r'
+      printf '\n'
+      for rel in VERSION LICENCE.TXT docker/entrypoint.sh; do
+        f="$REPO_ROOT/$rel"
+        if [ -f "$f" ]; then
+          printf '%s\n' "$rel"
+          tr -d '\r' < "$f"
+          printf '\n'
+        fi
+      done
+      if [ -d "$REPO_ROOT/docker/app" ]; then
+        (cd "$REPO_ROOT" && find "docker/app" -type f \
+          ! -path '*/__pycache__/*' ! -path '*/.*' \
+          ! -name '*.pyc' ! -name '*.pyo' \
+          | LC_ALL=C sort) | while IFS= read -r rel; do
+            [ -n "$rel" ] || continue
+            printf '%s\n' "$rel"
+            tr -d '\r' < "$REPO_ROOT/$rel"
+            printf '\n'
+          done
+      fi
+    } | _sha256_16
+  )"
+}
+
+compute_build_hashes() {
+  if [ ! -f "$REPO_ROOT/docker/Dockerfile" ]; then
+    CURRENT_DEPS_HASH="unknown"
+    CURRENT_BUILD_HASH="unknown"
+    return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    local out=""
+    out="$(python3 - "$REPO_ROOT" 2>/dev/null <<'PYEOF' || true
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+df_path = root / "docker/Dockerfile"
+if not df_path.is_file():
+    print("unknown unknown")
+    raise SystemExit(0)
+df_lines = df_path.read_bytes().replace(b"\r", b"").splitlines(keepends=True)
+head_lines, tail_lines = [], []
+state = "head"
+for ln in df_lines:
+    if ln.startswith(b"ARG POLYMER_GUI_VERSION"):
+        state = "tail"
+    elif ln.startswith(b"ARG POLYMER_DEPS_HASH"):
+        state = "done"
+    if state == "head":
+        head_lines.append(ln)
+    elif state == "tail":
+        tail_lines.append(ln)
+
+def feed_file(h, rel_posix, path):
+    h.update(rel_posix.encode("utf-8") + b"\n")
+    h.update(path.read_bytes().replace(b"\r", b"") + b"\n")
+
+def skip_file(rel_posix, is_deps):
+    parts = rel_posix.split("/")
+    if "__pycache__" in parts or any(p.startswith(".") for p in parts):
+        return True
+    if rel_posix.endswith((".pyc", ".pyo")):
+        return True
+    if is_deps and rel_posix.endswith((".so", ".pyd", ".o", ".c.tmp")):
+        return True
+    return False
+
+hd = hashlib.sha256()
+hd.update(b"docker/Dockerfile:head\n" + b"".join(head_lines) + b"\n")
+for rel in ("environment.yml", "docker/conda-linux-aarch64.lock", "meson.build", "makefile", "pyproject.toml"):
+    p = root / rel
+    if p.is_file():
+        feed_file(hd, rel, p)
+for d in ("polymer", "tools"):
+    dp = root / d
+    if dp.is_dir():
+        rels = sorted(
+            p.relative_to(root).as_posix()
+            for p in dp.rglob("*")
+            if p.is_file()
+        )
+        for rel in rels:
+            if not skip_file(rel, True):
+                feed_file(hd, rel, root / rel)
+deps_hash = hd.hexdigest()[:16]
+
+hb = hashlib.sha256()
+hb.update(f"deps:{deps_hash}\n".encode("utf-8"))
+hb.update(b"docker/Dockerfile:tail\n" + b"".join(tail_lines) + b"\n")
+for rel in ("VERSION", "LICENCE.TXT", "docker/entrypoint.sh"):
+    p = root / rel
+    if p.is_file():
+        feed_file(hb, rel, p)
+app_dp = root / "docker/app"
+if app_dp.is_dir():
+    rels = sorted(
+        p.relative_to(root).as_posix()
+        for p in app_dp.rglob("*")
+        if p.is_file()
+    )
+    for rel in rels:
+        if not skip_file(rel, False):
+            feed_file(hb, rel, root / rel)
+build_hash = hb.hexdigest()[:16]
+print(f"{deps_hash} {build_hash}")
+PYEOF
+    )"
+    if [ -n "$out" ]; then
+      CURRENT_DEPS_HASH="${out%% *}"
+      CURRENT_BUILD_HASH="${out##* }"
+      return 0
+    fi
+  fi
+  _compute_build_hashes_shell
+}
+
+save_last_build_hash() {
+  compute_build_hashes
+  if [ -n "$CURRENT_BUILD_HASH" ] && [ "$CURRENT_BUILD_HASH" != "unknown" ]; then
+    mkdir -p "$REPO_ROOT/data/config" 2>/dev/null || true
+    printf 'DEPS_HASH=%s\nBUILD_HASH=%s\nVERSION=%s\n' \
+      "$CURRENT_DEPS_HASH" "$CURRENT_BUILD_HASH" "$VERSION" \
+      > "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" 2>/dev/null || true
+  fi
+}
+
+required_build_space_mb() {
+  local mode="${1:-none}"
+  case "$mode" in
+    forced_nocache) printf '%s' "$MIN_BUILD_NOCACHE_MB" ;;
+    missing|full)   printf '%s' "$MIN_BUILD_FULL_MB" ;;
+    forced)         printf '%s' "$MIN_BUILD_CACHED_MB" ;;
+    light)          printf '%s' "$MIN_BUILD_LIGHT_MB" ;;
+    *)              printf '0' ;;
+  esac
+}
+
+_df_free_mb() {
+  local target="${1:-$REPO_ROOT}"
+  while [ ! -e "$target" ] && [ "$target" != "/" ] && [ "$target" != "." ]; do
+    target="$(dirname "$target")"
+  done
+  [ -e "$target" ] || target="$REPO_ROOT"
+  local kb=""
+  kb="$(df -Pk "$target" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  case "$kb" in
+    ''|*[!0-9]*) return 1 ;;
+    *) printf '%s' "$((kb / 1024))" ;;
+  esac
+}
+
+detect_docker_host_path() {
+  if docker_installed && docker_ready; then
+    local rtos="" rdir=""
+    rtos="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
+    case "$rtos" in
+      *Docker\ Desktop*|*OrbStack*|*Colima*|*Rancher*) ;;
+      *)
+        rdir="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+        if [ -n "$rdir" ] && [ -e "$rdir" ]; then
+          printf '%s' "$rdir"
+          return 0
+        fi
+        ;;
+    esac
+  fi
+  local home_dir="${HOME:-}"
+  case "$HOST_OS" in
+    macos)
+      if [ -n "$home_dir" ]; then
+        local p
+        for p in \
+          "$home_dir/Library/Containers/com.docker.docker/Data" \
+          "$home_dir/.orbstack" \
+          "$home_dir/.colima" \
+          "$home_dir/Library/Application Support/rancher-desktop" \
+          "$home_dir"; do
+          if [ -e "$p" ]; then
+            printf '%s' "$p"
+            return 0
+          fi
+        done
+      fi
+      ;;
+    linux)
+      local p
+      for p in \
+        "${home_dir:+$home_dir/.docker/desktop}" \
+        "${home_dir:+$home_dir/.local/share/docker}" \
+        "/var/lib/docker" \
+        "/var/lib"; do
+        if [ -n "$p" ] && [ -e "$p" ]; then
+          printf '%s' "$p"
+          return 0
+        fi
+      done
+      ;;
+    wsl|windows)
+      local p
+      for p in "/mnt/c" "/c"; do
+        if [ -d "$p" ]; then
+          printf '%s' "$p"
+          return 0
+        fi
+      done
+      ;;
+  esac
+  printf '%s' "$REPO_ROOT"
+}
+
+detect_docker_host_free_mb() {
+  _df_free_mb "$(detect_docker_host_path)"
+}
+
+detect_data_free_mb() {
+  _df_free_mb "$REPO_ROOT/data"
+}
+
+detect_docker_vm_free_mb() {
+  docker_ready || return 1
+  local rtos="" rdir=""
+  rtos="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
+  case "$rtos" in
+    *Docker\ Desktop*|*OrbStack*|*Colima*|*Rancher*) ;;
+    *)
+      rdir="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+      if [ -n "$rdir" ] && [ -d "$rdir" ]; then
+        _df_free_mb "$rdir"
+        return $?
+      fi
+      ;;
+  esac
+  local probe_img=""
+  if docker image inspect polymer-gui:local >/dev/null 2>&1; then
+    probe_img="polymer-gui:local"
+  elif docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
+    probe_img="$BASE_IMAGE"
+  else
+    return 1
+  fi
+  local vm_kb=""
+  vm_kb="$(docker run --rm --entrypoint df "$probe_img" -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  case "$vm_kb" in
+    ''|*[!0-9]*) return 1 ;;
+    *) printf '%s' "$((vm_kb / 1024))" ;;
+  esac
+}
+
+detect_anticipated_rebuild_before_docker() {
+  local force_build="${1:-auto}"
+  case "$force_build" in
+    missing|full|light|forced|forced_nocache|none)
+      printf '%s' "$force_build"
+      return 0
+      ;;
+    nocache)
+      printf 'forced_nocache'
+      return 0
+      ;;
+    always)
+      compute_build_hashes
+      if [ -f "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" ]; then
+        local saved_deps=""
+        saved_deps="$(awk -F= '/^DEPS_HASH=/{print $2; exit}' "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" 2>/dev/null || true)"
+        if [ -n "$saved_deps" ] && [ "$saved_deps" != "unknown" ] && [ "$saved_deps" = "$CURRENT_DEPS_HASH" ]; then
+          printf 'forced'
+          return 0
+        fi
+      fi
+      printf 'full'
+      return 0
+      ;;
+  esac
+
+  if docker_installed && docker_ready; then
+    detect_rebuild_mode "$force_build"
+    return 0
+  fi
+
+  compute_build_hashes
+  if [ -f "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" ]; then
+    local saved_deps="" saved_build=""
+    saved_deps="$(awk -F= '/^DEPS_HASH=/{print $2; exit}' "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" 2>/dev/null || true)"
+    saved_build="$(awk -F= '/^BUILD_HASH=/{print $2; exit}' "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" 2>/dev/null || true)"
+    if [ -n "$saved_build" ] && [ "$saved_build" != "unknown" ] && [ "$saved_build" = "$CURRENT_BUILD_HASH" ]; then
+      printf 'none'
+      return 0
+    fi
+    if [ -n "$saved_deps" ] && [ "$saved_deps" != "unknown" ] && [ "$saved_deps" = "$CURRENT_DEPS_HASH" ]; then
+      printf 'light'
+      return 0
+    fi
+    printf 'full'
+    return 0
+  fi
+
+  # Fresh installation that has never completed first-run setup
+  if [ ! -f "$REPO_ROOT/data/config/.polymer_licence_accepted" ]; then
+    printf 'missing'
+    return 0
+  fi
+  printf 'none'
+}
+
+detect_rebuild_mode() {
+  local force_build="${1:-auto}"
+  case "$force_build" in
+    missing|full|light|forced|forced_nocache|none)
+      printf '%s' "$force_build"
+      return 0
+      ;;
+    nocache)
+      printf 'forced_nocache'
+      return 0
+      ;;
+  esac
+
+  if ! docker image inspect polymer-gui:local >/dev/null 2>&1; then
+    printf 'missing'
+    return 0
+  fi
+
+  compute_build_hashes
+  local img_deps="" img_build=""
+  img_deps="$(docker image inspect -f '{{index .Config.Labels "org.polymer.deps_hash"}}' polymer-gui:local 2>/dev/null | tr -d '[:space:]' || true)"
+  img_build="$(docker image inspect -f '{{index .Config.Labels "org.polymer.build_hash"}}' polymer-gui:local 2>/dev/null | tr -d '[:space:]' || true)"
+  case "$img_deps" in '<no'*|unknown) img_deps="" ;; esac
+  case "$img_build" in '<no'*|unknown) img_build="" ;; esac
+
+  if [ "$force_build" = "always" ]; then
+    if [ -n "$img_deps" ] && [ -n "$CURRENT_DEPS_HASH" ] && [ "$CURRENT_DEPS_HASH" != "unknown" ] && [ "$img_deps" = "$CURRENT_DEPS_HASH" ]; then
+      printf 'forced'
+    else
+      local img_created=""
+      img_created="$(docker image inspect -f '{{.Created}}' polymer-gui:local 2>/dev/null | tr -d '[:space:]' || true)"
+      if [ -z "$img_created" ]; then
+        printf 'forced'
+      else
+        printf 'full'
+      fi
+    fi
+    return 0
+  fi
+
+  if [ -n "$img_build" ] && [ -n "$CURRENT_BUILD_HASH" ] && [ "$CURRENT_BUILD_HASH" != "unknown" ]; then
+    if [ "$img_build" = "$CURRENT_BUILD_HASH" ]; then
+      printf 'none'
+    elif [ -n "$img_deps" ] && [ "$img_deps" = "$CURRENT_DEPS_HASH" ]; then
+      printf 'light'
+    else
+      printf 'full'
+    fi
+    return 0
+  fi
+
+  # Legacy image without hash labels (or mocked docker in tests): compare Created timestamp and version
+  local img_created=""
+  img_created="$(docker image inspect -f '{{.Created}}' polymer-gui:local 2>/dev/null | tr -d '[:space:]' || true)"
+  if [ -z "$img_created" ]; then
+    printf 'none'
+    return 0
+  fi
+
+  if command -v python3 >/dev/null 2>&1; then
+    local legacy_mode=""
+    legacy_mode="$(python3 - "$REPO_ROOT" "$img_created" "$VERSION" \
+      "$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' polymer-gui:local 2>/dev/null || true)" 2>/dev/null <<'PYEOF' || true
+import datetime, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+raw_ts = sys.argv[2].strip()
+cur_ver = sys.argv[3].strip()
+env_lines = sys.argv[4].splitlines()
+
+img_ver = ""
+for ln in env_lines:
+    if ln.startswith("POLYMER_GUI_VERSION="):
+        img_ver = ln.split("=", 1)[1].strip()
+        break
+
+ts = raw_ts.rstrip("Z")
+if "." in ts:
+    base, frac = ts.split(".", 1)
+    for sep in ("+", "-"):
+        if sep in frac:
+            frac = frac.split(sep, 1)[0]
+    ts = f"{base}.{(frac + '000000')[:6]}"
+try:
+    dt = datetime.datetime.fromisoformat(ts).replace(tzinfo=datetime.timezone.utc)
+    img_epoch = dt.timestamp()
+except Exception:
+    print("none")
+    raise SystemExit(0)
+
+def newest_mtime(paths):
+    m = 0.0
+    for p in paths:
+        if p.is_file():
+            rel = p.relative_to(root).as_posix()
+            if "__pycache__" in rel or rel.endswith((".pyc", ".pyo", ".so", ".pyd", ".o")):
+                continue
+            try:
+                st = p.stat().st_mtime
+                if st > m:
+                    m = st
+            except OSError:
+                pass
+    return m
+
+deps_candidates = [root / r for r in ("docker/Dockerfile", "environment.yml", "docker/conda-linux-aarch64.lock", "meson.build", "makefile", "pyproject.toml")]
+for d in ("polymer", "tools"):
+    if (root / d).is_dir():
+        deps_candidates.extend((root / d).rglob("*"))
+if newest_mtime(deps_candidates) > img_epoch + 2.0:
+    print("full")
+    raise SystemExit(0)
+
+app_candidates = [root / r for r in ("VERSION", "LICENCE.TXT", "docker/entrypoint.sh")]
+if (root / "docker/app").is_dir():
+    app_candidates.extend((root / "docker/app").rglob("*"))
+if (img_ver and cur_ver and img_ver != cur_ver) or newest_mtime(app_candidates) > img_epoch + 2.0:
+    print("light")
+    raise SystemExit(0)
+
+print("none")
+PYEOF
+    )"
+    if [ -n "$legacy_mode" ]; then
+      printf '%s' "$legacy_mode"
+      return 0
+    fi
+  fi
+  printf 'none'
+}
+
+_describe_rebuild_reason() {
+  local mode="$1"
+  case "$mode" in
+    missing)        msg "initial Docker image build" "prima costruzione dell'immagine Docker" ;;
+    full)           msg "dependency / environment rebuild" "rebuild delle dipendenze / ambiente" ;;
+    forced)         msg "requested image rebuild" "ricostruzione immagine richiesta" ;;
+    forced_nocache) msg "clean rebuild (--no-cache)" "ricostruzione completa (--no-cache)" ;;
+    light)          msg "Polymer-GUI app layer update" "aggiornamento layer applicazione Polymer-GUI" ;;
+    *)              msg "startup" "avvio" ;;
+  esac
+}
+
+_prune_docker_space_for_build() {
+  local mode="${1:-full}"
+  docker_ready || return 0
+  docker image prune -f >/dev/null 2>&1 || true
+  if [ "$mode" = "light" ]; then
+    docker builder prune -f --filter "until=24h" >/dev/null 2>&1 || true
+  else
+    docker builder prune -af >/dev/null 2>&1 || true
+  fi
+}
 
 detect_host_ram_mb() {
+  case "${POLYMER_HOST_RAM_MB:-}" in
+    ''|0|*[!0-9]*) ;;
+    *) printf '%s' "$POLYMER_HOST_RAM_MB"; return 0 ;;
+  esac
   local mb=""
   case "$HOST_OS" in
     macos)
-      if command -v sysctl >/dev/null 2>&1; then
-        local bytes=""
-        bytes="$(sysctl -n hw.memsize 2>/dev/null || true)"
-        if [ -n "$bytes" ] && [ "$bytes" -gt 0 ] 2>/dev/null; then
-          mb=$((bytes / 1048576))
-        fi
+      local bytes=""
+      bytes="$(_macos_sysctl -n hw.memsize 2>/dev/null || true)"
+      if [ -n "$bytes" ] && [ "$bytes" -gt 0 ] 2>/dev/null; then
+        mb=$((bytes / 1048576))
       fi
       ;;
     linux)
@@ -679,19 +1250,114 @@ _confirm_low_requirement() {
   return 1
 }
 
+check_host_disk_space() {
+  local mode="${1:-none}"
+  local req_mb=""
+  req_mb="$(required_build_space_mb "$mode")"
+
+  local data_free_mb=""
+  data_free_mb="$(detect_data_free_mb 2>/dev/null || true)"
+  case "$data_free_mb" in
+    ''|*[!0-9]*) ;;
+    *)
+      local data_free_gb=""
+      data_free_gb="$(_fmt_gb_from_mb "$data_free_mb")"
+      if [ "$data_free_mb" -lt "$MIN_RUNTIME_DATA_MB" ]; then
+        echo "${C_RED}× $(msg "Critically low disk space in $REPO_ROOT/data: only ${data_free_gb} GB free (>= 0.5 GB required)." "Spazio disco critico in $REPO_ROOT/data: solo ${data_free_gb} GB liberi (richiesti >= 0.5 GB).")${C_RESET}"
+        _confirm_low_requirement "Continue with critically low data disk space?" "Continuare con spazio disco dati insufficiente?" || return 1
+      elif [ "$data_free_mb" -lt "$WARN_RUNTIME_DATA_MB" ]; then
+        echo "${C_YELLOW}! $(msg "Low free disk space on host (${data_free_gb} GB in $REPO_ROOT/data)." "Poco spazio libero su disco host (${data_free_gb} GB in $REPO_ROOT/data).")${C_RESET}"
+      fi
+      ;;
+  esac
+
+  if [ "$req_mb" -gt 0 ] 2>/dev/null; then
+    local host_free_mb="" req_gb="" reason=""
+    host_free_mb="$(detect_docker_host_free_mb 2>/dev/null || true)"
+    case "$host_free_mb" in
+      ''|*[!0-9]*) return 0 ;;
+    esac
+    req_gb="$(_fmt_gb_from_mb "$req_mb")"
+    reason="$(_describe_rebuild_reason "$mode")"
+    if [ "$host_free_mb" -lt "$req_mb" ]; then
+      if docker_installed && docker_ready; then
+        echo "${C_YELLOW}! $(msg "Host disk has $(_fmt_gb_from_mb "$host_free_mb") GB free (${req_gb} GB needed for ${reason}); pruning unused Docker cache..." "Il disco host ha $(_fmt_gb_from_mb "$host_free_mb") GB liberi (servono ${req_gb} GB per ${reason}); pulizia cache Docker inutilizzata...")${C_RESET}"
+        _prune_docker_space_for_build "$mode"
+        host_free_mb="$(detect_docker_host_free_mb 2>/dev/null || printf '%s' "$host_free_mb")"
+      fi
+    fi
+    local host_free_gb=""
+    host_free_gb="$(_fmt_gb_from_mb "$host_free_mb")"
+    if [ "$host_free_mb" -lt "$req_mb" ]; then
+      local host_path=""
+      host_path="$(detect_docker_host_path)"
+      echo "${C_RED}× $(msg "Insufficient host disk space for ${reason}: ${host_free_gb} GB free on ${host_path}, at least ${req_gb} GB required." "Spazio su disco insufficiente sul computer per ${reason}: ${host_free_gb} GB liberi su ${host_path}, richiesti almeno ${req_gb} GB.")${C_RESET}"
+      echo "  $(msg "Free disk space on your computer (or run 'docker system prune') before starting the build." "Libera spazio sul disco del computer (o esegui 'docker system prune') prima di avviare la build.")"
+      _confirm_low_requirement "Proceed with build anyway despite insufficient host disk space?" "Procedere comunque con la build nonostante lo spazio su disco insufficiente?" || return 1
+    else
+      echo "${C_GREEN}✓ $(msg "Host disk space for ${reason}: ${host_free_gb} GB free (>= ${req_gb} GB required)" "Spazio disco host per ${reason}: ${host_free_gb} GB liberi (>= ${req_gb} GB richiesti)")${C_RESET}"
+    fi
+  fi
+  return 0
+}
+
 check_host_requirements() {
+  local build_mode="${1:-none}"
   local host_mb="" host_gb=""
   host_mb="$(detect_host_ram_mb 2>/dev/null || true)"
-  [ -n "$host_mb" ] || return 0
-  host_gb="$(_fmt_gb_from_mb "$host_mb")"
+  if [ -n "$host_mb" ]; then
+    export POLYMER_HOST_RAM_MB="$host_mb"
+    host_gb="$(_fmt_gb_from_mb "$host_mb")"
+    if [ "$host_mb" -lt "$MIN_REQ_RAM_MB" ]; then
+      echo "${C_RED}× $(msg "Host RAM is ${host_gb} GB — Polymer requires at least 8 GB of RAM (16+ GB recommended)." "La RAM del computer e' ${host_gb} GB — Polymer richiede almeno 8 GB di RAM (16+ GB consigliati).")${C_RESET}"
+      _confirm_low_requirement "Continue anyway (processing will likely fail)?" "Continuare comunque (l'elaborazione potrebbe fallire)?" || return 1
+    elif [ "$host_mb" -lt "$REC_REQ_RAM_MB" ]; then
+      echo "${C_YELLOW}• $(msg "Host RAM: ${host_gb} GB (8 GB minimum met; 16+ GB recommended for large scenes)." "RAM del computer: ${host_gb} GB (minimo 8 GB soddisfatto; 16+ GB consigliati per scene grandi).")${C_RESET}"
+    else
+      echo "${C_GREEN}✓ $(msg "Host RAM: ${host_gb} GB" "RAM del computer: ${host_gb} GB")${C_RESET}"
+    fi
+  fi
 
-  if [ "$host_mb" -lt "$MIN_REQ_RAM_MB" ]; then
-    echo "${C_RED}× $(msg "Host RAM is ${host_gb} GB — Polymer requires at least 8 GB of RAM (16+ GB recommended)." "La RAM del computer e' ${host_gb} GB — Polymer richiede almeno 8 GB di RAM (16+ GB consigliati).")${C_RESET}"
-    _confirm_low_requirement "Continue anyway (processing will likely fail)?" "Continuare comunque (l'elaborazione potrebbe fallire)?" || return 1
-  elif [ "$host_mb" -lt "$REC_REQ_RAM_MB" ]; then
-    echo "${C_YELLOW}• $(msg "Host RAM: ${host_gb} GB (8 GB minimum met; 16+ GB recommended for large scenes)." "RAM del computer: ${host_gb} GB (minimo 8 GB soddisfatto; 16+ GB consigliati per scene grandi).")${C_RESET}"
+  if [ "$build_mode" != "none" ]; then
+    check_host_disk_space "$build_mode" || return 1
+  fi
+  return 0
+}
+
+check_docker_build_space() {
+  local mode="${1:-none}"
+  local req_mb=""
+  req_mb="$(required_build_space_mb "$mode")"
+  [ "$req_mb" -gt 0 ] 2>/dev/null || return 0
+
+  # Verify host drive again (now with Docker running so pruning can reclaim space if tight)
+  check_host_disk_space "$mode" || return 1
+
+  local vm_free_mb=""
+  vm_free_mb="$(detect_docker_vm_free_mb 2>/dev/null || true)"
+  case "$vm_free_mb" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+
+  local prune_thresh=$(( req_mb + 1024 ))
+  local req_gb="" reason=""
+  req_gb="$(_fmt_gb_from_mb "$req_mb")"
+  reason="$(_describe_rebuild_reason "$mode")"
+
+  if [ "$vm_free_mb" -lt "$prune_thresh" ]; then
+    echo "${C_YELLOW}! $(msg "Low free space inside Docker storage ($(_fmt_gb_from_mb "$vm_free_mb") GB); pruning unused build cache before building..." "Poco spazio libero nello storage Docker ($(_fmt_gb_from_mb "$vm_free_mb") GB); pulizia cache di build inutilizzata prima di iniziare...")${C_RESET}"
+    _prune_docker_space_for_build "$mode"
+    vm_free_mb="$(detect_docker_vm_free_mb 2>/dev/null || printf '%s' "$vm_free_mb")"
+  fi
+
+  local vm_free_gb=""
+  vm_free_gb="$(_fmt_gb_from_mb "$vm_free_mb")"
+  if [ "$vm_free_mb" -lt "$req_mb" ]; then
+    echo "${C_RED}× $(msg "Docker storage has only ${vm_free_gb} GB free (${req_gb} GB required for ${reason})." "Lo storage Docker ha solo ${vm_free_gb} GB liberi (servono ${req_gb} GB per ${reason}).")${C_RESET}"
+    echo "  $(msg "Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free Docker disk space (docker system prune)." "Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources, oppure libera spazio Docker (docker system prune).")"
+    _confirm_low_requirement "Attempt build anyway?" "Provare comunque la build?" || return 1
   else
-    echo "${C_GREEN}✓ $(msg "Host RAM: ${host_gb} GB" "RAM del computer: ${host_gb} GB")${C_RESET}"
+    echo "${C_GREEN}✓ $(msg "Docker build storage: ${vm_free_gb} GB free (>= ${req_gb} GB required)" "Storage Docker per la build: ${vm_free_gb} GB liberi (>= ${req_gb} GB richiesti)")${C_RESET}"
   fi
   return 0
 }
@@ -725,39 +1391,82 @@ check_docker_requirements() {
     fi
   fi
 
-  # Disk space check on host data mount and Docker VM before building/starting.
-  local host_free_mb=""
-  host_free_mb="$(df -Pm "$REPO_ROOT/data" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
-  case "$host_free_mb" in
-    ''|*[!0-9]*) ;;
-    *)
-      if [ "$host_free_mb" -lt 1536 ]; then
-        local host_free_gb=""
-        host_free_gb="$(_fmt_gb_from_mb "$host_free_mb")"
-        echo "${C_YELLOW}! $(msg "Low free disk space on host (${host_free_gb} GB in $REPO_ROOT/data)." "Poco spazio libero su disco host (${host_free_gb} GB in $REPO_ROOT/data).")${C_RESET}"
-      fi
-      ;;
-  esac
+  local mode=""
+  mode="$(detect_rebuild_mode "$force_build")"
+  if [ "$mode" = "none" ]; then
+    check_host_disk_space "none" || return 1
+  else
+    check_docker_build_space "$mode" || return 1
+  fi
+  return 0
+}
 
-  if [ "$force_build" = "always" ] || ! docker image inspect polymer-gui:local >/dev/null 2>&1; then
-    local vm_avail_kb=""
-    vm_avail_kb="$(docker run --rm --entrypoint df "$BASE_IMAGE" -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
-    case "$vm_avail_kb" in
-      ''|*[!0-9]*) ;;
-      *)
-        if [ "$vm_avail_kb" -lt 6291456 ]; then
-          echo "${C_YELLOW}! $(msg "Low free space inside Docker storage ($((vm_avail_kb / 1024)) MB); pruning unused build cache before building..." "Poco spazio libero nello storage Docker ($((vm_avail_kb / 1024)) MB); pulizia cache di build prima di iniziare...")${C_RESET}"
-          docker image prune -f >/dev/null 2>&1 || true
-          docker builder prune -af >/dev/null 2>&1 || true
-          vm_avail_kb="$(docker run --rm --entrypoint df "$BASE_IMAGE" -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+_is_port_bound_on_host() {
+  local p="${1:-$PORT}"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$p" 2>/dev/null <<'PYEOF'
+import socket, sys
+port = int(sys.argv[1])
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.settimeout(0.25)
+try:
+    rc = s.connect_ex(("127.0.0.1", port))
+finally:
+    s.close()
+raise SystemExit(0 if rc == 0 else 1)
+PYEOF
+    return $?
+  fi
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
+check_port_and_mounts() {
+  if [ -f "$REPO_ROOT/data/config/dirs.env" ]; then
+    _resolve_host_dirs
+    local role dir_val parent_dir
+    for role in input output; do
+      [ "$role" = "input" ] && dir_val="$HOST_INPUT_DIR" || dir_val="$HOST_OUTPUT_DIR"
+      if [ ! -d "$dir_val" ]; then
+        parent_dir="$(dirname "$dir_val")"
+        if [ ! -d "$parent_dir" ]; then
+          echo "${C_RED}× $(msg "Configured ${role} folder parent does not exist (disconnected drive?): ${dir_val}" "La cartella superiore di ${role} configurata non esiste (disco esterno scollegato?): ${dir_val}")${C_RESET}"
+          echo "  $(msg "Reconnect the drive or run './start-polymer.command folders' to update/reset folders." "Ricollega il disco oppure esegui './start-polymer.command folders' per aggiornare o ripristinare le cartelle.")"
+          _confirm_low_requirement "Continue anyway?" "Continuare comunque?" || return 1
+        else
+          mkdir -p "$dir_val" 2>/dev/null || true
         fi
-        if [ -n "$vm_avail_kb" ] && [ "$vm_avail_kb" -lt 5242880 ] 2>/dev/null; then
-          echo "${C_RED}× $(msg "Docker storage has only $((vm_avail_kb / 1024)) MB free (~5.5+ GB needed to build the image)." "Lo storage Docker ha solo $((vm_avail_kb / 1024)) MB liberi (servono ~5.5+ GB per costruire l'immagine).")${C_RESET}"
-          echo "  $(msg "Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free disk space." "Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources o libera spazio.")"
-          _confirm_low_requirement "Attempt build anyway?" "Provare comunque la build?" || return 1
-        fi
-        ;;
-    esac
+      fi
+    done
+  fi
+
+  if ! container_running && _is_port_bound_on_host "$PORT"; then
+    echo "${C_RED}× $(msg "Local port 127.0.0.1:${PORT} is already in use by another application." "La porta locale 127.0.0.1:${PORT} e' gia' occupata da un'altra applicazione.")${C_RESET}"
+    echo "  $(msg "Close the application using port ${PORT}, or start with POLYMER_PORT=8502 ./start-polymer.command start" "Chiudi l'applicazione che usa la porta ${PORT}, oppure avvia con POLYMER_PORT=8502 ./start-polymer.command start")"
+    _confirm_low_requirement "Try starting container on port ${PORT} anyway?" "Provare comunque ad avviare il container sulla porta ${PORT}?" || return 1
+  fi
+  return 0
+}
+
+_confirm_interrupt_active_jobs() {
+  local action_en="$1" action_it="$2"
+  if _active_jobs_running; then
+    echo "${C_YELLOW}! $(msg "Active or queued Polymer jobs are currently running in the container." "Ci sono elaborazioni Polymer attive o in coda nel container.")${C_RESET}"
+    if [ -t 0 ]; then
+      printf "%s" "${C_BOLD}$(msg "${action_en} and interrupt running jobs? [y/N]: " "${action_it} interrompendo i job in corso? [s/N]: ")${C_RESET}"
+      local ans=""
+      IFS= read -r ans || true
+      case "$ans" in
+        y|Y|yes|YES|s|S|si|SI) return 0 ;;
+        *)
+          echo "${C_DIM}$(msg "Operation cancelled." "Operazione annullata.")${C_RESET}"
+          return 1
+          ;;
+      esac
+    fi
   fi
   return 0
 }
@@ -840,50 +1549,114 @@ wait_healthy() {
 do_start() {
   local force_build="${1:-auto}"
   rm -f "$SHUTDOWN_REQ_FILE" "$OPEN_FOLDER_REQ_FILE" "$OPEN_FOLDER_ACK_FILE"
-  check_host_requirements || return 1
+
+  # Phase 1: check host RAM and host disk space BEFORE launching Docker Desktop or downloading anything.
+  local anticipated_mode=""
+  anticipated_mode="$(detect_anticipated_rebuild_before_docker "$force_build")"
+  check_host_requirements "$anticipated_mode" || return 1
+
   ensure_docker || return 1
   setup_compose_env
-  prepull_base || return 1
-  check_docker_requirements "$force_build" || return 1
 
-  local up_flags=(-d --build)
-  if [ "$force_build" = "always" ] || ! docker image inspect polymer-gui:local >/dev/null 2>&1; then
-    echo "${C_TEAL}▸ $(msg "Building & starting container (first run 10-20 min, later runs a few seconds)..." "Build e avvio container (primo avvio 10-20 min, successivi pochi secondi)...")${C_RESET}"
-  else
-    echo "${C_TEAL}▸ $(msg "Starting Polymer container..." "Avvio container Polymer...")${C_RESET}"
-  fi
+  # Phase 2: inspect local image state now that Docker is ready.
+  local rebuild_mode=""
+  rebuild_mode="$(detect_rebuild_mode "$force_build")"
 
-  local ok=0
-  for attempt in 1 2; do
-    if docker compose "${COMPOSE_ARGS[@]}" up "${up_flags[@]}"; then ok=1; break; fi
-    if [ "$attempt" -eq 1 ]; then
-      echo "${C_YELLOW}! $(msg "Attempt 1 failed; freeing unused Docker build cache and retrying in 5 s..." "Tentativo 1 fallito; pulizia cache di build Docker inutilizzata e nuovo tentativo tra 5 s...")${C_RESET}"
-      docker image prune -f >/dev/null 2>&1 || true
-      docker builder prune -af >/dev/null 2>&1 || true
-      local avail_kb=""
-      avail_kb="$(docker run --rm --entrypoint df "$BASE_IMAGE" -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
-      if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 8388608 ] 2>/dev/null; then
-        docker compose "${COMPOSE_ARGS[@]}" down >/dev/null 2>&1 || true
-        docker image rm -f polymer-gui:local >/dev/null 2>&1 || true
-        docker builder prune -af >/dev/null 2>&1 || true
-      fi
-      sleep 5
+  if [ "$rebuild_mode" != "none" ] && container_running; then
+    if [ "$force_build" = "always" ] || [ "$force_build" = "nocache" ]; then
+      _confirm_interrupt_active_jobs "Rebuild image" "Ricostruire l'immagine" || return 1
+    elif _active_jobs_running; then
+      echo "${C_RED}× $(msg "Active or queued Polymer jobs are running. Wait for completion before rebuilding." "Ci sono job Polymer attivi o in coda. Attendi il completamento prima del rebuild.")${C_RESET}" >&2
+      return 1
     fi
-  done
-  if [ "$ok" -ne 1 ]; then
-    echo "${C_RED}× $(msg "docker compose up failed. If you saw 'No space left on device', increase Docker Desktop's Virtual disk limit (Settings -> Resources)." "docker compose up fallito. Se hai visto 'No space left on device', aumenta il limite disco virtuale di Docker Desktop (Settings -> Resources).")${C_RESET}"
-    return 1
   fi
 
-  docker image prune -f >/dev/null 2>&1 || true
+  local had_probe_before_pull=0
+  if docker image inspect polymer-gui:local >/dev/null 2>&1 || docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
+    had_probe_before_pull=1
+  fi
+
+  check_docker_requirements "$rebuild_mode" || return 1
+  check_port_and_mounts || return 1
+
+  if [ "$rebuild_mode" != "none" ]; then
+    prepull_base || return 1
+    # If neither polymer-gui:local nor BASE_IMAGE was cached before prepull_base, check Docker VM storage now before building.
+    if [ "$had_probe_before_pull" -eq 0 ]; then
+      check_docker_build_space "$rebuild_mode" || return 1
+    fi
+
+    case "$rebuild_mode" in
+      missing)
+        echo "${C_TEAL}▸ $(msg "Building Polymer Docker image for the first time (10-20 min)..." "Costruzione iniziale dell'immagine Docker di Polymer (10-20 min)...")${C_RESET}"
+        ;;
+      light)
+        echo "${C_TEAL}▸ $(msg "Updating Polymer web interface layer (conda cache reused, a few seconds)..." "Aggiornamento layer interfaccia web Polymer (cache conda riutilizzata, pochi secondi)...")${C_RESET}"
+        ;;
+      forced_nocache)
+        echo "${C_TEAL}▸ $(msg "Rebuilding Polymer Docker image from scratch (--no-cache, 10-20 min)..." "Ricostruzione completa da zero dell'immagine Docker (--no-cache, 10-20 min)...")${C_RESET}"
+        ;;
+      *)
+        echo "${C_TEAL}▸ $(msg "Rebuilding Polymer Docker image..." "Ricostruzione immagine Docker di Polymer...")${C_RESET}"
+        ;;
+    esac
+
+    local build_flags=()
+    if [ "$rebuild_mode" = "forced_nocache" ]; then
+      build_flags+=(--no-cache)
+    fi
+
+    local build_ok=0
+    for attempt in 1 2; do
+      if docker compose "${COMPOSE_ARGS[@]}" build ${build_flags[@]+"${build_flags[@]}"}; then
+        build_ok=1
+        break
+      fi
+      if [ "$attempt" -eq 1 ]; then
+        echo "${C_YELLOW}! $(msg "Build attempt 1 failed; freeing unused Docker build cache and retrying in 5 s..." "Tentativo di build 1 fallito; pulizia cache di build Docker inutilizzata e nuovo tentativo tra 5 s...")${C_RESET}"
+        _prune_docker_space_for_build "$rebuild_mode"
+        sleep 5
+      fi
+    done
+    if [ "$build_ok" -ne 1 ]; then
+      echo "${C_RED}× $(msg "Docker image build failed. If you saw 'No space left on device', increase Docker Desktop's Virtual disk limit (Settings -> Resources) or free disk space." "Build dell'immagine Docker fallita. Se hai visto 'No space left on device', aumenta il limite disco virtuale di Docker Desktop (Settings -> Resources) o libera spazio.")${C_RESET}"
+      return 1
+    fi
+
+    save_last_build_hash
+    docker image prune -f >/dev/null 2>&1 || true
+
+    echo "${C_TEAL}▸ $(msg "Starting Polymer container..." "Avvio container Polymer...")${C_RESET}"
+    if ! docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate; then
+      echo "${C_RED}× $(msg "Failed to start Polymer container." "Impossibile avviare il container Polymer.")${C_RESET}"
+      return 1
+    fi
+  else
+    save_last_build_hash
+    if container_running; then
+      echo "${C_GREEN}✓ $(msg "Polymer container is already running and up to date." "Il container Polymer e' gia' attivo e aggiornato.")${C_RESET}"
+    else
+      echo "${C_TEAL}▸ $(msg "Starting Polymer container (image up to date)..." "Avvio container Polymer (immagine aggiornata)...")${C_RESET}"
+      if ! docker compose "${COMPOSE_ARGS[@]}" up -d; then
+        echo "${C_RED}× $(msg "Failed to start Polymer container." "Impossibile avviare il container Polymer.")${C_RESET}"
+        return 1
+      fi
+    fi
+  fi
+
   wait_healthy || return 1
   open_browser
   return 0
 }
 
 do_stop() {
+  local skip_confirm=0
+  [ "${1:-}" = "--force" ] && skip_confirm=1
   ensure_docker || return 1
   setup_compose_env
+  if [ "$skip_confirm" -eq 0 ]; then
+    _confirm_interrupt_active_jobs "Stop container" "Fermare il container" || return 1
+  fi
   echo "${C_TEAL}▸ $(msg "Stopping Polymer container..." "Arresto container Polymer...")${C_RESET}"
   docker compose "${COMPOSE_ARGS[@]}" down
   echo "${C_GREEN}✓ $(msg "Polymer stopped." "Polymer fermato.")${C_RESET}"
@@ -1012,7 +1785,7 @@ handle_web_shutdown() {
   if [ "$close_tab" -eq 1 ]; then
     _close_browser_tabs
   fi
-  do_stop || true
+  do_stop --force || true
   if [ "$quit_desktop" -eq 1 ]; then
     echo "${C_TEAL}▸ $(msg "Quitting Docker Desktop..." "Chiusura di Docker Desktop...")${C_RESET}"
     quit_docker_desktop
@@ -1135,10 +1908,16 @@ _poll_web_requests() {
 do_restart() {
   ensure_docker || return 1
   setup_compose_env
+  _confirm_interrupt_active_jobs "Restart container" "Riavviare il container" || return 1
+  check_port_and_mounts || return 1
   echo "${C_TEAL}▸ $(msg "Restarting Polymer container..." "Riavvio container Polymer...")${C_RESET}"
   if container_running; then
     docker compose "${COMPOSE_ARGS[@]}" restart
   else
+    if ! docker image inspect polymer-gui:local >/dev/null 2>&1; then
+      do_start auto
+      return $?
+    fi
     docker compose "${COMPOSE_ARGS[@]}" up -d
   fi
   wait_healthy || return 1
@@ -1243,7 +2022,7 @@ _apply_git_update() {
   fi
 
   if container_running; then
-    do_stop || true
+    do_stop --force || true
   fi
 
   local updated_ok=0
@@ -1337,7 +2116,7 @@ _apply_zip_update() {
   rm -rf "$src_dir/data"
 
   if container_running; then
-    do_stop || true
+    do_stop --force || true
   fi
 
   helper="$tmp_work/apply-update.sh"
@@ -1454,7 +2233,10 @@ do_update() {
     esac
   fi
 
+  # Verify host RAM & disk space BEFORE starting Docker, downloading files, or stopping the running container.
+  check_host_requirements "forced" || return 1
   ensure_docker || return 1
+  check_docker_build_space "forced" || return 1
 
   if [ -d "$REPO_ROOT/.git" ] && command -v git >/dev/null 2>&1; then
     _apply_git_update "$tag"
@@ -1470,6 +2252,165 @@ do_status() {
     docker stats --no-stream --format "  RAM: {{.MemUsage}} ({{.MemPerc}})  |  CPU: {{.CPUPerc}}" "$CONTAINER" 2>/dev/null || true
   else
     echo "${C_DIM}○ $(msg "Polymer STOPPED" "Polymer FERMO")${C_RESET}"
+  fi
+  local mode="" req_mb="" free_mb=""
+  mode="$(detect_rebuild_mode "auto")"
+  free_mb="$(detect_docker_vm_free_mb 2>/dev/null || detect_docker_host_free_mb 2>/dev/null || true)"
+  case "$mode" in
+    none)
+      echo "  $(msg "Image :" "Immagine :") ${C_GREEN}✓ $(msg "up to date (v$VERSION)" "aggiornata (v$VERSION)")${C_RESET}"
+      ;;
+    light)
+      req_mb="$(required_build_space_mb "light")"
+      echo "  $(msg "Image :" "Immagine :") ${C_YELLOW}• $(msg "app layer rebuild pending (~$(_fmt_gb_from_mb "$req_mb") GB required)" "aggiornamento layer app in attesa (~$(_fmt_gb_from_mb "$req_mb") GB richiesti)")${C_RESET}"
+      ;;
+    *)
+      req_mb="$(required_build_space_mb "full")"
+      echo "  $(msg "Image :" "Immagine :") ${C_YELLOW}○ $(msg "build/rebuild pending (~$(_fmt_gb_from_mb "$req_mb") GB required)" "build/rebuild necessaria (~$(_fmt_gb_from_mb "$req_mb") GB richiesti)")${C_RESET}"
+      ;;
+  esac
+  if [ -n "$free_mb" ]; then
+    echo "  $(msg "Disk  :" "Disco    :") $(_fmt_gb_from_mb "$free_mb") GB $(msg "free for Docker builds" "liberi per build Docker")"
+  fi
+}
+
+do_check() {
+  echo "${C_BTEAL}Polymer Docker — $(msg "Pre-flight System & Disk Space Check" "Verifica preventiva Sistema e Spazio Disco")${C_RESET} ${C_DIM}(v${VERSION})${C_RESET}"
+  echo "${C_DIM}$(printf '─%.0s' $(seq 1 64))${C_RESET}"
+  echo "  $(msg "Platform     " "Piattaforma  ") : ${HOST_OS} / ${HOST_ARCH}"
+
+  local ok_all=1
+  local host_mb=""
+  host_mb="$(detect_host_ram_mb 2>/dev/null || true)"
+  if [ -n "$host_mb" ]; then
+    local host_gb=""
+    host_gb="$(_fmt_gb_from_mb "$host_mb")"
+    if [ "$host_mb" -lt "$MIN_REQ_RAM_MB" ]; then
+      echo "  $(msg "Host RAM     " "RAM computer ") : ${C_RED}× ${host_gb} GB (< 8.0 GB $(msg "minimum" "minimi"))${C_RESET}"
+      ok_all=0
+    elif [ "$host_mb" -lt "$REC_REQ_RAM_MB" ]; then
+      echo "  $(msg "Host RAM     " "RAM computer ") : ${C_YELLOW}• ${host_gb} GB (8 GB OK; 16+ GB $(msg "recommended" "consigliati"))${C_RESET}"
+    else
+      echo "  $(msg "Host RAM     " "RAM computer ") : ${C_GREEN}✓ ${host_gb} GB${C_RESET}"
+    fi
+  fi
+
+  local host_disk_mb="" data_disk_mb=""
+  host_disk_mb="$(detect_docker_host_free_mb 2>/dev/null || true)"
+  data_disk_mb="$(detect_data_free_mb 2>/dev/null || true)"
+  if [ -n "$host_disk_mb" ]; then
+    local hd_gb=""
+    hd_gb="$(_fmt_gb_from_mb "$host_disk_mb")"
+    if [ "$host_disk_mb" -lt "$MIN_BUILD_FULL_MB" ]; then
+      echo "  $(msg "Host Disk    " "Disco host   ") : ${C_YELLOW}! ${hd_gb} GB $(msg "free on" "liberi su") $(detect_docker_host_path) (< 8.0 GB $(msg "for full rebuild" "per rebuild completo"))${C_RESET}"
+    else
+      echo "  $(msg "Host Disk    " "Disco host   ") : ${C_GREEN}✓ ${hd_gb} GB $(msg "free on" "liberi su") $(detect_docker_host_path)${C_RESET}"
+    fi
+  fi
+  if [ -n "$data_disk_mb" ]; then
+    local dd_gb=""
+    dd_gb="$(_fmt_gb_from_mb "$data_disk_mb")"
+    if [ "$data_disk_mb" -lt "$MIN_RUNTIME_DATA_MB" ]; then
+      echo "  $(msg "Data Folder  " "Disco dati   ") : ${C_RED}× ${dd_gb} GB $(msg "free in" "liberi in") $REPO_ROOT/data${C_RESET}"
+      ok_all=0
+    else
+      echo "  $(msg "Data Folder  " "Disco dati   ") : ${C_GREEN}✓ ${dd_gb} GB $(msg "free in" "liberi in") $REPO_ROOT/data${C_RESET}"
+    fi
+  fi
+
+  local mode=""
+  if ! docker_installed || ! docker_compose_ok; then
+    echo "  Docker        : ${C_RED}× $(msg "Docker / Compose not installed" "Docker / Compose non installato")${C_RESET}"
+    mode="$(detect_anticipated_rebuild_before_docker "auto")"
+    ok_all=0
+  elif ! docker_ready; then
+    echo "  Docker        : ${C_YELLOW}○ $(msg "Daemon stopped (start Polymer to launch Docker)" "Demone fermo (avvia Polymer per lanciare Docker)")${C_RESET}"
+    mode="$(detect_anticipated_rebuild_before_docker "auto")"
+  else
+    echo "  Docker        : ${C_GREEN}✓ $(msg "Running" "Attivo")${C_RESET}"
+    local d_mb=""
+    d_mb="$(detect_docker_ram_mb 2>/dev/null || true)"
+    if [ -n "$d_mb" ]; then
+      local d_gb=""
+      d_gb="$(_fmt_gb_from_mb "$d_mb")"
+      if [ "$d_mb" -lt "$MIN_REQ_RAM_MB" ]; then
+        echo "  Docker RAM    : ${C_RED}× ${d_gb} GB (< 8.0 GB $(msg "minimum" "minimi"))${C_RESET}"
+        ok_all=0
+      elif [ "$d_mb" -lt "$REC_REQ_RAM_MB" ]; then
+        echo "  Docker RAM    : ${C_YELLOW}• ${d_gb} GB (8 GB OK; 16+ GB $(msg "recommended" "consigliati"))${C_RESET}"
+      else
+        echo "  Docker RAM    : ${C_GREEN}✓ ${d_gb} GB${C_RESET}"
+      fi
+    fi
+
+    local vm_mb=""
+    vm_mb="$(detect_docker_vm_free_mb 2>/dev/null || true)"
+    if [ -n "$vm_mb" ]; then
+      local vm_gb=""
+      vm_gb="$(_fmt_gb_from_mb "$vm_mb")"
+      if [ "$vm_mb" -lt "$MIN_BUILD_FULL_MB" ]; then
+        echo "  Docker Disk   : ${C_YELLOW}! ${vm_gb} GB $(msg "free inside Docker storage" "liberi nello storage Docker")${C_RESET}"
+      else
+        echo "  Docker Disk   : ${C_GREEN}✓ ${vm_gb} GB $(msg "free inside Docker storage" "liberi nello storage Docker")${C_RESET}"
+      fi
+    fi
+    mode="$(detect_rebuild_mode "auto")"
+  fi
+
+  local req_mb="" eff_free_mb=""
+  req_mb="$(required_build_space_mb "$mode")"
+  eff_free_mb="${host_disk_mb:-}"
+  if docker_installed && docker_ready; then
+    local vm_chk=""
+    vm_chk="$(detect_docker_vm_free_mb 2>/dev/null || true)"
+    if [ -n "$vm_chk" ]; then
+      if [ -z "$eff_free_mb" ] || [ "$vm_chk" -lt "$eff_free_mb" ]; then
+        eff_free_mb="$vm_chk"
+      fi
+    fi
+  fi
+
+  case "$mode" in
+    none)
+      if ! docker_ready && [ ! -f "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" ]; then
+        if [ -n "$eff_free_mb" ] && [ "$eff_free_mb" -lt "$MIN_BUILD_FULL_MB" ]; then
+          echo "  $(msg "Build Status " "Stato build  ") : ${C_YELLOW}! $(msg "Docker stopped (if a full rebuild is needed: $(_fmt_gb_from_mb "$eff_free_mb") GB free < 8.0 GB)" "Docker fermo (se servisse rebuild completo: $(_fmt_gb_from_mb "$eff_free_mb") GB liberi < 8.0 GB)")${C_RESET}"
+        else
+          echo "  $(msg "Build Status " "Stato build  ") : ${C_GREEN}✓ $(msg "Verified when Docker starts (disk space ready even for full 8.0 GB rebuild)" "Verificato all'avvio di Docker (spazio sufficiente anche per rebuild da 8.0 GB)")${C_RESET}"
+        fi
+      else
+        echo "  $(msg "Build Status " "Stato build  ") : ${C_GREEN}✓ $(msg "No rebuild needed (image polymer-gui:local is current)" "Nessun rebuild necessario (immagine polymer-gui:local aggiornata)")${C_RESET}"
+      fi
+      ;;
+    *)
+      local req_gb="" reason=""
+      req_gb="$(_fmt_gb_from_mb "$req_mb")"
+      reason="$(_describe_rebuild_reason "$mode")"
+      if [ -n "$eff_free_mb" ] && [ "$eff_free_mb" -lt "$req_mb" ]; then
+        echo "  $(msg "Build Status " "Stato build  ") : ${C_RED}× $(msg "Rebuild needed (${reason}) — insufficient space ($(_fmt_gb_from_mb "$eff_free_mb") GB free < ${req_gb} GB required)" "Rebuild necessario (${reason}) — spazio insufficiente ($(_fmt_gb_from_mb "$eff_free_mb") GB liberi < ${req_gb} GB richiesti)")${C_RESET}"
+        ok_all=0
+      else
+        echo "  $(msg "Build Status " "Stato build  ") : ${C_GREEN}✓ $(msg "Rebuild needed (${reason}, ~${req_gb} GB) — sufficient space available" "Rebuild necessario (${reason}, ~${req_gb} GB) — spazio sufficiente disponibile")${C_RESET}"
+      fi
+      ;;
+  esac
+
+  if docker_installed && container_running; then
+    echo "  $(msg "Port         " "Porta        ") : ${C_GREEN}✓ 127.0.0.1:${PORT} ($(msg "active Polymer container" "container Polymer attivo"))${C_RESET}"
+  elif _is_port_bound_on_host "$PORT"; then
+    echo "  $(msg "Port         " "Porta        ") : ${C_RED}× 127.0.0.1:${PORT} ($(msg "occupied by another process" "occupata da un altro processo"))${C_RESET}"
+    ok_all=0
+  else
+    echo "  $(msg "Port         " "Porta        ") : ${C_GREEN}✓ 127.0.0.1:${PORT} ($(msg "available" "disponibile"))${C_RESET}"
+  fi
+
+  echo "${C_DIM}$(printf '─%.0s' $(seq 1 64))${C_RESET}"
+  if [ "$ok_all" -eq 1 ]; then
+    echo "${C_GREEN}✓ $(msg "System passes all pre-flight checks." "Il sistema supera tutti i controlli preventivi.")${C_RESET}"
+    return 0
+  else
+    echo "${C_RED}× $(msg "One or more pre-flight checks need attention before building/running." "Uno o piu' controlli preventivi richiedono attenzione prima di build/avvio.")${C_RESET}"
+    return 1
   fi
 }
 
@@ -1859,8 +2800,12 @@ _run_in_container() {
       IFS= read -r ans || true
       case "$ans" in
         ""|y|Y|yes|YES|s|S|si|SI)
+          check_host_requirements "missing" || return 1
+          check_docker_requirements "missing" || return 1
           prepull_base || return 1
+          check_docker_build_space "missing" || return 1
           docker compose "${COMPOSE_ARGS[@]}" build || return 1
+          save_last_build_hash
           ;;
         *)
           echo "${C_RED}× $(msg "Image 'polymer-gui:local' is required. Run './start-polymer.command start' first." "Immagine 'polymer-gui:local' necessaria. Esegui prima './start-polymer.command start'.")${C_RESET}"
@@ -2106,23 +3051,42 @@ TUI_DOCKER_INSTALLED=1
 TUI_RUNNING=0
 TUI_STATS=""
 TUI_UPDATE_AVAIL=""
+TUI_REBUILD_MODE="none"
+TUI_FREE_DISK_MB=""
+TUI_RESIZED=0
 
 tui_collect_status() {
+  local probe_vm="${1:-0}"
   TUI_DOCKER_OK=0
   TUI_DOCKER_INSTALLED=1
   TUI_RUNNING=0
   TUI_STATS=""
+  TUI_REBUILD_MODE="none"
+  TUI_FREE_DISK_MB="$(detect_docker_host_free_mb 2>/dev/null || true)"
   _refresh_cached_update
   if ! docker_installed || ! docker_compose_ok; then
     TUI_DOCKER_INSTALLED=0
+    TUI_REBUILD_MODE="$(detect_anticipated_rebuild_before_docker "auto")"
     return
   fi
   if docker_ready; then
     TUI_DOCKER_OK=1
+    TUI_REBUILD_MODE="$(detect_rebuild_mode "auto")"
+    if [ "$probe_vm" = "1" ]; then
+      local vm_mb=""
+      vm_mb="$(detect_docker_vm_free_mb 2>/dev/null || true)"
+      if [ -n "$vm_mb" ]; then
+        if [ -z "$TUI_FREE_DISK_MB" ] || [ "$vm_mb" -lt "$TUI_FREE_DISK_MB" ]; then
+          TUI_FREE_DISK_MB="$vm_mb"
+        fi
+      fi
+    fi
     if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = "true" ]; then
       TUI_RUNNING=1
       TUI_STATS="$(docker stats --no-stream --format '{{.MemUsage}} ({{.MemPerc}}) · CPU {{.CPUPerc}}' "$CONTAINER" 2>/dev/null || true)"
     fi
+  else
+    TUI_REBUILD_MODE="$(detect_anticipated_rebuild_before_docker "auto")"
   fi
 }
 
@@ -2158,11 +3122,12 @@ tui_draw() {
   art3='|  _/| (_) | |__  \ V /| |\/| | _||   /'
   art4='|_|   \___/|____|  |_| |_|  |_|___|_|_\'
 
-  local lbl_docker lbl_cont lbl_ui lbl_res lbl_dirs
+  local lbl_docker lbl_cont lbl_ui lbl_res lbl_img lbl_dirs
   lbl_docker="$(msg "Docker        " "Docker        ")"
   lbl_cont="$(msg   "Container     " "Container     ")"
   lbl_ui="$(msg     "Web UI        " "Web UI        ")"
   lbl_res="$(msg    "Resources     " "Risorse       ")"
+  lbl_img="$(msg    "Image / Disk  " "Immagine/Disco")"
   lbl_dirs="$(msg   "Folders       " "Cartelle      ")"
 
   local buf=""
@@ -2227,6 +3192,44 @@ tui_draw() {
       "$(_pad_right "$URL (offline)" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
   fi
 
+  local img_txt="" img_col="$C_GREEN" free_sfx="" free_gb=""
+  if [ -n "${TUI_FREE_DISK_MB:-}" ]; then
+    free_gb="$(_fmt_gb_from_mb "$TUI_FREE_DISK_MB")"
+    free_sfx=" · $(msg "${free_gb} GB free" "${free_gb} GB liberi")"
+  fi
+  case "${TUI_REBUILD_MODE:-none}" in
+    none)
+      if [ -n "${TUI_FREE_DISK_MB:-}" ] && [ "$TUI_FREE_DISK_MB" -lt "$WARN_RUNTIME_DATA_MB" ] 2>/dev/null; then
+        img_col="$C_YELLOW"
+        img_txt="$(msg "! Ready · low disk (${free_gb} GB free)" "! Pronta · poco spazio (${free_gb} GB liberi)")"
+      else
+        img_col="$C_GREEN"
+        img_txt="$(msg "✓ Ready" "✓ Pronta")${free_sfx}"
+      fi
+      ;;
+    light)
+      if [ -n "${TUI_FREE_DISK_MB:-}" ] && [ "$TUI_FREE_DISK_MB" -lt "$MIN_BUILD_LIGHT_MB" ] 2>/dev/null; then
+        img_col="$C_RED"
+        img_txt="$(msg "× Rebuild needs 1.5 GB (${free_gb} GB free)" "× Rebuild: servono 1.5 GB (${free_gb} GB)")"
+      else
+        img_col="$C_YELLOW"
+        img_txt="$(msg "• App update (~1.5 GB)" "• Rebuild app (~1.5 GB)")${free_sfx}"
+      fi
+      ;;
+    *)
+      if [ -n "${TUI_FREE_DISK_MB:-}" ] && [ "$TUI_FREE_DISK_MB" -lt "$MIN_BUILD_FULL_MB" ] 2>/dev/null; then
+        img_col="$C_RED"
+        img_txt="$(msg "× Build needs ~8 GB · only ${free_gb} GB!" "× Build richiede ~8 GB · solo ${free_gb} GB!")"
+      else
+        img_col="$C_YELLOW"
+        img_txt="$(msg "○ Build needed (~8 GB)" "○ Build richiesta (~8 GB)")${free_sfx}"
+      fi
+      ;;
+  esac
+  buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
+    "$C_TEAL" "$C_RESET" "$lbl_img" "$img_col" \
+    "$(_pad_right "$img_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+
   local dirs_txt
   if [ -f data/config/dirs.env ]; then
     dirs_txt="$(msg "custom (data/config/dirs.env)" "personalizzate (data/config/dirs.env)")"
@@ -2266,7 +3269,7 @@ tui_draw() {
     "3  $(msg "Stop container" "Ferma container")"
     "4  $(msg "Rebuild image and start" "Ricostruisci immagine e avvia")"
     "5  $(msg "Live container logs" "Log in tempo reale")"
-    "6  $(msg "Refresh status / RAM" "Aggiorna stato / RAM")"
+    "6  $(msg "System, RAM & disk space check" "Verifica sistema, RAM e spazio disco")"
     "7  $(msg "Select Input/Output folders" "Scegli cartelle Input/Output")"
     "8  $(msg "About, credits & original repo" "Informazioni, crediti e repo originale")"
     "9  $lang_label"
@@ -2313,8 +3316,6 @@ tui_cli_draw() {
   local bar
   bar="$(printf '─%.0s' $(seq 1 "$w"))"
 
-  printf '\033[H'
-
   local subtitle lbl_cont lbl_dirs
   subtitle="$(msg "Official Polymer CLI" "CLI ufficiale Polymer")"
   lbl_cont="$(msg "Container     " "Container     ")"
@@ -2326,25 +3327,27 @@ tui_cli_draw() {
   art3='|  _/| (_) | |__  \ V /| |\/| | _||   /'
   art4='|_|   \___/|____|  |_| |_|  |_|___|_|_\'
 
-  printf "%s╭%s╮%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
-  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
-    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art1" 42)" "$C_RESET" "$C_BOLD" "$(_pad_right "TERMINAL CLI" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
-  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
-    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art2" 42)" "$C_RESET" "$C_TEAL" "$(_pad_right "v${VERSION}" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
-  printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K\n" \
-    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art3" 42)" "$C_RESET" "$C_DIM" "$(_pad_right "$subtitle" 22)" "$C_RESET" "$C_TEAL" "$C_RESET"
-  printf "%s│%s  %s%s%s%s  %s│%s\033[K\n" \
-    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art4" 42)" "$C_RESET" "$(_pad_right "" 22)" "$C_TEAL" "$C_RESET"
-  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+  local buf=""
+  buf+=$'\033[?2026h\033[H'
+  buf+="$(printf "%s╭%s╮%s\033[K" "$C_TEAL" "$bar" "$C_RESET")"$'\n'
+  buf+="$(printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art1" 42)" "$C_RESET" "$C_BOLD" "$(_pad_right "TERMINAL CLI" 22)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+  buf+="$(printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art2" 42)" "$C_RESET" "$C_TEAL" "$(_pad_right "v${VERSION}" 22)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+  buf+="$(printf "%s│%s  %s%s%s%s%s%s  %s│%s\033[K" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art3" 42)" "$C_RESET" "$C_DIM" "$(_pad_right "$subtitle" 22)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+  buf+="$(printf "%s│%s  %s%s%s%s  %s│%s\033[K" \
+    "$C_TEAL" "$C_RESET" "$C_BTEAL" "$(_pad_right "$art4" 42)" "$C_RESET" "$(_pad_right "" 22)" "$C_TEAL" "$C_RESET")"$'\n'
+  buf+="$(printf "%s├%s┤%s\033[K" "$C_TEAL" "$bar" "$C_RESET")"$'\n'
 
   if [ "$TUI_RUNNING" -eq 1 ]; then
-    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+    buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
       "$C_TEAL" "$C_RESET" "$lbl_cont" "$C_GREEN" \
-      "$(_pad_right "$(msg "● RUNNING (uses docker exec)" "● IN ESECUZIONE (usa docker exec)")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+      "$(_pad_right "$(msg "● RUNNING (uses docker exec)" "● IN ESECUZIONE (usa docker exec)")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
   else
-    printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+    buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
       "$C_TEAL" "$C_RESET" "$lbl_cont" "$C_DIM" \
-      "$(_pad_right "$(msg "○ STOPPED (uses ephemeral run)" "○ FERMO (usa container temporaneo)")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+      "$(_pad_right "$(msg "○ STOPPED (uses ephemeral run)" "○ FERMO (usa container temporaneo)")" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
   fi
 
   local dirs_txt
@@ -2353,16 +3356,16 @@ tui_cli_draw() {
   else
     dirs_txt="$(msg "default (./data/input, ./data/output)" "predefinite (./data/input, ./data/output)")"
   fi
-  printf "%s│%s  %s : %s%s%s%s│%s\033[K\n" \
+  buf+="$(printf "%s│%s  %s : %s%s%s%s│%s\033[K" \
     "$C_TEAL" "$C_RESET" "$lbl_dirs" "$C_DIM" \
-    "$(_pad_right "$dirs_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET"
+    "$(_pad_right "$dirs_txt" 49)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
 
-  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
-  printf "%s│%s  %s%s%s  %s│%s\033[K\n" \
+  buf+="$(printf "%s├%s┤%s\033[K" "$C_TEAL" "$bar" "$C_RESET")"$'\n'
+  buf+="$(printf "%s│%s  %s%s%s  %s│%s\033[K" \
     "$C_TEAL" "$C_RESET" "$C_DIM" \
     "$(_pad_right "$(msg "Relative names map to /data/input and /data/output" "Nomi relativi mappati su /data/input e /data/output")" 64)" \
-    "$C_RESET" "$C_TEAL" "$C_RESET"
-  printf "%s├%s┤%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+    "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
+  buf+="$(printf "%s├%s┤%s\033[K" "$C_TEAL" "$bar" "$C_RESET")"$'\n'
 
   local items=(
     "1  $(msg "polymer (run L1 -> L2, v4 CLI)" "polymer (elabora L1 -> L2, CLI v4)")"
@@ -2377,29 +3380,30 @@ tui_cli_draw() {
   local idx=0
   for item in "${items[@]}"; do
     if [ "$idx" -eq "$selected" ]; then
-      printf "%s│%s %s▸ %s %s%s│%s\033[K\n" \
-        "$C_TEAL" "$C_RESET" "$C_SEL" "$(_pad_right "$item" 64)" "$C_RESET" "$C_TEAL" "$C_RESET"
+      buf+="$(printf "%s│%s %s▸ %s %s%s│%s\033[K" \
+        "$C_TEAL" "$C_RESET" "$C_SEL" "$(_pad_right "$item" 64)" "$C_RESET" "$C_TEAL" "$C_RESET")"$'\n'
     else
-      printf "%s│%s    %s%s│%s\033[K\n" \
-        "$C_TEAL" "$C_RESET" "$(_pad_right "$item" 64)" "$C_TEAL" "$C_RESET"
+      buf+="$(printf "%s│%s    %s%s│%s\033[K" \
+        "$C_TEAL" "$C_RESET" "$(_pad_right "$item" 64)" "$C_TEAL" "$C_RESET")"$'\n'
     fi
     idx=$((idx + 1))
   done
 
-  printf "%s╰%s╯%s\033[K\n" "$C_TEAL" "$bar" "$C_RESET"
+  buf+="$(printf "%s╰%s╯%s\033[K" "$C_TEAL" "$bar" "$C_RESET")"$'\n'
 
   if [ -n "$TUI_CLI_MSG" ]; then
     local mc="$C_TEAL"
     [ "$TUI_CLI_MSG_KIND" = "ok" ] && mc="$C_GREEN"
     [ "$TUI_CLI_MSG_KIND" = "err" ] && mc="$C_RED"
-    printf "  %s%s%s\033[K\n" "$mc" "$TUI_CLI_MSG" "$C_RESET"
+    buf+="$(printf "  %s%s%s\033[K" "$mc" "$TUI_CLI_MSG" "$C_RESET")"$'\n'
   else
-    printf "\033[K\n"
+    buf+="$(printf "\033[K")"$'\n'
   fi
-  printf "  %s%s%s\033[K\n" "$C_DIM" \
+  buf+="$(printf "  %s%s%s\033[K" "$C_DIM" \
     "$(msg "↑/↓ Move  •  Enter Run  •  1-6 Shortcut  •  b/Esc Back" "↑/↓ Muovi  •  Invio Esegui  •  1-6 Tasto rapido  •  b/Esc Indietro")" \
-    "$C_RESET"
-  printf '\033[J'
+    "$C_RESET")"$'\n'
+  buf+=$'\033[J\033[?2026l'
+  printf '%s' "$buf"
 }
 
 _cli_tui_wizard_polymer() {
@@ -2809,6 +3813,11 @@ do_cli_tui() {
   tui_collect_status
 
   while true; do
+    if [ "$TUI_RESIZED" -eq 1 ]; then
+      TUI_RESIZED=0
+      printf '\033[2J\033[H'
+      need_draw=1
+    fi
     if [ "$need_draw" -eq 1 ]; then
       tui_cli_draw "$selected"
       need_draw=0
@@ -2832,6 +3841,8 @@ do_cli_tui() {
     case "$TUI_KEY_TOKEN" in
       UP|k|K) selected=$(( (selected - 1 + count) % count )) ;;
       DOWN|j|J) selected=$(( (selected + 1) % count )) ;;
+      HOME) selected=0 ;;
+      END) selected=$((count - 1)) ;;
       ENTER)
         if ! tui_cli_run_action "$selected"; then
           break
@@ -2924,8 +3935,15 @@ tui_run_action() {
       TUI_MSG_KIND="info"
       ;;
     5)
-      TUI_MSG="✓ $(msg "Status refreshed" "Stato aggiornato")"
-      TUI_MSG_KIND="ok"
+      if do_check; then
+        TUI_MSG="✓ $(msg "Pre-flight system & disk check passed" "Verifica sistema e spazio disco superata")"
+        TUI_MSG_KIND="ok"
+      else
+        TUI_MSG="! $(msg "System check reported items needing attention" "La verifica ha segnalato elementi da controllare")"
+        TUI_MSG_KIND="err"
+      fi
+      pause_prompt
+      tui_collect_status 1
       ;;
     6)
       if do_pick_folders; then
@@ -2974,13 +3992,35 @@ do_tui() {
   local selected=0
   local count=12
   local need_draw=1
+  local idle_ticks=0
+  trap 'TUI_RESIZED=1' WINCH 2>/dev/null || true
+  printf '\033]0;Polymer Docker v%s\007' "$VERSION" 2>/dev/null || true
+  if [ "${TERM:-dumb}" != "dumb" ]; then
+    local cur_lines=0 cur_cols=0
+    cur_lines="$(tput lines 2>/dev/null || echo 0)"
+    cur_cols="$(tput cols 2>/dev/null || echo 0)"
+    if [ "$cur_lines" -gt 0 ] && [ "$cur_cols" -gt 0 ] 2>/dev/null; then
+      local target_lines="$cur_lines" target_cols="$cur_cols"
+      [ "$target_lines" -lt 35 ] && target_lines=35
+      [ "$target_cols" -lt 76 ] && target_cols=76
+      if [ "$target_lines" -ne "$cur_lines" ] || [ "$target_cols" -ne "$cur_cols" ]; then
+        printf '\033[8;%d;%dt' "$target_lines" "$target_cols" 2>/dev/null || true
+      fi
+    fi
+  fi
   printf '\033[?1049h' 2>/dev/null || true
+  TUI_ALT_SCREEN=1
   _tui_echo_off
   tput civis 2>/dev/null || printf '\033[?25l'
   printf '\033[2J\033[H'
   tui_collect_status
 
   while true; do
+    if [ "$TUI_RESIZED" -eq 1 ]; then
+      TUI_RESIZED=0
+      printf '\033[2J\033[H'
+      need_draw=1
+    fi
     if [ "$need_draw" -eq 1 ]; then
       tui_draw "$selected"
       need_draw=0
@@ -2995,8 +4035,19 @@ do_tui() {
       if [ ! -t 0 ]; then
         break
       fi
+      idle_ticks=$((idle_ticks + 1))
+      if [ "$idle_ticks" -ge 15 ]; then
+        idle_ticks=0
+        local prev_snap="${TUI_DOCKER_INSTALLED}:${TUI_DOCKER_OK}:${TUI_RUNNING}:${TUI_STATS}:${TUI_REBUILD_MODE}:${TUI_FREE_DISK_MB}:${TUI_UPDATE_AVAIL}"
+        tui_collect_status
+        local cur_snap="${TUI_DOCKER_INSTALLED}:${TUI_DOCKER_OK}:${TUI_RUNNING}:${TUI_STATS}:${TUI_REBUILD_MODE}:${TUI_FREE_DISK_MB}:${TUI_UPDATE_AVAIL}"
+        if [ "$cur_snap" != "$prev_snap" ]; then
+          need_draw=1
+        fi
+      fi
       continue
     fi
+    idle_ticks=0
     if [ "$TUI_KEY_TOKEN" = "IGNORE" ] || [ "$TUI_KEY_TOKEN" = "ESC" ]; then
       continue
     fi
@@ -3005,16 +4056,18 @@ do_tui() {
     case "$TUI_KEY_TOKEN" in
       UP|k|K) selected=$(( (selected - 1 + count) % count )) ;;
       DOWN|j|J) selected=$(( (selected + 1) % count )) ;;
+      HOME) selected=0 ;;
+      END) selected=$((count - 1)) ;;
       ENTER)
         tui_run_action "$selected"
-        [ "$selected" -ne 8 ] && tui_collect_status
+        [ "$selected" -ne 8 ] && [ "$selected" -ne 5 ] && tui_collect_status
         ;;
       1) selected=0; tui_run_action 0; tui_collect_status ;;
       2) selected=1; tui_run_action 1; tui_collect_status ;;
       3) selected=2; tui_run_action 2; tui_collect_status ;;
       4) selected=3; tui_run_action 3; tui_collect_status ;;
       5) selected=4; tui_run_action 4; tui_collect_status ;;
-      6) selected=5; tui_run_action 5; tui_collect_status ;;
+      6) selected=5; tui_run_action 5 ;;
       7) selected=6; tui_run_action 6; tui_collect_status ;;
       8) selected=7; tui_run_action 7; tui_collect_status ;;
       9) selected=8; tui_run_action 8 ;;
@@ -3029,6 +4082,7 @@ do_tui() {
 # ------------------------------------------------------------------ Dispatch
 CMD=""
 CLI_SUB_ARGS=()
+REBUILD_MODE_ARG="always"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     cli|--cli|update|--update|aggiorna)
@@ -3036,6 +4090,15 @@ while [ "$#" -gt 0 ]; do
       shift
       CLI_SUB_ARGS=("$@")
       break
+      ;;
+    --no-cache)
+      if [ "$CMD" = "rebuild" ] || [ "$CMD" = "--rebuild" ]; then
+        REBUILD_MODE_ARG="nocache"
+      else
+        echo "${C_RED}$(msg "Unexpected argument:" "Argomento inatteso:") $1${C_RESET}"
+        print_help
+        exit 1
+      fi
       ;;
     *)
       if [ -z "$CMD" ]; then
@@ -3055,7 +4118,8 @@ case "$CMD" in
   start|--start|avvia)          do_start auto || { pause_prompt; exit 1; } ;;
   stop|--stop|ferma)            do_stop || { pause_prompt; exit 1; } ;;
   restart|--restart|riavvia)    do_restart || { pause_prompt; exit 1; } ;;
-  rebuild|--rebuild)            do_start always || { pause_prompt; exit 1; } ;;
+  rebuild|--rebuild)            do_start "$REBUILD_MODE_ARG" || { pause_prompt; exit 1; } ;;
+  check|--check|doctor|verifica) do_check || exit 1 ;;
   status|--status|stato)        do_status ;;
   logs|--logs)                  do_logs ;;
   folders|--folders|cartelle)   do_pick_folders ;;

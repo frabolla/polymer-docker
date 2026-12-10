@@ -9,7 +9,8 @@ Usage:
   start-polymer.bat / .\start-polymer.ps1 start      Start Docker Desktop, container & browser
   start-polymer.bat / .\start-polymer.ps1 stop       Stop container
   start-polymer.bat / .\start-polymer.ps1 restart    Restart container & open browser
-  start-polymer.bat / .\start-polymer.ps1 rebuild    Rebuild Docker image & start
+  start-polymer.bat / .\start-polymer.ps1 rebuild    Rebuild Docker image (--no-cache) & start
+  start-polymer.bat / .\start-polymer.ps1 check      Verify RAM, disk space for build & Docker status
   start-polymer.bat / .\start-polymer.ps1 status     Show live container status & RAM/CPU
   start-polymer.bat / .\start-polymer.ps1 logs       Follow container logs
   start-polymer.bat / .\start-polymer.ps1 folders    Pick Input/Output folders
@@ -25,11 +26,34 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..\..")).Path
 Set-Location $RepoRoot
 
-$Url = "http://localhost:8501"
+function Get-ConfiguredPort {
+    $p = "$($env:POLYMER_PORT)".Trim()
+    if (-not $p) {
+        $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
+        if (Test-Path $dirsEnv) {
+            foreach ($ln in (Get-Content -Path $dirsEnv -ErrorAction SilentlyContinue)) {
+                if ($ln -match '^POLYMER_PORT=(.+)$') {
+                    $p = $Matches[1].Trim().Trim('"').Trim("'")
+                    break
+                }
+            }
+        }
+    }
+    if ($p -match '^\d+$') {
+        $num = [int]$p
+        if ($num -ge 1024 -and $num -le 65535) { return $num }
+    }
+    return 8501
+}
+
+$Script:Port = Get-ConfiguredPort
+$env:POLYMER_PORT = "$($Script:Port)"
+$Url = "http://localhost:$($Script:Port)"
 $Container = "polymer-gui"
 $ShutdownReqFile = Join-Path $RepoRoot "data\config\.polymer_shutdown_request"
 $OpenFolderReqFile = Join-Path $RepoRoot "data\config\.polymer_open_folder_request"
 $OpenFolderAckFile = Join-Path $RepoRoot "data\config\.polymer_open_folder_ack"
+$BuildHashCacheFile = Join-Path $RepoRoot "data\config\.polymer_last_build_hash"
 $BaseImage = "mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
 $UpstreamRepo = "https://github.com/hygeos/polymer"
 $ForkRepo = "https://github.com/frabolla/polymer-docker"
@@ -40,6 +64,7 @@ $Version = if (Test-Path $VersionFile) { (Get-Content -Path $VersionFile -Raw).T
 if (-not $Version) { $Version = "dev" }
 
 $Command = ""
+$Script:RebuildModeArg = "always"
 $Script:SubCliArgs = @()
 $Script:LastCliExitCode = 0
 $Script:WebShutdownTriggered = $false
@@ -56,6 +81,8 @@ for ($i = 0; $i -lt $CliArgs.Count; $i++) {
             }
             break
         }
+    } elseif ($low -eq "--no-cache" -and ($Command.ToLower() -eq "rebuild" -or $Command.ToLower() -eq "--rebuild")) {
+        $Script:RebuildModeArg = "nocache"
     }
 }
 
@@ -169,7 +196,8 @@ function Show-Help {
         Write-Host "  ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker Desktop (se chiuso), Polymer e browser"
         Write-Host "  ${C_TEAL}stop${C_RESET}    | ferma    Ferma il container Polymer"
         Write-Host "  ${C_TEAL}restart${C_RESET} | riavvia  Riavvia il container Polymer"
-        Write-Host "  ${C_TEAL}rebuild${C_RESET}            Ricostruisce l'immagine Docker e riavvia"
+        Write-Host "  ${C_TEAL}rebuild${C_RESET}            Ricostruisce l'immagine Docker (--no-cache opzionale) e riavvia"
+        Write-Host "  ${C_TEAL}check${C_RESET}   | verifica Verifica preventiva RAM, spazio disco per rebuild e Docker"
         Write-Host "  ${C_TEAL}status${C_RESET}  | stato    Mostra stato del container e uso RAM/CPU"
         Write-Host "  ${C_TEAL}logs${C_RESET}               Mostra i log del container in tempo reale"
         Write-Host "  ${C_TEAL}folders${C_RESET} | cartelle Sceglie le cartelle Input/Output"
@@ -190,7 +218,8 @@ function Show-Help {
         Write-Host "  ${C_TEAL}start${C_RESET}              Start Docker Desktop (if stopped), Polymer & browser"
         Write-Host "  ${C_TEAL}stop${C_RESET}               Stop the Polymer container"
         Write-Host "  ${C_TEAL}restart${C_RESET}            Restart the Polymer container"
-        Write-Host "  ${C_TEAL}rebuild${C_RESET}            Rebuild the Docker image and restart"
+        Write-Host "  ${C_TEAL}rebuild${C_RESET}            Rebuild the Docker image (optional --no-cache) and restart"
+        Write-Host "  ${C_TEAL}check${C_RESET}              Pre-flight check of RAM, disk space for build & Docker"
         Write-Host "  ${C_TEAL}status${C_RESET}             Show container status and live RAM/CPU usage"
         Write-Host "  ${C_TEAL}logs${C_RESET}               Follow container logs in real time"
         Write-Host "  ${C_TEAL}folders${C_RESET}            Choose Input/Output folders"
@@ -442,8 +471,15 @@ function Get-ComposeArgs {
             New-Item -ItemType Directory -Path $full -Force | Out-Null
         }
     }
+    $Script:Port = Get-ConfiguredPort
+    $env:POLYMER_PORT = "$($Script:Port)"
+    $Script:Url = "http://localhost:$($Script:Port)"
+    $Url = $Script:Url
     $env:POLYMER_HOST_DIR = Join-Path $RepoRoot "data"
     $env:POLYMER_GUI_VERSION = if ($Version) { $Version } else { "dev" }
+    $hashes = Get-BuildHashes
+    $env:POLYMER_DEPS_HASH = $hashes.Deps
+    $env:POLYMER_BUILD_HASH = $hashes.Build
     $hostRamMb = Get-HostRamMb
     if ($hostRamMb -gt 0) {
         $env:POLYMER_HOST_RAM_MB = "$hostRamMb"
@@ -516,6 +552,408 @@ function Wait-Healthy {
 
 $Script:MinReqRamMb = 7400
 $Script:RecReqRamMb = 15000
+$Script:MinBuildNocacheMb = 8704
+$Script:MinBuildFullMb = 8192
+$Script:MinBuildCachedMb = 6144
+$Script:MinBuildLightMb = 1536
+$Script:MinRuntimeDataMb = 512
+$Script:WarnRuntimeDataMb = 2048
+
+function Remove-CarriageReturnBytes {
+    param([byte[]]$Bytes)
+    if (-not $Bytes -or $Bytes.Length -eq 0) { return [byte[]]@() }
+    $out = New-Object System.Collections.Generic.List[byte] ($Bytes.Length)
+    foreach ($b in $Bytes) {
+        if ($b -ne 13) { $out.Add($b) }
+    }
+    return $out.ToArray()
+}
+
+function Add-FileToHashStream {
+    param(
+        [System.IO.MemoryStream]$Stream,
+        [string]$RelPosix,
+        [string]$FullPath
+    )
+    $hdr = [System.Text.Encoding]::UTF8.GetBytes("$RelPosix`n")
+    $Stream.Write($hdr, 0, $hdr.Length)
+    $raw = [System.IO.File]::ReadAllBytes($FullPath)
+    $clean = Remove-CarriageReturnBytes $raw
+    if ($clean.Length -gt 0) {
+        $Stream.Write($clean, 0, $clean.Length)
+    }
+    $Stream.WriteByte(10)
+}
+
+function Test-SkipBuildHashFile {
+    param([string]$RelPosix, [bool]$IsDeps)
+    $parts = $RelPosix -split '/'
+    foreach ($pt in $parts) {
+        if ($pt -eq "__pycache__" -or $pt.StartsWith(".")) { return $true }
+    }
+    if ($RelPosix.EndsWith(".pyc") -or $RelPosix.EndsWith(".pyo")) { return $true }
+    if ($IsDeps -and ($RelPosix.EndsWith(".so") -or $RelPosix.EndsWith(".pyd") -or $RelPosix.EndsWith(".o") -or $RelPosix.EndsWith(".c.tmp"))) {
+        return $true
+    }
+    return $false
+}
+
+function Get-Sha256Hex16 {
+    param([byte[]]$Data)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash($Data)
+        $sb = New-Object System.Text.StringBuilder 16
+        for ($i = 0; $i -lt 8; $i++) {
+            $null = $sb.Append($hash[$i].ToString("x2"))
+        }
+        return $sb.ToString()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-BuildHashes {
+    $dfPath = Join-Path $RepoRoot "docker\Dockerfile"
+    if (-not (Test-Path $dfPath)) {
+        return @{ Deps = "unknown"; Build = "unknown" }
+    }
+    try {
+        $dfClean = Remove-CarriageReturnBytes ([System.IO.File]::ReadAllBytes($dfPath))
+        $dfText = [System.Text.Encoding]::UTF8.GetString($dfClean)
+        $rawLines = $dfText -split "`n"
+        $headSb = New-Object System.Text.StringBuilder
+        $tailSb = New-Object System.Text.StringBuilder
+        $state = "head"
+        for ($idx = 0; $idx -lt $rawLines.Count; $idx++) {
+            $isLastEmpty = ($idx -eq ($rawLines.Count - 1) -and $rawLines[$idx] -eq "" -and $dfText.EndsWith("`n"))
+            if ($isLastEmpty) { break }
+            $ln = $rawLines[$idx]
+            $suffix = if ($idx -lt ($rawLines.Count - 1) -or $dfText.EndsWith("`n")) { "`n" } else { "" }
+            if ($ln.StartsWith("ARG POLYMER_GUI_VERSION")) {
+                $state = "tail"
+            } elseif ($ln.StartsWith("ARG POLYMER_DEPS_HASH")) {
+                $state = "done"
+            }
+            if ($state -eq "head") {
+                $null = $headSb.Append($ln).Append($suffix)
+            } elseif ($state -eq "tail") {
+                $null = $tailSb.Append($ln).Append($suffix)
+            }
+        }
+
+        $repoPrefix = $RepoRoot.Replace("\", "/").TrimEnd("/") + "/"
+        $msDeps = New-Object System.IO.MemoryStream
+        $hHdr = [System.Text.Encoding]::UTF8.GetBytes("docker/Dockerfile:head`n" + $headSb.ToString() + "`n")
+        $msDeps.Write($hHdr, 0, $hHdr.Length)
+        foreach ($rel in @("environment.yml", "docker/conda-linux-aarch64.lock", "meson.build", "makefile", "pyproject.toml")) {
+            $fp = Join-Path $RepoRoot ($rel.Replace("/", "\"))
+            if (Test-Path -LiteralPath $fp -PathType Leaf) {
+                Add-FileToHashStream $msDeps $rel $fp
+            }
+        }
+        foreach ($dirName in @("polymer", "tools")) {
+            $dp = Join-Path $RepoRoot $dirName
+            if (Test-Path -LiteralPath $dp -PathType Container) {
+                $rels = New-Object System.Collections.Generic.List[string]
+                Get-ChildItem -LiteralPath $dp -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                    $normFull = $_.FullName.Replace("\", "/")
+                    if ($normFull.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $rels.Add($normFull.Substring($repoPrefix.Length))
+                    }
+                }
+                $rels.Sort([System.StringComparer]::Ordinal)
+                foreach ($rel in $rels) {
+                    if (-not (Test-SkipBuildHashFile $rel $true)) {
+                        Add-FileToHashStream $msDeps $rel (Join-Path $RepoRoot ($rel.Replace("/", "\")))
+                    }
+                }
+            }
+        }
+        $depsHash = Get-Sha256Hex16 ($msDeps.ToArray())
+        $msDeps.Dispose()
+
+        $msBuild = New-Object System.IO.MemoryStream
+        $bHdr = [System.Text.Encoding]::UTF8.GetBytes("deps:$depsHash`ndocker/Dockerfile:tail`n" + $tailSb.ToString() + "`n")
+        $msBuild.Write($bHdr, 0, $bHdr.Length)
+        foreach ($rel in @("VERSION", "LICENCE.TXT", "docker/entrypoint.sh")) {
+            $fp = Join-Path $RepoRoot ($rel.Replace("/", "\"))
+            if (Test-Path -LiteralPath $fp -PathType Leaf) {
+                Add-FileToHashStream $msBuild $rel $fp
+            }
+        }
+        $appDp = Join-Path $RepoRoot "docker\app"
+        if (Test-Path -LiteralPath $appDp -PathType Container) {
+            $rels = New-Object System.Collections.Generic.List[string]
+            Get-ChildItem -LiteralPath $appDp -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                $normFull = $_.FullName.Replace("\", "/")
+                if ($normFull.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $rels.Add($normFull.Substring($repoPrefix.Length))
+                }
+            }
+            $rels.Sort([System.StringComparer]::Ordinal)
+            foreach ($rel in $rels) {
+                if (-not (Test-SkipBuildHashFile $rel $false)) {
+                    Add-FileToHashStream $msBuild $rel (Join-Path $RepoRoot ($rel.Replace("/", "\")))
+                }
+            }
+        }
+        $buildHash = Get-Sha256Hex16 ($msBuild.ToArray())
+        $msBuild.Dispose()
+        return @{ Deps = $depsHash; Build = $buildHash }
+    } catch {
+        return @{ Deps = "unknown"; Build = "unknown" }
+    }
+}
+
+function Save-LastBuildHash {
+    $hashes = Get-BuildHashes
+    if ($hashes.Build -and $hashes.Build -ne "unknown") {
+        $cfgDir = Join-Path $RepoRoot "data\config"
+        if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+        $txt = "DEPS_HASH=$($hashes.Deps)`nBUILD_HASH=$($hashes.Build)`nVERSION=$Version`n"
+        try {
+            [System.IO.File]::WriteAllText($BuildHashCacheFile, $txt, [System.Text.UTF8Encoding]::new($false))
+        } catch {}
+    }
+}
+
+function Get-RequiredBuildSpaceMb {
+    param([string]$Mode = "none")
+    switch ($Mode) {
+        "forced_nocache" { return $Script:MinBuildNocacheMb }
+        "missing"        { return $Script:MinBuildFullMb }
+        "full"           { return $Script:MinBuildFullMb }
+        "forced"         { return $Script:MinBuildCachedMb }
+        "light"          { return $Script:MinBuildLightMb }
+        default          { return 0 }
+    }
+}
+
+function Get-RebuildReasonText {
+    param([string]$Mode)
+    switch ($Mode) {
+        "missing"        { return (Msg "initial Docker image build" "prima costruzione dell'immagine Docker") }
+        "full"           { return (Msg "dependency / environment rebuild" "rebuild delle dipendenze / ambiente") }
+        "forced"         { return (Msg "requested image rebuild" "ricostruzione immagine richiesta") }
+        "forced_nocache" { return (Msg "clean rebuild (--no-cache)" "ricostruzione completa (--no-cache)") }
+        "light"          { return (Msg "Polymer-GUI app layer update" "aggiornamento layer applicazione Polymer-GUI") }
+        default          { return (Msg "startup" "avvio") }
+    }
+}
+
+function Get-PathFreeSpaceMb {
+    param([string]$TargetPath)
+    if (-not $TargetPath) { $TargetPath = $RepoRoot }
+    try {
+        $full = $TargetPath
+        while ($full -and -not (Test-Path -LiteralPath $full)) {
+            $parent = Split-Path -Parent $full
+            if (-not $parent -or $parent -eq $full) { break }
+            $full = $parent
+        }
+        if (-not $full -or -not (Test-Path -LiteralPath $full)) { $full = $RepoRoot }
+        $driveRoot = [System.IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $full).Path)
+        if ($driveRoot) {
+            $di = New-Object System.IO.DriveInfo($driveRoot)
+            if ($di.IsReady) {
+                return [int64][math]::Floor($di.AvailableFreeSpace / 1MB)
+            }
+        }
+    } catch {}
+    return -1
+}
+
+function Get-DockerHostStoragePath {
+    if ($env:LOCALAPPDATA) {
+        $wslDocker = Join-Path $env:LOCALAPPDATA "Docker"
+        if (Test-Path -LiteralPath $wslDocker) { return $wslDocker }
+        return $env:LOCALAPPDATA
+    }
+    if ($env:ProgramData) {
+        $pdDocker = Join-Path $env:ProgramData "Docker"
+        if (Test-Path -LiteralPath $pdDocker) { return $pdDocker }
+    }
+    return $RepoRoot
+}
+
+function Get-DockerHostFreeMb {
+    return (Get-PathFreeSpaceMb (Get-DockerHostStoragePath))
+}
+
+function Get-DataFreeMb {
+    return (Get-PathFreeSpaceMb (Join-Path $RepoRoot "data"))
+}
+
+function Get-DockerVmFreeMb {
+    if (-not (Test-DockerReady)) { return -1 }
+    $probeImg = ""
+    $null = & docker image inspect "polymer-gui:local" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        $probeImg = "polymer-gui:local"
+    } else {
+        $null = & docker image inspect $BaseImage 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $probeImg = $BaseImage
+        }
+    }
+    if (-not $probeImg) { return -1 }
+    try {
+        $dfOut = (& docker run --rm --entrypoint df $probeImg -Pk / 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $dfOut.Count -ge 2) {
+            $cols = ($dfOut[1].Trim() -split '\s+')
+            if ($cols.Count -ge 4 -and $cols[3] -match '^\d+$') {
+                return [int64][math]::Floor(([int64]$cols[3]) / 1024)
+            }
+        }
+    } catch {}
+    return -1
+}
+
+function Invoke-DockerBuildSpacePrune {
+    param([string]$Mode = "full")
+    if (-not (Test-DockerReady)) { return }
+    & docker image prune -f 2>$null | Out-Null
+    if ($Mode -eq "light") {
+        & docker builder prune -f --filter "until=24h" 2>$null | Out-Null
+    } else {
+        & docker builder prune -af 2>$null | Out-Null
+    }
+}
+
+function Get-AnticipatedRebuildBeforeDocker {
+    param([string]$ForceBuild = "auto")
+    if ($ForceBuild -in @("missing", "full", "light", "forced", "forced_nocache", "none")) {
+        return $ForceBuild
+    }
+    if ($ForceBuild -eq "nocache") { return "forced_nocache" }
+    $hashes = Get-BuildHashes
+    if ($ForceBuild -eq "always") {
+        if (Test-Path $BuildHashCacheFile) {
+            foreach ($ln in (Get-Content -Path $BuildHashCacheFile -ErrorAction SilentlyContinue)) {
+                if ($ln -match '^DEPS_HASH=(.+)$') {
+                    $sd = $Matches[1].Trim()
+                    if ($sd -and $sd -ne "unknown" -and $sd -eq $hashes.Deps) { return "forced" }
+                }
+            }
+        }
+        return "full"
+    }
+
+    if ((Test-DockerInstalled) -and (Test-DockerReady)) {
+        return (Get-RebuildMode $ForceBuild)
+    }
+
+    if (Test-Path $BuildHashCacheFile) {
+        $savedDeps = ""
+        $savedBuild = ""
+        foreach ($ln in (Get-Content -Path $BuildHashCacheFile -ErrorAction SilentlyContinue)) {
+            if ($ln -match '^DEPS_HASH=(.+)$') { $savedDeps = $Matches[1].Trim() }
+            elseif ($ln -match '^BUILD_HASH=(.+)$') { $savedBuild = $Matches[1].Trim() }
+        }
+        if ($savedBuild -and $savedBuild -ne "unknown" -and $savedBuild -eq $hashes.Build) { return "none" }
+        if ($savedDeps -and $savedDeps -ne "unknown" -and $savedDeps -eq $hashes.Deps) { return "light" }
+        return "full"
+    }
+
+    $licFile = Join-Path $RepoRoot "data\config\.polymer_licence_accepted"
+    if (-not (Test-Path $licFile)) { return "missing" }
+    return "none"
+}
+
+function Get-RebuildMode {
+    param([string]$ForceBuild = "auto")
+    if ($ForceBuild -in @("missing", "full", "light", "forced", "forced_nocache", "none")) {
+        return $ForceBuild
+    }
+    if ($ForceBuild -eq "nocache") { return "forced_nocache" }
+
+    $null = & docker image inspect "polymer-gui:local" 2>$null
+    if ($LASTEXITCODE -ne 0) { return "missing" }
+
+    $hashes = Get-BuildHashes
+    $imgDeps = ((& docker image inspect -f '{{index .Config.Labels "org.polymer.deps_hash"}}' "polymer-gui:local" 2>$null) -join "").Trim()
+    $imgBuild = ((& docker image inspect -f '{{index .Config.Labels "org.polymer.build_hash"}}' "polymer-gui:local" 2>$null) -join "").Trim()
+    if ($imgDeps -like "<no*" -or $imgDeps -eq "unknown") { $imgDeps = "" }
+    if ($imgBuild -like "<no*" -or $imgBuild -eq "unknown") { $imgBuild = "" }
+
+    if ($ForceBuild -eq "always") {
+        if ($imgDeps -and $hashes.Deps -ne "unknown" -and $imgDeps -eq $hashes.Deps) {
+            return "forced"
+        }
+        $imgCreated = ((& docker image inspect -f "{{.Created}}" "polymer-gui:local" 2>$null) -join "").Trim()
+        if (-not $imgCreated) { return "forced" }
+        return "full"
+    }
+
+    if ($imgBuild -and $hashes.Build -ne "unknown") {
+        if ($imgBuild -eq $hashes.Build) { return "none" }
+        if ($imgDeps -and $imgDeps -eq $hashes.Deps) { return "light" }
+        return "full"
+    }
+
+    # Legacy image without hash labels: compare Created timestamp and POLYMER_GUI_VERSION
+    $imgCreated = ((& docker image inspect -f "{{.Created}}" "polymer-gui:local" 2>$null) -join "").Trim()
+    if (-not $imgCreated) { return "none" }
+    try {
+        $createdUtc = [DateTime]::Parse($imgCreated, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+        $envRaw = (& docker image inspect -f "{{range .Config.Env}}{{println .}}{{end}}" "polymer-gui:local" 2>$null)
+        $imgVer = ""
+        foreach ($el in $envRaw) {
+            if ($el -match '^POLYMER_GUI_VERSION=(.*)$') {
+                $imgVer = $Matches[1].Trim()
+                break
+            }
+        }
+        $depsPaths = @(
+            (Join-Path $RepoRoot "docker\Dockerfile"),
+            (Join-Path $RepoRoot "environment.yml"),
+            (Join-Path $RepoRoot "docker\conda-linux-aarch64.lock"),
+            (Join-Path $RepoRoot "meson.build"),
+            (Join-Path $RepoRoot "makefile"),
+            (Join-Path $RepoRoot "pyproject.toml")
+        )
+        foreach ($d in @("polymer", "tools")) {
+            $dp = Join-Path $RepoRoot $d
+            if (Test-Path $dp) {
+                Get-ChildItem -LiteralPath $dp -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+                    if ($_.FullName -notmatch '__pycache__|\.(pyc|pyo|so|pyd|o)$') {
+                        $depsPaths += $_.FullName
+                    }
+                }
+            }
+        }
+        foreach ($p in $depsPaths) {
+            if (Test-Path -LiteralPath $p -PathType Leaf) {
+                if ((Get-Item -LiteralPath $p).LastWriteTimeUtc -gt $createdUtc.AddSeconds(2)) {
+                    return "full"
+                }
+            }
+        }
+        if ($imgVer -and $Version -and $imgVer -ne $Version) { return "light" }
+        $appPaths = @(
+            (Join-Path $RepoRoot "VERSION"),
+            (Join-Path $RepoRoot "LICENCE.TXT"),
+            (Join-Path $RepoRoot "docker\entrypoint.sh")
+        )
+        $appDp = Join-Path $RepoRoot "docker\app"
+        if (Test-Path $appDp) {
+            Get-ChildItem -LiteralPath $appDp -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($_.FullName -notmatch '__pycache__|\.(pyc|pyo)$') {
+                    $appPaths += $_.FullName
+                }
+            }
+        }
+        foreach ($p in $appPaths) {
+            if (Test-Path -LiteralPath $p -PathType Leaf) {
+                if ((Get-Item -LiteralPath $p).LastWriteTimeUtc -gt $createdUtc.AddSeconds(2)) {
+                    return "light"
+                }
+            }
+        }
+    } catch {}
+    return "none"
+}
 
 function Get-HostRamMb {
     try {
@@ -556,17 +994,104 @@ function Confirm-LowRequirement {
     return $false
 }
 
+function Test-HostDiskSpace {
+    param([string]$Mode = "none")
+    $reqMb = Get-RequiredBuildSpaceMb $Mode
+
+    $dataFreeMb = Get-DataFreeMb
+    if ($dataFreeMb -ge 0) {
+        $dataFreeGb = [math]::Round($dataFreeMb / 1024.0, 1)
+        $dataDir = Join-Path $RepoRoot "data"
+        if ($dataFreeMb -lt $Script:MinRuntimeDataMb) {
+            Write-Host "${C_RED}x $(Msg "Critically low disk space in ${dataDir}: only $dataFreeGb GB free (>= 0.5 GB required)." "Spazio disco critico in ${dataDir}: solo $dataFreeGb GB liberi (richiesti >= 0.5 GB).")${C_RESET}"
+            if (-not (Confirm-LowRequirement "Continue with critically low data disk space?" "Continuare con spazio disco dati insufficiente?")) {
+                return $false
+            }
+        } elseif ($dataFreeMb -lt $Script:WarnRuntimeDataMb) {
+            Write-Host "${C_YELLOW}! $(Msg "Low free disk space on host ($dataFreeGb GB in $dataDir)." "Poco spazio libero su disco host ($dataFreeGb GB in $dataDir).")${C_RESET}"
+        }
+    }
+
+    if ($reqMb -gt 0) {
+        $hostFreeMb = Get-DockerHostFreeMb
+        if ($hostFreeMb -ge 0) {
+            $reqGb = [math]::Round($reqMb / 1024.0, 1)
+            $reason = Get-RebuildReasonText $Mode
+            if ($hostFreeMb -lt $reqMb -and (Test-DockerInstalled) -and (Test-DockerReady)) {
+                $curGb = [math]::Round($hostFreeMb / 1024.0, 1)
+                Write-Host "${C_YELLOW}! $(Msg "Host disk has $curGb GB free ($reqGb GB needed for $reason); pruning unused Docker cache..." "Il disco host ha $curGb GB liberi (servono $reqGb GB per $reason); pulizia cache Docker inutilizzata...")${C_RESET}"
+                Invoke-DockerBuildSpacePrune $Mode
+                $hostFreeMb = Get-DockerHostFreeMb
+            }
+            $hostFreeGb = [math]::Round($hostFreeMb / 1024.0, 1)
+            $hostPath = Get-DockerHostStoragePath
+            if ($hostFreeMb -lt $reqMb) {
+                Write-Host "${C_RED}x $(Msg "Insufficient host disk space for ${reason}: $hostFreeGb GB free on $hostPath, at least $reqGb GB required." "Spazio su disco insufficiente sul computer per ${reason}: $hostFreeGb GB liberi su $hostPath, richiesti almeno $reqGb GB.")${C_RESET}"
+                Write-Host "  $(Msg "Free disk space on your computer (or run 'docker system prune') before starting the build." "Libera spazio sul disco del computer (o esegui 'docker system prune') prima di avviare la build.")"
+                if (-not (Confirm-LowRequirement "Proceed with build anyway despite insufficient host disk space?" "Procedere comunque con la build nonostante lo spazio su disco insufficiente?")) {
+                    return $false
+                }
+            } else {
+                Write-Host "${C_GREEN}v $(Msg "Host disk space for ${reason}: $hostFreeGb GB free (>= $reqGb GB required)" "Spazio disco host per ${reason}: $hostFreeGb GB liberi (>= $reqGb GB richiesti)")${C_RESET}"
+            }
+        }
+    }
+    return $true
+}
+
 function Test-HostRequirements {
+    param([string]$BuildMode = "none")
     $hostMb = Get-HostRamMb
-    if ($hostMb -le 0) { return $true }
-    $hostGb = [math]::Round($hostMb / 1024.0, 1)
-    if ($hostMb -lt $Script:MinReqRamMb) {
-        Write-Host "${C_RED}x $(Msg "Host RAM is $hostGb GB -- Polymer requires at least 8 GB of RAM (16+ GB recommended)." "La RAM del computer e'' $hostGb GB -- Polymer richiede almeno 8 GB di RAM (16+ GB consigliati).")${C_RESET}"
-        return (Confirm-LowRequirement "Continue anyway (processing will likely fail)?" "Continuare comunque (l'elaborazione potrebbe fallire)?")
-    } elseif ($hostMb -lt $Script:RecReqRamMb) {
-        Write-Host "${C_YELLOW}* $(Msg "Host RAM: $hostGb GB (8 GB minimum met; 16+ GB recommended for large scenes)." "RAM del computer: $hostGb GB (minimo 8 GB soddisfatto; 16+ GB consigliati per scene grandi).")${C_RESET}"
+    if ($hostMb -gt 0) {
+        $hostGb = [math]::Round($hostMb / 1024.0, 1)
+        if ($hostMb -lt $Script:MinReqRamMb) {
+            Write-Host "${C_RED}x $(Msg "Host RAM is $hostGb GB -- Polymer requires at least 8 GB of RAM (16+ GB recommended)." "La RAM del computer e'' $hostGb GB -- Polymer richiede almeno 8 GB di RAM (16+ GB consigliati).")${C_RESET}"
+            if (-not (Confirm-LowRequirement "Continue anyway (processing will likely fail)?" "Continuare comunque (l'elaborazione potrebbe fallire)?")) {
+                return $false
+            }
+        } elseif ($hostMb -lt $Script:RecReqRamMb) {
+            Write-Host "${C_YELLOW}* $(Msg "Host RAM: $hostGb GB (8 GB minimum met; 16+ GB recommended for large scenes)." "RAM del computer: $hostGb GB (minimo 8 GB soddisfatto; 16+ GB consigliati per scene grandi).")${C_RESET}"
+        } else {
+            Write-Host "${C_GREEN}v $(Msg "Host RAM: $hostGb GB" "RAM del computer: $hostGb GB")${C_RESET}"
+        }
+    }
+    if ($BuildMode -ne "none") {
+        if (-not (Test-HostDiskSpace $BuildMode)) { return $false }
+    }
+    return $true
+}
+
+function Test-DockerBuildSpace {
+    param([string]$Mode = "none")
+    $reqMb = Get-RequiredBuildSpaceMb $Mode
+    if ($reqMb -le 0) { return $true }
+
+    if (-not (Test-HostDiskSpace $Mode)) { return $false }
+
+    $vmFreeMb = Get-DockerVmFreeMb
+    if ($vmFreeMb -lt 0) { return $true }
+
+    $pruneThresh = $reqMb + 1024
+    $reqGb = [math]::Round($reqMb / 1024.0, 1)
+    $reason = Get-RebuildReasonText $Mode
+
+    if ($vmFreeMb -lt $pruneThresh) {
+        $curVmGb = [math]::Round($vmFreeMb / 1024.0, 1)
+        Write-Host "${C_YELLOW}! $(Msg "Low free space inside Docker storage ($curVmGb GB); pruning unused build cache before building..." "Poco spazio libero nello storage Docker ($curVmGb GB); pulizia cache di build inutilizzata prima di iniziare...")${C_RESET}"
+        Invoke-DockerBuildSpacePrune $Mode
+        $recheck = Get-DockerVmFreeMb
+        if ($recheck -ge 0) { $vmFreeMb = $recheck }
+    }
+
+    $vmFreeGb = [math]::Round($vmFreeMb / 1024.0, 1)
+    if ($vmFreeMb -lt $reqMb) {
+        Write-Host "${C_RED}x $(Msg "Docker storage has only $vmFreeGb GB free ($reqGb GB required for $reason)." "Lo storage Docker ha solo $vmFreeGb GB liberi (servono $reqGb GB per $reason).")${C_RESET}"
+        Write-Host "  $(Msg 'Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free Docker disk space (docker system prune).' 'Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources, oppure libera spazio Docker (docker system prune).')"
+        if (-not (Confirm-LowRequirement "Attempt build anyway?" "Provare comunque la build?")) {
+            return $false
+        }
     } else {
-        Write-Host "${C_GREEN}v $(Msg "Host RAM: $hostGb GB" "RAM del computer: $hostGb GB")${C_RESET}"
+        Write-Host "${C_GREEN}v $(Msg "Docker build storage: $vmFreeGb GB free (>= $reqGb GB required)" "Storage Docker per la build: $vmFreeGb GB liberi (>= $reqGb GB richiesti)")${C_RESET}"
     }
     return $true
 }
@@ -594,45 +1119,74 @@ function Test-DockerRequirements {
         }
     }
 
+    $mode = Get-RebuildMode $ForceBuild
+    if ($mode -eq "none") {
+        if (-not (Test-HostDiskSpace "none")) { return $false }
+    } else {
+        if (-not (Test-DockerBuildSpace $mode)) { return $false }
+    }
+    return $true
+}
+
+function Test-PortBoundOnHost {
+    param([int]$PortNum = $Script:Port)
     try {
-        $dataDir = Join-Path $RepoRoot "data"
-        $rootDrive = ([System.IO.Path]::GetPathRoot($dataDir)).TrimEnd('\', ':')
-        $drv = Get-PSDrive -Name $rootDrive -ErrorAction SilentlyContinue
-        if ($drv -and $drv.Free -lt 1536MB) {
-            $freeGb = [math]::Round($drv.Free / 1GB, 1)
-            Write-Host "${C_YELLOW}! $(Msg "Low free disk space on host ($freeGb GB on ${rootDrive}:)." "Poco spazio libero su disco host ($freeGb GB su ${rootDrive}:).")${C_RESET}"
+        $client = New-Object System.Net.Sockets.TcpClient
+        try {
+            $iar = $client.BeginConnect("127.0.0.1", $PortNum, $null, $null)
+            if ($iar.AsyncWaitHandle.WaitOne(250, $false) -and $client.Connected) {
+                $client.EndConnect($iar)
+                return $true
+            }
+        } finally {
+            $client.Close()
         }
     } catch {}
+    return $false
+}
 
-    $null = & docker image inspect "polymer-gui:local" 2>$null
-    $imgExists = ($LASTEXITCODE -eq 0)
-    if ($ForceBuild -eq "always" -or -not $imgExists) {
-        try {
-            $dfOut = (& docker run --rm --entrypoint df $BaseImage -Pk / 2>$null)
-            if ($LASTEXITCODE -eq 0 -and $dfOut.Count -ge 2) {
-                $cols = ($dfOut[1].Trim() -split '\s+')
-                if ($cols.Count -ge 4 -and $cols[3] -match '^\d+$') {
-                    $vmKb = [int64]$cols[3]
-                    if ($vmKb -lt 6291456) {
-                        Write-Host "${C_YELLOW}! $(Msg "Low free space inside Docker storage ($([int]($vmKb/1024)) MB); pruning unused build cache before building..." "Poco spazio libero nello storage Docker ($([int]($vmKb/1024)) MB); pulizia cache di build prima di iniziare...")${C_RESET}"
-                        & docker image prune -f 2>$null | Out-Null
-                        & docker builder prune -af 2>$null | Out-Null
-                        $dfOut = (& docker run --rm --entrypoint df $BaseImage -Pk / 2>$null)
-                        if ($LASTEXITCODE -eq 0 -and $dfOut.Count -ge 2) {
-                            $cols = ($dfOut[1].Trim() -split '\s+')
-                            if ($cols.Count -ge 4 -and $cols[3] -match '^\d+$') { $vmKb = [int64]$cols[3] }
-                        }
+function Test-PortAndMounts {
+    $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
+    if (Test-Path $dirsEnv) {
+        $hostDirs = Resolve-HostDirs
+        foreach ($role in @("Input", "Output")) {
+            $dirVal = ($hostDirs[$role]).Replace("/", "\")
+            if (-not (Test-Path -LiteralPath $dirVal -PathType Container)) {
+                $parentDir = Split-Path -Parent $dirVal
+                if (-not $parentDir -or -not (Test-Path -LiteralPath $parentDir -PathType Container)) {
+                    Write-Host "${C_RED}x $(Msg "Configured $($role.ToLower()) folder parent does not exist (disconnected drive?): $dirVal" "La cartella superiore di $($role.ToLower()) configurata non esiste (disco esterno scollegato?): $dirVal")${C_RESET}"
+                    Write-Host "  $(Msg "Reconnect the drive or run 'start-polymer.bat folders' to update/reset folders." "Ricollega il disco oppure esegui 'start-polymer.bat folders' per aggiornare o ripristinare le cartelle.")"
+                    if (-not (Confirm-LowRequirement "Continue anyway?" "Continuare comunque?")) {
+                        return $false
                     }
-                    if ($vmKb -lt 5242880) {
-                        Write-Host "${C_RED}x $(Msg "Docker storage has only $([int]($vmKb/1024)) MB free (~5.5+ GB needed to build the image)." "Lo storage Docker ha solo $([int]($vmKb/1024)) MB liberi (servono ~5.5+ GB per costruire l'immagine).")${C_RESET}"
-                        Write-Host "  $(Msg 'Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free disk space.' 'Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources o libera spazio.')"
-                        if (-not (Confirm-LowRequirement "Attempt build anyway?" "Provare comunque la build?")) {
-                            return $false
-                        }
-                    }
+                } else {
+                    try { New-Item -ItemType Directory -Path $dirVal -Force | Out-Null } catch {}
                 }
             }
-        } catch {}
+        }
+    }
+
+    if (-not (Test-ContainerRunning) -and (Test-PortBoundOnHost $Script:Port)) {
+        Write-Host "${C_RED}x $(Msg "Local port 127.0.0.1:$($Script:Port) is already in use by another application." "La porta locale 127.0.0.1:$($Script:Port) e' gia' occupata da un'altra applicazione.")${C_RESET}"
+        Write-Host "  $(Msg "Close the application using port $($Script:Port), or set POLYMER_PORT=8502 before starting." "Chiudi l'applicazione che usa la porta $($Script:Port), oppure imposta POLYMER_PORT=8502 prima di avviare.")"
+        if (-not (Confirm-LowRequirement "Try starting container on port $($Script:Port) anyway?" "Provare comunque ad avviare il container sulla porta $($Script:Port)?")) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Confirm-InterruptActiveJobs {
+    param([string]$ActionEn, [string]$ActionIt)
+    if (Test-ActiveJobsRunning) {
+        Write-Host "${C_YELLOW}! $(Msg 'Active or queued Polymer jobs are currently running in the container.' 'Ci sono elaborazioni Polymer attive o in coda nel container.')${C_RESET}"
+        if (-not [Console]::IsInputRedirected) {
+            $ans = Read-Host (Msg "$ActionEn and interrupt running jobs? [y/N]" "$ActionIt interrompendo i job in corso? [s/N]")
+            if ($ans -notmatch '^(y|yes|s|si)$') {
+                Write-Host "${C_DIM}$(Msg 'Operation cancelled.' 'Operazione annullata.')${C_RESET}"
+                return $false
+            }
+        }
     }
     return $true
 }
@@ -643,56 +1197,111 @@ function Do-Start {
     if (Test-Path $ShutdownReqFile) { Remove-Item -Path $ShutdownReqFile -Force -ErrorAction SilentlyContinue }
     if (Test-Path $OpenFolderReqFile) { Remove-Item -Path $OpenFolderReqFile -Force -ErrorAction SilentlyContinue }
     if (Test-Path $OpenFolderAckFile) { Remove-Item -Path $OpenFolderAckFile -Force -ErrorAction SilentlyContinue }
-    if (-not (Test-HostRequirements)) { return $false }
+
+    # Phase 1: verify host RAM and host disk space BEFORE starting Docker Desktop or downloading anything.
+    $anticipatedMode = Get-AnticipatedRebuildBeforeDocker $ForceBuild
+    if (-not (Test-HostRequirements $anticipatedMode)) { return $false }
+
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
-    if (-not (Prepull-Base)) { return $false }
-    if (-not (Test-DockerRequirements $ForceBuild)) { return $false }
 
-    $null = & docker image inspect "polymer-gui:local" 2>$null
-    $imgExists = ($LASTEXITCODE -eq 0)
-    if ($ForceBuild -eq "always" -or -not $imgExists) {
-        Write-Host "${C_TEAL}> $(Msg 'Building & starting container (first run 10-20 min, later runs a few seconds)...' 'Build e avvio container (primo avvio 10-20 min, successivi pochi secondi)...')${C_RESET}"
-    } else {
-        Write-Host "${C_TEAL}> $(Msg 'Starting Polymer container...' 'Avvio container Polymer...')${C_RESET}"
-    }
+    # Phase 2: inspect actual local Docker image state.
+    $rebuildMode = Get-RebuildMode $ForceBuild
 
-    $ok = $false
-    for ($attempt = 1; $attempt -le 2; $attempt++) {
-        & docker compose @cArgs up -d --build
-        if ($LASTEXITCODE -eq 0) { $ok = $true; break }
-        if ($attempt -eq 1) {
-            Write-Host "${C_YELLOW}! $(Msg 'Attempt 1 failed; freeing unused Docker build cache and retrying in 5 s...' 'Tentativo 1 fallito; pulizia cache di build Docker inutilizzata e nuovo tentativo tra 5 s...')${C_RESET}"
-            & docker image prune -f 2>$null | Out-Null
-            & docker builder prune -af 2>$null | Out-Null
-            try {
-                $dfOut = (& docker run --rm --entrypoint df $BaseImage -Pk / 2>$null)
-                if ($LASTEXITCODE -eq 0 -and $dfOut.Count -ge 2) {
-                    $cols = ($dfOut[1].Trim() -split '\s+')
-                    if ($cols.Count -ge 4 -and ([int64]$cols[3]) -lt 8388608) {
-                        & docker compose @cArgs down 2>$null | Out-Null
-                        & docker image rm -f "polymer-gui:local" 2>$null | Out-Null
-                        & docker builder prune -af 2>$null | Out-Null
-                    }
-                }
-            } catch {}
-            Start-Sleep -Seconds 5
+    if ($rebuildMode -ne "none" -and (Test-ContainerRunning)) {
+        if ($ForceBuild -eq "always" -or $ForceBuild -eq "nocache") {
+            if (-not (Confirm-InterruptActiveJobs "Rebuild image" "Ricostruire l'immagine")) { return $false }
+        } elseif (Test-ActiveJobsRunning) {
+            Write-Host "${C_RED}x $(Msg 'Active or queued Polymer jobs are running. Wait for completion before rebuilding.' 'Ci sono job Polymer attivi o in coda. Attendi il completamento prima del rebuild.')${C_RESET}"
+            return $false
         }
     }
-    if (-not $ok) {
-        Write-Host "${C_RED}x $(Msg "docker compose up failed. If you saw 'No space left on device', increase Docker Desktop's Virtual disk limit (Settings -> Resources)." "docker compose up fallito. Se hai visto 'No space left on device', aumenta il limite disco virtuale di Docker Desktop (Settings -> Resources).")${C_RESET}"
-        return $false
+
+    $hadProbeBeforePull = $false
+    $null = & docker image inspect "polymer-gui:local" 2>$null
+    if ($LASTEXITCODE -eq 0) { $hadProbeBeforePull = $true }
+    else {
+        $null = & docker image inspect $BaseImage 2>$null
+        if ($LASTEXITCODE -eq 0) { $hadProbeBeforePull = $true }
     }
 
-    & docker image prune -f 2>$null | Out-Null
+    if (-not (Test-DockerRequirements $rebuildMode)) { return $false }
+    if (-not (Test-PortAndMounts)) { return $false }
+
+    if ($rebuildMode -ne "none") {
+        if (-not (Prepull-Base)) { return $false }
+        if (-not $hadProbeBeforePull) {
+            if (-not (Test-DockerBuildSpace $rebuildMode)) { return $false }
+        }
+
+        switch ($rebuildMode) {
+            "missing" {
+                Write-Host "${C_TEAL}> $(Msg 'Building Polymer Docker image for the first time (10-20 min)...' 'Costruzione iniziale dell''immagine Docker di Polymer (10-20 min)...')${C_RESET}"
+            }
+            "light" {
+                Write-Host "${C_TEAL}> $(Msg 'Updating Polymer web interface layer (conda cache reused, a few seconds)...' 'Aggiornamento layer interfaccia web Polymer (cache conda riutilizzata, pochi secondi)...')${C_RESET}"
+            }
+            "forced_nocache" {
+                Write-Host "${C_TEAL}> $(Msg 'Rebuilding Polymer Docker image from scratch (--no-cache, 10-20 min)...' 'Ricostruzione completa da zero dell''immagine Docker (--no-cache, 10-20 min)...')${C_RESET}"
+            }
+            default {
+                Write-Host "${C_TEAL}> $(Msg 'Rebuilding Polymer Docker image...' 'Ricostruzione immagine Docker di Polymer...')${C_RESET}"
+            }
+        }
+
+        $buildFlags = @()
+        if ($rebuildMode -eq "forced_nocache") { $buildFlags += "--no-cache" }
+
+        $buildOk = $false
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            & docker compose @cArgs build @buildFlags
+            if ($LASTEXITCODE -eq 0) { $buildOk = $true; break }
+            if ($attempt -eq 1) {
+                Write-Host "${C_YELLOW}! $(Msg 'Build attempt 1 failed; freeing unused Docker build cache and retrying in 5 s...' 'Tentativo di build 1 fallito; pulizia cache di build Docker inutilizzata e nuovo tentativo tra 5 s...')${C_RESET}"
+                Invoke-DockerBuildSpacePrune $rebuildMode
+                Start-Sleep -Seconds 5
+            }
+        }
+        if (-not $buildOk) {
+            Write-Host "${C_RED}x $(Msg "Docker image build failed. If you saw 'No space left on device', increase Docker Desktop's Virtual disk limit (Settings -> Resources) or free disk space." "Build dell'immagine Docker fallita. Se hai visto 'No space left on device', aumenta il limite disco virtuale di Docker Desktop (Settings -> Resources) o libera spazio.")${C_RESET}"
+            return $false
+        }
+
+        Save-LastBuildHash
+        & docker image prune -f 2>$null | Out-Null
+
+        Write-Host "${C_TEAL}> $(Msg 'Starting Polymer container...' 'Avvio container Polymer...')${C_RESET}"
+        & docker compose @cArgs up -d --force-recreate
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "${C_RED}x $(Msg 'Failed to start Polymer container.' 'Impossibile avviare il container Polymer.')${C_RESET}"
+            return $false
+        }
+    } else {
+        Save-LastBuildHash
+        if (Test-ContainerRunning) {
+            Write-Host "${C_GREEN}v $(Msg 'Polymer container is already running and up to date.' 'Il container Polymer e'' gia'' attivo e aggiornato.')${C_RESET}"
+        } else {
+            Write-Host "${C_TEAL}> $(Msg 'Starting Polymer container (image up to date)...' 'Avvio container Polymer (immagine aggiornata)...')${C_RESET}"
+            & docker compose @cArgs up -d
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "${C_RED}x $(Msg 'Failed to start Polymer container.' 'Impossibile avviare il container Polymer.')${C_RESET}"
+                return $false
+            }
+        }
+    }
+
     if (-not (Wait-Healthy)) { return $false }
     Open-Browser
     return $true
 }
 
 function Do-Stop {
+    param([switch]$Force)
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
+    if (-not $Force) {
+        if (-not (Confirm-InterruptActiveJobs "Stop container" "Fermare il container")) { return $false }
+    }
     Write-Host "${C_TEAL}> $(Msg 'Stopping Polymer container...' 'Arresto container Polymer...')${C_RESET}"
     & docker compose @cArgs down
     if ($LASTEXITCODE -ne 0) { return $false }
@@ -703,10 +1312,16 @@ function Do-Stop {
 function Do-Restart {
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
+    if (-not (Confirm-InterruptActiveJobs "Restart container" "Riavviare il container")) { return $false }
+    if (-not (Test-PortAndMounts)) { return $false }
     Write-Host "${C_TEAL}> $(Msg 'Restarting Polymer container...' 'Riavvio container Polymer...')${C_RESET}"
     if (Test-ContainerRunning) {
         & docker compose @cArgs restart
     } else {
+        $null = & docker image inspect "polymer-gui:local" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            return (Do-Start "auto")
+        }
         & docker compose @cArgs up -d
     }
     if ($LASTEXITCODE -ne 0) { return $false }
@@ -802,7 +1417,7 @@ function Invoke-GitUpdate {
     }
 
     if (Test-ContainerRunning) {
-        $null = Do-Stop
+        $null = Do-Stop -Force
     }
 
     $switched = $false
@@ -968,7 +1583,10 @@ function Do-Update {
         }
     }
 
+    # Verify host RAM & disk space BEFORE starting Docker, downloading files, or stopping the running container.
+    if (-not (Test-HostRequirements "forced")) { return $false }
     if (-not (Ensure-Docker)) { return $false }
+    if (-not (Test-DockerBuildSpace "forced")) { return $false }
 
     if ((Test-Path (Join-Path $RepoRoot ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
         return (Invoke-GitUpdate $tag)
@@ -984,7 +1602,152 @@ function Do-Status {
     } else {
         Write-Host "${C_DIM}o $(Msg 'Polymer STOPPED' 'Polymer FERMO')${C_RESET}"
     }
+    $mode = Get-RebuildMode "auto"
+    $freeMb = Get-DockerVmFreeMb
+    if ($freeMb -lt 0) { $freeMb = Get-DockerHostFreeMb }
+    switch ($mode) {
+        "none" {
+            Write-Host "  $(Msg 'Image :' 'Immagine :') ${C_GREEN}v $(Msg "up to date (v$Version)" "aggiornata (v$Version)")${C_RESET}"
+        }
+        "light" {
+            $reqGb = [math]::Round((Get-RequiredBuildSpaceMb "light") / 1024.0, 1)
+            Write-Host "  $(Msg 'Image :' 'Immagine :') ${C_YELLOW}* $(Msg "app layer rebuild pending (~$reqGb GB required)" "aggiornamento layer app in attesa (~$reqGb GB richiesti)")${C_RESET}"
+        }
+        default {
+            $reqGb = [math]::Round((Get-RequiredBuildSpaceMb "full") / 1024.0, 1)
+            Write-Host "  $(Msg 'Image :' 'Immagine :') ${C_YELLOW}o $(Msg "build/rebuild pending (~$reqGb GB required)" "build/rebuild necessaria (~$reqGb GB richiesti)")${C_RESET}"
+        }
+    }
+    if ($freeMb -ge 0) {
+        $freeGb = [math]::Round($freeMb / 1024.0, 1)
+        Write-Host "  $(Msg 'Disk  :' 'Disco    :') $freeGb GB $(Msg 'free for Docker builds' 'liberi per build Docker')"
+    }
     return $true
+}
+
+function Do-Check {
+    $arch = Get-WindowsArch
+    $lineBar = "-" * 64
+    Write-Host "${C_BTEAL}Polymer Docker - $(Msg 'Pre-flight System & Disk Space Check' 'Verifica preventiva Sistema e Spazio Disco')${C_RESET} ${C_DIM}(v$Version)${C_RESET}"
+    Write-Host "${C_DIM}$lineBar${C_RESET}"
+    Write-Host "  $(Msg 'Platform     ' 'Piattaforma  ') : windows / $arch"
+
+    $okAll = $true
+    $hostMb = Get-HostRamMb
+    if ($hostMb -gt 0) {
+        $hostGb = [math]::Round($hostMb / 1024.0, 1)
+        if ($hostMb -lt $Script:MinReqRamMb) {
+            Write-Host "  $(Msg 'Host RAM     ' 'RAM computer ') : ${C_RED}x $hostGb GB (< 8.0 GB $(Msg 'minimum' 'minimi'))${C_RESET}"
+            $okAll = $false
+        } elseif ($hostMb -lt $Script:RecReqRamMb) {
+            Write-Host "  $(Msg 'Host RAM     ' 'RAM computer ') : ${C_YELLOW}* $hostGb GB (8 GB OK; 16+ GB $(Msg 'recommended' 'consigliati'))${C_RESET}"
+        } else {
+            Write-Host "  $(Msg 'Host RAM     ' 'RAM computer ') : ${C_GREEN}v $hostGb GB${C_RESET}"
+        }
+    }
+
+    $hostDiskMb = Get-DockerHostFreeMb
+    $dataDiskMb = Get-DataFreeMb
+    if ($hostDiskMb -ge 0) {
+        $hdGb = [math]::Round($hostDiskMb / 1024.0, 1)
+        $hdPath = Get-DockerHostStoragePath
+        if ($hostDiskMb -lt $Script:MinBuildFullMb) {
+            Write-Host "  $(Msg 'Host Disk    ' 'Disco host   ') : ${C_YELLOW}! $hdGb GB $(Msg 'free on' 'liberi su') $hdPath (< 8.0 GB $(Msg 'for full rebuild' 'per rebuild completo'))${C_RESET}"
+        } else {
+            Write-Host "  $(Msg 'Host Disk    ' 'Disco host   ') : ${C_GREEN}v $hdGb GB $(Msg 'free on' 'liberi su') $hdPath${C_RESET}"
+        }
+    }
+    if ($dataDiskMb -ge 0) {
+        $ddGb = [math]::Round($dataDiskMb / 1024.0, 1)
+        $dataPath = Join-Path $RepoRoot "data"
+        if ($dataDiskMb -lt $Script:MinRuntimeDataMb) {
+            Write-Host "  $(Msg 'Data Folder  ' 'Disco dati   ') : ${C_RED}x $ddGb GB $(Msg 'free in' 'liberi in') $dataPath${C_RESET}"
+            $okAll = $false
+        } else {
+            Write-Host "  $(Msg 'Data Folder  ' 'Disco dati   ') : ${C_GREEN}v $ddGb GB $(Msg 'free in' 'liberi in') $dataPath${C_RESET}"
+        }
+    }
+
+    $dockerInstalled = (Test-DockerInstalled) -and (Test-DockerCompose)
+    $dockerRunning = $false
+    $mode = "none"
+    $effFreeMb = $hostDiskMb
+
+    if (-not $dockerInstalled) {
+        Write-Host "  Docker        : ${C_RED}x $(Msg 'Docker Desktop / Compose not installed' 'Docker Desktop / Compose non installato')${C_RESET}"
+        $mode = Get-AnticipatedRebuildBeforeDocker "auto"
+        $okAll = $false
+    } elseif (-not (Test-DockerReady)) {
+        Write-Host "  Docker        : ${C_YELLOW}o $(Msg 'Daemon stopped (start Polymer to launch Docker Desktop)' 'Demone fermo (avvia Polymer per lanciare Docker Desktop)')${C_RESET}"
+        $mode = Get-AnticipatedRebuildBeforeDocker "auto"
+    } else {
+        $dockerRunning = $true
+        Write-Host "  Docker        : ${C_GREEN}v $(Msg 'Running' 'Attivo')${C_RESET}"
+        $dMb = Get-DockerRamMb
+        if ($dMb -gt 0) {
+            $dGb = [math]::Round($dMb / 1024.0, 1)
+            if ($dMb -lt $Script:MinReqRamMb) {
+                Write-Host "  Docker RAM    : ${C_RED}x $dGb GB (< 8.0 GB $(Msg 'minimum' 'minimi'))${C_RESET}"
+                $okAll = $false
+            } elseif ($dMb -lt $Script:RecReqRamMb) {
+                Write-Host "  Docker RAM    : ${C_YELLOW}* $dGb GB (8 GB OK; 16+ GB $(Msg 'recommended' 'consigliati'))${C_RESET}"
+            } else {
+                Write-Host "  Docker RAM    : ${C_GREEN}v $dGb GB${C_RESET}"
+            }
+        }
+        $vmMb = Get-DockerVmFreeMb
+        if ($vmMb -ge 0) {
+            $vmGb = [math]::Round($vmMb / 1024.0, 1)
+            if ($vmMb -lt $Script:MinBuildFullMb) {
+                Write-Host "  Docker Disk   : ${C_YELLOW}! $vmGb GB $(Msg 'free inside Docker storage' 'liberi nello storage Docker')${C_RESET}"
+            } else {
+                Write-Host "  Docker Disk   : ${C_GREEN}v $vmGb GB $(Msg 'free inside Docker storage' 'liberi nello storage Docker')${C_RESET}"
+            }
+            if ($effFreeMb -lt 0 -or $vmMb -lt $effFreeMb) { $effFreeMb = $vmMb }
+        }
+        $mode = Get-RebuildMode "auto"
+    }
+
+    if ($mode -eq "none") {
+        if (-not $dockerRunning -and -not (Test-Path $BuildHashCacheFile)) {
+            if ($effFreeMb -ge 0 -and $effFreeMb -lt $Script:MinBuildFullMb) {
+                $efGb = [math]::Round($effFreeMb / 1024.0, 1)
+                Write-Host "  $(Msg 'Build Status ' 'Stato build  ') : ${C_YELLOW}! $(Msg "Docker stopped (if a full rebuild is needed: $efGb GB free < 8.0 GB)" "Docker fermo (se servisse rebuild completo: $efGb GB liberi < 8.0 GB)")${C_RESET}"
+            } else {
+                Write-Host "  $(Msg 'Build Status ' 'Stato build  ') : ${C_GREEN}v $(Msg 'Verified when Docker starts (disk space ready even for full 8.0 GB rebuild)' 'Verificato all''avvio di Docker (spazio sufficiente anche per rebuild da 8.0 GB)')${C_RESET}"
+            }
+        } else {
+            Write-Host "  $(Msg 'Build Status ' 'Stato build  ') : ${C_GREEN}v $(Msg 'No rebuild needed (image polymer-gui:local is current)' 'Nessun rebuild necessario (immagine polymer-gui:local aggiornata)')${C_RESET}"
+        }
+    } else {
+        $reqMb = Get-RequiredBuildSpaceMb $mode
+        $reqGb = [math]::Round($reqMb / 1024.0, 1)
+        $reason = Get-RebuildReasonText $mode
+        if ($effFreeMb -ge 0 -and $effFreeMb -lt $reqMb) {
+            $efGb = [math]::Round($effFreeMb / 1024.0, 1)
+            Write-Host "  $(Msg 'Build Status ' 'Stato build  ') : ${C_RED}x $(Msg "Rebuild needed ($reason) -- insufficient space ($efGb GB free < $reqGb GB required)" "Rebuild necessario ($reason) -- spazio insufficiente ($efGb GB liberi < $reqGb GB richiesti)")${C_RESET}"
+            $okAll = $false
+        } else {
+            Write-Host "  $(Msg 'Build Status ' 'Stato build  ') : ${C_GREEN}v $(Msg "Rebuild needed ($reason, ~$reqGb GB) -- sufficient space available" "Rebuild necessario ($reason, ~$reqGb GB) -- spazio sufficiente disponibile")${C_RESET}"
+        }
+    }
+
+    if ($dockerRunning -and (Test-ContainerRunning)) {
+        Write-Host "  $(Msg 'Port         ' 'Porta        ') : ${C_GREEN}v 127.0.0.1:$($Script:Port) ($(Msg 'active Polymer container' 'container Polymer attivo'))${C_RESET}"
+    } elseif (Test-PortBoundOnHost $Script:Port) {
+        Write-Host "  $(Msg 'Port         ' 'Porta        ') : ${C_RED}x 127.0.0.1:$($Script:Port) ($(Msg 'occupied by another process' 'occupata da un altro processo'))${C_RESET}"
+        $okAll = $false
+    } else {
+        Write-Host "  $(Msg 'Port         ' 'Porta        ') : ${C_GREEN}v 127.0.0.1:$($Script:Port) ($(Msg 'available' 'disponibile'))${C_RESET}"
+    }
+
+    Write-Host "${C_DIM}$lineBar${C_RESET}"
+    if ($okAll) {
+        Write-Host "${C_GREEN}v $(Msg 'System passes all pre-flight checks.' 'Il sistema supera tutti i controlli preventivi.')${C_RESET}"
+        return $true
+    }
+    Write-Host "${C_RED}x $(Msg 'One or more pre-flight checks need attention before building/running.' 'Uno o piu'' controlli preventivi richiedono attenzione prima di build/avvio.')${C_RESET}"
+    return $false
 }
 
 function Do-Logs {
@@ -1348,9 +2111,13 @@ function Invoke-InContainer {
         if ($isInteractive) {
             $ans = Read-Host (Msg "Build the Docker image now (first run 10-20 min)? [Y/n]" "Costruire l'immagine Docker ora (primo avvio 10-20 min)? [S/n]")
             if ($ans -eq "" -or $ans -match "^(y|yes|s|si)$") {
+                if (-not (Test-HostRequirements "missing")) { return }
+                if (-not (Test-DockerRequirements "missing")) { return }
                 if (-not (Prepull-Base)) { return }
+                if (-not (Test-DockerBuildSpace "missing")) { return }
                 & docker compose @cArgs build
                 if ($LASTEXITCODE -ne 0) { $Script:LastCliExitCode = $LASTEXITCODE; return }
+                Save-LastBuildHash
             } else {
                 Write-Host "${C_RED}x $(Msg "Image 'polymer-gui:local' is required. Run 'Start-Polymer-Windows.bat start' first." "Immagine 'polymer-gui:local' necessaria. Esegui prima 'Start-Polymer-Windows.bat start'.")${C_RESET}"
                 return
@@ -1586,15 +2353,27 @@ $Script:TuiDockerOk = $false
 $Script:TuiRunning = $false
 $Script:TuiStats = ""
 $Script:TuiUpdateAvail = ""
+$Script:TuiRebuildMode = "none"
+$Script:TuiFreeDiskMb = -1
 
 function Update-TuiStatus {
+    param([bool]$ProbeVm = $false)
     $Script:TuiDockerInstalled = (Test-DockerInstalled) -and (Test-DockerCompose)
     $Script:TuiDockerOk = $false
     $Script:TuiRunning = $false
     $Script:TuiStats = ""
+    $Script:TuiRebuildMode = "none"
+    $Script:TuiFreeDiskMb = Get-DockerHostFreeMb
     Update-CachedUpdateStatus
     if ($Script:TuiDockerInstalled -and (Test-DockerReady)) {
         $Script:TuiDockerOk = $true
+        $Script:TuiRebuildMode = Get-RebuildMode "auto"
+        if ($ProbeVm) {
+            $vmMb = Get-DockerVmFreeMb
+            if ($vmMb -ge 0 -and ($Script:TuiFreeDiskMb -lt 0 -or $vmMb -lt $Script:TuiFreeDiskMb)) {
+                $Script:TuiFreeDiskMb = $vmMb
+            }
+        }
         if (Test-ContainerRunning) {
             $Script:TuiRunning = $true
             $st = (& docker stats --no-stream --format "{{.MemUsage}} ({{.MemPerc}}) | CPU {{.CPUPerc}}" $Container 2>$null)
@@ -1602,6 +2381,8 @@ function Update-TuiStatus {
                 $Script:TuiStats = ($st -join "").Trim()
             }
         }
+    } else {
+        $Script:TuiRebuildMode = Get-AnticipatedRebuildBeforeDocker "auto"
     }
 }
 
@@ -1643,6 +2424,7 @@ function Draw-Tui {
     $lblCont   = Msg "Container     " "Container     "
     $lblUi     = Msg "Web UI        " "Web UI        "
     $lblRes    = Msg "Resources     " "Risorse       "
+    $lblImg    = Msg "Image / Disk  " "Immagine/Disco"
     $lblDirs   = Msg "Folders       " "Cartelle      "
 
     $lines = [System.Collections.Generic.List[string]]::new()
@@ -1685,6 +2467,45 @@ function Draw-Tui {
         $lines.Add("$C_TEAL$vt$C_RESET  $lblUi : $C_DIM$(Pad-RightExact "$Url (offline)" 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
     }
 
+    $imgCol = $C_GREEN
+    $imgTxt = ""
+    $freeSfx = ""
+    $freeGb = 0.0
+    if ($Script:TuiFreeDiskMb -ge 0) {
+        $freeGb = [math]::Round($Script:TuiFreeDiskMb / 1024.0, 1)
+        $freeSfx = " | $(Msg "$freeGb GB free" "$freeGb GB liberi")"
+    }
+    switch ($Script:TuiRebuildMode) {
+        "none" {
+            if ($Script:TuiFreeDiskMb -ge 0 -and $Script:TuiFreeDiskMb -lt $Script:WarnRuntimeDataMb) {
+                $imgCol = $C_YELLOW
+                $imgTxt = Msg "! Ready | low disk ($freeGb GB free)" "! Pronta | poco spazio ($freeGb GB liberi)"
+            } else {
+                $imgCol = $C_GREEN
+                $imgTxt = "$(Msg 'v Ready' 'v Pronta')$freeSfx"
+            }
+        }
+        "light" {
+            if ($Script:TuiFreeDiskMb -ge 0 -and $Script:TuiFreeDiskMb -lt $Script:MinBuildLightMb) {
+                $imgCol = $C_RED
+                $imgTxt = Msg "x Rebuild needs 1.5 GB ($freeGb GB free)" "x Rebuild: servono 1.5 GB ($freeGb GB)"
+            } else {
+                $imgCol = $C_YELLOW
+                $imgTxt = "$(Msg '* App update (~1.5 GB)' '* Rebuild app (~1.5 GB)')$freeSfx"
+            }
+        }
+        default {
+            if ($Script:TuiFreeDiskMb -ge 0 -and $Script:TuiFreeDiskMb -lt $Script:MinBuildFullMb) {
+                $imgCol = $C_RED
+                $imgTxt = Msg "x Build needs ~8 GB | only $freeGb GB!" "x Build richiede ~8 GB | solo $freeGb GB!"
+            } else {
+                $imgCol = $C_YELLOW
+                $imgTxt = "$(Msg 'o Build needed (~8 GB)' 'o Build richiesta (~8 GB)')$freeSfx"
+            }
+        }
+    }
+    $lines.Add("$C_TEAL$vt$C_RESET  $lblImg : $imgCol$(Pad-RightExact $imgTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
+
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
     $dirsTxt = if (Test-Path $dirsEnv) {
         Msg "custom (data\config\dirs.env)" "personalizzate (data\config\dirs.env)"
@@ -1716,7 +2537,7 @@ function Draw-Tui {
         "3  $(Msg 'Stop container' 'Ferma container')",
         "4  $(Msg 'Rebuild image and start' 'Ricostruisci immagine e avvia')",
         "5  $(Msg 'Live container logs' 'Log in tempo reale')",
-        "6  $(Msg 'Refresh status / RAM' 'Aggiorna stato / RAM')",
+        "6  $(Msg 'System, RAM & disk space check' 'Verifica sistema, RAM e spazio disco')",
         "7  $(Msg 'Select Input/Output folders' 'Scegli cartelle Input/Output')",
         "8  $(Msg 'About, credits & original repo' 'Informazioni, crediti e repo originale')",
         "9  $langLabel",
@@ -2194,6 +3015,10 @@ function Do-CliTui {
             $selected = ($selected - 1 + $count) % $count
         } elseif ($k -eq [ConsoleKey]::DownArrow -or $k -eq [ConsoleKey]::PageDown -or $ch -eq 'j' -or $ch -eq 'J') {
             $selected = ($selected + 1) % $count
+        } elseif ($k -eq [ConsoleKey]::Home) {
+            $selected = 0
+        } elseif ($k -eq [ConsoleKey]::End) {
+            $selected = $count - 1
         } elseif ($k -eq [ConsoleKey]::Enter) {
             $cont = Invoke-CliTuiAction $selected
             if (-not $cont) { break }
@@ -2281,8 +3106,15 @@ function Invoke-TuiAction {
             $Script:TuiMsgKind = "info"
         }
         5 {
-            $Script:TuiMsg = "v $(Msg 'Status refreshed' 'Stato aggiornato')"
-            $Script:TuiMsgKind = "ok"
+            if (Do-Check) {
+                $Script:TuiMsg = "v $(Msg 'Pre-flight system & disk check passed' 'Verifica sistema e spazio disco superata')"
+                $Script:TuiMsgKind = "ok"
+            } else {
+                $Script:TuiMsg = "! $(Msg 'System check reported items needing attention' 'La verifica ha segnalato elementi da controllare')"
+                $Script:TuiMsgKind = "err"
+            }
+            Pause-Prompt
+            Update-TuiStatus $true
         }
         6 {
             if (Do-PickFolders) {
@@ -2358,7 +3190,7 @@ function Invoke-WebShutdown {
     $Script:WebShutdownTriggered = $true
     Restore-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
-    $null = Do-Stop
+    $null = Do-Stop -Force
     if ($quitDesktop) {
         Write-Host "${C_TEAL}> $(Msg 'Quitting Docker Desktop...' 'Chiusura di Docker Desktop...')${C_RESET}"
         Stop-DockerDesktop
@@ -2446,15 +3278,47 @@ function Do-Tui {
         return
     }
 
+    try { $Host.UI.RawUI.WindowTitle = "Polymer Docker v$Version" } catch {}
+    try {
+        $ws = $Host.UI.RawUI.WindowSize
+        $bs = $Host.UI.RawUI.BufferSize
+        $newW = if ($ws.Width -lt 76) { 76 } else { $ws.Width }
+        $newH = if ($ws.Height -lt 35) { 35 } else { $ws.Height }
+        if ($bs.Width -lt $newW -or $bs.Height -lt $newH) {
+            $Host.UI.RawUI.BufferSize = New-Object System.Management.Automation.Host.Size(
+                ([math]::Max($bs.Width, $newW)),
+                ([math]::Max($bs.Height, $newH))
+            )
+        }
+        if ($newW -ne $ws.Width -or $newH -ne $ws.Height) {
+            $Host.UI.RawUI.WindowSize = New-Object System.Management.Automation.Host.Size($newW, $newH)
+        }
+    } catch {}
+
     $selected = 0
     $count = 12
     $needDraw = $true
+    $idleTicks = 0
+    $lastW = 0; $lastH = 0
+    try { $lastW = [Console]::WindowWidth; $lastH = [Console]::WindowHeight } catch {}
+
+    if ($Script:UseAnsi) { [Console]::Write("$ESC[?1049h") }
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
 
     try {
         Update-TuiStatus
         while ($true) {
+            try {
+                $cw = [Console]::WindowWidth
+                $chgt = [Console]::WindowHeight
+                if ($cw -ne $lastW -or $chgt -ne $lastH) {
+                    $lastW = $cw; $lastH = $chgt
+                    if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { [Console]::Clear() }
+                    $needDraw = $true
+                }
+            } catch {}
+
             if ($needDraw) {
                 Draw-Tui $selected
                 $needDraw = $false
@@ -2468,8 +3332,17 @@ function Do-Tui {
             }
             if (-not [Console]::KeyAvailable) {
                 Start-Sleep -Milliseconds 300
+                $idleTicks++
+                if ($idleTicks -ge 50) {
+                    $idleTicks = 0
+                    $prevSnap = "$($Script:TuiDockerInstalled):$($Script:TuiDockerOk):$($Script:TuiRunning):$($Script:TuiStats):$($Script:TuiRebuildMode):$($Script:TuiFreeDiskMb):$($Script:TuiUpdateAvail)"
+                    Update-TuiStatus
+                    $curSnap = "$($Script:TuiDockerInstalled):$($Script:TuiDockerOk):$($Script:TuiRunning):$($Script:TuiStats):$($Script:TuiRebuildMode):$($Script:TuiFreeDiskMb):$($Script:TuiUpdateAvail)"
+                    if ($curSnap -ne $prevSnap) { $needDraw = $true }
+                }
                 continue
             }
+            $idleTicks = 0
             $keyInfo = [Console]::ReadKey($true)
             $k = $keyInfo.Key
             $ch = $keyInfo.KeyChar
@@ -2482,16 +3355,20 @@ function Do-Tui {
                 $selected = ($selected - 1 + $count) % $count
             } elseif ($k -eq [ConsoleKey]::DownArrow -or $k -eq [ConsoleKey]::PageDown -or $ch -eq 'j' -or $ch -eq 'J') {
                 $selected = ($selected + 1) % $count
+            } elseif ($k -eq [ConsoleKey]::Home) {
+                $selected = 0
+            } elseif ($k -eq [ConsoleKey]::End) {
+                $selected = $count - 1
             } elseif ($k -eq [ConsoleKey]::Enter) {
                 $cont = Invoke-TuiAction $selected
                 if ($Script:WebShutdownTriggered -or -not $cont) { break }
-                if ($selected -ne 8) { Update-TuiStatus }
+                if ($selected -ne 8 -and $selected -ne 5) { Update-TuiStatus }
             } elseif ($ch -ge '1' -and $ch -le '9') {
                 $idx = [int][string]$ch - 1
                 $selected = $idx
                 $cont = Invoke-TuiAction $idx
                 if (-not $cont) { break }
-                if ($idx -ne 8) { Update-TuiStatus }
+                if ($idx -ne 8 -and $idx -ne 5) { Update-TuiStatus }
             } elseif ($ch -eq 'c' -or $ch -eq 'C') {
                 $selected = 9
                 $null = Invoke-TuiAction 9
@@ -2509,6 +3386,7 @@ function Do-Tui {
             }
         }
     } finally {
+        if ($Script:UseAnsi) { [Console]::Write("$ESC[?1049l") }
         Restore-Cursor
         Write-Host ""
     }
@@ -2528,8 +3406,12 @@ switch ($Command.ToLower()) {
     "restart" { if (-not (Do-Restart))        { Pause-Prompt; exit 1 } }
     "--restart" { if (-not (Do-Restart))      { Pause-Prompt; exit 1 } }
     "riavvia" { if (-not (Do-Restart))        { Pause-Prompt; exit 1 } }
-    "rebuild" { if (-not (Do-Start "always")) { Pause-Prompt; exit 1 } }
-    "--rebuild" { if (-not (Do-Start "always")) { Pause-Prompt; exit 1 } }
+    "rebuild" { if (-not (Do-Start $Script:RebuildModeArg)) { Pause-Prompt; exit 1 } }
+    "--rebuild" { if (-not (Do-Start $Script:RebuildModeArg)) { Pause-Prompt; exit 1 } }
+    "check"   { if (-not (Do-Check))          { exit 1 } }
+    "--check" { if (-not (Do-Check))          { exit 1 } }
+    "doctor"  { if (-not (Do-Check))          { exit 1 } }
+    "verifica" { if (-not (Do-Check))         { exit 1 } }
     "status"  { $null = Do-Status }
     "--status" { $null = Do-Status }
     "stato"   { $null = Do-Status }

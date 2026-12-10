@@ -125,5 +125,10 @@ RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh \
     && printf '#!/bin/sh\nexec micromamba run -n polymer python -c "import sys; sys.path.insert(0, '\''/app'\''); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])" "$@"\n' > /usr/local/bin/polymer \
     && chmod +x /usr/local/bin/polymer
 
+ARG POLYMER_DEPS_HASH=unknown
+ARG POLYMER_BUILD_HASH=unknown
+LABEL org.polymer.deps_hash=$POLYMER_DEPS_HASH \
+      org.polymer.build_hash=$POLYMER_BUILD_HASH
+
 EXPOSE 8501
 ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]

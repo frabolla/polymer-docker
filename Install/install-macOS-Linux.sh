@@ -10,12 +10,18 @@ set -euo pipefail
 
 REPO_URL="https://github.com/frabolla/polymer-docker.git"
 ZIP_URL="https://github.com/frabolla/polymer-docker/archive/refs/heads/master.zip"
-DEST="${POLYMER_INSTALL_DIR:-$HOME/polymer-docker}"
+DEST="${POLYMER_INSTALL_DIR:-${HOME:-.}/polymer-docker}"
 
 OS_NAME="$(uname -s)"
 ARCH_RAW="$(uname -m)"
-if [ "$OS_NAME" = "Darwin" ] && [ "$ARCH_RAW" = "x86_64" ] && command -v sysctl >/dev/null 2>&1; then
-  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
+if [ "$OS_NAME" = "Darwin" ] && [ "$ARCH_RAW" = "x86_64" ]; then
+  SYSCTL_BIN=""
+  if command -v sysctl >/dev/null 2>&1; then
+    SYSCTL_BIN="sysctl"
+  elif [ -x /usr/sbin/sysctl ]; then
+    SYSCTL_BIN="/usr/sbin/sysctl"
+  fi
+  if [ -n "$SYSCTL_BIN" ] && [ "$("$SYSCTL_BIN" -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
     ARCH_RAW="arm64"
   fi
 fi
@@ -31,6 +37,46 @@ echo "  Detected: $OS_NAME / $ARCH"
 echo "  Folder  : $DEST"
 echo "======================================================"
 echo
+
+# Pre-flight disk space check before downloading repository / building Docker image (~8.5 GB needed on first install).
+_check_install_disk_space() {
+  local probe_dir="$DEST"
+  while [ ! -e "$probe_dir" ] && [ "$probe_dir" != "/" ] && [ "$probe_dir" != "." ]; do
+    probe_dir="$(dirname "$probe_dir")"
+  done
+  [ -e "$probe_dir" ] || return 0
+  local free_kb=""
+  free_kb="$(df -Pk "$probe_dir" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  case "$free_kb" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  local free_mb=$((free_kb / 1024))
+  local req_mb=8704
+  if [ -d "$DEST" ] && [ -f "$DEST/docker/docker-compose.yml" ]; then
+    req_mb=2048
+  fi
+  local free_gb req_gb
+  free_gb="$(awk -v m="$free_mb" 'BEGIN { printf "%.1f", m / 1024.0 }')"
+  req_gb="$(awk -v m="$req_mb" 'BEGIN { printf "%.1f", m / 1024.0 }')"
+  if [ "$free_mb" -lt "$req_mb" ]; then
+    echo "ERROR: Insufficient free disk space on $probe_dir: ${free_gb} GB available, at least ${req_gb} GB required." >&2
+    echo "       Free disk space before installing Polymer Docker (or set POLYMER_IGNORE_REQS=1 to bypass)." >&2
+    if [ "${POLYMER_IGNORE_REQS:-0}" = "1" ]; then
+      return 0
+    fi
+    if [ -r /dev/tty ]; then
+      printf "Continue installation anyway? [y/N]: "
+      local ans=""
+      IFS= read -r ans </dev/tty || true
+      case "$ans" in
+        y|Y|yes|YES|s|S|si|SI) return 0 ;;
+      esac
+    fi
+    exit 1
+  fi
+  echo "==> Disk space check OK: ${free_gb} GB available (>= ${req_gb} GB required)"
+}
+_check_install_disk_space
 
 if [ -d "$DEST" ] && [ -f "$DEST/docker/docker-compose.yml" ]; then
   echo "==> Existing installation found in $DEST"

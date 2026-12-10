@@ -21,8 +21,10 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
       args:
-        # Overridden by CI / release tags; shown in the interface.
+        # Overridden by CI / release tags / launchers; shown in the interface and image labels.
         POLYMER_GUI_VERSION: ${POLYMER_GUI_VERSION:-dev}
+        POLYMER_DEPS_HASH: ${POLYMER_DEPS_HASH:-unknown}
+        POLYMER_BUILD_HASH: ${POLYMER_BUILD_HASH:-unknown}
     image: polymer-gui:local
     container_name: polymer-gui
     environment:
@@ -44,9 +46,8 @@ services:
       POLYMER_DNS: ${POLYMER_DNS:-}
     ports:
       # Bound to localhost only: the interface is NOT exposed to the local
-      # network. Change the left-hand number (e.g. 127.0.0.1:8502:8501) if the
-      # port is already taken.
-      - "127.0.0.1:8501:8501"
+      # network. Override POLYMER_PORT (e.g. POLYMER_PORT=8502) if 8501 is taken.
+      - "127.0.0.1:${POLYMER_PORT:-8501}:8501"
     volumes:
       # input / output can be pointed elsewhere from the interface ("Change the
       # input / output folders") — the launcher passes the saved override via

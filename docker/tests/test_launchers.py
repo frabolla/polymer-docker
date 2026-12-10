@@ -630,3 +630,304 @@ detect_host_ram_mb() {{ echo "{host_mb}"; }}
     assert "at least 8 GB" in bad_docker.stdout
     good_docker = _run_req("check_docker_requirements auto", "16384", str(8164 * 1048576), "0")
     assert good_docker.returncode == 0
+
+
+def test_build_hash_parity_and_sensitivity(tmp_path):
+    """Python fast-path and pure-shell fallback compute identical CRLF-invariant build hashes."""
+    script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+compute_build_hashes
+PY_D="$CURRENT_DEPS_HASH"; PY_B="$CURRENT_BUILD_HASH"
+_compute_build_hashes_shell
+SH_D="$CURRENT_DEPS_HASH"; SH_B="$CURRENT_BUILD_HASH"
+printf "PY=%s:%s\\nSH=%s:%s\\n" "$PY_D" "$PY_B" "$SH_D" "$SH_B"
+"""
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    lines = dict(ln.split("=", 1) for ln in res.stdout.strip().splitlines())
+    assert lines["PY"] == lines["SH"]
+    deps_h, build_h = lines["PY"].split(":")
+    assert len(deps_h) == 16 and deps_h != "unknown"
+    assert len(build_h) == 16 and build_h != "unknown"
+
+    # Synthetic repo: editing VERSION/app changes BUILD_HASH only (light rebuild);
+    # editing environment.yml/polymer changes both DEPS_HASH and BUILD_HASH (full rebuild).
+    fake = tmp_path / "fake_repo"
+    (fake / "docker" / "app").mkdir(parents=True)
+    (fake / "polymer").mkdir()
+    (fake / "docker" / "Dockerfile").write_text(
+        "FROM scratch\nRUN echo deps\nARG POLYMER_GUI_VERSION=dev\nCOPY docker/app/ /app/\nARG POLYMER_DEPS_HASH=unknown\n",
+        encoding="utf-8",
+    )
+    (fake / "environment.yml").write_text("name: polymer\n", encoding="utf-8")
+    (fake / "polymer" / "main.py").write_text("x = 1\n", encoding="utf-8")
+    (fake / "VERSION").write_text("0.3.3\n", encoding="utf-8")
+    (fake / "docker" / "app" / "server.py").write_text("app = 1\n", encoding="utf-8")
+
+    def _hashes_for(repo_dir: Path) -> tuple[str, str]:
+        r = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'eval "$(sed -n \'1,/^# ---* Dispatch/p\' "{UNIX_TUI}")"; '
+                f'REPO_ROOT="{repo_dir}"; compute_build_hashes; printf "%s:%s" "$CURRENT_DEPS_HASH" "$CURRENT_BUILD_HASH"',
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert r.returncode == 0, r.stderr
+        d, b = r.stdout.strip().split(":")
+        return d, b
+
+    d0, b0 = _hashes_for(fake)
+    # CRLF rewrite must not alter either hash
+    (fake / "VERSION").write_bytes(b"0.3.3\r\n")
+    assert _hashes_for(fake) == (d0, b0)
+
+    # App-only change -> DEPS_HASH unchanged, BUILD_HASH changed
+    (fake / "VERSION").write_text("0.3.4\n", encoding="utf-8")
+    d1, b1 = _hashes_for(fake)
+    assert d1 == d0
+    assert b1 != b0
+
+    # Dependency/upstream change -> DEPS_HASH and BUILD_HASH both change
+    (fake / "environment.yml").write_text("name: polymer\ndependencies: [numpy]\n", encoding="utf-8")
+    d2, b2 = _hashes_for(fake)
+    assert d2 != d0
+    assert b2 != b1
+
+
+def test_preflight_disk_space_blocks_before_docker_and_before_build(tmp_path):
+    """Verify disk space is checked BEFORE starting Docker/build, auto-prunes cache, and allows fast offline start."""
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "docker" / "app").mkdir(parents=True)
+    (fake_repo / "data" / "config").mkdir(parents=True)
+    (fake_repo / "docker" / "Dockerfile").write_text(
+        (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (fake_repo / "docker" / "docker-compose.yml").write_text("", encoding="utf-8")
+    (fake_repo / "VERSION").write_text("0.3.3\n", encoding="utf-8")
+
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    docker_log = tmp_path / "docker.log"
+    pruned_flag = tmp_path / "pruned.flag"
+    mock_docker = mock_bin / "docker"
+    mock_docker.write_text(
+        f"""#!/usr/bin/env bash
+echo "DOCKER:$*" >> "{docker_log}"
+case "$1:$2" in
+  compose:version) exit 0 ;;
+  info:*)
+    if [ "$2" = "--format" ] && [ "$3" = "{{{{.MemTotal}}}}" ]; then
+      echo "17179869184"
+    elif [ "$2" = "--format" ] && [ "$3" = "{{{{.OperatingSystem}}}}" ]; then
+      echo "Docker Desktop"
+    fi
+    exit "${{MOCK_DOCKER_DOWN:-0}}"
+    ;;
+  image:inspect)
+    target="${{@: -1}}"
+    if [ "$target" = "polymer-gui:local" ] && [ "${{MOCK_IMG_EXISTS:-1}}" = "0" ]; then
+      exit 1
+    fi
+    if [ "$2" = "-f" ]; then
+      case "$3" in
+        *org.polymer.deps_hash*) echo "${{MOCK_IMG_DEPS:-}}" ;;
+        *org.polymer.build_hash*) echo "${{MOCK_IMG_BUILD:-}}" ;;
+        *Created*) echo "${{MOCK_IMG_CREATED:-}}" ;;
+      esac
+    fi
+    exit 0
+    ;;
+  builder:prune)
+    touch "{pruned_flag}"
+    exit 0
+    ;;
+  run:--rm)
+    kb="${{MOCK_VM_KB:-12582912}}"
+    if [ -f "{pruned_flag}" ] && [ -n "${{MOCK_VM_KB_AFTER_PRUNE:-}}" ]; then
+      kb="$MOCK_VM_KB_AFTER_PRUNE"
+    fi
+    printf "Filesystem 1024-blocks Used Available Capacity Mounted\\noverlay 67108864 1000000 %s 50%% /\\n" "$kb"
+    exit 0
+    ;;
+  inspect:-f)
+    case "$3" in
+      *Health.Status*) echo "healthy" ;;
+      *State.Running*) echo "${{MOCK_CONT_RUNNING:-false}}" ;;
+    esac
+    exit 0
+    ;;
+esac
+exit 0
+""",
+        encoding="utf-8",
+    )
+    mock_docker.chmod(0o755)
+
+    def _run_do_start(force_arg: str, host_disk_mb: int, extra_env: dict[str, str] | None = None):
+        script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+REPO_ROOT="{fake_repo}"
+cd "$REPO_ROOT"
+detect_host_ram_mb() {{ echo "16384"; }}
+detect_docker_host_free_mb() {{ echo "{host_disk_mb}"; }}
+detect_data_free_mb() {{ echo "{host_disk_mb}"; }}
+open_browser() {{ :; }}
+_is_port_bound_on_host() {{ return 1; }}
+do_start "{force_arg}"
+"""
+        env = {
+            "PATH": f"{mock_bin}:/usr/bin:/bin:/usr/local/bin",
+            "POLYMER_TUI_LANG": "it",
+        }
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(["bash", "-c", script], env=env, input="", capture_output=True, text=True)
+
+    # 1) Pre-Docker host disk check: when rebuild is needed and host disk only has 3 GB (< 8 GB),
+    #    do_start aborts BEFORE even invoking docker!
+    res_low_host = _run_do_start("always", 3072, {"MOCK_DOCKER_DOWN": "1"})
+    assert res_low_host.returncode != 0
+    assert "Spazio su disco insufficiente" in res_low_host.stdout
+    assert not docker_log.exists() or "compose" not in docker_log.read_text(encoding="utf-8")
+
+    # 2) Docker VM disk check: host has 25 GB, but Docker VM has 4 GB and pruning still leaves 4.5 GB (< 8 GB) -> blocked BEFORE build!
+    if docker_log.exists():
+        docker_log.unlink()
+    if pruned_flag.exists():
+        pruned_flag.unlink()
+    res_low_vm = _run_do_start(
+        "auto",
+        25600,
+        {
+            "MOCK_IMG_EXISTS": "0",
+            "MOCK_VM_KB": str(4096 * 1024),
+            "MOCK_VM_KB_AFTER_PRUNE": str(4608 * 1024),
+        },
+    )
+    assert res_low_vm.returncode != 0
+    assert pruned_flag.exists(), "Expected automatic build cache prune when Docker storage is low"
+    assert "Lo storage Docker ha solo" in res_low_vm.stdout
+    logged = docker_log.read_text(encoding="utf-8")
+    assert " build" not in logged, f"Build should not have started with insufficient VM disk: {logged}"
+
+    # 3) Docker VM initially tight (5 GB), pruning frees up to 10 GB (>= 8 GB) -> build proceeds and succeeds!
+    docker_log.unlink()
+    pruned_flag.unlink()
+    res_prune_ok = _run_do_start(
+        "auto",
+        25600,
+        {
+            "MOCK_IMG_EXISTS": "0",
+            "MOCK_VM_KB": str(5120 * 1024),
+            "MOCK_VM_KB_AFTER_PRUNE": str(10240 * 1024),
+        },
+    )
+    assert res_prune_ok.returncode == 0, res_prune_ok.stdout + res_prune_ok.stderr
+    logged_ok = docker_log.read_text(encoding="utf-8")
+    assert " build" in logged_ok
+    assert "up -d --force-recreate" in logged_ok
+    assert (fake_repo / "data" / "config" / ".polymer_last_build_hash").is_file()
+
+    # 4) Fast offline start when image hashes match: no pull and no build!
+    saved = dict(
+        ln.split("=", 1)
+        for ln in (fake_repo / "data" / "config" / ".polymer_last_build_hash").read_text(encoding="utf-8").splitlines()
+        if "=" in ln
+    )
+    docker_log.unlink()
+    res_fast = _run_do_start(
+        "auto",
+        25600,
+        {
+            "MOCK_IMG_EXISTS": "1",
+            "MOCK_IMG_DEPS": saved["DEPS_HASH"],
+            "MOCK_IMG_BUILD": saved["BUILD_HASH"],
+        },
+    )
+    assert res_fast.returncode == 0, res_fast.stdout + res_fast.stderr
+    logged_fast = docker_log.read_text(encoding="utf-8")
+    assert "pull " not in logged_fast
+    assert " build" not in logged_fast
+    assert "up -d" in logged_fast
+
+
+def test_tui_box_uniform_width_across_all_image_disk_states():
+    """TUI main screen keeps uniform 70-char box width across all rebuild modes and disk states."""
+    for lang in ("en", "it"):
+        for mode, disk_mb in (
+            ("none", "30720"),
+            ("none", "1024"),
+            ("light", "20480"),
+            ("light", "800"),
+            ("missing", "25600"),
+            ("full", "4096"),
+        ):
+            cmd = (
+                f'POLYMER_TUI_LANG={lang} bash -c \''
+                f'eval "$(sed -n "1,/^# ---* Dispatch/p" "{UNIX_TUI}")"; '
+                f'TUI_DOCKER_INSTALLED=1 TUI_DOCKER_OK=1 TUI_RUNNING=0 '
+                f'TUI_REBUILD_MODE="{mode}" TUI_FREE_DISK_MB="{disk_mb}"; '
+                f'tui_draw 3\''
+            )
+            res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+            assert res.returncode == 0, res.stderr
+            box_lines = [
+                ln.replace("\x1b[H", "").replace("\x1b[K", "").replace("\x1b[J", "").replace("\x1b[?2026h", "").replace("\x1b[?2026l", "")
+                for ln in res.stdout.splitlines()
+                if ln.strip() and any(ch in ln for ch in ("╭", "│", "├", "╰"))
+            ]
+            widths = {len(ln) for ln in box_lines}
+            assert widths == {70}, f"Misaligned TUI ({lang}, {mode}, {disk_mb}): {[(len(l), l) for l in box_lines]}"
+
+
+def test_check_command_and_cross_platform_preflight_parity():
+    """Verify 'check' subcommand, Home/End key tokens, and Windows/Installer disk preflight parity."""
+    for lang in ("en", "it"):
+        res = subprocess.run(
+            ["bash", str(UNIX_TUI), "check"],
+            env={"PATH": "/usr/bin:/bin:/usr/local/bin", "POLYMER_TUI_LANG": lang},
+            capture_output=True,
+            text=True,
+        )
+        # May return 0 or 1 depending on whether Docker is installed in PATH, but must print full report
+        assert "Polymer Docker" in res.stdout
+        assert ("Host RAM" in res.stdout) or ("RAM computer" in res.stdout)
+        assert ("Build Status" in res.stdout) or ("Stato build" in res.stdout)
+
+    # Home / End sequences in _tui_read_key
+    key_res = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'eval "$(sed -n "1,/^# ---* Dispatch/p" "{UNIX_TUI}")"; '
+            f'while _tui_read_key; do printf "TOK=%s\\n" "$TUI_KEY_TOKEN"; done',
+        ],
+        input=b"\x1b[H\x1b[F",
+        capture_output=True,
+        timeout=5,
+    )
+    assert key_res.returncode == 0
+    assert key_res.stdout.decode("utf-8").splitlines() == ["TOK=HOME", "TOK=END"]
+
+    win_text = WIN_TUI.read_text(encoding="utf-8")
+    for expected in (
+        "function Get-BuildHashes",
+        "function Get-RebuildMode",
+        "function Get-AnticipatedRebuildBeforeDocker",
+        "function Test-HostDiskSpace",
+        "function Test-DockerBuildSpace",
+        "function Do-Check",
+        "POLYMER_DEPS_HASH",
+        "POLYMER_BUILD_HASH",
+        "POLYMER_PORT",
+        "Image / Disk  ",
+        "Immagine/Disco",
+    ):
+        assert expected in win_text, f"Missing in polymer-tui.ps1: {expected}"
+
+    assert "_check_install_disk_space" in UNIX_INSTALL.read_text(encoding="utf-8")
+    assert "AvailableFreeSpace" in WIN_INSTALL.read_text(encoding="utf-8")
