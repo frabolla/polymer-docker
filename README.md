@@ -231,11 +231,24 @@ docker compose -f docker/docker-compose.yml down          # stop
   the exact conda lock `environment.yml`; arm64 (Apple Silicon) uses the
   explicit lockfile `docker/conda-linux-aarch64.lock` (generated from
   `docker/environment.arm64.yml`).
-- Supported sensors:
-  - **Polymer v4 API**: Sentinel-3 OLCI, Sentinel-2 MSI, ENVISAT MERIS, MODIS
-    Aqua, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, ISS HICO.
-  - **Polymer v5 API**: Sentinel-3 OLCI, **PACE OCI**, **HYPSO** (NetCDF output
-    only; `auto` selects v5 automatically for PACE OCI and HYPSO).
+- **Supported sensors & Docker GUI validation status:**
+
+  | Sensor | Polymer API | Docker GUI status | Input / Notes |
+  |---|---|---|---|
+  | **PRISMA** | v4 | ✅ Validated | `PRS_L1_STD_OFFL_*.he5` + `PRS_L2C_STD_*.he5` |
+  | **Sentinel-3 OLCI** | v4 / v5 | 🧪 Not yet validated | `.SEN3` |
+  | **Sentinel-2 MSI** | v4 | 🧪 Not yet validated | `.SAFE` |
+  | **ENVISAT MERIS** | v4 | 🧪 Not yet validated | `.N1` |
+  | **MODIS Aqua** | v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
+  | **VIIRS** | v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
+  | **SeaWiFS** | v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
+  | **Landsat-8 OLI** | v4 | 🧪 Not yet validated | — |
+  | **ISS HICO** | v4 | 🧪 Not yet validated | — |
+  | **PACE OCI** | v5 | 🧪 Not yet validated | `.nc` (NetCDF output only; `auto` selects v5) |
+  | **HYPSO** | v5 | 🧪 Not yet validated | `.nc` (NetCDF output only; `auto` selects v5) |
+
+  - **✅ Validated:** at least two atmospheric corrections run on real satellite imagery through this Docker GUI, with results verified alongside a remote-sensing expert.
+  - **🧪 Not yet validated:** supported by the upstream Polymer engine, but not yet verified end-to-end through this Docker GUI (review Level-2 outputs carefully).
 - **PRISMA** needs the Level-1 (`PRS_L1_STD_OFFL_*.he5`) **and** its Level-2C
   companion (`PRS_L2C_STD_*.he5`) together in `data/input/`; the interface checks
   this before starting.

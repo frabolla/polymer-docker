@@ -37,6 +37,10 @@ V5_SUPPORTED_SENSORS = {"OLCI", "PACE_OCI", "HYPSO"}
 # Sensors whose file-name auto-detection is NOT supported by polymer.level1.Level1
 NEEDS_EXPLICIT_SENSOR = {"PRISMA", "HICO"}
 
+# Sensors validated end-to-end through this Docker GUI (multiple atmospheric
+# corrections on real imagery verified with a remote-sensing expert).
+VALIDATED_SENSORS = {"PRISMA"}
+
 # Processing API choices.
 APIS = ["auto", "v4", "v5"]
 
@@ -259,6 +263,7 @@ def to_dict() -> dict:
         "V5_ONLY_SENSORS": sorted(V5_ONLY_SENSORS),
         "V5_SUPPORTED_SENSORS": sorted(V5_SUPPORTED_SENSORS),
         "NEEDS_EXPLICIT_SENSOR": sorted(NEEDS_EXPLICIT_SENSOR),
+        "VALIDATED_SENSORS": sorted(VALIDATED_SENSORS),
         "APIS": list(APIS),
         "OUTPUT_FORMATS": list(OUTPUT_FORMATS),
         "WATER_MODELS": list(WATER_MODELS),

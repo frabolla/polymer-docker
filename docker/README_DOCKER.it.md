@@ -220,3 +220,9 @@ cartella viene montata in lettura e scrittura nel container.
   MSI, MERIS, MODIS, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, HICO) sia l'**API
   v5** (`run_polymer` — OLCI, PACE OCI, HYPSO, solo output NetCDF; maschere
   esterne, regioni rettangolari e soglie personalizzate nuvole/GSW sono solo v4).
+- **Stato di validazione dei sensori:** al momento **PRISMA** è l'unico sensore
+  validato end-to-end tramite questa GUI Docker (almeno due correzioni
+  atmosferiche su immagini reali verificate con un esperto di telerilevamento).
+  Tutti gli altri sensori restano disponibili nell'interfaccia, ma non hanno
+  ancora completato questa verifica (vedi la tabella in
+  [`README.md`](../README.md#notes-and-limits)).

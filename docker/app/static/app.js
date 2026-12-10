@@ -627,6 +627,41 @@
     return new Set((state.schema && state.schema.V5_ONLY_SENSORS) || []);
   }
 
+  function validatedSensorsSet() {
+    return new Set((state.schema && state.schema.VALIDATED_SENSORS) || []);
+  }
+
+  function isSensorValidated(sensor) {
+    return Boolean(sensor && sensor !== "auto" && validatedSensorsSet().has(sensor));
+  }
+
+  function sensorOptionLabel(sensor) {
+    if (sensor === "auto") return t("ui.ess.sensor_auto");
+    return isSensorValidated(sensor)
+      ? t("ui.ess.sensor_opt_validated", { sensor })
+      : t("ui.ess.sensor_opt_untested", { sensor });
+  }
+
+  function selectedEffectiveSensors() {
+    const f = state.f;
+    const prodMap = productMap();
+    if (!f.selectedProducts.length) {
+      return f.sensor && f.sensor !== "auto" ? [f.sensor] : [];
+    }
+    const out = new Set();
+    for (const name of f.selectedProducts) {
+      const ov = f.overrides[name] || {};
+      const eff = ov.sensor && ov.sensor !== "auto" ? ov.sensor : f.sensor;
+      if (eff && eff !== "auto") {
+        out.add(eff);
+      } else {
+        const p = prodMap.get(name);
+        if (p && p.detected_sensor) out.add(p.detected_sensor);
+      }
+    }
+    return [...out];
+  }
+
   function effectiveSensorForBatch() {
     const f = state.f;
     if (f.sensor && f.sensor !== "auto") return f.sensor;
@@ -2634,6 +2669,14 @@
     const ancNeeds = { NASA: creds.earthdata, ERA5: creds.cds };
     const ancIcon = { NASA: "globe", ERA5: "cloud", ECMWFT: "database", none: "layers" };
 
+    const effSensors = selectedEffectiveSensors();
+    const untestedSensors = effSensors.filter((s) => !isSensorValidated(s));
+    const sensorStatusHtml = !effSensors.length
+      ? ""
+      : untestedSensors.length === 0
+        ? `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${badge(t("ui.ess.sensor_badge_validated"), "ok")}<span class="help">${esc(t("ui.ess.sensor_validated_help"))}</span></div>`
+        : `<div style="margin-top:10px">${callout("info", `${badge(t("ui.ess.sensor_badge_untested"), "warn")} <span>${esc(t("ui.ess.sensor_untested_help", { sensors: untestedSensors.join(", ") }))}</span>`)}</div>`;
+
     return `
       <section class="card">
         ${sectionHead("cpu", t("ui.ess.chain_title"), esc(t("ui.ess.chain_sub")))}
@@ -2641,7 +2684,7 @@
           <div class="field">
             <label for="f-sensor">${esc(t("process.sensor"))}</label>
             <select id="f-sensor" data-bind="sensor">
-              ${sc.SENSORS.map((s) => `<option value="${esc(s)}"${f.sensor === s ? " selected" : ""}>${esc(s === "auto" ? t("ui.ess.sensor_auto") : s)}</option>`).join("")}
+              ${sc.SENSORS.map((s) => `<option value="${esc(s)}"${f.sensor === s ? " selected" : ""}>${esc(sensorOptionLabel(s))}</option>`).join("")}
             </select>
             <span class="help">${esc(f.sensor === "auto" ? t("ui.ess.sensor_auto_help", { sensor: effectiveSensorForBatch() }) : t("ui.ess.sensor_fixed_help"))}</span>
           </div>
@@ -2668,6 +2711,7 @@
               </select>
             </div>` : ""}
         </div>
+        ${sensorStatusHtml}
       </section>
 
       <section class="card">
@@ -2940,7 +2984,7 @@
                 const ov = f.overrides[prod] || {};
                 return `<tr>
                   <td class="mono ellipsis" title="${esc(prod)}">${esc(baseName(prod))}</td>
-                  <td>${sel("sensor", sc.SENSORS, (s) => (s === "auto" ? t("ui.ess.sensor_auto") : s), prod, ov)}</td>
+                  <td>${sel("sensor", sc.SENSORS, sensorOptionLabel, prod, ov)}</td>
                   <td>${sel("api", sc.APIS, apiLabel, prod, ov)}</td>
                   <td>${sel("ancillary", sc.ANCILLARY_SOURCES, ancillaryLabel, prod, ov)}</td>
                   <td>${sel("landmask", sc.LANDMASK_MODES, landmaskLabel, prod, ov)}</td>
@@ -3672,6 +3716,30 @@
       <section class="card">
         <h3>${esc(t("guide.update_header"))}</h3>
         <div class="md">${md(t("guide.update_body"))}</div>
+      </section>
+      <section class="card">
+        <h3>${esc(t("ui.guide.sensors_header"))}</h3>
+        <p class="muted small" style="margin-bottom:10px">${esc(t("ui.guide.sensors_intro"))}</p>
+        <div class="table-wrap">
+          <table class="table table-compact">
+            <thead><tr>
+              <th>${esc(t("ui.guide.sensors_col_sensor"))}</th>
+              <th>${esc(t("ui.guide.sensors_col_api"))}</th>
+              <th>${esc(t("ui.guide.sensors_col_status"))}</th>
+            </tr></thead>
+            <tbody>
+              ${((state.schema && state.schema.SENSORS) || []).filter((s) => s !== "auto").map((s) => {
+                const v5Only = v5OnlySet().has(s);
+                const v5Sup = new Set((state.schema && state.schema.V5_SUPPORTED_SENSORS) || []).has(s);
+                const apiStr = v5Only ? "v5" : (v5Sup ? "v4 / v5" : "v4");
+                const stBadge = isSensorValidated(s)
+                  ? badge(t("ui.guide.sensors_status_ok"), "ok")
+                  : badge(t("ui.guide.sensors_status_untested"), "muted");
+                return `<tr><td class="mono">${esc(s)}</td><td>${esc(apiStr)}</td><td>${stBadge}</td></tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
       </section>
       <section class="card">
         <h3>${esc(t("guide.about_header"))}</h3>

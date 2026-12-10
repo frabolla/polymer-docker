@@ -217,3 +217,8 @@ mounted read-write into the container.
   MERIS, MODIS, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, HICO) and **v5 API**
   (`run_polymer` — OLCI, PACE OCI, HYPSO, NetCDF output only; external mask
   files, rectangular mask regions, and custom cloud/GSW thresholds are v4-only).
+- **Sensor validation status:** currently **PRISMA** is the only sensor
+  validated end-to-end through this Docker GUI (at least two atmospheric
+  corrections on real imagery verified with a remote-sensing expert). All other
+  sensors remain available in the UI, but have not yet completed this
+  verification (see the table in [`README.md`](../README.md#notes-and-limits)).
