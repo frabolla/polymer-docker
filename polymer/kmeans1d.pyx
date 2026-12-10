@@ -10,7 +10,7 @@ cdef double INF = 1e308
 
 cdef void dandc(int j, int iLo, int iHi, int optL, int optH,
                 const double* P, const double* Q, const double* prev,
-                double* cur, int* arg) nogil:
+                double* cur, int* arg) noexcept nogil:
     """
     Divide-and-conquer evaluation of one DP row.
 
