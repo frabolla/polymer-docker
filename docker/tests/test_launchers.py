@@ -690,11 +690,20 @@ printf "PY=%s:%s\\nSH=%s:%s\\n" "$PY_D" "$PY_B" "$SH_D" "$SH_B"
     assert d1 == d0
     assert b1 != b0
 
+    # Tail Dockerfile change after ARG POLYMER_DEPS_HASH -> DEPS_HASH unchanged, BUILD_HASH changed
+    (fake / "docker" / "Dockerfile").write_text(
+        "FROM scratch\nRUN echo deps\nARG POLYMER_GUI_VERSION=dev\nCOPY docker/app/ /app/\nARG POLYMER_DEPS_HASH=unknown\nENTRYPOINT [\"/entrypoint.sh\"]\n",
+        encoding="utf-8",
+    )
+    d1b, b1b = _hashes_for(fake)
+    assert d1b == d0
+    assert b1b != b1
+
     # Dependency/upstream change -> DEPS_HASH and BUILD_HASH both change
     (fake / "environment.yml").write_text("name: polymer\ndependencies: [numpy]\n", encoding="utf-8")
     d2, b2 = _hashes_for(fake)
     assert d2 != d0
-    assert b2 != b1
+    assert b2 != b1b
 
 
 def test_preflight_disk_space_blocks_before_docker_and_before_build(tmp_path):
@@ -827,6 +836,7 @@ do_start "{force_arg}"
         },
     )
     assert res_prune_ok.returncode == 0, res_prune_ok.stdout + res_prune_ok.stderr
+    assert res_prune_ok.stdout.count("Spazio disco host per") == 1
     logged_ok = docker_log.read_text(encoding="utf-8")
     assert " build" in logged_ok
     assert "up -d --force-recreate" in logged_ok

@@ -51,15 +51,19 @@ try {
                 $FreeMb = [int64][math]::Floor($Di.AvailableFreeSpace / 1MB)
                 $FreeGb = [math]::Round($FreeMb / 1024.0, 1)
                 $ReqGb  = [math]::Round($ReqMb / 1024.0, 1)
-                if ($FreeMb -lt $ReqMb -and $env:POLYMER_IGNORE_REQS -ne "1") {
-                    Write-Host "ERROR: Insufficient free disk space on ${DriveRoot}: $FreeGb GB available, at least $ReqGb GB required." -ForegroundColor Red
-                    if (-not [Console]::IsInputRedirected) {
-                        $Ans = Read-Host "Continue installation anyway? [y/N]"
-                        if ($Ans -notmatch '^(y|yes|s|si)$') {
-                            exit 1
-                        }
+                if ($FreeMb -lt $ReqMb) {
+                    if ($env:POLYMER_IGNORE_REQS -eq "1") {
+                        Write-Host "WARNING: Low free disk space on ${DriveRoot}: $FreeGb GB available (< $ReqGb GB required); continuing because POLYMER_IGNORE_REQS=1." -ForegroundColor Yellow
                     } else {
-                        throw "Insufficient disk space ($FreeGb GB free < $ReqGb GB required). Set POLYMER_IGNORE_REQS=1 to bypass."
+                        Write-Host "ERROR: Insufficient free disk space on ${DriveRoot}: $FreeGb GB available, at least $ReqGb GB required." -ForegroundColor Red
+                        if (-not [Console]::IsInputRedirected) {
+                            $Ans = Read-Host "Continue installation anyway? [y/N]"
+                            if ($Ans -notmatch '^(y|yes|s|si)$') {
+                                exit 1
+                            }
+                        } else {
+                            throw "Insufficient disk space ($FreeGb GB free < $ReqGb GB required). Set POLYMER_IGNORE_REQS=1 to bypass."
+                        }
                     }
                 } else {
                     Write-Host "==> Disk space check OK: $FreeGb GB available (>= $ReqGb GB required)" -ForegroundColor Green

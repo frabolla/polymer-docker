@@ -117,6 +117,26 @@ def test_extract_hygeos_pins():
         "core": "552e142aced6b7af70f13c32cee747350697011d",
         "luts": "1d6452697e65af60304cf49448a6ce336b498b69",
     }
+    assert cu._sha_matches("552E142A", "552e142aced6b7af70f13c32cee747350697011d") is True
+    assert cu._sha_matches("552e142aced6b7af70f13c32cee747350697011d", "552e142") is True
+    assert cu._sha_matches("aaaaaaa", "bbbbbbb") is False
+
+
+def test_markdown_to_basic_html_preserves_snake_case_code_and_escaped_pipes():
+    md = (
+        "- **Impatto**: `docker/app/params_schema.py`, `docker/app/setup_status.py` — _nota breve_\n"
+        "\n"
+        "| SHA | Messaggio |\n"
+        "| :--- | :--- |\n"
+        "| `abc1234` | fix a \\| b in `polymer_job.py` |\n"
+    )
+    html_out = cu.markdown_to_basic_html(md)
+    assert ">docker/app/params_schema.py</code>" in html_out
+    assert ">docker/app/setup_status.py</code>" in html_out
+    assert "<em>nota breve</em>" in html_out
+    assert "<em>" not in html_out.split("setup_status.py")[0]
+    assert "fix a | b in" in html_out
+    assert html_out.count("<td ") == 2
 
 
 def test_compute_impact_map():

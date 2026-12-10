@@ -63,6 +63,11 @@ class BenchmarkBusyError(RuntimeError):
     """Raised when a performance benchmark is already running or Polymer jobs are active."""
 
 
+def is_running() -> bool:
+    """Return True while a performance benchmark is actively executing."""
+    return _BENCH_LOCK.locked()
+
+
 def _read_proc_mem_mb(pid: int) -> float | None:
     """Best-effort physical memory (MiB) for `pid` via /proc/<pid>/smaps_rollup or status."""
     smaps = Path(f"/proc/{pid}/smaps_rollup")
@@ -537,9 +542,17 @@ def _run_benchmark_impl(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, An
     try:
         for k in candidate_ks:
             if k == 1:
-                t0 = time.perf_counter()
-                res = _run_compute_chunk((100, total_iters, engine))
-                elapsed = max(1e-4, time.perf_counter() - t0)
+                # Run k=1 in a freshly spawned single-thread-BLAS worker so baseline timing
+                # and RSS are apples-to-apples with multi-worker runs.
+                with mp_ctx.Pool(
+                    processes=1,
+                    initializer=_init_pool_worker,
+                    initargs=(engine, None),
+                ) as pool:
+                    pool.map(_warmup_worker, [engine], chunksize=1)
+                    t0 = time.perf_counter()
+                    res = pool.apply(_run_compute_chunk, ((100, total_iters, engine),))
+                    elapsed = max(1e-4, time.perf_counter() - t0)
                 if res.get("mem_mb") is not None:
                     worker_mem_samples.append(float(res["mem_mb"]))
                 t_single = elapsed

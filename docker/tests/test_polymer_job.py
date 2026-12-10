@@ -1205,9 +1205,10 @@ def test_preflight_blocks_insufficient_output_and_data_disk_space(tmp_path, monk
     err_data = pj._preflight(cfg_nasa)
     assert err_data and "Insufficient free disk space in data folder" in err_data
 
-    # Shared volume with 410 MB free passes individual output (~275 MB) and cache (~400 MB)
-    # checks alone, yet must block because combined output + cache + margin (~425 MB) exceeds 410 MB.
-    monkeypatch.setattr(pj, "_dir_free_mb", lambda _p: 410.0)
+    # Shared volume with ~410 MB free passes individual output (~275 MB) and cache (~400 MB)
+    # checks alone, yet must block because combined output + cache + margin (~425 MB) exceeds it,
+    # even if concurrent I/O causes >1 MB drift between the two statvfs readings.
+    monkeypatch.setattr(pj, "_dir_free_mb", lambda p: 410.0 if str(p) == str(out) else 415.0)
     err_shared = pj._preflight(cfg_nasa)
     assert err_shared and "combined free disk space" in err_shared
 

@@ -490,8 +490,17 @@ def extract_hygeos_pins(text: str | None) -> dict[str, str]:
         return {}
     pins: dict[str, str] = {}
     for m in HYGEOS_SHA_RE.finditer(text):
-        pins[m.group("repo")] = m.group("sha")
+        pins[m.group("repo")] = m.group("sha").lower()
     return pins
+
+
+def _sha_matches(sha_a: str, sha_b: str) -> bool:
+    """Return True when two hex commit SHAs match (supporting short/full SHA prefixes)."""
+    a = sha_a.strip().lower()
+    b = sha_b.strip().lower()
+    if not a or not b:
+        return False
+    return a == b or a.startswith(b) or b.startswith(a)
 
 
 def inspect_upstream_branches(cwd: Path, remote_name: str, base_sha: str) -> list[BranchStatus]:
@@ -682,7 +691,7 @@ def analyze_repository(
         df_sha = dockerfile_pins.get(repo, "")
         up_sha = upstream_pixi_pins.get(repo, "")
         base_pin = base_pixi_pins.get(repo, "")
-        if up_sha and df_sha != up_sha:
+        if up_sha and not _sha_matches(df_sha, up_sha):
             hygeos_pin_diffs.append(
                 {
                     "repo": f"hygeos/{repo}",
@@ -924,13 +933,20 @@ def markdown_to_basic_html(md_text: str) -> str:
 
     def fmt_inline(text: str) -> str:
         escaped = html.escape(text)
-        escaped = re.sub(
-            r"`([^`]+)`",
-            r'<code style="background:#f3f4f6;padding:1px 4px;border-radius:3px;font-size:90%;">\1</code>',
-            escaped,
-        )
+        code_spans: list[str] = []
+
+        def _stash_code(match: re.Match[str]) -> str:
+            idx = len(code_spans)
+            code_spans.append(
+                f'<code style="background:#f3f4f6;padding:1px 4px;border-radius:3px;font-size:90%;">{match.group(1)}</code>'
+            )
+            return f"\x00CODE{idx}\x00"
+
+        escaped = re.sub(r"`([^`]+)`", _stash_code, escaped)
         escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-        escaped = re.sub(r"_([^_]+)_", r"<em>\1</em>", escaped)
+        escaped = re.sub(r"(?<!\w)_([^_]+)_(?!\w)", r"<em>\1</em>", escaped)
+        for idx, snippet in enumerate(code_spans):
+            escaped = escaped.replace(f"\x00CODE{idx}\x00", snippet)
         return escaped
 
     for raw_line in md_text.splitlines():
@@ -968,7 +984,7 @@ def markdown_to_basic_html(md_text: str) -> str:
             if in_list:
                 out.append("</ul>")
                 in_list = False
-            cells = [c.strip() for c in line.strip("|").split("|")]
+            cells = [c.replace("\\|", "|").strip() for c in re.split(r"(?<!\\)\|", line[1:-1])]
             if all(re.fullmatch(r":?-+:?", c) for c in cells):
                 continue
             if not in_table:

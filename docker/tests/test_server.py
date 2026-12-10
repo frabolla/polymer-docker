@@ -849,6 +849,22 @@ def test_preflight_and_enqueue_enforce_disk_space_and_return_ram_estimate(client
     assert r_enq.status_code == 400
     assert "Insufficient free disk space" in r_enq.json()["detail"]
 
+    # Shared output/data volume must enforce combined requirement even with >1 MB drift.
+    spaces_shared = {
+        "input_free_mb": 5000.0,
+        "output_free_mb": 410.0,
+        "data_free_mb": 415.0,
+        "shared_output_data": True,
+    }
+    disk_batch = {
+        "estimated_output_mb": 25.0,
+        "cache_mb": 150.0,
+        "safety_margin_mb": 250.0,
+        "required_output_mb": 275.0,
+        "required_data_mb": 400.0,
+    }
+    assert server._effective_output_required_mb(spaces_shared, disk_batch) == 425.0
+
 
 def test_benchmark_endpoints_and_apply(client, monkeypatch):
     import benchmark
@@ -925,9 +941,16 @@ def test_benchmark_endpoints_and_apply(client, monkeypatch):
     assert rs_stale["max_ram_gb"] == 8.0
     assert rs_stale["default_multiprocessing"] == 3
 
-    # Busy lock returns 409 Conflict.
+    # Busy lock returns 409 Conflict for both benchmark start and job enqueue.
     def raise_busy():
         raise benchmark.BenchmarkBusyError("Benchmark already in progress")
 
     monkeypatch.setattr(benchmark, "run_benchmark", raise_busy)
     assert client.post("/api/settings/benchmark/run").status_code == 409
+
+    monkeypatch.setattr(benchmark, "is_running", lambda: True)
+    r_enq_busy = client.post(
+        "/api/jobs/enqueue",
+        json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "S2A_MSIL1C_2024.SAFE"}]},
+    )
+    assert r_enq_busy.status_code == 409

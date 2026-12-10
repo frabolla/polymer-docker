@@ -1139,11 +1139,7 @@ async def jobs_stream(request: Request, batch_id: str | None = Query(default=Non
 
 def _effective_output_required_mb(spaces: dict[str, Any], disk_batch: dict[str, float]) -> float:
     """Include ancillary/GSW cache in output requirement when output and data share a volume."""
-    if (
-        disk_batch["cache_mb"] > 0
-        and spaces.get("shared_output_data")
-        and abs(float(spaces["output_free_mb"]) - float(spaces["data_free_mb"])) < 1.0
-    ):
+    if disk_batch["cache_mb"] > 0 and spaces.get("shared_output_data"):
         return round(
             disk_batch["estimated_output_mb"]
             + disk_batch["cache_mb"]
@@ -1184,6 +1180,11 @@ def _check_batch_disk_or_raise(cfgs: list[dict[str, Any]]) -> None:
 
 @app.post("/api/jobs/enqueue")
 def enqueue_jobs(req: EnqueueReq):
+    if benchmark.is_running():
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot enqueue Polymer jobs while the performance benchmark is running",
+        )
     try:
         cfgs = [_build_job_cfg(item) for item in req.jobs]
     except (ValueError, TypeError) as exc:
@@ -1216,6 +1217,11 @@ def cancel_jobs(req: CancelReq | None = None):
 
 @app.post("/api/jobs/rerun-failed/{batch_id}")
 def rerun_failed(batch_id: str):
+    if benchmark.is_running():
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot enqueue Polymer jobs while the performance benchmark is running",
+        )
     failed = job_runner.failed_cfgs(batch_id)
     if not failed:
         raise HTTPException(status_code=404, detail="No failed jobs in this batch")

@@ -168,14 +168,29 @@ jobs:
               body = body.slice(0, 61000) + `\n\n---\n_Report troncato per limite caratteri GitHub. Scarica l'artifact \`upstream-report\` dal [workflow run](${runUrl})._\n`;
             }
 
-            const created = await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title,
-              body,
-              assignees: [context.repo.owner],
-              labels: ["upstream-sync"],
-            });
+            let created;
+            try {
+              created = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                assignees: [context.repo.owner],
+                labels: ["upstream-sync"],
+              });
+            } catch (err) {
+              if (err && err.status === 422) {
+                created = await github.rest.issues.create({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  title,
+                  body,
+                  labels: ["upstream-sync"],
+                });
+              } else {
+                throw err;
+              }
+            }
 
             if (ahead === 0) {
               await github.rest.issues.createComment({

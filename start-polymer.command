@@ -723,11 +723,7 @@ _compute_build_hashes_shell() {
     {
       printf 'deps:%s\n' "$CURRENT_DEPS_HASH"
       printf 'docker/Dockerfile:tail\n'
-      awk '
-        /^ARG POLYMER_GUI_VERSION/{flag=1}
-        /^ARG POLYMER_DEPS_HASH/{flag=0}
-        flag{print}
-      ' "$df" | tr -d '\r'
+      awk '/^ARG POLYMER_GUI_VERSION/{flag=1} flag{print}' "$df" | tr -d '\r'
       printf '\n'
       for rel in VERSION LICENCE.TXT docker/entrypoint.sh; do
         f="$REPO_ROOT/$rel"
@@ -773,11 +769,9 @@ state = "head"
 for ln in df_lines:
     if ln.startswith(b"ARG POLYMER_GUI_VERSION"):
         state = "tail"
-    elif ln.startswith(b"ARG POLYMER_DEPS_HASH"):
-        state = "done"
     if state == "head":
         head_lines.append(ln)
-    elif state == "tail":
+    else:
         tail_lines.append(ln)
 
 def feed_file(h, rel_posix, path):
@@ -1326,12 +1320,15 @@ check_host_requirements() {
 
 check_docker_build_space() {
   local mode="${1:-none}"
+  local skip_host_disk="${2:-0}"
   local req_mb=""
   req_mb="$(required_build_space_mb "$mode")"
   [ "$req_mb" -gt 0 ] 2>/dev/null || return 0
 
-  # Verify host drive again (now with Docker running so pruning can reclaim space if tight)
-  check_host_disk_space "$mode" || return 1
+  # Verify host drive unless Phase 1 already checked it at >= this build tier.
+  if [ "$skip_host_disk" != "1" ]; then
+    check_host_disk_space "$mode" || return 1
+  fi
 
   local vm_free_mb=""
   vm_free_mb="$(detect_docker_vm_free_mb 2>/dev/null || true)"
@@ -1364,6 +1361,7 @@ check_docker_build_space() {
 
 check_docker_requirements() {
   local force_build="${1:-auto}"
+  local skip_host_disk="${2:-0}"
   local docker_mb="" docker_gb="" runtime_os=""
   docker_mb="$(detect_docker_ram_mb 2>/dev/null || true)"
   if [ -n "$docker_mb" ]; then
@@ -1394,9 +1392,11 @@ check_docker_requirements() {
   local mode=""
   mode="$(detect_rebuild_mode "$force_build")"
   if [ "$mode" = "none" ]; then
-    check_host_disk_space "none" || return 1
+    if [ "$skip_host_disk" != "1" ]; then
+      check_host_disk_space "none" || return 1
+    fi
   else
-    check_docker_build_space "$mode" || return 1
+    check_docker_build_space "$mode" "$skip_host_disk" || return 1
   fi
   return 0
 }
@@ -1576,14 +1576,24 @@ do_start() {
     had_probe_before_pull=1
   fi
 
-  check_docker_requirements "$rebuild_mode" || return 1
+  local skip_host_disk=0
+  if [ "$anticipated_mode" != "none" ]; then
+    local ant_req_mb="" reb_req_mb=""
+    ant_req_mb="$(required_build_space_mb "$anticipated_mode")"
+    reb_req_mb="$(required_build_space_mb "$rebuild_mode")"
+    if [ "$reb_req_mb" -le "$ant_req_mb" ] 2>/dev/null; then
+      skip_host_disk=1
+    fi
+  fi
+
+  check_docker_requirements "$rebuild_mode" "$skip_host_disk" || return 1
   check_port_and_mounts || return 1
 
   if [ "$rebuild_mode" != "none" ]; then
     prepull_base || return 1
     # If neither polymer-gui:local nor BASE_IMAGE was cached before prepull_base, check Docker VM storage now before building.
     if [ "$had_probe_before_pull" -eq 0 ]; then
-      check_docker_build_space "$rebuild_mode" || return 1
+      check_docker_build_space "$rebuild_mode" 1 || return 1
     fi
 
     case "$rebuild_mode" in
@@ -2236,7 +2246,7 @@ do_update() {
   # Verify host RAM & disk space BEFORE starting Docker, downloading files, or stopping the running container.
   check_host_requirements "forced" || return 1
   ensure_docker || return 1
-  check_docker_build_space "forced" || return 1
+  check_docker_build_space "forced" 1 || return 1
 
   if [ -d "$REPO_ROOT/.git" ] && command -v git >/dev/null 2>&1; then
     _apply_git_update "$tag"
@@ -2318,7 +2328,7 @@ do_check() {
     fi
   fi
 
-  local mode=""
+  local mode="" vm_mb=""
   if ! docker_installed || ! docker_compose_ok; then
     echo "  Docker        : ${C_RED}× $(msg "Docker / Compose not installed" "Docker / Compose non installato")${C_RESET}"
     mode="$(detect_anticipated_rebuild_before_docker "auto")"
@@ -2343,7 +2353,6 @@ do_check() {
       fi
     fi
 
-    local vm_mb=""
     vm_mb="$(detect_docker_vm_free_mb 2>/dev/null || true)"
     if [ -n "$vm_mb" ]; then
       local vm_gb=""
@@ -2360,13 +2369,9 @@ do_check() {
   local req_mb="" eff_free_mb=""
   req_mb="$(required_build_space_mb "$mode")"
   eff_free_mb="${host_disk_mb:-}"
-  if docker_installed && docker_ready; then
-    local vm_chk=""
-    vm_chk="$(detect_docker_vm_free_mb 2>/dev/null || true)"
-    if [ -n "$vm_chk" ]; then
-      if [ -z "$eff_free_mb" ] || [ "$vm_chk" -lt "$eff_free_mb" ]; then
-        eff_free_mb="$vm_chk"
-      fi
+  if [ -n "$vm_mb" ]; then
+    if [ -z "$eff_free_mb" ] || [ "$vm_mb" -lt "$eff_free_mb" ]; then
+      eff_free_mb="$vm_mb"
     fi
   fi
 
@@ -2800,10 +2805,14 @@ _run_in_container() {
       IFS= read -r ans || true
       case "$ans" in
         ""|y|Y|yes|YES|s|S|si|SI)
+          local had_base_before_pull=0
+          docker image inspect "$BASE_IMAGE" >/dev/null 2>&1 && had_base_before_pull=1
           check_host_requirements "missing" || return 1
-          check_docker_requirements "missing" || return 1
+          check_docker_requirements "missing" 1 || return 1
           prepull_base || return 1
-          check_docker_build_space "missing" || return 1
+          if [ "$had_base_before_pull" -eq 0 ]; then
+            check_docker_build_space "missing" 1 || return 1
+          fi
           docker compose "${COMPOSE_ARGS[@]}" build || return 1
           save_last_build_hash
           ;;

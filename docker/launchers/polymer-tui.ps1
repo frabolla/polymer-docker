@@ -632,12 +632,10 @@ function Get-BuildHashes {
             $suffix = if ($idx -lt ($rawLines.Count - 1) -or $dfText.EndsWith("`n")) { "`n" } else { "" }
             if ($ln.StartsWith("ARG POLYMER_GUI_VERSION")) {
                 $state = "tail"
-            } elseif ($ln.StartsWith("ARG POLYMER_DEPS_HASH")) {
-                $state = "done"
             }
             if ($state -eq "head") {
                 $null = $headSb.Append($ln).Append($suffix)
-            } elseif ($state -eq "tail") {
+            } else {
                 $null = $tailSb.Append($ln).Append($suffix)
             }
         }
@@ -1062,11 +1060,16 @@ function Test-HostRequirements {
 }
 
 function Test-DockerBuildSpace {
-    param([string]$Mode = "none")
+    param(
+        [string]$Mode = "none",
+        [switch]$SkipHostDisk
+    )
     $reqMb = Get-RequiredBuildSpaceMb $Mode
     if ($reqMb -le 0) { return $true }
 
-    if (-not (Test-HostDiskSpace $Mode)) { return $false }
+    if (-not $SkipHostDisk) {
+        if (-not (Test-HostDiskSpace $Mode)) { return $false }
+    }
 
     $vmFreeMb = Get-DockerVmFreeMb
     if ($vmFreeMb -lt 0) { return $true }
@@ -1097,7 +1100,10 @@ function Test-DockerBuildSpace {
 }
 
 function Test-DockerRequirements {
-    param([string]$ForceBuild = "auto")
+    param(
+        [string]$ForceBuild = "auto",
+        [switch]$SkipHostDisk
+    )
     $dockerMb = Get-DockerRamMb
     if ($dockerMb -gt 0) {
         $dockerGb = [math]::Round($dockerMb / 1024.0, 1)
@@ -1121,9 +1127,11 @@ function Test-DockerRequirements {
 
     $mode = Get-RebuildMode $ForceBuild
     if ($mode -eq "none") {
-        if (-not (Test-HostDiskSpace "none")) { return $false }
+        if (-not $SkipHostDisk) {
+            if (-not (Test-HostDiskSpace "none")) { return $false }
+        }
     } else {
-        if (-not (Test-DockerBuildSpace $mode)) { return $false }
+        if (-not (Test-DockerBuildSpace -Mode $mode -SkipHostDisk:$SkipHostDisk)) { return $false }
     }
     return $true
 }
@@ -1225,13 +1233,20 @@ function Do-Start {
         if ($LASTEXITCODE -eq 0) { $hadProbeBeforePull = $true }
     }
 
-    if (-not (Test-DockerRequirements $rebuildMode)) { return $false }
+    $skipHostDisk = $false
+    if ($anticipatedMode -ne "none") {
+        if ((Get-RequiredBuildSpaceMb $rebuildMode) -le (Get-RequiredBuildSpaceMb $anticipatedMode)) {
+            $skipHostDisk = $true
+        }
+    }
+
+    if (-not (Test-DockerRequirements -ForceBuild $rebuildMode -SkipHostDisk:$skipHostDisk)) { return $false }
     if (-not (Test-PortAndMounts)) { return $false }
 
     if ($rebuildMode -ne "none") {
         if (-not (Prepull-Base)) { return $false }
         if (-not $hadProbeBeforePull) {
-            if (-not (Test-DockerBuildSpace $rebuildMode)) { return $false }
+            if (-not (Test-DockerBuildSpace -Mode $rebuildMode -SkipHostDisk)) { return $false }
         }
 
         switch ($rebuildMode) {
@@ -1586,7 +1601,7 @@ function Do-Update {
     # Verify host RAM & disk space BEFORE starting Docker, downloading files, or stopping the running container.
     if (-not (Test-HostRequirements "forced")) { return $false }
     if (-not (Ensure-Docker)) { return $false }
-    if (-not (Test-DockerBuildSpace "forced")) { return $false }
+    if (-not (Test-DockerBuildSpace -Mode "forced" -SkipHostDisk)) { return $false }
 
     if ((Test-Path (Join-Path $RepoRoot ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
         return (Invoke-GitUpdate $tag)
@@ -2111,10 +2126,14 @@ function Invoke-InContainer {
         if ($isInteractive) {
             $ans = Read-Host (Msg "Build the Docker image now (first run 10-20 min)? [Y/n]" "Costruire l'immagine Docker ora (primo avvio 10-20 min)? [S/n]")
             if ($ans -eq "" -or $ans -match "^(y|yes|s|si)$") {
+                $null = & docker image inspect $BaseImage 2>$null
+                $hadBaseBeforePull = ($LASTEXITCODE -eq 0)
                 if (-not (Test-HostRequirements "missing")) { return }
-                if (-not (Test-DockerRequirements "missing")) { return }
+                if (-not (Test-DockerRequirements -ForceBuild "missing" -SkipHostDisk)) { return }
                 if (-not (Prepull-Base)) { return }
-                if (-not (Test-DockerBuildSpace "missing")) { return }
+                if (-not $hadBaseBeforePull) {
+                    if (-not (Test-DockerBuildSpace -Mode "missing" -SkipHostDisk)) { return }
+                }
                 & docker compose @cArgs build
                 if ($LASTEXITCODE -ne 0) { $Script:LastCliExitCode = $LASTEXITCODE; return }
                 Save-LastBuildHash
