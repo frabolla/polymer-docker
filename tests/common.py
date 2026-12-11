@@ -61,7 +61,6 @@ def run_v4(testcase, roi=None, datasets="analysis", level1_kwargs=None,
                         + ["Rtoa_gc", "Rmol", "Rmolgli"]
                     ),
                 ),
-                rod_version=5,   # For comparison between v4 and v5
                 **kwargs,
             )
 
@@ -102,7 +101,6 @@ def run_v5(testcase, roi=None, datasets="analysis", **kwargs) -> xr.Dataset:
                     "flags",
                 ],
                 verbose=False,
-                dem='zero',
                 **kwargs,
             )
         ds = load_polymer(file_v5)

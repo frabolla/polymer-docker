@@ -247,13 +247,30 @@ def pace_bands_l1(ds) -> list:
         return [int(c) for c in ds.cwav.values]
 
 
-def odr_at_cwav(cwav: dict) -> dict:
+def rod_v4_factor(z=0., lat=45.):
+    '''
+    Ratio of the Rayleigh optical depth of polymer v4 (rod_version=4) to the
+    corrected one of eotools (Bodhaine et al., 1999), at altitude z (m)
+
+    v4 evaluates the gravity at the surface, instead of the mass-weighted
+    altitude of the air column (0.73737*z + 5517.56 m): its Rayleigh optical
+    depth is 0.17% lower at sea level, at all wavelengths.
+    (TODO v5.1: remove, with the default rod_version=5)
+    '''
+    from eotools.bodhaine import g
+    return g(lat, 0.73737*z + 5517.56) / g(lat, z)
+
+
+def odr_at_cwav(cwav: dict, rod_version: int) -> dict:
     '''
     Rayleigh optical depth at 1013 hPa at the central wavelength of each band
     ({band: cwav} in nm)
+
+    rod_version: 4 (as in v4) or 5 (corrected formula), see Params.rod_version
     '''
     from eotools.bodhaine import rod
-    return {b: float(rod(w/1000., P=1013.)) for b, w in cwav.items()}
+    factor = rod_v4_factor() if rod_version == 4 else 1.
+    return {b: float(rod(w/1000., P=1013.)*factor) for b, w in cwav.items()}
 
 
 class Params(object):
@@ -294,6 +311,15 @@ class Params(object):
         '''
         define common parameters
         '''
+
+        # Rayleigh optical depth (Bodhaine et al., 1999):
+        #   4: as implemented in polymer v4 (gravity at the surface)
+        #   5: corrected formula (gravity at the mass-weighted altitude of the
+        #      air column), 0.17% higher
+        # v5.0 reproduces v4 (TODO v5.1: default 5)
+        # (read here, as the sensor defaults compute odr with it)
+        self.rod_version = kwargs.get('rod_version', 4)
+        assert self.rod_version in [4, 5]
 
         # cloud masking (negative values disactivate)
         self.thres_Rcloud = 0.2
@@ -831,7 +857,7 @@ class Params(object):
         # integrate the Rayleigh optical depth over the SRF)
         self.cwav = {443: 442.695, 490: 492.437, 560: 559.849, 665: 664.622, 705: 704.115, 740: 740.492, 783: 782.753,
                      842: 832.790, 865: 864.711, 945: 945.054, 1375: 1373.462, 1610: 1613.659, 2190: 2202.367}
-        self.odr = odr_at_cwav(self.cwav)
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
     def defaults_msiB(self):
         self.srf_getter = 'eotools.srf.get_SRF_eumetsat'
@@ -842,7 +868,7 @@ class Params(object):
         # integrate the Rayleigh optical depth over the SRF)
         self.cwav = {443: 442.231, 490: 492.133, 560: 558.951, 665: 664.937, 705: 703.828, 740: 739.126, 783: 779.720,
                      842: 832.949, 865: 863.980, 945: 943.174, 1375: 1376.883, 1610: 1610.419, 2190: 2185.699}
-        self.odr = odr_at_cwav(self.cwav)
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
     def defaults_msiC(self):
         self.srf_getter = 'eotools.srf.get_SRF_eumetsat'
@@ -853,7 +879,7 @@ class Params(object):
         # integrate the Rayleigh optical depth over the SRF)
         self.cwav = {443: 444.224, 490: 489.028, 560: 560.632, 665: 666.529, 705: 707.065, 740: 741.071, 783: 784.660,
                      842: 834.613, 865: 865.574, 945: 947.202, 1375: 1372.177, 1610: 1612.004, 2190: 2191.270}
-        self.odr = odr_at_cwav(self.cwav)
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
     def defaults_viirsn(self):
 
@@ -1350,7 +1376,7 @@ class Params(object):
         # Landsat 9 OLI-2 SRF (EUMETSAT, landsat_9_oli) (TODO v5.1: remove)
         self.cwav = {440: 442.762, 480: 482.303, 560: 560.919, 655: 654.308,
                      865: 864.608, 1610: 1608.385, 2200: 2201.051}
-        self.odr = odr_at_cwav(self.cwav)
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
     def defaults_oli(self):
         '''
@@ -1371,7 +1397,7 @@ class Params(object):
         # optical depth over the SRF)
         self.cwav = {440: 442.982, 480: 482.589, 560: 561.332, 655: 654.606,
                      865: 864.571, 1610: 1609.091, 2200: 2201.248}
-        self.odr = odr_at_cwav(self.cwav)
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
         self.calib = {
                 440: 1.,

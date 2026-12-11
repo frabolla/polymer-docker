@@ -18,7 +18,8 @@ from eotools.apply_ancillary import ApplyAncillary
 from eotools.cm.basic import Cloud_mask
 from eotools.gaseous_correction import Gaseous_correction
 from eotools.glint import CalcSunGlint
-from eotools.rayleigh import RayleighCorrection
+from eotools.rayleigh import RayleighCorrection, calc_odr
+from eotools.units import convert
 from eotools.srf import get_SRF, get_SRF_gaussian, integrate_srf, rename
 from eotools.toa_reflectance import Init_rho_toa
 from eotools.water import GSWLandMask
@@ -29,7 +30,7 @@ from polymer.common import L2FLAGS
 from polymer.polymer_solver import PolymerSolver
 from polymer.uncertainties import InitUncertainties
 from polymer.water import ParkRuddick
-from polymer.params import Params
+from polymer.params import Params, rod_v4_factor
 
 
 default_output_datasets = [
@@ -538,7 +539,8 @@ def run_polymer_dataset(
     # Rayleigh correction is then applied in all bands to the remaining pixels
     # (params.odr: Rayleigh optical depths at 1013 hPa, as in v4)
     processors.append(
-        CalcRnir(params.band_cloudmask, srf, params.odr, params.BITMASK_INVALID)
+        CalcRnir(params.band_cloudmask, srf, params.odr, params.BITMASK_INVALID,
+                 params.rod_version)
     )
 
     # Cloud mask
@@ -556,10 +558,11 @@ def run_polymer_dataset(
 
     # Rayleigh correction
     processors.append(
-        RayleighCorrection(
+        RayleighCorrectionROD(
             srf=srf,
             odr=params.odr,
             odr_pressure=1013.,
+            rod_version=params.rod_version,
             bitmask_invalid=params.BITMASK_INVALID,
         )
     )
@@ -683,18 +686,58 @@ def normalize_water_reflectance(
     return ds
 
 
+class RayleighCorrectionROD(RayleighCorrection):
+    """
+    eotools RayleighCorrection, with the Rayleigh optical depth of polymer v4
+    if rod_version=4 (see Params.rod_version), when it is calculated from the
+    central wavelengths or the SRF (a custom `odr` is used as is)
+
+    (TODO v5.1: remove, with the default rod_version=5)
+    """
+    def __init__(self, *args, rod_version: int = 5, **kwargs):
+        self.rod_version = rod_version
+        super().__init__(*args, **kwargs)
+
+    def process_block(self, block: xr.Dataset):
+        # as eotools RayleighCorrection.process_block, with the odr scaled
+        # by rod_v4_factor
+        odr = calc_odr(
+            block, self.srf, odr=self.odr, odr_pressure=self.odr_pressure
+        )
+        if (self.rod_version == 4) and (self.odr is None):
+            odr = odr * rod_v4_factor(z=convert(block["altitude"], "m"))
+        block['odr'] = odr.transpose(*block.rho_gc.dims)
+
+        if self.bitmask_invalid >= 0:
+            self.interp_valid(block)
+        else:
+            self.interpolator.process_block(block)
+
+        if self.sun_glint_corr:
+            block['rho_rc'] = block['rho_gc'] - block['rho_rg']
+        else:
+            block['rho_rc'] = block['rho_gc'] - block['rho_r']
+
+        if self.transmittance_corr:
+            block['rho_rc'] = block['rho_rc'] / block['t_d']
+
+        for var in ['rho_r', 'rho_rg', 't_d', 'rho_rc']:
+            block[var] = block[var].astype(self.dtype)
+
+
 class CalcRnir(BlockProcessor):
     """
     Reflectance corrected for Rayleigh scattering only (sun glint included) in
     the cloud mask band `Rnir`, for the valid pixels (NaN elsewhere)
     """
     def __init__(self, band_cloudmask: int, srf: xr.Dataset | None,
-                 odr: dict | None, bitmask_invalid: int):
+                 odr: dict | None, bitmask_invalid: int, rod_version: int):
         self.band_cloudmask = band_cloudmask
         if srf is not None:
             srf = srf[[v for v in srf.data_vars if str(v) == str(band_cloudmask)]]
-        self.rayleigh = RayleighCorrection(
-            srf=srf, odr=odr, odr_pressure=1013., bitmask_invalid=bitmask_invalid)
+        self.rayleigh = RayleighCorrectionROD(
+            srf=srf, odr=odr, odr_pressure=1013., bitmask_invalid=bitmask_invalid,
+            rod_version=rod_version)
 
     def input_vars(self) -> list[Var]:
         return self.rayleigh.input_vars()
