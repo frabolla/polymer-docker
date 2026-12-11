@@ -85,16 +85,31 @@ endforeach
 
 
 # Create custom targets to copy .so (Linux/Mac) or .pyd (Windows) files to ./polymer directory
+# - The output is a stamp file, so that the copy runs only when the extension
+#   is rebuilt (the editable install runs the build at each import).
+# - The file is copied to a temporary file then renamed, so that the processes
+#   which have loaded the previous file are not affected (overwriting it in
+#   place makes them crash, e.g. the pytest-xdist workers).
+copy_cmd = '; '.join([
+    'import os, shutil, sys',
+    'src, destdir, stamp = sys.argv[1:4]',
+    'dst = os.path.join(destdir, os.path.basename(src))',
+    'tmp = dst + "." + str(os.getpid()) + ".tmp"',
+    'shutil.copyfile(src, tmp)',
+    'os.replace(tmp, dst)',
+    'open(stamp, "w").close()',
+])
 foreach name, target : extension_targets
     custom_target('move-@0@-local'.format(name.underscorify()),
         input: target,
-        output: '@0@'.format(name),
+        output: '@0@.stamp'.format(name),
         command: [
             py,
             '-c',
-            'import shutil, sys, os; shutil.copyfile(sys.argv[1], os.path.join(sys.argv[2], os.path.basename(sys.argv[1])))',
+            copy_cmd,
             '@INPUT@',
-            meson.current_source_dir() / 'polymer'
+            meson.current_source_dir() / 'polymer',
+            '@OUTPUT@',
         ],
         build_by_default: true
     )
