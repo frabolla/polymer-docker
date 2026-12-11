@@ -518,6 +518,10 @@ class Params(object):
         # embedded meteo data
         self.ancillary = None
 
+        # zero altitude, as v4 (the N1 reader provides no altitude, the SAFE
+        # reader does: zero altitude for both formats, for consistency)
+        self.dem = 'zero'
+
         # nominal central wavelengths
         self.wav_norm = {
             412: 412.691, 443: 442.559,
@@ -861,6 +865,9 @@ class Params(object):
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
         # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
         self.odr = tau_r_seadas_viirsn
@@ -939,6 +946,9 @@ class Params(object):
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
         # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
         self.odr = tau_r_seadas_viirsj1
@@ -1004,6 +1014,9 @@ class Params(object):
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
         # SeaDAS Rayleigh optical thicknesses and nominal central wavelengths
         # (as VIIRSN and VIIRSJ1)
         self.odr = tau_r_seadas_viirsj2
@@ -1063,6 +1076,9 @@ class Params(object):
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
         # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
         self.odr = tau_r_seadas_seawifs
@@ -1112,6 +1128,9 @@ class Params(object):
 
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
 
         # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
         # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
@@ -1279,6 +1298,9 @@ class Params(object):
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
         # K_OZ and K_NO2 are not defined: in v5, the O3 and NO2 absorption
         # coefficients are computed at the central wavelengths of the Level1
         # (v4 uses the SeaDAS tables of polymer.v4.prisma)
@@ -1312,6 +1334,9 @@ class Params(object):
 
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
 
         self.calib = None
         self.band_cloudmask = 847
@@ -1410,6 +1435,9 @@ class Params(object):
 
         from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
 
     def defaults_sgli(self):
         '''

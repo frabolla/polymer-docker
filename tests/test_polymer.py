@@ -189,3 +189,24 @@ def test_v5_px(request, testcase: dict):
     ds = run_v5(tc, roi=roi)
     plot_spectra(request, tc, ds)
     assert ds.attrs["interpolation_backend"] == "numba"
+
+
+def test_v5_px_default_params(testcase: dict):
+    """
+    Run polymer v5 on a single central pixel with the default parameters of
+    the sensor (the other tests set dem='zero'): each sensor must define a dem
+    or provide the altitude in its Level1 reader
+    """
+    from tempfile import TemporaryDirectory
+    from polymer.main import run_polymer
+
+    px = testcase["px"]
+    roi = {
+        "x": slice(px["x"], px["x"] + 1),
+        "y": slice(px["y"], px["y"] + 1),
+    }
+    with TemporaryDirectory() as tmpdir:
+        run_polymer(
+            read_v5(testcase), dir_out=tmpdir, roi=roi,
+            outputs="named", outputs_names=["rho_w"], verbose=False,
+        )
