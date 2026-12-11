@@ -280,6 +280,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/3d/87/e62f55c956b583380e7d2a71705dfd431ee32dd1689d50491ba0c610fc11/affine-3.0.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/46/6a7f4f92e811db5c108e2268aa0bdc5eaad21c1fa46648b146b5b18ba685/fckitlib-0.14.1.8-cp313-cp313-manylinux_2_28_x86_64.whl
+      - pypi: https://files.pythonhosted.org/packages/56/91/ea4eea6c7c0c3c85a252fb0ad5e712e5db69262ee61107c838f2cd1eb2a1/eotools-1.0.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/62/aa/4ba81b24acf2b05cb00fd7603f84e5088af72596839f85c23c6ff5d249d7/rioxarray-0.21.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/63/4c/a784e8af8658a423335201b536f26ce2d6341e41cea15383d490089998f9/h5netcdf-1.8.3-py3-none-any.whl
@@ -287,7 +288,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/71/d4/d9440ff5da6547ac2587f93a9af7e779be0aed78e1f0734dede94e440f6b/pysolar-0.13-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/87/7c/3e97f50f9d1abeab9b573c5896fd8e58cc1488907323fb4778278362353e/eckitlib-1.32.4.8-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/8e/13/0eb6481c0408c2e321d8c7e87d2bdd542fcb52cf02bf5c968c57eef5fed6/hygeos_core-2.0.2-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/91/c6/4f56cdaebfd0799204a38ba6a36e71fed01947db1fd58a8661df18feaac8/eotools-1.0.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/9a/84/719acdb4f5fd8146e2a5d8b9064be53179119e43e894b588f564a7b2ceaf/eccodeslib-2.44.1.8-cp313-cp313-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl
@@ -4012,7 +4012,7 @@ packages:
   - h5py
   - pyhdf
   - cython
-  - pandas<3
+  - pandas
   - scipy
   - netcdf4
   - xarray
@@ -4022,7 +4022,7 @@ packages:
   - packaging
   - hygeos-core[numba]>=2.0.2
   - eoread>=2.0.0,<3
-  - eotools>=1.0.0,<2
+  - eotools>=1.0.1,<2
   - luts
   - glymur ; extra == 'msi'
   - pyproj ; extra == 'msi'
@@ -4093,6 +4093,26 @@ packages:
   sha256: 05e3f1190c4bbef4942d6b4088d6eb9e3248b1d4f18f33bebdf88e28b82786d2
   requires_dist:
   - eckitlib==1.32.4.8
+- pypi: https://files.pythonhosted.org/packages/56/91/ea4eea6c7c0c3c85a252fb0ad5e712e5db69262ee61107c838f2cd1eb2a1/eotools-1.0.1-py3-none-any.whl
+  name: eotools
+  version: 1.0.1
+  sha256: b13dde0b3539c0541ac3126bf58347becdafa04b7ba1eb740a7b81337ab675ba
+  requires_dist:
+  - cf-xarray
+  - dask
+  - eoread>=2,<3 ; extra == 'eoread'
+  - gatiab ; extra == 'gatiab'
+  - hygeos-core>=2.0.2,<3
+  - luts>=1,<2
+  - numpy>=2
+  - openpyxl
+  - pandas
+  - pint-xarray
+  - pyhdf
+  - scipy
+  - xarray
+  - xlrd
+  requires_python: '>=3.11'
 - pypi: https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl
   name: python-dotenv
   version: 1.2.4
@@ -4173,26 +4193,6 @@ packages:
   - xarray
   - zarr>=3 ; extra == 'zarr'
   requires_python: '>=3.10'
-- pypi: https://files.pythonhosted.org/packages/91/c6/4f56cdaebfd0799204a38ba6a36e71fed01947db1fd58a8661df18feaac8/eotools-1.0.0-py3-none-any.whl
-  name: eotools
-  version: 1.0.0
-  sha256: 1e290fbdfa02c246630fb80535806fd5b8aba0468d35a7e920d2886afa2a2240
-  requires_dist:
-  - cf-xarray
-  - dask
-  - eoread>=2,<3 ; extra == 'eoread'
-  - gatiab ; extra == 'gatiab'
-  - hygeos-core>=2.0.2,<3
-  - luts>=1,<2
-  - numpy
-  - openpyxl
-  - pandas
-  - pint-xarray
-  - pyhdf
-  - scipy
-  - xarray
-  - xlrd
-  requires_python: '>=3.11'
 - pypi: https://files.pythonhosted.org/packages/9a/84/719acdb4f5fd8146e2a5d8b9064be53179119e43e894b588f564a7b2ceaf/eccodeslib-2.44.1.8-cp313-cp313-manylinux_2_28_x86_64.whl
   name: eccodeslib
   version: 2.44.1.8

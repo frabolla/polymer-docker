@@ -9,7 +9,7 @@ dependencies = [
     "h5py",
     "pyhdf",
     "cython",
-    "pandas<3",  # eotools 1.0.0 (gaseous_absorption) is incompatible with pandas 3
+    "pandas",
     "scipy",
     "netcdf4",
     "xarray",
@@ -19,7 +19,7 @@ dependencies = [
     "packaging",
     "hygeos-core[numba]>=2.0.2",
     "eoread>=2.0.0,<3",
-    "eotools>=1.0.0,<2",
+    "eotools>=1.0.1,<2",
     "luts",  # polymer v4
 ]
 

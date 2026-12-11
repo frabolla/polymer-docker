@@ -86,7 +86,7 @@ Polymer is installed from the source code, in editable mode, with the HYGEOS pac
 installation, so that the compilation of section 1.3 is not necessary:
 ```
 conda create -n polymer -c conda-forge python=3.13 pip cython meson-python ninja compilers \
-    numpy scipy "pandas<3" xarray dask h5py h5netcdf netcdf4 pyhdf numba
+    numpy scipy pandas xarray dask h5py h5netcdf netcdf4 pyhdf numba
 conda activate polymer
 pip install --no-build-isolation -e .
 ```
