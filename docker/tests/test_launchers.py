@@ -941,3 +941,289 @@ def test_check_command_and_cross_platform_preflight_parity():
 
     assert "_check_install_disk_space" in UNIX_INSTALL.read_text(encoding="utf-8")
     assert "AvailableFreeSpace" in WIN_INSTALL.read_text(encoding="utf-8")
+
+
+def test_tui_option_4_clean_rebuild_purges_polymer_builds_before_rebuild(tmp_path):
+    """TUI option 4 removes all Polymer containers/images/build-cache BEFORE rebuilding and starting GUI."""
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "docker" / "app").mkdir(parents=True)
+    (fake_repo / "data" / "config").mkdir(parents=True)
+    (fake_repo / "docker" / "Dockerfile").write_text(
+        (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (fake_repo / "docker" / "docker-compose.yml").write_text("", encoding="utf-8")
+    (fake_repo / "VERSION").write_text("0.4.0\n", encoding="utf-8")
+    hash_cache = fake_repo / "data" / "config" / ".polymer_last_build_hash"
+    hash_cache.write_text("DEPS_HASH=olddeps\nBUILD_HASH=oldbuild\nVERSION=0.3.6\n", encoding="utf-8")
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "img_polymer_local").write_text("1", encoding="utf-8")
+    (state_dir / "img_polymer_old").write_text("1", encoding="utf-8")
+    (state_dir / "img_polymer_lbl").write_text("1", encoding="utf-8")
+    (state_dir / "cont_polymer").write_text("1", encoding="utf-8")
+    (state_dir / "cont_run").write_text("1", encoding="utf-8")
+    (state_dir / "cache_present").write_text("1", encoding="utf-8")
+
+    docker_log = tmp_path / "docker.log"
+    browser_log = tmp_path / "browser.log"
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    mock_docker = mock_bin / "docker"
+    mock_docker.write_text(
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "DOCKER:$*" >> "{docker_log}"
+STATE="{state_dir}"
+
+case "${{1:-}}:${{2:-}}" in
+  compose:version)
+    exit 0
+    ;;
+  info:*)
+    if [ "${{2:-}}" = "--format" ] && [ "${{3:-}}" = "{{{{.MemTotal}}}}" ]; then
+      echo "17179869184"
+    elif [ "${{2:-}}" = "--format" ] && [ "${{3:-}}" = "{{{{.OperatingSystem}}}}" ]; then
+      echo "Docker Desktop"
+    fi
+    exit 0
+    ;;
+  image:ls)
+    shift 2
+    fmt=""
+    flt=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --format) fmt="$2"; shift 2 ;;
+        --filter) flt="$2"; shift 2 ;;
+        -a|-q|-aq) shift ;;
+        *) shift ;;
+      esac
+    done
+    if [ -n "$fmt" ]; then
+      [ -f "$STATE/img_polymer_local" ] && echo "img_local_id polymer-gui"
+      [ -f "$STATE/img_polymer_old" ] && echo "img_old_id polymer-gui"
+      echo "img_unrelated postgres"
+    elif [ "$flt" = "label=org.polymer.build_hash" ]; then
+      [ -f "$STATE/img_polymer_local" ] && echo "img_local_id"
+      [ -f "$STATE/img_polymer_lbl" ] && echo "img_lbl_id"
+    elif [ "$flt" = "label=org.polymer.deps_hash" ]; then
+      [ -f "$STATE/img_polymer_local" ] && echo "img_local_id"
+    fi
+    exit 0
+    ;;
+  image:inspect)
+    tgt="${{@: -1}}"
+    case "$tgt" in
+      polymer-gui:local|img_local_id)
+        [ -f "$STATE/img_polymer_local" ] || exit 1
+        ;;
+      img_old_id)
+        [ -f "$STATE/img_polymer_old" ] || exit 1
+        ;;
+      img_lbl_id)
+        [ -f "$STATE/img_polymer_lbl" ] || exit 1
+        ;;
+      mambaorg/micromamba:*)
+        exit 0
+        ;;
+      *)
+        exit 1
+        ;;
+    esac
+    exit 0
+    ;;
+  image:rm)
+    for tok in "${{@:3}}"; do
+      case "$tok" in
+        -f) ;;
+        polymer-gui:local|img_local_id) rm -f "$STATE/img_polymer_local" ;;
+        img_old_id) rm -f "$STATE/img_polymer_old" ;;
+        img_lbl_id) rm -f "$STATE/img_polymer_lbl" ;;
+      esac
+    done
+    exit 0
+    ;;
+  image:prune)
+    rm -f "$STATE/img_polymer_dangling"
+    exit 0
+    ;;
+  ps:*)
+    flt=""
+    prev=""
+    for tok in "$@"; do
+      if [ "$prev" = "--filter" ]; then flt="$tok"; fi
+      prev="$tok"
+    done
+    case "$flt" in
+      "name=^/?polymer-gui$")
+        [ -f "$STATE/cont_polymer" ] && echo "cont_polymer_id"
+        ;;
+      "label=com.docker.compose.project=polymer")
+        [ -f "$STATE/cont_polymer" ] && echo "cont_polymer_id"
+        [ -f "$STATE/cont_run" ] && echo "cont_run_id"
+        ;;
+      "ancestor=polymer-gui:local"|"ancestor=img_local_id")
+        [ -f "$STATE/cont_polymer" ] && echo "cont_polymer_id"
+        ;;
+      "ancestor=img_old_id")
+        [ -f "$STATE/cont_run" ] && echo "cont_run_id"
+        ;;
+    esac
+    exit 0
+    ;;
+  rm:*)
+    for tok in "${{@:2}}"; do
+      case "$tok" in
+        -f) ;;
+        cont_polymer_id) rm -f "$STATE/cont_polymer" ;;
+        cont_run_id) rm -f "$STATE/cont_run" ;;
+      esac
+    done
+    exit 0
+    ;;
+  builder:prune)
+    rm -f "$STATE/cache_present"
+    echo "Total reclaimed space: 6.42GB"
+    exit 0
+    ;;
+  run:--rm)
+    if [ -f "$STATE/cache_present" ]; then
+      kb="$((4096 * 1024))"
+    else
+      kb="$((15360 * 1024))"
+    fi
+    printf "Filesystem 1024-blocks Used Available Capacity Mounted\\noverlay 67108864 1000000 %s 50%% /\\n" "$kb"
+    exit 0
+    ;;
+  inspect:-f)
+    case "${{3:-}}" in
+      *Health.Status*) echo "healthy" ;;
+      *State.Running*)
+        if [ -f "$STATE/cont_polymer" ] && [ "${{MOCK_CONT_BUILT:-0}}" = "0" ]; then
+          echo "true"
+        elif [ -f "$STATE/cont_restarted" ]; then
+          echo "true"
+        else
+          echo "false"
+        fi
+        ;;
+    esac
+    exit 0
+    ;;
+  compose:*)
+    if printf '%s\\n' "$*" | grep -q " down"; then
+      rm -f "$STATE/cont_polymer"
+    elif printf '%s\\n' "$*" | grep -q " build"; then
+      touch "$STATE/img_polymer_local"
+    elif printf '%s\\n' "$*" | grep -q " up "; then
+      touch "$STATE/cont_restarted"
+    fi
+    exit 0
+    ;;
+esac
+exit 0
+""",
+        encoding="utf-8",
+    )
+    mock_docker.chmod(0o755)
+
+    # Host starts with 4 GB free while stale Polymer cache exists, then frees up to 15 GB once purged.
+    script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+REPO_ROOT="{fake_repo}"
+cd "$REPO_ROOT"
+detect_host_ram_mb() {{ echo "16384"; }}
+detect_docker_host_free_mb() {{
+  if [ -f "{state_dir}/cache_present" ]; then
+    echo "4096"
+  else
+    echo "15360"
+  fi
+}}
+detect_data_free_mb() {{ echo "15360"; }}
+_active_jobs_running() {{ return 1; }}
+open_browser() {{ echo "OPENED" >> "{browser_log}"; }}
+_is_port_bound_on_host() {{ return 1; }}
+tui_run_action 3
+"""
+    res = subprocess.run(
+        ["bash", "-c", script],
+        env={"PATH": f"{mock_bin}:/usr/bin:/bin:/usr/local/bin", "POLYMER_TUI_LANG": "it"},
+        input="",
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "Eliminazione build Docker esistenti di Polymer" in res.stdout
+    assert "liberati 6.42GB" in res.stdout
+    assert "Ricostruzione completa da zero dell'immagine Docker (--no-cache" in res.stdout
+    assert browser_log.read_text(encoding="utf-8").strip() == "OPENED"
+    assert hash_cache.is_file()
+    assert "oldbuild" not in hash_cache.read_text(encoding="utf-8")
+
+    # All old Polymer artifacts must have been removed before build started; unrelated images untouched.
+    assert not (state_dir / "img_polymer_old").exists()
+    assert not (state_dir / "img_polymer_lbl").exists()
+    assert not (state_dir / "cont_run").exists()
+    assert not (state_dir / "cache_present").exists()
+
+    log_lines = docker_log.read_text(encoding="utf-8").splitlines()
+    down_idx = next(i for i, ln in enumerate(log_lines) if "compose " in ln and " down --remove-orphans" in ln)
+    rm_cont_idx = next(i for i, ln in enumerate(log_lines) if ln.startswith("DOCKER:rm -f "))
+    prune_idx = next(i for i, ln in enumerate(log_lines) if ln == "DOCKER:builder prune -af")
+    build_idx = next(i for i, ln in enumerate(log_lines) if "compose " in ln and " build --no-cache" in ln)
+    up_idx = next(i for i, ln in enumerate(log_lines) if "compose " in ln and " up -d --force-recreate" in ln)
+
+    assert down_idx < rm_cont_idx < prune_idx < build_idx < up_idx
+    assert not any(" down " in ln and (" -v" in ln or "--volumes" in ln) for ln in log_lines)
+    assert not any("img_unrelated" in ln or "postgres" in ln for ln in log_lines if "rm" in ln)
+    assert not any("mambaorg/micromamba" in ln for ln in log_lines if "image rm" in ln)
+    assert not (state_dir / "cont_polymer").exists()
+    assert "cont_run_id" in log_lines[rm_cont_idx]
+    assert any("image rm -f polymer-gui:local" in ln for ln in log_lines[:build_idx])
+    assert any("image rm -f img_old_id" in ln for ln in log_lines[:build_idx])
+    assert any("image rm -f img_lbl_id" in ln for ln in log_lines[:build_idx])
+
+    # Safety check: if active jobs are running and user declines interrupting them, nothing is deleted.
+    docker_log.unlink()
+    (state_dir / "img_polymer_old").write_text("1", encoding="utf-8")
+    (state_dir / "cont_polymer").write_text("1", encoding="utf-8")
+    (state_dir / "cache_present").write_text("1", encoding="utf-8")
+    abort_script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+REPO_ROOT="{fake_repo}"
+cd "$REPO_ROOT"
+detect_host_ram_mb() {{ echo "16384"; }}
+container_running() {{ return 0; }}
+_confirm_interrupt_active_jobs() {{ return 1; }}
+do_start clean
+"""
+    res_abort = subprocess.run(
+        ["bash", "-c", abort_script],
+        env={"PATH": f"{mock_bin}:/usr/bin:/bin:/usr/local/bin", "POLYMER_TUI_LANG": "en"},
+        input="",
+        capture_output=True,
+        text=True,
+    )
+    assert res_abort.returncode != 0
+    assert (state_dir / "img_polymer_old").exists()
+    assert (state_dir / "cache_present").exists()
+    abort_logs = docker_log.read_text(encoding="utf-8") if docker_log.exists() else ""
+    assert "builder prune" not in abort_logs
+    assert "image rm" not in abort_logs
+
+    # Windows launcher parity checks for clean rebuild purge
+    win_text = WIN_TUI.read_text(encoding="utf-8")
+    for expected in (
+        "function Remove-PolymerDockerBuilds",
+        'Do-Start "clean"',
+        "down --remove-orphans",
+        "org.polymer.build_hash",
+        "org.polymer.deps_hash",
+        "docker builder prune -af",
+        "Clean rebuild image and start",
+        "Ricostruisci immagine da zero e avvia",
+    ):
+        assert expected in win_text, f"Missing in polymer-tui.ps1: {expected}"

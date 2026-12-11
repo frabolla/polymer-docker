@@ -819,12 +819,102 @@ function Invoke-DockerBuildSpacePrune {
     }
 }
 
+function Remove-PolymerDockerBuilds {
+    param([string[]]$ComposeArgs)
+    if (-not (Test-DockerReady)) { return }
+
+    Write-Host "${C_TEAL}> $(Msg 'Removing existing Polymer Docker builds to free disk space...' 'Eliminazione build Docker esistenti di Polymer per liberare spazio...')${C_RESET}"
+
+    $imgIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $rawImgs = (& docker image ls -a --format "{{.ID}}|{{.Repository}}" 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $rawImgs) {
+        foreach ($line in $rawImgs) {
+            $parts = "$line" -split '\|', 2
+            if ($parts.Count -eq 2) {
+                $repo = $parts[1].Trim()
+                if ($repo -eq "polymer-gui" -or $repo -like "*/polymer-gui") {
+                    $iid = $parts[0].Trim()
+                    if ($iid) { $null = $imgIds.Add($iid) }
+                }
+            }
+        }
+    }
+    foreach ($lbl in @("org.polymer.build_hash", "org.polymer.deps_hash")) {
+        $lblImgs = (& docker image ls -aq --filter "label=$lbl" 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $lblImgs) {
+            foreach ($iid in $lblImgs) {
+                $t = "$iid".Trim()
+                if ($t) { $null = $imgIds.Add($t) }
+            }
+        }
+    }
+
+    # Tear down Compose stack without -v so named volumes (polymer_secrets) are preserved.
+    & docker compose @ComposeArgs down --remove-orphans 2>$null | Out-Null
+
+    $contIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($flt in @("name=^/?$Container$", "label=com.docker.compose.project=polymer", "ancestor=polymer-gui:local")) {
+        $cOut = (& docker ps -aq --filter $flt 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $cOut) {
+            foreach ($cid in $cOut) {
+                $t = "$cid".Trim()
+                if ($t) { $null = $contIds.Add($t) }
+            }
+        }
+    }
+    foreach ($iid in $imgIds) {
+        $cOut = (& docker ps -aq --filter "ancestor=$iid" 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $cOut) {
+            foreach ($cid in $cOut) {
+                $t = "$cid".Trim()
+                if ($t) { $null = $contIds.Add($t) }
+            }
+        }
+    }
+    if ($contIds.Count -gt 0) {
+        $cArr = @($contIds)
+        & docker rm -f @cArr 2>$null | Out-Null
+    }
+
+    $null = & docker image inspect "polymer-gui:local" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        & docker image rm -f "polymer-gui:local" 2>$null | Out-Null
+    }
+    foreach ($iid in $imgIds) {
+        $null = & docker image inspect $iid 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            & docker image rm -f $iid 2>$null | Out-Null
+        }
+    }
+    & docker image prune -f 2>$null | Out-Null
+
+    $pruneOut = (& docker builder prune -af 2>$null)
+    $reclaimed = ""
+    if ($LASTEXITCODE -eq 0 -and $pruneOut) {
+        foreach ($ln in $pruneOut) {
+            if ("$ln" -match '^Total(?:\s+reclaimed\s+space)?:\s*(.+)$') {
+                $reclaimed = $Matches[1].Trim()
+            }
+        }
+    }
+
+    if (Test-Path $BuildHashCacheFile) {
+        Remove-Item -Path $BuildHashCacheFile -Force -ErrorAction SilentlyContinue
+    }
+
+    if ($reclaimed -and $reclaimed -notmatch '^0(\.0+)?\s*B$') {
+        Write-Host "${C_GREEN}v $(Msg "Polymer Docker builds & cache removed (reclaimed $reclaimed)." "Build e cache Docker di Polymer eliminate (liberati $reclaimed).")${C_RESET}"
+    } else {
+        Write-Host "${C_GREEN}v $(Msg 'Polymer Docker builds & cache removed.' 'Build e cache Docker di Polymer eliminate.')${C_RESET}"
+    }
+}
+
 function Get-AnticipatedRebuildBeforeDocker {
     param([string]$ForceBuild = "auto")
     if ($ForceBuild -in @("missing", "full", "light", "forced", "forced_nocache", "none")) {
         return $ForceBuild
     }
-    if ($ForceBuild -eq "nocache") { return "forced_nocache" }
+    if ($ForceBuild -in @("nocache", "clean")) { return "forced_nocache" }
     $hashes = Get-BuildHashes
     if ($ForceBuild -eq "always") {
         if (Test-Path $BuildHashCacheFile) {
@@ -864,7 +954,7 @@ function Get-RebuildMode {
     if ($ForceBuild -in @("missing", "full", "light", "forced", "forced_nocache", "none")) {
         return $ForceBuild
     }
-    if ($ForceBuild -eq "nocache") { return "forced_nocache" }
+    if ($ForceBuild -in @("nocache", "clean")) { return "forced_nocache" }
 
     $null = & docker image inspect "polymer-gui:local" 2>$null
     if ($LASTEXITCODE -ne 0) { return "missing" }
@@ -1207,21 +1297,42 @@ function Do-Start {
     if (Test-Path $OpenFolderAckFile) { Remove-Item -Path $OpenFolderAckFile -Force -ErrorAction SilentlyContinue }
 
     # Phase 1: verify host RAM and host disk space BEFORE starting Docker Desktop or downloading anything.
-    $anticipatedMode = Get-AnticipatedRebuildBeforeDocker $ForceBuild
-    if (-not (Test-HostRequirements $anticipatedMode)) { return $false }
+    # For "clean" rebuilds when Docker is installed, postpone the build-disk check until after old
+    # Polymer Docker builds are purged so stale images/cache do not trigger false low-space errors.
+    $anticipatedMode = ""
+    if ($ForceBuild -eq "clean") {
+        if (Test-DockerInstalled) {
+            if (-not (Test-HostRequirements "none")) { return $false }
+        } else {
+            $anticipatedMode = "forced_nocache"
+            if (-not (Test-HostRequirements $anticipatedMode)) { return $false }
+        }
+    } else {
+        $anticipatedMode = Get-AnticipatedRebuildBeforeDocker $ForceBuild
+        if (-not (Test-HostRequirements $anticipatedMode)) { return $false }
+    }
 
     if (-not (Ensure-Docker)) { return $false }
     $cArgs = Get-ComposeArgs
 
     # Phase 2: inspect actual local Docker image state.
-    $rebuildMode = Get-RebuildMode $ForceBuild
-
-    if ($rebuildMode -ne "none" -and (Test-ContainerRunning)) {
-        if ($ForceBuild -eq "always" -or $ForceBuild -eq "nocache") {
+    $rebuildMode = ""
+    if ($ForceBuild -eq "clean") {
+        if (Test-ContainerRunning) {
             if (-not (Confirm-InterruptActiveJobs "Rebuild image" "Ricostruire l'immagine")) { return $false }
-        } elseif (Test-ActiveJobsRunning) {
-            Write-Host "${C_RED}x $(Msg 'Active or queued Polymer jobs are running. Wait for completion before rebuilding.' 'Ci sono job Polymer attivi o in coda. Attendi il completamento prima del rebuild.')${C_RESET}"
-            return $false
+        }
+        Remove-PolymerDockerBuilds -ComposeArgs $cArgs
+        $rebuildMode = "forced_nocache"
+    } else {
+        $rebuildMode = Get-RebuildMode $ForceBuild
+
+        if ($rebuildMode -ne "none" -and (Test-ContainerRunning)) {
+            if ($ForceBuild -eq "always" -or $ForceBuild -eq "nocache") {
+                if (-not (Confirm-InterruptActiveJobs "Rebuild image" "Ricostruire l'immagine")) { return $false }
+            } elseif (Test-ActiveJobsRunning) {
+                Write-Host "${C_RED}x $(Msg 'Active or queued Polymer jobs are running. Wait for completion before rebuilding.' 'Ci sono job Polymer attivi o in coda. Attendi il completamento prima del rebuild.')${C_RESET}"
+                return $false
+            }
         }
     }
 
@@ -1234,7 +1345,7 @@ function Do-Start {
     }
 
     $skipHostDisk = $false
-    if ($anticipatedMode -ne "none") {
+    if ($anticipatedMode -and $anticipatedMode -ne "none") {
         if ((Get-RequiredBuildSpaceMb $rebuildMode) -le (Get-RequiredBuildSpaceMb $anticipatedMode)) {
             $skipHostDisk = $true
         }
@@ -2554,7 +2665,7 @@ function Draw-Tui {
         "1  $firstLabel",
         "2  $(Msg 'Restart container' 'Riavvia container')",
         "3  $(Msg 'Stop container' 'Ferma container')",
-        "4  $(Msg 'Rebuild image and start' 'Ricostruisci immagine e avvia')",
+        "4  $(Msg 'Clean rebuild image and start' 'Ricostruisci immagine da zero e avvia')",
         "5  $(Msg 'Live container logs' 'Log in tempo reale')",
         "6  $(Msg 'System, RAM & disk space check' 'Verifica sistema, RAM e spazio disco')",
         "7  $(Msg 'Select Input/Output folders' 'Scegli cartelle Input/Output')",
@@ -3110,7 +3221,7 @@ function Invoke-TuiAction {
             }
         }
         3 {
-            if (Do-Start "always") {
+            if (Do-Start "clean") {
                 $Script:TuiMsg = "v $(Msg 'Image rebuilt and started' 'Immagine ricostruita e container avviato')"
                 $Script:TuiMsgKind = "ok"
             } else {

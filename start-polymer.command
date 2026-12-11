@@ -976,7 +976,7 @@ detect_anticipated_rebuild_before_docker() {
       printf '%s' "$force_build"
       return 0
       ;;
-    nocache)
+    nocache|clean)
       printf 'forced_nocache'
       return 0
       ;;
@@ -1032,7 +1032,7 @@ detect_rebuild_mode() {
       printf '%s' "$force_build"
       return 0
       ;;
-    nocache)
+    nocache|clean)
       printf 'forced_nocache'
       return 0
       ;;
@@ -1175,6 +1175,74 @@ _prune_docker_space_for_build() {
     docker builder prune -f --filter "until=24h" >/dev/null 2>&1 || true
   else
     docker builder prune -af >/dev/null 2>&1 || true
+  fi
+}
+
+purge_polymer_docker_builds() {
+  docker_ready || return 0
+  echo "${C_TEAL}▸ $(msg "Removing existing Polymer Docker builds to free disk space..." "Eliminazione build Docker esistenti di Polymer per liberare spazio...")${C_RESET}"
+
+  local raw_img_ids="" id=""
+  raw_img_ids="$(
+    {
+      docker image ls -a --format '{{.ID}} {{.Repository}}' 2>/dev/null | awk '$2 == "polymer-gui" || $2 ~ /\/polymer-gui$/ {print $1}' || true
+      docker image ls -aq --filter "label=org.polymer.build_hash" 2>/dev/null || true
+      docker image ls -aq --filter "label=org.polymer.deps_hash" 2>/dev/null || true
+    } | awk 'NF && !seen[$0]++'
+  )"
+
+  # Tear down the Compose stack without -v so named volumes (polymer_secrets) are preserved.
+  docker compose "${COMPOSE_ARGS[@]}" down --remove-orphans >/dev/null 2>&1 || true
+
+  local raw_cont_ids=""
+  raw_cont_ids="$(
+    {
+      docker ps -aq --filter "name=^/?${CONTAINER}$" 2>/dev/null || true
+      docker ps -aq --filter "label=com.docker.compose.project=polymer" 2>/dev/null || true
+      docker ps -aq --filter "ancestor=polymer-gui:local" 2>/dev/null || true
+      if [ -n "$raw_img_ids" ]; then
+        while IFS= read -r id; do
+          [ -n "$id" ] || continue
+          docker ps -aq --filter "ancestor=$id" 2>/dev/null || true
+        done <<< "$raw_img_ids"
+      fi
+    } | awk 'NF && !seen[$0]++'
+  )"
+
+  local cont_arr=()
+  if [ -n "$raw_cont_ids" ]; then
+    while IFS= read -r id; do
+      if [ -n "$id" ]; then
+        cont_arr+=("$id")
+      fi
+    done <<< "$raw_cont_ids"
+  fi
+  if [ "${#cont_arr[@]}" -gt 0 ]; then
+    docker rm -f "${cont_arr[@]}" >/dev/null 2>&1 || true
+  fi
+
+  if docker image inspect polymer-gui:local >/dev/null 2>&1; then
+    docker image rm -f polymer-gui:local >/dev/null 2>&1 || true
+  fi
+  if [ -n "$raw_img_ids" ]; then
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      if docker image inspect "$id" >/dev/null 2>&1; then
+        docker image rm -f "$id" >/dev/null 2>&1 || true
+      fi
+    done <<< "$raw_img_ids"
+  fi
+  docker image prune -f >/dev/null 2>&1 || true
+
+  local prune_out="" reclaimed=""
+  prune_out="$(docker builder prune -af 2>/dev/null || true)"
+  reclaimed="$(printf '%s\n' "$prune_out" | awk -F: '/^Total([[:space:]]+reclaimed[[:space:]]+space)?:/{val=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)} END{print val}' || true)"
+  rm -f "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" 2>/dev/null || true
+
+  if [ -n "$reclaimed" ] && ! printf '%s' "$reclaimed" | grep -qiE '^0(\.0+)?[[:space:]]*B$'; then
+    echo "${C_GREEN}✓ $(msg "Polymer Docker builds & cache removed (reclaimed ${reclaimed})." "Build e cache Docker di Polymer eliminate (liberati ${reclaimed}).")${C_RESET}"
+  else
+    echo "${C_GREEN}✓ $(msg "Polymer Docker builds & cache removed." "Build e cache Docker di Polymer eliminate.")${C_RESET}"
   fi
 }
 
@@ -1551,23 +1619,42 @@ do_start() {
   rm -f "$SHUTDOWN_REQ_FILE" "$OPEN_FOLDER_REQ_FILE" "$OPEN_FOLDER_ACK_FILE"
 
   # Phase 1: check host RAM and host disk space BEFORE launching Docker Desktop or downloading anything.
+  # For "clean" rebuilds when Docker is installed, postpone the build-disk check until after old
+  # Polymer Docker builds are purged so stale images/cache do not trigger false low-space errors.
   local anticipated_mode=""
-  anticipated_mode="$(detect_anticipated_rebuild_before_docker "$force_build")"
-  check_host_requirements "$anticipated_mode" || return 1
+  if [ "$force_build" = "clean" ]; then
+    if docker_installed; then
+      check_host_requirements "none" || return 1
+    else
+      anticipated_mode="forced_nocache"
+      check_host_requirements "$anticipated_mode" || return 1
+    fi
+  else
+    anticipated_mode="$(detect_anticipated_rebuild_before_docker "$force_build")"
+    check_host_requirements "$anticipated_mode" || return 1
+  fi
 
   ensure_docker || return 1
   setup_compose_env
 
   # Phase 2: inspect local image state now that Docker is ready.
   local rebuild_mode=""
-  rebuild_mode="$(detect_rebuild_mode "$force_build")"
-
-  if [ "$rebuild_mode" != "none" ] && container_running; then
-    if [ "$force_build" = "always" ] || [ "$force_build" = "nocache" ]; then
+  if [ "$force_build" = "clean" ]; then
+    if container_running; then
       _confirm_interrupt_active_jobs "Rebuild image" "Ricostruire l'immagine" || return 1
-    elif _active_jobs_running; then
-      echo "${C_RED}× $(msg "Active or queued Polymer jobs are running. Wait for completion before rebuilding." "Ci sono job Polymer attivi o in coda. Attendi il completamento prima del rebuild.")${C_RESET}" >&2
-      return 1
+    fi
+    purge_polymer_docker_builds
+    rebuild_mode="forced_nocache"
+  else
+    rebuild_mode="$(detect_rebuild_mode "$force_build")"
+
+    if [ "$rebuild_mode" != "none" ] && container_running; then
+      if [ "$force_build" = "always" ] || [ "$force_build" = "nocache" ]; then
+        _confirm_interrupt_active_jobs "Rebuild image" "Ricostruire l'immagine" || return 1
+      elif _active_jobs_running; then
+        echo "${C_RED}× $(msg "Active or queued Polymer jobs are running. Wait for completion before rebuilding." "Ci sono job Polymer attivi o in coda. Attendi il completamento prima del rebuild.")${C_RESET}" >&2
+        return 1
+      fi
     fi
   fi
 
@@ -1577,7 +1664,7 @@ do_start() {
   fi
 
   local skip_host_disk=0
-  if [ "$anticipated_mode" != "none" ]; then
+  if [ -n "$anticipated_mode" ] && [ "$anticipated_mode" != "none" ]; then
     local ant_req_mb="" reb_req_mb=""
     ant_req_mb="$(required_build_space_mb "$anticipated_mode")"
     reb_req_mb="$(required_build_space_mb "$rebuild_mode")"
@@ -3276,7 +3363,7 @@ tui_draw() {
     "1  $first_label"
     "2  $(msg "Restart container" "Riavvia container")"
     "3  $(msg "Stop container" "Ferma container")"
-    "4  $(msg "Rebuild image and start" "Ricostruisci immagine e avvia")"
+    "4  $(msg "Clean rebuild image and start" "Ricostruisci immagine da zero e avvia")"
     "5  $(msg "Live container logs" "Log in tempo reale")"
     "6  $(msg "System, RAM & disk space check" "Verifica sistema, RAM e spazio disco")"
     "7  $(msg "Select Input/Output folders" "Scegli cartelle Input/Output")"
@@ -3927,7 +4014,7 @@ tui_run_action() {
       fi
       ;;
     3)
-      if do_start always; then
+      if do_start clean; then
         TUI_MSG="✓ $(msg "Image rebuilt and started" "Immagine ricostruita e container avviato")"
         TUI_MSG_KIND="ok"
       else
