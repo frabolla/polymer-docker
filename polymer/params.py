@@ -809,8 +809,9 @@ class Params(object):
         self.sigma_typ = {k: self.Ltyp[k]/self.snr[k]
                           for k in self.snr}
 
-        # DEM source
-        self.dem = "copernicus"
+        # zero altitude, as v4 (dem="copernicus" for the altitude from the
+        # Copernicus DEM)
+        self.dem = 'zero'
 
         # GSW land mask, at full resolution (~30 m), for v5 processing: the MSI
         # Level1 does not provide a land flag (in v4, the land mask is optional,

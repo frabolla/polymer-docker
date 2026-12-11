@@ -273,7 +273,7 @@ automatically from the product name (`polymer.main.read_level1`).
 
 The NASA Level1C products (MODIS, SeaWiFS, VIIRS, see 2.5) are read with the eoread reader
 `Level1_NASA`, and passed to `run_polymer` as a dataset. They do not include the
-altitude, which must be provided by a DEM:
+altitude, which is zero by default (as in v4), or provided by a DEM:
 ```python
 from eoread.readers.nasa import Level1_NASA
 from polymer.main import run_polymer
