@@ -4020,6 +4020,7 @@ packages:
   - h5netcdf
   - cfgrib
   - packaging
+  - pint<0.26.2
   - hygeos-core[numba]>=2.0.2
   - eoread>=2.0.0,<3
   - eotools>=1.0.1,<2

@@ -17,6 +17,10 @@ dependencies = [
     "h5netcdf",
     "cfgrib",
     "packaging",
+    # pint 0.26.2 does not parse the UDUNITS units such as "m.s-1" (OLCI
+    # wind speed) through cf_xarray, used by eotools (TODO: remove when fixed
+    # in eotools)
+    "pint<0.26.2",
     "hygeos-core[numba]>=2.0.2",
     "eoread>=2.0.0,<3",
     "eotools>=1.0.1,<2",
