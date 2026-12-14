@@ -18,7 +18,7 @@ set "LOCAL_PS1=%~dp0install-Windows.ps1"
 if exist "%LOCAL_PS1%" (
   "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%LOCAL_PS1%" %*
 ) else (
-  "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex"
+  "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; irm -UseBasicParsing https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex"
 )
 
 set "RC=%ERRORLEVEL%"

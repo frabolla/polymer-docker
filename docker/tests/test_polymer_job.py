@@ -1255,3 +1255,233 @@ def test_estimate_ram_and_disk_reflect_settings(tmp_path):
     )
     assert batch["active_slots"] == 2
     assert batch["status"] in ("warn", "critical")
+
+
+def test_validate_weights_and_params_no_eval(tmp_path):
+    import ast
+    from pathlib import Path
+    import pytest
+
+    pk = {"weights_corr": [1, 1, 0.5], "weights_oc": (1, 0, 2.5)}
+    pj.validate_weights(pk)
+    assert pk["weights_corr"] == [1.0, 1.0, 0.5]
+    assert pk["weights_oc"] == [1.0, 0.0, 2.5]
+
+    for bad in (
+        "__import__('os').system('id')",
+        "[1, 1, 1]",
+        [],
+        {"a": 1},
+        [True, 1],
+        [-0.1, 1],
+        [float("nan")],
+        [float("inf")],
+    ):
+        with pytest.raises(ValueError):
+            pj.validate_weights({"weights_corr": bad})
+        with pytest.raises(ValueError):
+            pj.validate_weights({"weights_oc": bad})
+
+    # _preflight must also reject string expressions for weights_corr / weights_oc.
+    l1_dir = tmp_path / "S3A_OL_1_EFR.SEN3"
+    l1_dir.mkdir()
+    err = pj._preflight({
+        "input": str(l1_dir),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"weights_corr": "__import__('os').system('echo pwned')"},
+    })
+    assert err and "weights_corr" in err
+
+    # Upstream polymer/params.py must never call eval() in Params.finalize().
+    params_path = Path(__file__).resolve().parents[2] / "polymer" / "params.py"
+    tree = ast.parse(params_path.read_text(encoding="utf-8"))
+    eval_calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "eval"
+    ]
+    assert eval_calls == []
+
+
+def test_safemove_handles_spaces_and_shell_metacharacters(tmp_path, monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    import sys
+    import types
+
+    # Load the real polymer/utils.py module with lightweight stubs for optional scientific deps.
+    fake_np = types.ModuleType("numpy")
+    for attr in ("ones", "sqrt", "zeros_like", "nan", "isnan"):
+        setattr(fake_np, attr, object())
+    fake_scipy = types.ModuleType("scipy")
+    fake_ndimage = types.ModuleType("scipy.ndimage")
+    fake_ndimage.convolve = object()
+    fake_ndimage.distance_transform_edt = object()
+    fake_interp = types.ModuleType("scipy.interpolate")
+    fake_interp.RectBivariateSpline = object()
+    monkeypatch.setitem(sys.modules, "numpy", fake_np)
+    monkeypatch.setitem(sys.modules, "scipy", fake_scipy)
+    monkeypatch.setitem(sys.modules, "scipy.ndimage", fake_ndimage)
+    monkeypatch.setitem(sys.modules, "scipy.interpolate", fake_interp)
+
+    utils_path = Path(__file__).resolve().parents[2] / "polymer" / "utils.py"
+    spec = importlib.util.spec_from_file_location("_polymer_utils_test", utils_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+
+    # Spaces and parentheses (e.g., Level2.finish moving <filename>.tmp -> <filename>).
+    dst_spaces = tmp_path / "my scene (1).polymer.nc"
+    src_tmp = tmp_path / "my scene (1).polymer.nc.tmp"
+    src_tmp.write_text("netcdf-payload", encoding="utf-8")
+    mod.safemove(str(src_tmp), str(dst_spaces))
+    assert dst_spaces.read_text(encoding="utf-8") == "netcdf-payload"
+    assert not src_tmp.exists()
+
+    # Shell metacharacters must be treated literally and never executed by a shell.
+    marker = tmp_path / "pwned_marker"
+    dst_inject = tmp_path / f"out; touch {marker.name} $(touch {marker.name}).nc"
+    src_other = tmp_path / "source file.nc"
+    src_other.write_text("safe-data", encoding="utf-8")
+    mod.safemove(str(src_other), str(dst_inject))
+    assert dst_inject.read_text(encoding="utf-8") == "safe-data"
+    assert not marker.exists()
+
+    # Control characters are stripped by safe_output_name and rejected by _preflight.
+    assert pj.safe_output_name("bad\x00name\n.nc") == "badname.nc"
+    l1_dir = tmp_path / "S3A_OL_1_EFR.SEN3"
+    l1_dir.mkdir()
+    err = pj._preflight({
+        "input": str(l1_dir),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "output_name": "evil\nname.nc",
+        "ancillary": "none",
+    })
+    assert err and "control characters" in err.lower()
+
+
+def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    mod_l2 = types.SimpleNamespace(
+        default_datasets=["latitude", "Rw", "logchl", "logfb"],
+        analysis_datasets=["Rtoa", "niter"],
+        ancillary_datasets=["ozone"],
+        uncertainty_datasets=["logchl_unc", "logfb_unc", "rho_w_unc"],
+    )
+    monkeypatch.setitem(sys.modules, "polymer.level2", mod_l2)
+
+    # Preset "all" without uncertainties=1 must NOT request uncertainty datasets (would crash Level2.write).
+    ds_all_no_unc = pj.resolve_v4_datasets({
+        "polymer_kwargs": {"v4_dataset_preset": "all", "uncertainties": 0},
+    })
+    assert "niter" in ds_all_no_unc
+    assert "ozone" in ds_all_no_unc
+    assert "logchl_unc" not in ds_all_no_unc
+    assert "rho_w_unc" not in ds_all_no_unc
+
+    # Preset "all" WITH uncertainties=1 includes uncertainty datasets.
+    ds_all_unc = pj.resolve_v4_datasets({
+        "polymer_kwargs": {"v4_dataset_preset": "all", "uncertainties": 1},
+    })
+    assert "logchl_unc" in ds_all_unc
+    assert "rho_w_unc" in ds_all_unc
+
+    monkeypatch.setattr(pj, "_dir_free_mb", lambda _p: 50_000.0)
+
+    # uncertainties=1 allowed on native OLCI .SEN3 and MSI .SAFE.
+    olci = tmp_path / "S3A_OL_1_EFR.SEN3"
+    olci.mkdir()
+    assert pj._preflight({
+        "input": str(olci),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"uncertainties": 1},
+    }) is None
+
+    msi = tmp_path / "S2A_MSIL1C_2024.SAFE"
+    msi.mkdir()
+    assert pj._preflight({
+        "input": str(msi),
+        "sensor": "MSI",
+        "output_dir": str(tmp_path),
+        "ancillary": "ECMWFT",
+        "polymer_kwargs": {"uncertainties": 1},
+    }) is None
+
+    # uncertainties=1 blocked on unsupported v4 sensors (MERIS, MODIS, SNAP NetCDF, CSV).
+    meris = tmp_path / "MER_RR__1P.N1"
+    meris.write_text("x")
+    err_meris = pj._preflight({
+        "input": str(meris),
+        "sensor": "MERIS",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"uncertainties": 1},
+    })
+    assert err_meris and "uncertainties=1" in err_meris
+
+    snap_nc = tmp_path / "subset_olci.nc"
+    snap_nc.write_text("x")
+    err_snap = pj._preflight({
+        "input": str(snap_nc),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"uncertainties": 1},
+    })
+    assert err_snap and "SNAP NetCDF" in err_snap
+
+    csv_in = tmp_path / "points.csv"
+    csv_in.write_text("x")
+    err_csv = pj._preflight({
+        "input": str(csv_in),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"uncertainties": 1},
+    })
+    assert err_csv and "ASCII CSV" in err_csv
+
+    # Explicit uncertainty dataset without uncertainties=1 is blocked.
+    err_exp_unc = pj._preflight({
+        "input": str(olci),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"datasets": ["latitude", "logchl_unc"]},
+    })
+    assert err_exp_unc and "uncertainties=1" in err_exp_unc
+
+    # partial>=1 requires explicit pre-optimization datasets.
+    err_partial_default = pj._preflight({
+        "input": str(olci),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"partial": 1},
+    })
+    assert err_partial_default and "partial=1" in err_partial_default
+
+    err_partial_opt = pj._preflight({
+        "input": str(olci),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"partial": 1, "datasets": ["latitude", "Rw443"]},
+    })
+    assert err_partial_opt and "Rw443" in err_partial_opt
+
+    assert pj._preflight({
+        "input": str(olci),
+        "sensor": "OLCI",
+        "output_dir": str(tmp_path),
+        "ancillary": "none",
+        "polymer_kwargs": {"partial": 1, "datasets": ["latitude", "longitude", "bitmask", "Rtoa"]},
+    }) is None

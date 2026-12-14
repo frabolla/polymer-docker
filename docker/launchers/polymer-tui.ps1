@@ -327,7 +327,7 @@ function Install-DockerDesktopWindows {
     $winget = Get-Command winget -ErrorAction SilentlyContinue
     if ($winget) {
         Write-Host "${C_TEAL}> $(Msg "Installing Docker Desktop ($arch) via winget..." "Installazione di Docker Desktop ($arch) tramite winget...")${C_RESET}"
-        & winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
+        & winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements | Out-Host
         Refresh-SessionPath
         if (Test-DockerInstalled -or (Find-DockerDesktopExe)) {
             Write-Host "${C_GREEN}v $(Msg 'Docker Desktop installed.' 'Docker Desktop installato.')${C_RESET}"
@@ -339,7 +339,7 @@ function Install-DockerDesktopWindows {
     $tmpExe = Join-Path $env:TEMP "DockerDesktopInstaller.exe"
     Write-Host "${C_TEAL}> $(Msg "Downloading Docker Desktop installer ($arch)..." "Download installer di Docker Desktop ($arch)...")${C_RESET}"
     try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -UseBasicParsing -Uri $dlUrl -OutFile $tmpExe -ErrorAction Stop
     } catch {
         Write-Host "${C_RED}x $(Msg 'Download failed:' 'Download fallito:') $_${C_RESET}"
@@ -506,7 +506,7 @@ function Prepull-Base {
 
     Write-Host "${C_TEAL}> $(Msg 'Pulling base image' 'Download immagine base') ($BaseImage)...${C_RESET}"
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        & docker pull $BaseImage
+        & docker pull $BaseImage | Out-Host
         if ($LASTEXITCODE -eq 0) { return $true }
         Write-Host "${C_YELLOW}! $(Msg "Attempt $attempt failed, retrying in 15 s..." "Tentativo $attempt fallito, riprovo tra 15 s...")${C_RESET}"
         Start-Sleep -Seconds 15
@@ -539,7 +539,7 @@ function Wait-Healthy {
         if ($LASTEXITCODE -eq 0 -and ($running -join "").Trim() -eq "false") {
             Write-Host ""
             Write-Host "${C_RED}x $(Msg 'Container exited unexpectedly. Last logs:' 'Il container si e'' arrestato inaspettatamente. Ultimi log:')${C_RESET}"
-            & docker logs --tail 25 $Container
+            & docker logs --tail 25 $Container | Out-Host
             return $false
         }
         Write-Host "`r${C_TEAL}$($spin[$i % 4])${C_RESET} $waitTxt" -NoNewline
@@ -960,8 +960,22 @@ function Get-RebuildMode {
     if ($LASTEXITCODE -ne 0) { return "missing" }
 
     $hashes = Get-BuildHashes
-    $imgDeps = ((& docker image inspect -f '{{index .Config.Labels "org.polymer.deps_hash"}}' "polymer-gui:local" 2>$null) -join "").Trim()
-    $imgBuild = ((& docker image inspect -f '{{index .Config.Labels "org.polymer.build_hash"}}' "polymer-gui:local" 2>$null) -join "").Trim()
+    $imgDeps = ""
+    $imgBuild = ""
+    $labelsJson = ((& docker image inspect -f '{{json .Config.Labels}}' "polymer-gui:local" 2>$null) -join "").Trim()
+    if ($LASTEXITCODE -eq 0 -and $labelsJson -and $labelsJson -ne "null") {
+        try {
+            $lblObj = $labelsJson | ConvertFrom-Json
+            if ($null -ne $lblObj) {
+                if ($lblObj.PSObject.Properties.Name -contains "org.polymer.deps_hash") {
+                    $imgDeps = ([string]$lblObj.'org.polymer.deps_hash').Trim()
+                }
+                if ($lblObj.PSObject.Properties.Name -contains "org.polymer.build_hash") {
+                    $imgBuild = ([string]$lblObj.'org.polymer.build_hash').Trim()
+                }
+            }
+        } catch {}
+    }
     if ($imgDeps -like "<no*" -or $imgDeps -eq "unknown") { $imgDeps = "" }
     if ($imgBuild -like "<no*" -or $imgBuild -eq "unknown") { $imgBuild = "" }
 
@@ -1380,7 +1394,7 @@ function Do-Start {
 
         $buildOk = $false
         for ($attempt = 1; $attempt -le 2; $attempt++) {
-            & docker compose @cArgs build @buildFlags
+            & docker compose @cArgs build @buildFlags | Out-Host
             if ($LASTEXITCODE -eq 0) { $buildOk = $true; break }
             if ($attempt -eq 1) {
                 Write-Host "${C_YELLOW}! $(Msg 'Build attempt 1 failed; freeing unused Docker build cache and retrying in 5 s...' 'Tentativo di build 1 fallito; pulizia cache di build Docker inutilizzata e nuovo tentativo tra 5 s...')${C_RESET}"
@@ -1397,7 +1411,7 @@ function Do-Start {
         & docker image prune -f 2>$null | Out-Null
 
         Write-Host "${C_TEAL}> $(Msg 'Starting Polymer container...' 'Avvio container Polymer...')${C_RESET}"
-        & docker compose @cArgs up -d --force-recreate
+        & docker compose @cArgs up -d --force-recreate | Out-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host "${C_RED}x $(Msg 'Failed to start Polymer container.' 'Impossibile avviare il container Polymer.')${C_RESET}"
             return $false
@@ -1408,7 +1422,7 @@ function Do-Start {
             Write-Host "${C_GREEN}v $(Msg 'Polymer container is already running and up to date.' 'Il container Polymer e'' gia'' attivo e aggiornato.')${C_RESET}"
         } else {
             Write-Host "${C_TEAL}> $(Msg 'Starting Polymer container (image up to date)...' 'Avvio container Polymer (immagine aggiornata)...')${C_RESET}"
-            & docker compose @cArgs up -d
+            & docker compose @cArgs up -d | Out-Host
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "${C_RED}x $(Msg 'Failed to start Polymer container.' 'Impossibile avviare il container Polymer.')${C_RESET}"
                 return $false
@@ -1429,7 +1443,7 @@ function Do-Stop {
         if (-not (Confirm-InterruptActiveJobs "Stop container" "Fermare il container")) { return $false }
     }
     Write-Host "${C_TEAL}> $(Msg 'Stopping Polymer container...' 'Arresto container Polymer...')${C_RESET}"
-    & docker compose @cArgs down
+    & docker compose @cArgs down | Out-Host
     if ($LASTEXITCODE -ne 0) { return $false }
     Write-Host "${C_GREEN}v $(Msg 'Polymer stopped.' 'Polymer fermato.')${C_RESET}"
     return $true
@@ -1442,13 +1456,13 @@ function Do-Restart {
     if (-not (Test-PortAndMounts)) { return $false }
     Write-Host "${C_TEAL}> $(Msg 'Restarting Polymer container...' 'Riavvio container Polymer...')${C_RESET}"
     if (Test-ContainerRunning) {
-        & docker compose @cArgs restart
+        & docker compose @cArgs restart | Out-Host
     } else {
         $null = & docker image inspect "polymer-gui:local" 2>$null
         if ($LASTEXITCODE -ne 0) {
             return (Do-Start "auto")
         }
-        & docker compose @cArgs up -d
+        & docker compose @cArgs up -d | Out-Host
     }
     if ($LASTEXITCODE -ne 0) { return $false }
     if (-not (Wait-Healthy)) { return $false }
@@ -1492,7 +1506,7 @@ function Update-CachedUpdateStatus {
 }
 
 function Get-LatestReleaseTag {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $headers = @{
         "Accept"     = "application/vnd.github+json"
         "User-Agent" = "polymer-launcher/$Version"
@@ -1531,7 +1545,7 @@ function Invoke-GitUpdate {
     $prevBranch = (& git -C $RepoRoot symbolic-ref --short -q HEAD 2>$null | Out-String).Trim()
 
     Write-Host "${C_TEAL}> $(Msg "Fetching release $Tag from GitHub..." "Download release $Tag da GitHub...")${C_RESET}"
-    & git -C $RepoRoot fetch origin --tags
+    & git -C $RepoRoot fetch origin --tags | Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-Host "${C_RED}x $(Msg 'git fetch failed.' 'git fetch fallito.')${C_RESET}"
         return $false
@@ -1551,21 +1565,21 @@ function Invoke-GitUpdate {
         & git -C $RepoRoot merge --ff-only "refs/tags/$Tag" 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) { $switched = $true }
         else {
-            & git -C $RepoRoot checkout -q "refs/tags/$Tag"
+            & git -C $RepoRoot checkout -q "refs/tags/$Tag" | Out-Host
             if ($LASTEXITCODE -eq 0) { $switched = $true }
         }
     } else {
-        & git -C $RepoRoot checkout -q "refs/tags/$Tag"
+        & git -C $RepoRoot checkout -q "refs/tags/$Tag" | Out-Host
         if ($LASTEXITCODE -eq 0) { $switched = $true }
     }
 
     if (-not $switched) {
         Write-Host "${C_RED}x $(Msg "Could not switch repository to $Tag. Restoring previous revision..." "Impossibile portare il repository a $Tag. Ripristino revisione precedente...")${C_RESET}"
         if ($prevBranch) {
-            & git -C $RepoRoot checkout -q $prevBranch 2>$null
+            & git -C $RepoRoot checkout -q $prevBranch 2>$null | Out-Null
             & git -C $RepoRoot reset --hard $prevHead 2>$null | Out-Null
         } else {
-            & git -C $RepoRoot checkout -q $prevHead 2>$null
+            & git -C $RepoRoot checkout -q $prevHead 2>$null | Out-Null
         }
         return $false
     }
@@ -1585,17 +1599,17 @@ function Invoke-GitUpdate {
 
     Write-Host "${C_YELLOW}! $(Msg 'Rebuild failed, rolling back to previous revision...' 'Rebuild fallito, ripristino della versione precedente...')${C_RESET}"
     if ($prevBranch) {
-        & git -C $RepoRoot checkout -q $prevBranch 2>$null
+        & git -C $RepoRoot checkout -q $prevBranch 2>$null | Out-Null
         & git -C $RepoRoot reset --hard $prevHead 2>$null | Out-Null
     } else {
-        & git -C $RepoRoot checkout -q $prevHead 2>$null
+        & git -C $RepoRoot checkout -q $prevHead 2>$null | Out-Null
     }
     return $false
 }
 
 function Invoke-ZipUpdate {
     param([string]$Tag)
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $zipUrl = "https://github.com/frabolla/polymer-docker/archive/refs/tags/$Tag.zip"
     $tmpWork = Join-Path $env:TEMP ("polymer-update-" + [Guid]::NewGuid().ToString("N"))
     $tmpZip = Join-Path $tmpWork "release.zip"
@@ -1638,7 +1652,7 @@ function Invoke-ZipUpdate {
         $psCmd = Get-Command powershell.exe -ErrorAction SilentlyContinue
         $psExe = if ($psCmd) { $psCmd.Source } else { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
         $newTui = Join-Path $RepoRoot "docker\launchers\polymer-tui.ps1"
-        & $psExe -NoProfile -ExecutionPolicy Bypass -File $newTui start
+        & $psExe -NoProfile -ExecutionPolicy Bypass -File $newTui start | Out-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host "${C_YELLOW}! $(Msg 'Rebuild failed, restoring previous files...' 'Rebuild fallito, ripristino file precedenti...')${C_RESET}"
             foreach ($dirName in @("docker", "Install", "polymer", "tools", "tests", ".github", ".claude")) {
@@ -1724,7 +1738,7 @@ function Do-Status {
     if (-not (Ensure-Docker)) { return $false }
     if (Test-ContainerRunning) {
         Write-Host "${C_GREEN}* $(Msg 'Polymer RUNNING' 'Polymer ATTIVO')${C_RESET} - $Url"
-        & docker stats --no-stream --format "  RAM: {{.MemUsage}} ({{.MemPerc}})  |  CPU: {{.CPUPerc}}" $Container 2>$null
+        & docker stats --no-stream --format "  RAM: {{.MemUsage}} ({{.MemPerc}})  |  CPU: {{.CPUPerc}}" $Container 2>$null | Out-Host
     } else {
         Write-Host "${C_DIM}o $(Msg 'Polymer STOPPED' 'Polymer FERMO')${C_RESET}"
     }
@@ -1913,7 +1927,31 @@ function Do-Logs {
     Write-Host "${C_DIM}$(Msg 'Live container + execution logs (press q or Esc to return to TUI)...' 'Log live del container ed esecuzione (premi q o Esc per tornare alla TUI)...')${C_RESET}"
     Write-Host ""
 
-    $queue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+    if (-not ("PolymerLogPump" -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+
+public sealed class PolymerLogPump {
+    public readonly ConcurrentQueue<string> Queue = new ConcurrentQueue<string>();
+
+    private void OnData(object sender, DataReceivedEventArgs e) {
+        if (e != null && e.Data != null) {
+            this.Queue.Enqueue(e.Data);
+        }
+    }
+
+    public void Attach(Process proc) {
+        proc.OutputDataReceived += this.OnData;
+        proc.ErrorDataReceived += this.OnData;
+    }
+}
+"@
+    }
+
+    $pump = New-Object PolymerLogPump
+    $queue = $pump.Queue
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = "docker"
     # Build proper argument string: docker compose <cArgs> logs -f --tail=50
@@ -1923,16 +1961,13 @@ function Do-Logs {
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     $psi.CreateNoWindow = $true
 
     $proc = [System.Diagnostics.Process]::new()
     $proc.StartInfo = $psi
-    $outHandler = [System.Diagnostics.DataReceivedEventHandler]{
-        param($sender, $e)
-        if ($null -ne $e.Data) { $queue.Enqueue($e.Data) }
-    }
-    $proc.add_OutputDataReceived($outHandler)
-    $proc.add_ErrorDataReceived($outHandler)
+    $pump.Attach($proc)
     $null = $proc.Start()
     $proc.BeginOutputReadLine()
     $proc.BeginErrorReadLine()
@@ -1948,11 +1983,12 @@ function Do-Logs {
             $psiJob.RedirectStandardInput = $true
             $psiJob.RedirectStandardOutput = $true
             $psiJob.RedirectStandardError = $true
+            $psiJob.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+            $psiJob.StandardErrorEncoding = [System.Text.Encoding]::UTF8
             $psiJob.CreateNoWindow = $true
             $jobProc = [System.Diagnostics.Process]::new()
             $jobProc.StartInfo = $psiJob
-            $jobProc.add_OutputDataReceived($outHandler)
-            $jobProc.add_ErrorDataReceived($outHandler)
+            $pump.Attach($jobProc)
             $null = $jobProc.Start()
             $jobProc.BeginOutputReadLine()
             $jobProc.BeginErrorReadLine()
@@ -2063,7 +2099,7 @@ function Do-PickFolders {
             Write-Host "${C_GREEN}v $(Msg 'Restored default folders (.\data\input, .\data\output).' 'Ripristinate le cartelle predefinite (.\data\input, .\data\output).')${C_RESET}"
             if (Test-ContainerRunning) {
                 $cArgs = Get-ComposeArgs
-                & docker compose @cArgs up -d --force-recreate
+                & docker compose @cArgs up -d --force-recreate | Out-Host
                 $null = Wait-Healthy
             }
             return $true
@@ -2102,7 +2138,7 @@ function Do-PickFolders {
     if (Test-ContainerRunning) {
         Write-Host "${C_TEAL}> $(Msg 'Recreating container to apply new folders...' 'Riavvio container per applicare le nuove cartelle...')${C_RESET}"
         $cArgs = Get-ComposeArgs
-        & docker compose @cArgs up -d --force-recreate
+        & docker compose @cArgs up -d --force-recreate | Out-Host
         $null = Wait-Healthy
     }
     return $true
@@ -2245,7 +2281,7 @@ function Invoke-InContainer {
                 if (-not $hadBaseBeforePull) {
                     if (-not (Test-DockerBuildSpace -Mode "missing" -SkipHostDisk)) { return }
                 }
-                & docker compose @cArgs build
+                & docker compose @cArgs build | Out-Host
                 if ($LASTEXITCODE -ne 0) { $Script:LastCliExitCode = $LASTEXITCODE; return }
                 Save-LastBuildHash
             } else {
@@ -3091,6 +3127,7 @@ function Invoke-CliWizardShell {
 
 function Invoke-CliTuiAction {
     param([int]$Idx)
+    $Script:CliTuiShouldExit = $false
     Restore-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
     switch ($Idx) {
@@ -3100,11 +3137,13 @@ function Invoke-CliTuiAction {
         3 { Invoke-CliWizardModis }
         4 { Invoke-CliWizardViirs }
         5 { Invoke-CliWizardShell }
-        6 { return $false }
+        6 {
+            $Script:CliTuiShouldExit = $true
+            return
+        }
     }
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
-    return $true
 }
 
 function Do-CliTui {
@@ -3150,13 +3189,13 @@ function Do-CliTui {
         } elseif ($k -eq [ConsoleKey]::End) {
             $selected = $count - 1
         } elseif ($k -eq [ConsoleKey]::Enter) {
-            $cont = Invoke-CliTuiAction $selected
-            if (-not $cont) { break }
+            Invoke-CliTuiAction $selected
+            if ($Script:CliTuiShouldExit) { break }
             Update-TuiStatus
         } elseif ($ch -ge '1' -and $ch -le '6') {
             $idx = [int][string]$ch - 1
             $selected = $idx
-            $null = Invoke-CliTuiAction $idx
+            Invoke-CliTuiAction $idx
             Update-TuiStatus
         } elseif ($ch -eq 'b' -or $ch -eq 'B' -or $ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
             break
@@ -3168,6 +3207,7 @@ function Do-CliTui {
 
 function Invoke-TuiAction {
     param([int]$Idx)
+    $Script:TuiShouldExit = $false
     if ($Idx -eq 8) {
         if ($Script:UiLang -eq "en") {
             $Script:UiLang = "it"
@@ -3177,7 +3217,7 @@ function Invoke-TuiAction {
             $Script:TuiMsg = "v Language set to English"
         }
         $Script:TuiMsgKind = "ok"
-        return $true
+        return
     }
 
     Restore-Cursor
@@ -3276,13 +3316,13 @@ function Invoke-TuiAction {
             Pause-Prompt
         }
         11 {
-            return $false
+            $Script:TuiShouldExit = $true
+            return
         }
     }
 
     Hide-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
-    return $true
 }
 
 function Stop-DockerDesktop {
@@ -3490,23 +3530,23 @@ function Do-Tui {
             } elseif ($k -eq [ConsoleKey]::End) {
                 $selected = $count - 1
             } elseif ($k -eq [ConsoleKey]::Enter) {
-                $cont = Invoke-TuiAction $selected
-                if ($Script:WebShutdownTriggered -or -not $cont) { break }
+                Invoke-TuiAction $selected
+                if ($Script:WebShutdownTriggered -or $Script:TuiShouldExit) { break }
                 if ($selected -ne 8 -and $selected -ne 5) { Update-TuiStatus }
             } elseif ($ch -ge '1' -and $ch -le '9') {
                 $idx = [int][string]$ch - 1
                 $selected = $idx
-                $cont = Invoke-TuiAction $idx
-                if (-not $cont) { break }
+                Invoke-TuiAction $idx
+                if ($Script:WebShutdownTriggered -or $Script:TuiShouldExit) { break }
                 if ($idx -ne 8 -and $idx -ne 5) { Update-TuiStatus }
             } elseif ($ch -eq 'c' -or $ch -eq 'C') {
                 $selected = 9
-                $null = Invoke-TuiAction 9
+                Invoke-TuiAction 9
                 if ($Script:WebShutdownTriggered) { break }
                 Update-TuiStatus
             } elseif ($ch -eq 'u' -or $ch -eq 'U') {
                 $selected = 10
-                $null = Invoke-TuiAction 10
+                Invoke-TuiAction 10
                 if ($Script:WebShutdownTriggered) { break }
                 Update-TuiStatus
             } elseif ($ch -eq 'q' -or $ch -eq 'Q' -or $k -eq [ConsoleKey]::Escape) {
@@ -3542,9 +3582,9 @@ switch ($Command.ToLower()) {
     "--check" { if (-not (Do-Check))          { exit 1 } }
     "doctor"  { if (-not (Do-Check))          { exit 1 } }
     "verifica" { if (-not (Do-Check))         { exit 1 } }
-    "status"  { $null = Do-Status }
-    "--status" { $null = Do-Status }
-    "stato"   { $null = Do-Status }
+    "status"  { if (-not (Do-Status))         { exit 1 } }
+    "--status" { if (-not (Do-Status))        { exit 1 } }
+    "stato"   { if (-not (Do-Status))         { exit 1 } }
     "logs"    { Do-Logs }
     "--logs"  { Do-Logs }
     "folders" { $null = Do-PickFolders }

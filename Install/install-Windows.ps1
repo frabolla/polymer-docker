@@ -4,10 +4,10 @@ Automatically detects CPU architecture, downloads the repository, unblocks files
 installs Docker Desktop if missing, builds/starts Polymer, and opens http://localhost:8501.
 
 Usage (PowerShell):
-  irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; irm -UseBasicParsing https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex
 
 Usage (Command Prompt / Windows Terminal or PowerShell):
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex"
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; irm -UseBasicParsing https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex"
 #>
 $ErrorActionPreference = "Stop"
 
@@ -98,7 +98,7 @@ if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) {
         if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit code $LASTEXITCODE)." }
     } else {
         Write-Host "==> Downloading repository archive..."
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $TmpZip = Join-Path $env:TEMP "polymer-docker-master.zip"
         $TmpDir = Join-Path $env:TEMP ("polymer-extract-" + [Guid]::NewGuid().ToString("N"))
         Invoke-WebRequest -UseBasicParsing -Uri $ZipUrl -OutFile $TmpZip

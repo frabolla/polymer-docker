@@ -1099,12 +1099,18 @@ class Params(object):
     def finalize(self):
 
         if isinstance(self.weights_corr, str):
-            self.weights_corr = eval(self.weights_corr)
+            raise ValueError(
+                "String expressions for 'weights_corr' are not allowed; "
+                "pass a numeric sequence or callable."
+            )
         if hasattr(self.weights_corr, '__call__'):
             self.weights_corr = self.weights_corr(self.bands_corr)
 
         if isinstance(self.weights_oc, str):
-            self.weights_oc = eval(self.weights_oc)
+            raise ValueError(
+                "String expressions for 'weights_oc' are not allowed; "
+                "pass a numeric sequence or callable."
+            )
         if hasattr(self.weights_oc, '__call__'):
             self.weights_oc = self.weights_oc(self.bands_oc)
 

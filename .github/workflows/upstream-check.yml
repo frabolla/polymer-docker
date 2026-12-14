@@ -3,7 +3,9 @@
 # Never merges or pushes changes to master automatically: it only inspects
 # upstream commits, AST function diffs, dependency/Dockerfile SHA alignment,
 # dry-run merge conflicts, and (when clean) runs the existing test suite on an
-# ephemeral detached worktree before sending the report via email + GitHub Issue.
+# ephemeral detached worktree inside an unprivileged job with zero secrets.
+# Issue creation and email delivery happen in a separate `report` job that
+# checks out only trusted HEAD and validates the uploaded report artifact.
 name: upstream-check
 
 on:
@@ -17,23 +19,24 @@ on:
         required: false
         default: "upstream/master"
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:
-  check-upstream:
+  analyze:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository (full history)
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -45,6 +48,14 @@ jobs:
         env:
           UPSTREAM_REF: ${{ inputs.upstream_ref || 'upstream/master' }}
         run: |
+          set -euo pipefail
+          case "$UPSTREAM_REF" in
+            ""|-*|*..*|*[!A-Za-z0-9._/-]*)
+              echo "Invalid upstream_ref: $UPSTREAM_REF" >&2
+              exit 1
+              ;;
+          esac
+
           python .github/scripts/check_upstream.py \
             --fetch \
             --upstream-ref "$UPSTREAM_REF" \
@@ -53,72 +64,92 @@ jobs:
 
           python - << 'EOF' >> "$GITHUB_OUTPUT"
           import json
-          data = json.loads(open("/tmp/upstream-status.json", encoding="utf-8").read())
+          with open("/tmp/upstream-status.json", encoding="utf-8") as fh:
+              data = json.load(fh)
           print(f"ahead_count={data['ahead_count']}")
           print(f"merge_status={data['merge_check']['status']}")
           EOF
 
-      - name: Test clean upstream merge in ephemeral worktree (no push)
+      - name: Test clean upstream merge in ephemeral worktree (no push, no secrets)
         if: steps.analyze.outputs.ahead_count != '0' && steps.analyze.outputs.merge_status == 'clean'
         env:
           UPSTREAM_REF: ${{ inputs.upstream_ref || 'upstream/master' }}
         run: |
-          set +e
-          git worktree add --detach /tmp/merge-test HEAD
-          cd /tmp/merge-test
-          git merge --no-commit --no-ff "$UPSTREAM_REF" > /tmp/merge-out.txt 2>&1
-          merge_rc=$?
+          set -euo pipefail
+          case "$UPSTREAM_REF" in
+            ""|-*|*..*|*[!A-Za-z0-9._/-]*)
+              echo "Invalid upstream_ref: $UPSTREAM_REF" >&2
+              exit 1
+              ;;
+          esac
+
+          WORKTREE_DIR="$(mktemp -d)"
+          cleanup() {
+            cd "$GITHUB_WORKSPACE" || true
+            git worktree remove --force "$WORKTREE_DIR" 2>/dev/null || rm -rf "$WORKTREE_DIR"
+          }
+          trap cleanup EXIT
+
+          git worktree add --detach "$WORKTREE_DIR" HEAD
+          cd "$WORKTREE_DIR"
+
+          merge_rc=0
+          git merge --no-commit --no-ff -- "$UPSTREAM_REF" > /tmp/merge-out.txt 2>&1 || merge_rc=$?
           if [ "$merge_rc" -ne 0 ]; then
             python - << 'EOF'
           import json
-          out = open("/tmp/merge-out.txt", encoding="utf-8").read()
-          json.dump({"status": "failed", "summary": "Merge effimero fallito", "details": out[-2000:]}, open("/tmp/test-result.json", "w"))
+          with open("/tmp/merge-out.txt", encoding="utf-8", errors="replace") as fh:
+              out = fh.read()
+          with open("/tmp/test-result.json", "w", encoding="utf-8") as fh:
+              json.dump({"status": "failed", "summary": "Merge effimero fallito", "details": out[-2000:]}, fh)
           EOF
           else
-            pip install -q pytest numpy fastapi httpx python-multipart > /tmp/pip-out.txt 2>&1
-            pip_rc=$?
+            pip_rc=0
+            pip install -q pytest numpy fastapi httpx python-multipart > /tmp/pip-out.txt 2>&1 || pip_rc=$?
             if [ "$pip_rc" -ne 0 ]; then
               python - "$pip_rc" << 'EOF'
           import json, sys
           pip_rc = int(sys.argv[1])
-          out = open("/tmp/pip-out.txt", encoding="utf-8").read()
+          with open("/tmp/pip-out.txt", encoding="utf-8", errors="replace") as fh:
+              out = fh.read()
           tail = "\n".join(out.splitlines()[-30:])
           res = {
               "status": "error",
               "summary": f"Installazione dipendenze CI non riuscita (pip_rc={pip_rc})",
               "details": tail,
           }
-          json.dump(res, open("/tmp/test-result.json", "w"))
+          with open("/tmp/test-result.json", "w", encoding="utf-8") as fh:
+              json.dump(res, fh)
           EOF
             else
-              node --check docker/app/static/app.js > /tmp/test-out.txt 2>&1
-              js_rc=$?
-              pytest docker/tests -q >> /tmp/test-out.txt 2>&1
-              py_rc=$?
+              js_rc=0
+              node --check docker/app/static/app.js > /tmp/test-out.txt 2>&1 || js_rc=$?
+              py_rc=0
+              pytest docker/tests -q >> /tmp/test-out.txt 2>&1 || py_rc=$?
               python - "$js_rc" "$py_rc" << 'EOF'
           import json, sys
           js_rc, py_rc = int(sys.argv[1]), int(sys.argv[2])
-          out = open("/tmp/test-out.txt", encoding="utf-8").read()
+          with open("/tmp/test-out.txt", encoding="utf-8", errors="replace") as fh:
+              out = fh.read()
           tail = "\n".join(out.splitlines()[-30:])
           if js_rc == 0 and py_rc == 0:
               res = {"status": "passed", "summary": "node --check e pytest docker/tests superati sul merge effimero", "details": tail}
           else:
               res = {"status": "failed", "summary": f"Test falliti (js_rc={js_rc}, pytest_rc={py_rc})", "details": tail}
-          json.dump(res, open("/tmp/test-result.json", "w"))
+          with open("/tmp/test-result.json", "w", encoding="utf-8") as fh:
+              json.dump(res, fh)
           EOF
             fi
           fi
-          cd "${{ github.workspace }}"
-          git worktree remove --force /tmp/merge-test || true
+
+          cd "$GITHUB_WORKSPACE"
+          git worktree remove --force "$WORKTREE_DIR" 2>/dev/null || rm -rf "$WORKTREE_DIR"
 
           python .github/scripts/check_upstream.py \
             --upstream-ref "$UPSTREAM_REF" \
             --test-result-json /tmp/test-result.json \
             --json-out /tmp/upstream-status.json \
             --report-out /tmp/upstream-report.md
-
-      - name: Publish workflow summary
-        run: cat /tmp/upstream-report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload report artifact
         uses: actions/upload-artifact@v4
@@ -129,13 +160,84 @@ jobs:
             /tmp/upstream-status.json
           retention-days: 90
 
+  report:
+    needs: [analyze]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout trusted repository HEAD
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Download report artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: upstream-report
+          path: /tmp/upstream-artifact
+
+      - name: Validate downloaded report artifact
+        run: |
+          python - << 'EOF'
+          import json
+          from pathlib import Path
+
+          art_dir = Path("/tmp/upstream-artifact").resolve()
+          status_path = art_dir / "upstream-status.json"
+          report_path = art_dir / "upstream-report.md"
+
+          for p in (status_path, report_path):
+              if p.is_symlink() or not p.is_file():
+                  raise SystemExit(f"Missing or invalid artifact file: {p.name}")
+              if not p.resolve().is_relative_to(art_dir):
+                  raise SystemExit(f"Artifact path escapes directory: {p}")
+              if p.stat().st_size > 2 * 1024 * 1024:
+                  raise SystemExit(f"Artifact file too large: {p.name}")
+
+          status = json.loads(status_path.read_text(encoding="utf-8"))
+          if not isinstance(status, dict):
+              raise SystemExit("upstream-status.json must be a JSON object")
+
+          ahead = status.get("ahead_count")
+          if isinstance(ahead, bool) or not isinstance(ahead, int) or ahead < 0:
+              raise SystemExit(f"Invalid ahead_count: {ahead!r}")
+
+          tag = status.get("latest_upstream_tag")
+          if not isinstance(tag, str) or len(tag) > 120 or any(ord(c) < 32 or ord(c) == 127 for c in tag):
+              raise SystemExit(f"Invalid latest_upstream_tag: {tag!r}")
+
+          merge_check = status.get("merge_check")
+          if not isinstance(merge_check, dict) or merge_check.get("status") not in {
+              "up-to-date",
+              "clean",
+              "conflicts",
+              "error",
+          }:
+              raise SystemExit(f"Invalid merge_check: {merge_check!r}")
+
+          report_md = report_path.read_text(encoding="utf-8")
+          if not report_md.strip():
+              raise SystemExit("upstream-report.md is empty")
+          EOF
+
+      - name: Publish workflow summary
+        run: cat /tmp/upstream-artifact/upstream-report.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Create GitHub Issue report (triggers GitHub email notification)
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require("fs");
-            const status = JSON.parse(fs.readFileSync("/tmp/upstream-status.json", "utf8"));
-            let report = fs.readFileSync("/tmp/upstream-report.md", "utf8");
+            const status = JSON.parse(fs.readFileSync("/tmp/upstream-artifact/upstream-status.json", "utf8"));
+            let report = fs.readFileSync("/tmp/upstream-artifact/upstream-report.md", "utf8");
 
             const month = new Date().toISOString().slice(0, 7);
             const ahead = status.ahead_count || 0;
@@ -217,5 +319,5 @@ jobs:
           SMTP_PORT: ${{ secrets.SMTP_PORT || vars.SMTP_PORT }}
         run: |
           python .github/scripts/check_upstream.py \
-            --email-report /tmp/upstream-report.md \
-            --status-json /tmp/upstream-status.json
+            --email-report /tmp/upstream-artifact/upstream-report.md \
+            --status-json /tmp/upstream-artifact/upstream-status.json

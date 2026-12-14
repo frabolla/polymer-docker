@@ -72,6 +72,23 @@ _V4_DATASET_PRESETS = {
     "default+analysis+ancillary",
     "all",
 }
+_V4_UNCERTAINTY_SENSORS = {"olci", "msi"}
+_V4_UNCERTAINTY_DATASETS = {"logchl_unc", "logfb_unc", "rho_w_unc"}
+_V4_OPTIMIZATION_DATASETS = {
+    "Rw",
+    "logchl",
+    "logfb",
+    "Ratm",
+    "Rwmod",
+    "niter",
+    "fa",
+    "SPM",
+    "eps",
+    "logchl_unc",
+    "logfb_unc",
+    "rho_w_unc",
+}
+_V4_OPTIMIZATION_BAND_PREFIXES = ("Rw", "Ratm", "Rwmod", "rho_w_unc")
 _V5_ONLY_SENSORS = {"pace_oci", "hypso"}
 _V5_SUPPORTED_SENSORS = {"olci", "pace_oci", "hypso"}
 _KEEP = object()  # sentinel: leave the reader's own landmask default alone
@@ -451,7 +468,7 @@ def resolve_v4_datasets(cfg: dict) -> list[str] | None:
         parts.extend(analysis_datasets)
     if "ancillary" in preset or preset == "all":
         parts.extend(ancillary_datasets)
-    if preset == "all" or want_unc:
+    if want_unc:
         parts.extend(uncertainty_datasets)
 
     seen_p: set[str] = set()
@@ -629,6 +646,33 @@ def normalize_calib(pk: dict) -> None:
             raise ValueError(f"Invalid gain value for band {band} in 'calib': {v!r} (expected positive finite number).")
         normalized[band] = gain
     pk["calib"] = normalized
+
+
+def validate_weights(pk: dict) -> None:
+    """Validate optional `weights_corr` / `weights_oc` sequences (never strings/expressions)."""
+    for key in ("weights_corr", "weights_oc"):
+        val = pk.get(key)
+        if val is None:
+            continue
+        if not isinstance(val, (list, tuple)) or not val:
+            raise ValueError(
+                f"Parameter '{key}' must be a non-empty JSON list of non-negative numbers "
+                "(string expressions are not allowed)."
+            )
+        cleaned: list[float] = []
+        for item in val:
+            if isinstance(item, bool):
+                raise ValueError(f"Invalid weight value in '{key}': {item!r}")
+            try:
+                num = float(item)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid weight value in '{key}': {item!r}") from exc
+            if not math.isfinite(num) or num < 0:
+                raise ValueError(
+                    f"Invalid weight value in '{key}': {item!r} (expected finite number >= 0)."
+                )
+            cleaned.append(num)
+        pk[key] = cleaned
 
 
 def _resolve_external_mask_path(path_str: str) -> Path:
@@ -1003,10 +1047,12 @@ def safe_output_name(name: str) -> str:
     """
     Reduce a user-typed output name to a bare file name inside the output folder.
 
-    Directory parts (including Windows-style ones) are dropped, so the name can
-    never point outside the output folder. "" means "automatic name".
+    Directory parts (including Windows-style ones) and ASCII control characters
+    are dropped, so the name can never point outside the output folder.
+    "" means "automatic name".
     """
-    base = (name or "").replace("\\", "/").strip().rsplit("/", 1)[-1].strip()
+    cleaned = "".join(ch for ch in (name or "") if ord(ch) >= 32 and ord(ch) != 127)
+    base = cleaned.replace("\\", "/").strip().rsplit("/", 1)[-1].strip()
     return "" if base in ("", ".", "..") else base
 
 
@@ -1178,7 +1224,10 @@ def _preflight(cfg: dict) -> str | None:
             f"(not '{sensor}'). Switch API to 'auto' or 'v4'."
         )
 
-    name = safe_output_name(cfg.get("output_name") or "")
+    raw_out_name = str(cfg.get("output_name") or "")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_out_name):
+        return "Invalid output file name: control characters are not allowed."
+    name = safe_output_name(raw_out_name)
     if name:
         if api == "v5" and name.lower().endswith(".hdf"):
             return (
@@ -1331,10 +1380,82 @@ def _preflight(cfg: dict) -> str | None:
 
     try:
         normalize_calib(pk_in)
+        validate_weights(pk_in)
         if api == "v4":
             resolve_v4_datasets(cfg)
     except ValueError as exc:
         return str(exc)
+
+    if api == "v4":
+        try:
+            want_unc = bool(int(pk_in.get("uncertainties", 0))) if pk_in.get("uncertainties") is not None else False
+        except (TypeError, ValueError):
+            want_unc = bool(pk_in.get("uncertainties"))
+        if want_unc and (
+            src.suffix.lower() == ".csv"
+            or _is_snap_netcdf_v4(src, eff_sensor, api)
+            or (eff_sensor not in _V4_UNCERTAINTY_SENSORS and eff_sensor not in ("", "auto"))
+        ):
+            src_label = "ASCII CSV" if src.suffix.lower() == ".csv" else (
+                "SNAP NetCDF" if _is_snap_netcdf_v4(src, eff_sensor, api) else eff_sensor
+            )
+            return (
+                "Pixel-level uncertainty estimation (uncertainties=1) in Polymer v4 is only "
+                "supported for native Sentinel-3 OLCI (.SEN3) and Sentinel-2 MSI (.SAFE) "
+                f"products (not '{src_label}')."
+            )
+
+        explicit_ds = pk_in.get("datasets") if "datasets" in pk_in else cfg.get("datasets")
+        if explicit_ds is not None and not want_unc:
+            unc_requested = [
+                d.strip()
+                for d in explicit_ds
+                if isinstance(d, str)
+                and (
+                    d.strip() in _V4_UNCERTAINTY_DATASETS
+                    or re.fullmatch(r"rho_w_unc\d+", d.strip())
+                )
+            ]
+            if unc_requested:
+                return (
+                    f"Requested uncertainty datasets ({', '.join(unc_requested)}) require "
+                    "uncertainties=1."
+                )
+
+        partial_raw = pk_in.get("partial")
+        if partial_raw not in (None, ""):
+            if isinstance(partial_raw, bool):
+                return f"Invalid 'partial' value: {partial_raw!r}"
+            try:
+                partial_val = int(partial_raw)
+            except (TypeError, ValueError):
+                return f"Invalid 'partial' value: {partial_raw!r}"
+            if partial_val >= 1:
+                if explicit_ds is None:
+                    return (
+                        f"Partial processing (partial={partial_val}) skips atmospheric "
+                        "optimization, so default Level-2 datasets (Rw, logchl, logfb) are "
+                        "not produced. Specify an explicit 'datasets' list with only "
+                        "pre-optimization variables (e.g. [\"latitude\", \"longitude\", "
+                        "\"bitmask\", \"Rtoa\"])."
+                    )
+                bad_opt = [
+                    d.strip()
+                    for d in explicit_ds
+                    if isinstance(d, str)
+                    and (
+                        d.strip() in _V4_OPTIMIZATION_DATASETS
+                        or any(
+                            re.fullmatch(rf"{re.escape(pref)}\d+", d.strip())
+                            for pref in _V4_OPTIMIZATION_BAND_PREFIXES
+                        )
+                    )
+                ]
+                if bad_opt:
+                    return (
+                        f"Partial processing (partial={partial_val}) does not compute "
+                        f"optimization datasets: {', '.join(bad_opt)}."
+                    )
 
     if api == "v5":
         v5 = dict(cfg.get("v5_kwargs") or {})
@@ -1804,6 +1925,7 @@ def run(args) -> int:
     try:
         apply_preset(cfg, pk)
         normalize_calib(pk)
+        validate_weights(pk)
         ext_mask = (cfg.get("external_mask_path") or "").strip()
         if ext_mask:
             pk["external_mask"] = load_external_mask(

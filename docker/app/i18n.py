@@ -1105,8 +1105,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Calcola incertezze",
     },
     "param.uncertainties.help": {
-        "en": "0 = disabled, 1 = estimate pixel-level retrieval uncertainties (slower).",
-        "it": "0 = disattivato, 1 = stima le incertezze per pixel (più lento).",
+        "en": "0 = disabled, 1 = estimate pixel-level retrieval uncertainties (slower; Polymer v4 native OLCI .SEN3 and MSI .SAFE only).",
+        "it": "0 = disattivato, 1 = stima le incertezze per pixel (più lento; solo OLCI .SEN3 e MSI .SAFE nativi in Polymer v4).",
     },
     "param.partial.label": {"en": "Partial processing stage", "it": "Elaborazione parziale"},
     "param.partial.help": {
@@ -1684,8 +1684,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "default+analysis+ancillary — Default + analisi + ausiliari",
     },
     "v4_datasets.all": {
-        "en": "all — All datasets (default + analysis + ancillary + uncertainties)",
-        "it": "all — Tutti i dataset (default + analisi + ausiliari + incertezze)",
+        "en": "all — All available datasets (default + analysis + ancillary; adds uncertainties when enabled)",
+        "it": "all — Tutti i dataset disponibili (default + analisi + ausiliari; aggiunge le incertezze se attive)",
     },
     "param.datasets.label": {
         "en": "Custom datasets list (JSON)",

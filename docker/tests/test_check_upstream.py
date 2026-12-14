@@ -312,3 +312,26 @@ def test_analyze_repository_detects_merge_conflicts(tmp_path: Path):
     assert "polymer/params.py" in status["merge_check"]["conflicting_files"]
     assert "polymer/params.py" in status["overlapping_patches"]
 
+
+def test_upstream_check_workflow_isolates_untrusted_execution():
+    wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "upstream-check.yml"
+    wf = wf_path.read_text(encoding="utf-8")
+
+    # Split into unprivileged `analyze` job and privileged `report` job.
+    assert "\n  analyze:\n" in wf
+    assert "\n  report:\n" in wf
+    analyze_part, report_part = wf.split("\n  report:\n", 1)
+
+    assert "issues: write" not in analyze_part
+    assert "secrets.SMTP_" not in analyze_part
+    assert "persist-credentials: false" in analyze_part
+    assert "mktemp -d" in analyze_part
+    assert "set +e" not in analyze_part
+
+    assert "needs: [analyze]" in report_part
+    assert "issues: write" in report_part
+    assert "persist-credentials: false" in report_part
+    assert "actions/download-artifact@" in report_part
+    assert "Validate downloaded report artifact" in report_part
+    assert "secrets.SMTP_USERNAME" in report_part
+

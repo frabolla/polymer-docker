@@ -324,7 +324,8 @@ def test_windows_launcher_cli_parity_and_structure():
 
     install_bat = WIN_INSTALL_BAT.read_text(encoding="utf-8")
     assert "install-Windows.ps1" in install_bat
-    assert "irm https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex" in install_bat
+    assert "[Net.SecurityProtocolType]::Tls12" in install_bat
+    assert "irm -UseBasicParsing https://raw.githubusercontent.com/frabolla/polymer-docker/master/Install/install-Windows.ps1 | iex" in install_bat
     assert "-ExecutionPolicy Bypass" in install_bat
 
     for bat in (WIN_ROOT_LAUNCHER, WIN_LAUNCHER, WIN_INSTALL_BAT):
@@ -1227,3 +1228,45 @@ do_start clean
         "Ricostruisci immagine da zero e avvia",
     ):
         assert expected in win_text, f"Missing in polymer-tui.ps1: {expected}"
+
+
+def test_windows_tui_critical_hardening():
+    win_text = WIN_TUI.read_text(encoding="utf-8")
+    install_ps1 = WIN_INSTALL.read_text(encoding="utf-8")
+    install_bat = WIN_INSTALL_BAT.read_text(encoding="utf-8")
+
+    # C5: Interactive TUI action wrappers must not capture stdout (breaks docker exec -it TTY),
+    # and status dispatch must check Do-Status return value without discarding output.
+    assert "$cont = Invoke-TuiAction" not in win_text
+    assert "$null = Invoke-TuiAction" not in win_text
+    assert "$cont = Invoke-CliTuiAction" not in win_text
+    assert "$null = Invoke-CliTuiAction" not in win_text
+    assert "$null = Do-Status" not in win_text
+    assert "if (-not (Do-Status))" in win_text
+    assert "$Script:TuiShouldExit" in win_text
+    assert "$Script:CliTuiShouldExit" in win_text
+    assert "& docker compose @cArgs build @buildFlags | Out-Host" in win_text
+    assert "& docker compose @cArgs up -d --force-recreate | Out-Host" in win_text
+    assert "& docker compose @cArgs down | Out-Host" in win_text
+    assert "& docker pull $BaseImage | Out-Host" in win_text
+
+    # C6: Interactive log tailing must use a pure-C# pump (no PowerShell ScriptBlock on ThreadPool).
+    assert "public sealed class PolymerLogPump" in win_text
+    assert "[System.Diagnostics.DataReceivedEventHandler]{" not in win_text
+    assert "StandardOutputEncoding = [System.Text.Encoding]::UTF8" in win_text
+
+    # C7: Label inspection must avoid embedded double quotes inside Go template args on PS 5.1.
+    assert "'{{json .Config.Labels}}'" in win_text
+    assert '{{index .Config.Labels "org.polymer.deps_hash"}}' not in win_text
+    assert '{{index .Config.Labels "org.polymer.build_hash"}}' not in win_text
+
+    # C8: TLS 1.2 must be enabled via -bor (preserving TLS 1.3) in all Windows downloaders.
+    for script_name, content in (
+        ("polymer-tui.ps1", win_text),
+        ("install-Windows.ps1", install_ps1),
+        ("install-Windows.bat", install_bat),
+    ):
+        assert "-bor [Net.SecurityProtocolType]::Tls12" in content, f"Missing -bor TLS 1.2 in {script_name}"
+        assert "SecurityProtocol = [Net.SecurityProtocolType]::Tls12\n" not in content, (
+            f"Direct SecurityProtocol overwrite disables TLS 1.3 in {script_name}"
+        )

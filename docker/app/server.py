@@ -48,6 +48,7 @@ from polymer_job import (
     inspect_job_preflight,
     resolve_api,
     safe_output_name,
+    validate_weights,
 )
 from sound import chime_wav_bytes
 
@@ -352,6 +353,8 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     if isinstance(ov_kwargs, dict):
         pk.update({k: v for k, v in ov_kwargs.items() if v != ""})
 
+    validate_weights(pk)
+
     if "multiprocessing" in pk:
         try:
             mp_val = int(pk["multiprocessing"])
@@ -389,12 +392,16 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     eff_api = resolve_api({"input": input_path, "sensor": sensor_val, "api": api_val})
     fmt_val = "netcdf4" if eff_api == "v5" else str(item.get("fmt") or "netcdf4")
 
+    raw_output_name = str(item.get("output_name") or "")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_output_name):
+        raise ValueError("Invalid output file name: control characters are not allowed.")
+
     return {
         "input": input_path,
         "sensor": sensor_val,
         "api": api_val,
         "output_dir": str(OUTPUT_DIR),
-        "output_name": safe_output_name(str(item.get("output_name") or "")),
+        "output_name": safe_output_name(raw_output_name),
         "fmt": fmt_val,
         "export_envi": bool(item.get("export_envi", False)),
         "resolution": str(item.get("resolution") or "60"),
