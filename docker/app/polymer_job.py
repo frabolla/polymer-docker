@@ -1038,7 +1038,7 @@ def build_v5_ancillary(kind: str):
         except ImportError as exc:
             raise ValueError(
                 "Polymer API v5 does not support ERA5 in this eoread version; "
-                "use NASA Earthdata or built-in climatologies ('none'), or switch API to v4."
+                "use NASA Earthdata, or switch API to v4."
             ) from exc
     raise ValueError(f"Unknown ancillary source: {kind!r}")
 
@@ -1276,7 +1276,17 @@ def _preflight(cfg: dict) -> str | None:
     if api == "v5" and kind == "era5" and not _v5_era5_supported():
         return (
             "Polymer API v5 does not support Copernicus ERA5 in this eoread version; "
-            "use NASA Earthdata or built-in climatologies ('none'), or switch API to v4."
+            "use NASA Earthdata, or switch API to v4."
+        )
+
+    if api == "v5" and (kind == "none" or (kind == "auto" and _auto_ancillary_kind() is None)):
+        # run_polymer_dataset needs total_column_ozone, horizontal_wind and
+        # sea_level_pressure, which only an ancillary provider adds: v5 has no
+        # built-in climatology fallback.
+        return (
+            "Polymer API v5 needs meteo/ozone ancillary data and has no built-in "
+            "climatologies: choose NASA Earthdata (and save an Earthdata account in "
+            "Setup), or switch API to v4 if the sensor supports it."
         )
 
     if sensor == "prisma":
@@ -1750,6 +1760,51 @@ def _humanize_error(text: str) -> str:
     return f"Processing failed: {last}"
 
 
+def _v5_level1_input(cfg: dict, chunks=None):
+    """Level-1 input for run_polymer: a Path, or an already opened xr.Dataset.
+
+    eoread.autodetect.Level1 (used by run_polymer for Path inputs) cannot
+    detect PACE OCI or HYPSO products: core/geo/patterns.csv has no HYPSO
+    entry, and its PACE-OCI entry has no reader and never matches real
+    "PACE_OCI.<time>.L1B.V3.nc" names. Open those with their eoread reader
+    and hand the dataset to run_polymer instead.
+    """
+    path = Path(cfg["input"])
+    sensor = resolve_sensor(cfg)
+    kw = {"chunks": chunks} if chunks else {}
+    if sensor == "pace_oci":
+        from eoread.pace import Level1B_PACE_OCI
+        return _pace_v5_compat(Level1B_PACE_OCI(path, **kw))
+    if sensor == "hypso":
+        from eoread.hypso import Level1_HYPSO
+        return Level1_HYPSO(path, **kw)
+    return path
+
+
+def _pace_v5_compat(ds):
+    """Adapt the pinned eoread PACE OCI dataset to what polymer.main_v5 expects.
+
+    - band coordinates are strings ("400", ...) sorted as text, while the
+      PACE band filters in polymer.params compare them to numbers and
+      require increasing wavelengths: make them integers, sorted;
+    - the terrain height is named "height", while run_polymer_dataset
+      asserts an "altitude" variable when no DEM is configured;
+    - the watermask (0 land, 1 water) is cast to float32 with the other
+      geolocation variables, while eoread.pace.FlagsReader_PACE computes the
+      LAND flag as `~water`, which fails on floats: make it boolean.
+    """
+    if ds["bands"].dtype.kind in "USO":
+        ds = ds.assign_coords(bands=ds["bands"].astype(int))
+    ds = ds.sortby("bands")
+    if "altitude" not in ds and "height" in ds:
+        ds = ds.rename_vars(height="altitude")
+    if "water" in ds and ds["water"].dtype.kind == "f":
+        attrs = dict(ds["water"].attrs)
+        ds["water"] = ds["water"] > 0  # NaN (no data) -> not water -> LAND
+        ds["water"].attrs.update(attrs)
+    return ds
+
+
 def _run_v5(cfg: dict, pk: dict) -> Path:
     from polymer.main_v5 import run_polymer
 
@@ -1795,7 +1850,14 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     else:
         raise ValueError(f"Unknown ancillary source: {anc_kind!r}")
 
-    return run_polymer(Path(cfg["input"]), **call_kw, **pk)
+    if resolve_sensor(cfg) in ("pace_oci", "hypso"):
+        # polymer.main_v5.init() calls hasattr(params, "bands_l1"), but
+        # Params.__getattr__ raises KeyError (not AttributeError) for keys that
+        # the sensor defaults do not set, as for OCI and HYPSO.
+        pk.setdefault("bands_l1", None)
+
+    level1 = _v5_level1_input(cfg, call_kw.get("chunks"))
+    return run_polymer(level1, **call_kw, **pk)
 
 
 def _process_group_pss_kb(pgid: int) -> int | None:

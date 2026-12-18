@@ -7,3 +7,4 @@ pixi.lock merge=binary linguist-language=YAML linguist-generated=true
 docker/entrypoint.sh text eol=lf
 *.bat               -text
 *.ps1               text eol=crlf
+docker/auxdata/**/*.txt text eol=lf

@@ -129,6 +129,9 @@ docker/
   environment.arm64.yml      Input spec used to generate conda-linux-aarch64.lock;
                              keep in sync with pyproject.toml & environment.yml.
   Dockerfile.dockerignore    Trims build context (excludes data/, Install/, tests/).
+  auxdata/common/            NASA k_no2.txt + k_o3_anderson.txt (eotools' URLs are
+                             dead); seeded into /data/auxdata/static/common by
+                             entrypoint.sh when missing (see auxdata/README.md).
   entrypoint.sh              mkdir /data/* incl. /data/ancillary/{METEO,ERA5}
                              and /data/auxdata/{gsw,masks}; chmod 0700 /data/config,
                              0600 credential files; auto-fallback DNS check
@@ -221,6 +224,17 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
   `core.env.getdir`, which *raises* if a fallback dir is missing. Bind mounts
   shadow build-time dirs, so `entrypoint.sh` creates `/data/{input,output,...}`
   and `/data/ancillary/{METEO,ERA5}` before launching Uvicorn.
+- **v5 directories**: `eotools`/`eoread` use `DIR_STATIC` / `DIR_ANCILLARY`,
+  not the `DIR_POLYMER_*` names. The Dockerfile sets them to the bind-mounted
+  `/data/auxdata/static` and `/data/ancillary`; unset, `DIR_STATIC` would fall
+  back to the unmounted `/data/static` and v5 downloads would be lost.
+- **PACE OCI / HYPSO on v5**: `eoread.autodetect` cannot detect them, so
+  `_v5_level1_input()` opens them with their eoread reader;
+  `_pace_v5_compat()` fixes the pinned reader's string band coords, `height`
+  (-> `altitude`) and float watermask, and `_run_v5` passes `bands_l1=None`
+  (upstream `Params.__getattr__` raises KeyError). v5 has no built-in
+  climatologies: `_preflight` rejects ancillary `none`. Verified end to end on
+  a real PACE L1B crop with NASA ancillary (2026-12-18).
 - **Auxiliary data (~1 GB, incl. `LUT.hdf`) is NOT baked in** — downloaded by
   the user via `aux_job.py` into `data/auxdata/`.
 - **PRISMA needs THREE things** (`polymer/level1_prisma.py`):

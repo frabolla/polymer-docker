@@ -11,6 +11,21 @@ mkdir -p /data/input /data/output /data/auxdata/static /data/auxdata/gsw \
          /data/ancillary/METEO /data/ancillary/ERA5 || true
 chmod 700 /data/config 2>/dev/null || true
 
+# Bundled tables that eotools would otherwise try to download from dead URLs
+# (docker/auxdata/README.md). Never overwrite a file the user already has.
+if [ -d /opt/polymer-seed/auxdata ]; then
+    for src in /opt/polymer-seed/auxdata/*/*; do
+        [ -f "$src" ] || continue
+        case "$src" in *.md) continue ;; esac
+        sub="$(basename "$(dirname "$src")")"
+        dest="/data/auxdata/static/$sub/$(basename "$src")"
+        if [ ! -e "$dest" ]; then
+            mkdir -p "$(dirname "$dest")" && cp "$src" "$dest" \
+                && echo "==> Installed bundled auxiliary table: $sub/$(basename "$src")" || true
+        fi
+    done
+fi
+
 # Credentials (.earthdata.enc / legacy .netrc for NASA Earthdata, .cdsapirc for
 # Copernicus CDS) live in /data/config; the NASA encryption key lives inside the
 # Docker-only polymer_secrets volume at /etc/polymer-secrets.

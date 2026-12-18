@@ -86,6 +86,7 @@ def test_preflight_prisma_rejects_climatology_even_with_credentials(tmp_path, mo
 
 def test_preflight_v5_rejects_hdf_and_external_masks(tmp_path, monkeypatch):
     monkeypatch.setattr(pj, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")  # v5 needs meteo
     inp = tmp_path / "input"
     inp.mkdir()
     pace = inp / "PACE_OCI_scene.nc"
@@ -583,6 +584,8 @@ def test_preflight_v5_named_outputs_validation(tmp_path, monkeypatch):
     import sys
     import types
 
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")  # v5 needs meteo
+
     pace = tmp_path / "PACE_OCI_test.nc"
     pace.write_bytes(b"x")
     for bad_v5 in (
@@ -617,6 +620,7 @@ def test_preflight_v5_named_outputs_validation(tmp_path, monkeypatch):
 
     mod_v5.run_polymer = fake_run_polymer
     monkeypatch.setitem(sys.modules, "polymer.main_v5", mod_v5)
+    monkeypatch.setattr(pj, "_v5_level1_input", lambda cfg, chunks=None: cfg["input"])
     pj._run_v5(
         {
             "input": str(pace),
@@ -1126,8 +1130,106 @@ def test_v5_era5_preflight_token_warning_and_auto_ancillary(tmp_path, monkeypatc
     mod_v5.run_polymer = lambda inp, **kw: (captured.update(kw) or tmp_path / "out.nc")
     monkeypatch.setitem(sys.modules, "polymer.main_v5", mod_v5)
     monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
+    monkeypatch.setattr(pj, "_v5_level1_input", lambda cfg, chunks=None: cfg["input"])
     pj._run_v5({"input": str(pace), "output_dir": str(tmp_path), "ancillary": "auto"}, {})
     assert "ancillary" in captured and captured["ancillary"] is None
+
+
+def test_preflight_v5_requires_meteo_ancillary(tmp_path, monkeypatch):
+    """v5 has no built-in climatologies: 'none' (or 'auto' with no account) fails."""
+    pace = tmp_path / "PACE_OCI.20260827T095703.L1B.V3.nc"
+    pace.write_bytes(b"x")
+    base = {"input": str(pace), "sensor": "PACE_OCI", "api": "v5"}
+
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
+    for kind in ("none", "auto"):
+        err = pj._preflight({**base, "ancillary": kind})
+        assert err and "climatologies" in err and "NASA" in err, kind
+
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    assert pj._preflight({**base, "ancillary": "auto"}) is None
+    assert pj._preflight({**base, "ancillary": "NASA"}) is None
+
+
+def test_v5_pace_and_hypso_opened_with_explicit_eoread_reader(tmp_path, monkeypatch):
+    """eoread's autodetect cannot read real PACE/HYPSO names: use their readers."""
+    import sys
+    import types
+    from pathlib import Path
+
+    opened = []
+
+    def fake_reader(name):
+        def reader(path, **kw):
+            opened.append((name, Path(path).name, kw))
+            return f"dataset:{name}"
+        return reader
+
+    mod_pace = types.ModuleType("eoread.pace")
+    mod_pace.Level1B_PACE_OCI = fake_reader("pace")
+    mod_hypso = types.ModuleType("eoread.hypso")
+    mod_hypso.Level1_HYPSO = fake_reader("hypso")
+    monkeypatch.setitem(sys.modules, "eoread", types.ModuleType("eoread"))
+    monkeypatch.setitem(sys.modules, "eoread.pace", mod_pace)
+    monkeypatch.setitem(sys.modules, "eoread.hypso", mod_hypso)
+
+    captured = []
+    kwargs_seen = []
+    mod_v5 = types.ModuleType("polymer.main_v5")
+    mod_v5.run_polymer = lambda inp, **kw: (
+        captured.append(inp) or kwargs_seen.append(kw) or tmp_path / "out.nc"
+    )
+    monkeypatch.setitem(sys.modules, "polymer.main_v5", mod_v5)
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
+    monkeypatch.setattr(pj, "_pace_v5_compat", lambda ds: ds)
+
+    pace = tmp_path / "PACE_OCI.20260827T095703.L1B.V3.nc"
+    olci = tmp_path / "S3A_OL_1_EFR____20240101T100000_20240101T100300_20240101T120000_0179_100_100_2160_PS1_O_NR_003.SEN3"
+    hypso = tmp_path / "frame-l1a.h5"
+    base = {"output_dir": str(tmp_path), "ancillary": "auto"}
+
+    pj._run_v5({**base, "input": str(pace), "sensor": "auto"}, {})
+    pj._run_v5({**base, "input": str(hypso), "sensor": "HYPSO",
+                "v5_kwargs": {"chunks": 256}}, {})
+    pj._run_v5({**base, "input": str(olci), "sensor": "OLCI"}, {})
+
+    assert opened == [
+        ("pace", pace.name, {}),
+        ("hypso", hypso.name, {"chunks": 256}),
+    ]
+    assert captured[:2] == ["dataset:pace", "dataset:hypso"]
+    assert captured[2] == olci
+    # OCI/HYPSO defaults lack bands_l1; OLCI keeps its own.
+    assert kwargs_seen[0]["bands_l1"] is None
+    assert kwargs_seen[1]["bands_l1"] is None
+    assert "bands_l1" not in kwargs_seen[2]
+
+
+def test_pace_v5_compat_sorts_integer_bands_and_names_altitude():
+    import pytest
+
+    xr = pytest.importorskip("xarray")
+    np = pytest.importorskip("numpy")
+
+    bands = ["1038", "400", "865"]
+    ds = xr.Dataset(
+        {
+            "Rtoa": (("bands", "y"), np.arange(6, dtype="float32").reshape(3, 2)),
+            "height": (("y",), np.array([0.0, 5.0], dtype="float32")),
+            "water": (("y",), np.array([1.0, 0.0], dtype="float32")),
+        },
+        coords={"bands": bands},
+    )
+    out = pj._pace_v5_compat(ds)
+
+    assert out["bands"].dtype.kind == "i"
+    assert list(out["bands"].values) == [400, 865, 1038]
+    assert list(out["Rtoa"].sel(bands=400).values) == [2.0, 3.0]
+    assert "altitude" in out and "height" not in out
+    # FlagsReader_PACE: LAND = ~water must work and mark the 0 pixel as land
+    assert out["water"].dtype == bool
+    assert list((~out["water"]).values) == [False, True]
 
 
 def test_optional_envi_export_records_result_and_tolerates_failure(tmp_path, monkeypatch):

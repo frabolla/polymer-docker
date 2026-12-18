@@ -96,9 +96,15 @@ ENV MAMBA_DEFAULT_ENV=polymer \
 # polymer, params.py resolves these directories via core.env.getdir, which RAISES
 # if the folder does not exist. DIR_DATA is the shared fallback and must be set
 # too (it is always evaluated, even when the other variables are defined).
+# Polymer v5 reads its static data through eotools/eoread, which use DIR_STATIC
+# and DIR_ANCILLARY (not the DIR_POLYMER_* names). Unset, DIR_STATIC falls back
+# to /data/static, which is not a bind mount: its downloads (NO2 climatology,
+# LUTs, SRFs...) would be lost each time the container is recreated.
 ENV DIR_DATA=/data \
     DIR_POLYMER_AUXDATA=/data/auxdata/static \
     DIR_POLYMER_ANCILLARY=/data/ancillary \
+    DIR_STATIC=/data/auxdata/static \
+    DIR_ANCILLARY=/data/ancillary \
     HOME=/data/config \
     OMP_NUM_THREADS=1 \
     OPENBLAS_NUM_THREADS=1 \
@@ -120,6 +126,9 @@ ENV POLYMER_GUI_VERSION=$POLYMER_GUI_VERSION
 COPY docker/app/  /app/
 COPY LICENCE.TXT  /app/LICENCE.TXT
 COPY VERSION      /app/VERSION
+# Public NASA tables that eotools can no longer download (see docker/auxdata/README.md);
+# entrypoint.sh copies them into /data/auxdata/static when missing.
+COPY docker/auxdata/ /opt/polymer-seed/auxdata/
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh \
     && printf '#!/bin/sh\nexec micromamba run -n polymer python -c "import sys; sys.path.insert(0, '\''/app'\''); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])" "$@"\n' > /usr/local/bin/polymer \
