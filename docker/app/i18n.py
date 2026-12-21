@@ -618,6 +618,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "{sensors}: Polymer v5 needs meteorological data (ozone, wind, pressure) and has no built-in climatologies for this sensor (only OLCI and MERIS embed them in the product). Add a NASA Earthdata account or a Copernicus CDS key on the **Setup** page and choose **NASA Earthdata** or **Copernicus ERA5** as the meteorological source. Polymer v4 does not help here: it also downloads these data from NASA Earthdata.",
         "it": "{sensors}: Polymer v5 richiede dati meteo (ozono, vento, pressione) e per questo sensore non ha climatologie interne (solo OLCI e MERIS li includono nel prodotto). Aggiungi un account NASA Earthdata o una chiave Copernicus CDS nella pagina **Preparazione** e scegli **NASA Earthdata** o **Copernicus ERA5** come fonte dei dati meteo. Polymer v4 non risolve: anche la v4 scarica questi dati da NASA Earthdata.",
     },
+    "ui.scenes.needs_account": {
+        "en": "**{sensors}**: this sensor needs meteorological data (ozone, wind, pressure) downloaded with a **NASA Earthdata** account or a **Copernicus CDS** (ERA5) key, and none is saved yet. Add one on the **Setup** page before processing, otherwise the run is blocked.",
+        "it": "**{sensors}**: questo sensore richiede dati meteo (ozono, vento, pressione) scaricati con un account **NASA Earthdata** o una chiave **Copernicus CDS** (ERA5), e al momento non ne è salvato nessuno. Aggiungine uno nella pagina **Preparazione** prima di elaborare, altrimenti l'elaborazione viene bloccata.",
+    },
     "process.v5_needs_meteo_msi": {
         "en": "For Sentinel-2 MSI you can also choose **ECMWFT** (ECMWF data embedded in the product), which runs with Polymer v4 and needs no account.",
         "it": "Per Sentinel-2 MSI puoi anche scegliere **ECMWFT** (dati ECMWF inclusi nel prodotto), che usa Polymer v4 e non richiede account.",

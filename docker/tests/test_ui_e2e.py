@@ -500,6 +500,25 @@ def test_crop_keeps_prisma_on_v5_and_sends_olci_to_v4(page):
     _confirm(page)
 
 
+def test_scenes_warn_when_sensor_needs_meteo_account(page):
+    # No NASA / CDS credentials are saved here: MSI (v5) needs one, OLCI does not.
+    st = _api(page, "/api/status")
+    assert not st["credentials"]["earthdata"] and not st["credentials"]["cds"]
+    page.reload()
+    page.wait_for_selector(".nav-item.active")
+    _go(page, "#/run/scenes")
+    page.locator(f'input[data-product="{OLCI}"]').check()
+    page.wait_for_timeout(300)
+    assert page.locator(".callout-warn:has-text('needs meteorological data')").count() == 0
+    page.locator(f'input[data-product="{MSI}"]').check()
+    page.wait_for_timeout(300)
+    warn = page.locator(".callout-warn:has-text('needs meteorological data')")
+    assert warn.count() == 1 and "MSI" in warn.inner_text()
+    assert warn.locator('a[href="#/setup"]').count() == 1
+    page.locator('[data-action="form-reset"]').click()
+    _confirm(page)
+
+
 def test_quit_writes_shutdown_request(page, app):
     page.locator('[data-action="shutdown-open"]').click()
     assert page.locator('[data-ui="shutdown-desktop"]').count() == 1

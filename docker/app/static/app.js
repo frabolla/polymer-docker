@@ -761,6 +761,44 @@
     return [...out];
   }
 
+  // Early warning for the scenes step: sensors of the selected scenes that need
+  // meteorological data from a NASA Earthdata account or a Copernicus CDS key
+  // while neither is saved yet. Independent of the ancillary choice (which is
+  // made later), so the user hears about it before filling the wizard. OLCI and
+  // MERIS embed their meteo data; PRISMA needs it on both APIs; every other
+  // sensor needs it when it would run with Polymer v5 (see _preflight).
+  function sensorsNeedingMeteoAccount() {
+    const f = state.f;
+    const creds = (state.setup && state.setup.credentials) || {};
+    if (creds.earthdata || creds.cds) return [];
+    const prodMap = productMap();
+    const out = new Set();
+    for (const prodName of f.selectedProducts) {
+      const ov = f.overrides[prodName] || {};
+      const p = prodMap.get(prodName);
+      const sensor = (ov.sensor && ov.sensor !== "auto")
+        ? ov.sensor
+        : (f.sensor && f.sensor !== "auto" ? f.sensor : (p && p.detected_sensor) || "auto");
+      if (sensor === "auto" || ["OLCI", "MERIS"].includes(sensor)) continue;
+      const anc = String(ov.ancillary || f.ancillary || "").toLowerCase();
+      if (anc === "ecmwft") continue; // MSI with embedded ECMWF data needs no account
+      if (sensor === "PRISMA") { out.add(sensor); continue; }
+      const outName = f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || "");
+      const api = resolveEffectiveApi({ prodName, sensor, rawApi: ov.api || f.api, ancillary: anc, outName });
+      if (api === "v5") out.add(sensor);
+    }
+    return [...out];
+  }
+
+  // Callout for sensorsNeedingMeteoAccount() ("" when nothing to warn about).
+  function meteoAccountWarningHtml() {
+    const need = sensorsNeedingMeteoAccount();
+    if (!need.length) return "";
+    const body = [md(t("ui.scenes.needs_account", { sensors: need.join(", ") }))];
+    if (need.includes("MSI")) body.push(md(t("process.v5_needs_meteo_msi")));
+    return callout("warn", `${body.join(" ")} <a href="#/setup">${esc(t("ui.nav.setup"))}</a>`);
+  }
+
   // Localized error lines for v5MissingMeteoSensors() (empty when none).
   function v5MissingMeteoMessages() {
     const sensors = v5MissingMeteoSensors();
@@ -2770,6 +2808,7 @@
         ` : emptyState("folder", t("ui.scenes.empty_title"), md(t("process.no_products")))}
         ${detection}
         ${explicit}
+        <div id="scenes-meteo-warn">${meteoAccountWarningHtml()}</div>
       </section>
 
       <details class="card disclosure-card" data-ui="uploader"${uploadOpen ? " open" : ""}>
@@ -4522,6 +4561,8 @@
       else if (!el.checked) f.selectedProducts = f.selectedProducts.filter((n) => n !== name);
       el.closest(".scene") && el.closest(".scene").classList.toggle("selected", el.checked);
       afterFormChange("selectedProducts", false);
+      const meteoWarn = document.getElementById("scenes-meteo-warn");
+      if (meteoWarn) meteoWarn.innerHTML = meteoAccountWarningHtml();
       const count = document.querySelector(".list-tools .btn-row .muted");
       if (count) count.textContent = t("process.selected_count", { n: f.selectedProducts.length });
       const noneBtn = document.querySelector('[data-action="select-none"]');
