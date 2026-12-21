@@ -1253,25 +1253,47 @@ def test_v5_readers_msi_resolution_nasa_l1c_enmap_rod_and_split_bands(tmp_path, 
     msi = tmp_path / "S2A_MSIL1C_2024.SAFE"
     modis = tmp_path / "A2008106124500.L1C"
     enmap = tmp_path / "ENMAP01-____L1B-DT00001"
+    hawkeye = tmp_path / "SEAHAWK1_HAWKEYE.20240101T100000.L1C.nc"
     olci = tmp_path / "S3A_OL_1_EFR.SEN3"
     base = {"output_dir": str(tmp_path), "ancillary": "none"}
 
-    pj._run_v5({**base, "input": str(msi), "sensor": "MSI", "resolution": "20"}, {"rod_version": "5"})
+    pj._run_v5({**base, "input": str(msi), "sensor": "MSI", "resolution": "20", "landmask": "process"}, {"rod_version": "5"})
     pj._run_v5({**base, "input": str(modis), "sensor": "MODIS", "v5_kwargs": {"chunks": 256, "split_bands": "true"}}, {})
     pj._run_v5({**base, "input": str(enmap), "sensor": "ENMAP", "v5_kwargs": {"split_bands": "false"}}, {})
-    pj._run_v5({**base, "input": str(olci), "sensor": "OLCI"}, {})
+    pj._run_v5({**base, "input": str(hawkeye), "sensor": "HAWKEYE"}, {})
+    pj._run_v5({**base, "input": str(olci), "sensor": "OLCI", "postprocess_olci": True}, {})
 
     assert opened == [
         ("nasa", modis.name, {"chunks": 256}),
         ("enmap", enmap.name, {}),
+        ("nasa", hawkeye.name, {}),
     ]
-    assert captured == [msi, "dataset:nasa", "dataset:enmap", olci]
+    assert captured == [msi, "dataset:nasa", "dataset:enmap", "dataset:nasa", olci]
     assert kwargs_seen[0]["level1_kwargs"] == {"resolution": 20}
     assert kwargs_seen[0]["rod_version"] == 5
     assert kwargs_seen[0]["split_bands"] is None
+    assert kwargs_seen[0]["gsw_agg"] is None
     assert kwargs_seen[1]["split_bands"] is True
     assert kwargs_seen[2]["split_bands"] is False
     assert kwargs_seen[3]["split_bands"] is None
+    # OLCI post-processing auto-includes logchl + flags without pulling the full debug tag set.
+    assert kwargs_seen[4]["outputs"] == "named"
+    assert "logchl" in kwargs_seen[4]["outputs_names"]
+    assert "flags" in kwargs_seen[4]["outputs_names"]
+    assert "rho_w" in kwargs_seen[4]["outputs_names"]
+    assert "Rtoa" not in kwargs_seen[4]["outputs_names"]
+
+
+def test_preflight_hawkeye_rejects_l1a_and_allows_l1c(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    l1a = tmp_path / "SEAHAWK1_HAWKEYE.20240101T100000.L1A.nc"
+    l1c = tmp_path / "SEAHAWK1_HAWKEYE.20240101T100000.L1C.nc"
+    l1a.write_bytes(b"x")
+    l1c.write_bytes(b"x")
+
+    err = pj._preflight({"input": str(l1a), "sensor": "HAWKEYE", "api": "v5", "ancillary": "NASA"})
+    assert err and "l2gen" in err and "L1C" in err
+    assert pj._preflight({"input": str(l1c), "sensor": "HAWKEYE", "api": "v5", "ancillary": "NASA"}) is None
 
 
 def test_optional_postprocess_olci(tmp_path, monkeypatch):
@@ -1281,10 +1303,12 @@ def test_optional_postprocess_olci(tmp_path, monkeypatch):
 
     out_nc = tmp_path / "S3A_OL_1_EFR.polymer.nc"
     out_nc.write_bytes(b"before")
+    custom_nc = tmp_path / "custom_crop.nc"
+    custom_nc.write_bytes(b"before-custom")
     called = []
 
-    def fake_olci_postprocess(filename, dir_out):
-        called.append((Path(filename).name, Path(dir_out)))
+    def fake_olci_postprocess(filename, dir_out, **kw):
+        called.append((Path(filename).name, Path(dir_out), kw))
         (Path(dir_out) / Path(filename).name).write_bytes(b"after-streak-cloud-edge")
 
     mod_pp = types.ModuleType("polymer.postprocess_olci")
@@ -1293,8 +1317,13 @@ def test_optional_postprocess_olci(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "polymer.postprocess_olci", mod_pp)
 
     assert pj._maybe_postprocess_olci({"input": "/data/input/S3A_OL_1_EFR.SEN3", "sensor": "OLCI", "postprocess_olci": True}, str(out_nc)) is True
-    assert len(called) == 1
+    assert len(called) == 1 and called[0][2] == {}
     assert out_nc.read_bytes() == b"after-streak-cloud-edge"
+
+    # Custom output name falls back to L1 product name to infer RR/FR kernel.
+    assert pj._maybe_postprocess_olci({"input": "/data/input/S3B_OL_1_ERR____20240101.SEN3", "sensor": "OLCI", "postprocess_olci": True}, str(custom_nc)) is True
+    assert len(called) == 2 and called[1][2] == {"kernel": (13, 13)}
+    assert custom_nc.read_bytes() == b"after-streak-cloud-edge"
 
     # Skips non-OLCI and disabled flag cleanly.
     assert pj._maybe_postprocess_olci({"input": "/data/input/S2A.SAFE", "sensor": "MSI", "postprocess_olci": True}, str(out_nc)) is False

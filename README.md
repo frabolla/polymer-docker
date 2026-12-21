@@ -213,7 +213,7 @@ or directly via `cli`):
 ./start-polymer.command cli polymer-v4 <input> <output> [-fmt hdf4|netcdf4|autodetect]
 ./start-polymer.command cli get_auxdata
 ./start-polymer.command cli ancillary_era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
-./start-polymer.command cli postprocess_olci <file.nc> [options]
+./start-polymer.command cli postprocess_olci <file.nc> <dir_out> [options]
 ./start-polymer.command cli postprocess_modis <file.nc> <dir_out> [options]
 ./start-polymer.command cli postprocess_viirs <file.nc> <dir_out> [options]
 ./start-polymer.command cli shell          # interactive bash in the 'polymer' conda env
@@ -254,7 +254,7 @@ docker compose -f docker/docker-compose.yml down          # stop
   | **EnMAP** | v5 | 🧪 Not yet validated | Level-1B (NetCDF4 output only) |
   | **GCOM-C SGLI** | v5 | 🧪 Not yet validated | Level-1B (NetCDF4 output only) |
   | **VENµS** | v5 | 🧪 Not yet validated | Level-1C (NetCDF4 output only) |
-  | **SeaHawk HawkEye** | v5 | 🧪 Not yet validated | Level-1A (NetCDF4 output only) |
+  | **SeaHawk HawkEye** | v5 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`; NetCDF4 output only) |
 
   - **✅ Validated:** at least two atmospheric corrections run on real satellite imagery through this Docker GUI, with results verified alongside a remote-sensing expert.
   - **🧪 Not yet validated:** supported by the upstream Polymer engine, but not yet verified end-to-end through this Docker GUI (review Level-2 outputs carefully).
@@ -262,7 +262,7 @@ docker compose -f docker/docker-compose.yml down          # stop
 - **PRISMA** in v4 needs the Level-1 (`PRS_L1_STD_OFFL_*.he5`) **and** its Level-2C
   companion (`PRS_L2C_STD_*.he5`) together in `data/input/`; the interface checks
   this before starting.
-- MODIS / VIIRS / SeaWiFS need **Level-1C** files prepared beforehand with NASA
+- MODIS / VIIRS / SeaWiFS / HawkEye need **Level-1C** files prepared beforehand with NASA
   OBPG `l2gen` (not included here).
 
 ## Licence and citation

@@ -214,7 +214,7 @@ cartella viene montata in lettura e scrittura nel container.
   stesso nome, entrambi in `data/input/`) **e** un account NASA Earthdata /
   Copernicus CDS per i dati meteo. L'interfaccia controlla entrambi e non parte
   altrimenti, indicando cosa manca.
-- MODIS/VIIRS/SeaWiFS richiedono file **Level-1C** già preparati con `l2gen` (NASA
+- MODIS/VIIRS/SeaWiFS/HawkEye richiedono file **Level-1C** già preparati con `l2gen` (NASA
   OBPG), non incluso qui.
 - L'interfaccia supporta sia l'**API v5.0.0** di Polymer (`run_polymer`,
   predefinita in modalità `auto` — tutti i 15 sensori inclusi OLCI, MSI, MERIS,

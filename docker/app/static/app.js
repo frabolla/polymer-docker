@@ -846,17 +846,24 @@
       const p = prodMap.get(name);
       const ov = name === "__preview__" ? {} : (f.overrides[name] || {});
       const rawSensor = ov.sensor || f.sensor;
-      const sensor = (rawSensor && rawSensor !== "auto" ? rawSensor : (p && p.detected_sensor) || "auto").toLowerCase();
+      const effSensor = rawSensor && rawSensor !== "auto" ? rawSensor : (p && p.detected_sensor) || "auto";
+      const sensor = effSensor.toLowerCase();
       const rawApi = ov.api || f.api;
-      const api = (rawApi === "v4" || rawApi === "v5") ? rawApi : (v5OnlySet().has(sensor.toUpperCase()) ? "v5" : "v4");
+      const api = resolveEffectiveApi({
+        prodName: name === "__preview__" ? "" : name,
+        sensor: effSensor,
+        rawApi,
+        ancillary: ov.ancillary || f.ancillary,
+        outName: selected.length === 1 ? f.outputName : (ov.output_name || ""),
+      });
       const resM = String(f.resolution || "60");
       const cropScale = estimateCropScale(sensor, resM);
 
       const baseMb = api === "v5" ? 620 : 480;
       let sceneMb = 350;
       if (sensor === "msi") sceneMb = resM === "10" ? 2200 : resM === "20" ? 950 : 380;
-      else if (["prisma", "hico", "pace_oci", "hypso"].includes(sensor)) sceneMb = 1100;
-      else if (["olci", "meris", "landsat8"].includes(sensor)) sceneMb = 500;
+      else if (["prisma", "hico", "pace_oci", "hypso", "enmap"].includes(sensor)) sceneMb = 1100;
+      else if (["olci", "meris", "landsat8", "sgli", "venus"].includes(sensor)) sceneMb = 500;
       sceneMb *= cropScale;
 
       const landmode = ov.landmask || f.landmask || "mask";
@@ -2845,6 +2852,8 @@
     const f = state.f;
     const sc = state.schema;
     const isV5 = effectiveApiForBatch() === "v5";
+    const effSensors = selectedEffectiveSensors();
+    const lockedV5 = f.api === "v5" || (effSensors.length > 0 && effSensors.every((s) => v5OnlySet().has(s)));
     const masks = state.masks && state.masks.length
       ? state.masks
       : (state.inputs.mask_candidates || []).map((p) => ({ name: baseName(p), path: p, source: String(p).includes("auxdata/masks") ? "auxdata/masks" : "input", size_kb: null, deletable: false }));
@@ -2903,7 +2912,7 @@
         ${sectionHead("square", t("mask.external_title"), esc(t("mask.upload_hint")), `
           <input type="file" id="mask-input" multiple accept=".nc,.hdf,.h5,.tif,.tiff,.npy" hidden>
           <button type="button" class="btn btn-ghost btn-sm" data-action="mask-pick">${icon("upload", 14)} ${esc(t("mask.upload_btn"))}</button>`)}
-        ${isV5 ? callout("warn", esc(t("mask.v5_external_note"))) : ""}
+        ${lockedV5 ? callout("warn", esc(t("mask.v5_external_note"))) : ""}
         ${state.maskUploadMessages.length ? callout("info", state.maskUploadMessages.map((m) => `<div class="mono small">${esc(m)}</div>`).join("")) : ""}
         <div class="form-grid">
           <div class="field">
@@ -2943,7 +2952,7 @@
       <section class="card">
         ${sectionHead("square", t("mask.regions_title"), esc(t("mask.regions_hint")),
           `<button type="button" class="btn btn-ghost btn-sm" data-action="region-add">${esc(t("mask.region_add"))}</button>`)}
-        ${isV5 ? callout("warn", esc(t("mask.v5_external_note"))) : ""}
+        ${lockedV5 ? callout("warn", esc(t("mask.v5_external_note"))) : ""}
         ${f.customMaskRegions.length ? `
           <div class="field narrow">
             <label for="f-region-mode">${esc(t("mask.region_mode"))}</label>

@@ -54,7 +54,7 @@ V5_SUPPORTED_SENSORS = {
     "HAWKEYE",
 }
 
-# Sensors whose file-name auto-detection is NOT supported by polymer.level1.Level1
+# Sensors whose file-name auto-detection is NOT supported by polymer.v4.level1.Level1
 NEEDS_EXPLICIT_SENSOR = {"PRISMA", "HICO"}
 
 # Sensors validated end-to-end through this Docker GUI (multiple atmospheric
@@ -145,7 +145,7 @@ ROD_VERSION_OPTIONS = [4, 5]
 # Polymer v5 band-splitting option ("auto" = sensor default: False for hyperspectral, True otherwise).
 SPLIT_BANDS_OPTIONS = ["auto", "true", "false"]
 
-# Polymer v4 Level-2 dataset presets (polymer/level2.py).
+# Polymer v4 Level-2 dataset presets (polymer/v4/level2.py).
 V4_DATASET_PRESETS = [
     "default",
     "default+analysis",

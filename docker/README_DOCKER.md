@@ -211,7 +211,7 @@ mounted read-write into the container.
   same name, both in `data/input/`) **and** a NASA Earthdata / Copernicus CDS
   account for the meteo data. The interface checks both and refuses to start
   otherwise, with a message telling you what is missing.
-- MODIS/VIIRS/SeaWiFS need **Level-1C** files prepared beforehand with `l2gen`
+- MODIS/VIIRS/SeaWiFS/HawkEye need **Level-1C** files prepared beforehand with `l2gen`
   (NASA OBPG), which is not included here.
 - The interface supports both Polymer's **v5.0.0 API** (`run_polymer`, default in
   `auto` mode — all 15 sensors including OLCI, MSI, MERIS, MODIS, VIIRS,

@@ -1448,10 +1448,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Polymer API v5 uses GSW's default water threshold; only the aggregation factor applies here.",
         "it": "Polymer API v5 usa la soglia acqua predefinita di GSW; qui viene applicato solo il fattore di aggregazione.",
     },
-    "mask.v5_cloud_note": {
-        "en": "Polymer API v5.0.0 supports custom cloud thresholds (thres_Rcloud, thres_Rcloud_std, band_cloudmask) and disabling the cloud mask.",
-        "it": "Polymer API v5.0.0 supporta soglie nuvole personalizzate (thres_Rcloud, thres_Rcloud_std, band_cloudmask) e la disattivazione della maschera nuvole.",
-    },
     "mask.v5_external_note": {
         "en": "Polymer API v5 does not support external mask files or rectangular mask regions (v4 only).",
         "it": "Polymer API v5 non supporta file maschera esterni o regioni rettangolari (solo v4).",

@@ -110,7 +110,33 @@ _V5_SUPPORTED_SENSORS = {
     "hawkeye",
 }
 _V5_EMBEDDED_METEO_SENSORS = {"olci", "meris"}
-_V5_NASA_L1C_SENSORS = {"modis", "viirs", "seawifs"}
+_V5_NASA_L1C_SENSORS = {"modis", "viirs", "seawifs", "hawkeye"}
+# Mirrors polymer.main.TagOutputs so OLCI post-processing can auto-include `logchl`
+# without forcing the full `debug` tag set into the output NetCDF.
+_V5_TAG_OUTPUT_VARS: dict[str, list[str]] = {
+    "level2": ["latitude", "longitude", "flags", "rho_w", "cwav", "Rnir", "Rgli", "SPM"],
+    "ancillary": ["total_column_ozone", "altitude", "horizontal_wind", "sea_level_pressure"],
+    "geometry": ["raa", "sza", "vza"],
+    "debug": [
+        "total_column_ozone",
+        "altitude",
+        "horizontal_wind",
+        "sea_level_pressure",
+        "cwav",
+        "Rtoa",
+        "rho_gc",
+        "rho_r",
+        "rho_rg",
+        "t_d",
+        "rho_rc",
+        "logchl",
+        "logfb",
+        "niter",
+        "Ratm",
+        "Rwmod",
+        "eps",
+    ],
+}
 _KEEP = object()  # sentinel: leave the reader's own landmask default alone
 
 
@@ -1227,6 +1253,19 @@ def _write_result(
         pass
 
 
+def _infer_olci_postprocess_kernel(cfg: dict, out_p: Path) -> tuple[int, int] | None:
+    """Fallback RR/FR kernel from L1 input name when output was renamed (and possibly cropped)."""
+    out_upper = out_p.name.upper()
+    if "_ERR" in out_upper or "_EFR" in out_upper:
+        return None
+    in_upper = Path(str(cfg.get("input") or "")).name.upper()
+    if "_ERR" in in_upper:
+        return (13, 13)
+    if "_EFR" in in_upper:
+        return (49, 49)
+    return None
+
+
 def _maybe_postprocess_olci(cfg: dict, output_path: str) -> bool:
     """Optionally apply polymer.postprocess_olci (STREAK + CLOUD_EDGE) in place for OLCI NetCDF outputs."""
     if not bool(cfg.get("postprocess_olci", False)):
@@ -1245,10 +1284,14 @@ def _maybe_postprocess_olci(cfg: dict, output_path: str) -> bool:
         import tempfile
         from polymer.postprocess_olci import olci_postprocess
 
+        kernel = _infer_olci_postprocess_kernel(cfg, out_p)
         print(f"[polymer_job] Applying OLCI post-processing (STREAK + CLOUD_EDGE) -> {out_p.name}", flush=True)
         with tempfile.TemporaryDirectory(dir=str(out_p.parent)) as tmp_dir:
             tmp_dir_p = Path(tmp_dir)
-            olci_postprocess(out_p, tmp_dir_p)
+            if kernel is not None:
+                olci_postprocess(out_p, tmp_dir_p, kernel=kernel)
+            else:
+                olci_postprocess(out_p, tmp_dir_p)
             processed = tmp_dir_p / out_p.name
             if processed.is_file():
                 os.replace(str(processed), str(out_p))
@@ -1350,6 +1393,11 @@ def _preflight(cfg: dict) -> str | None:
         return (
             f"Polymer API v5 does not support sensor '{sensor}'. "
             "Choose a supported sensor or switch API to 'v4'."
+        )
+    if eff_sensor == "hawkeye" and ".L1A" in src.name.upper() and ".L1C" not in src.name.upper():
+        return (
+            "SeaHawk HawkEye requires a Level-1C (.L1C) product converted beforehand "
+            "with NASA OBPG l2gen (raw L1A files cannot be converted inside this container)."
         )
 
     raw_out_name = str(cfg.get("output_name") or "")
@@ -1754,7 +1802,13 @@ def inspect_job_preflight(cfg: dict) -> dict:
             if api == "v4" and str(cfg.get("fmt") or "netcdf4").lower() == "hdf4":
                 warnings.append("OLCI post-processing (STREAK + CLOUD_EDGE) requires NetCDF4 output and will be skipped for HDF4.")
             else:
-                info.append("OLCI post-processing enabled: adds STREAK and CLOUD_EDGE flags.")
+                if api == "v4":
+                    ds_v4 = resolve_v4_datasets(cfg)
+                    if ds_v4 is not None and ("logchl" not in ds_v4 or "bitmask" not in ds_v4):
+                        warnings.append(
+                            "OLCI post-processing requires both 'logchl' and 'bitmask' in v4 output datasets."
+                        )
+                info.append("OLCI post-processing enabled: adds STREAK and CLOUD_EDGE flags (includes logchl).")
         else:
             warnings.append(f"OLCI post-processing is enabled but ignored for sensor '{sensor}'.")
 
@@ -1905,18 +1959,54 @@ def _v5_level1_input(cfg: dict, chunks=None):
     - EnMAP L1B products live in polymer.sensors.enmap.Level1B_EnMAP (outside
       eoread.readers.*, so read_level1 does not dispatch them by name).
     - All other sensors (OLCI, MSI, MERIS, OLI, HICO, PRISMA, PACE_OCI, HYPSO,
-      SGLI, VENUS, HawkEye L1A) are passed as Path so read_level1 dispatches them.
+      SGLI, VENUS) are passed as Path so read_level1 dispatches them.
     """
     path = Path(cfg["input"])
     sensor = effective_v4_sensor(cfg)
     kw = {"chunks": chunks} if chunks else {}
-    if sensor in _V5_NASA_L1C_SENSORS or (sensor == "hawkeye" and ".L1C" in path.name.upper()):
+    if sensor in _V5_NASA_L1C_SENSORS:
         from eoread.readers.nasa import Level1_NASA
         return Level1_NASA(path, **kw)
     if sensor == "enmap":
         from polymer.sensors.enmap import Level1B_EnMAP
         return Level1B_EnMAP(path, **kw)
     return path
+
+
+def _ensure_v5_olci_postprocess_outputs(call_kw: dict, pk: dict) -> None:
+    """
+    Ensure Polymer v5 outputs contain `logchl` and `flags` when OLCI post-processing
+    is enabled (`polymer.postprocess_olci` requires both, while `logchl` only carries
+    the `debug` tag in Polymer v5's `TagOutputs`).
+    """
+    mode = call_kw.get("outputs") or "tags"
+    if mode in ("all", "created_modified"):
+        return
+    if mode == "named":
+        names = list(call_kw.get("outputs_names") or [])
+        for req in ("flags", "logchl"):
+            if req not in names:
+                names.append(req)
+        call_kw["outputs_names"] = names
+        return
+    if mode == "tags":
+        tags = list(call_kw.get("outputs_tags") or ["level2"])
+        if "debug" in tags:
+            return
+        want_unc = bool(pk.get("uncertainties"))
+        selected: list[str] = []
+        for tag in tags:
+            for var in _V5_TAG_OUTPUT_VARS.get(tag, ()):
+                if var not in selected:
+                    selected.append(var)
+            if want_unc and tag == "level2" and "rho_w_unc" not in selected:
+                selected.append("rho_w_unc")
+        for req in ("flags", "logchl"):
+            if req not in selected:
+                selected.append(req)
+        call_kw["outputs"] = "named"
+        call_kw["outputs_names"] = selected
+        call_kw["outputs_tags"] = None
 
 
 def _run_v5(cfg: dict, pk: dict) -> Path:
@@ -1952,6 +2042,8 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
         call_kw["outputs_names"] = [
             n.strip() if isinstance(n, str) else n for n in v5["outputs_names"]
         ]
+    if bool(cfg.get("postprocess_olci", False)) and sensor in ("olci", "auto", ""):
+        _ensure_v5_olci_postprocess_outputs(call_kw, pk)
     if sensor == "msi":
         res = int(cfg.get("resolution") or 60)
         call_kw["level1_kwargs"] = {"resolution": res}
@@ -1960,8 +2052,13 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     if dem:
         pk["dem"] = dem
 
-    if _land_mode(cfg) == "gsw":
+    land_mode = _land_mode(cfg)
+    if land_mode == "gsw":
         pk["gsw_agg"] = int(cfg.get("gsw_agg", 1))
+    elif land_mode == "process":
+        # Override sensor defaults (MSI/VENUS/HYPSO set gsw_agg by default) so GSW
+        # tiles are not unnecessarily downloaded when land pixels are processed.
+        pk["gsw_agg"] = None
 
     anc_kind = (cfg.get("ancillary") or "auto").lower()
     if anc_kind in ("auto", "none", "nasa", "era5"):

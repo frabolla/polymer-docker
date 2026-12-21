@@ -338,19 +338,35 @@ V5_SENSORS = [
             787, 791,
         ],
     ),
+    (
+        "ENMAP",
+        "EnMAP",
+        [
+            418, 423, 429, 434, 439, 444, 449, 454, 458, 463, 468, 472, 477, 482,
+            486, 491, 496, 500, 505, 510, 515, 520, 525, 530, 535, 540, 545, 550,
+            555, 560, 566, 571, 576, 582, 587, 593, 599, 604, 610, 616, 622, 628,
+            634, 640, 647, 653, 659, 666, 672, 679, 685, 692, 699, 706, 713, 720,
+            727, 734, 741, 748, 755, 763, 770, 778, 785, 793, 800, 808, 816, 823,
+            831, 839, 847, 855, 863, 871, 879, 887, 895, 903, 911, 919, 927, 935,
+            944, 952, 960, 968, 976, 984, 992,
+        ],
+    ),
 ]
 
 
 class _SyntheticFlagsReader:
-    """Minimal FlagsReaderBase-compatible reader returning all-False flags."""
+    """Minimal eoread v2 Reader flag interface returning all-False flags."""
 
-    def requires(self) -> list[str]:
+    @classmethod
+    def flag_requires(cls) -> list[str]:
         return []
 
-    def dims_like(self) -> str:
+    @classmethod
+    def flag_dims_like(cls) -> str:
         return "latitude"
 
-    def getflag(self, ds, flag_name):
+    @classmethod
+    def getflag(cls, ds, flag_name):
         import xarray as xr
 
         return xr.zeros_like(ds["latitude"], dtype=bool)
@@ -396,7 +412,7 @@ def test_v5_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str, platform
     )
 
     extra_kw = {}
-    if sensor in ("OCI", "HYPSO"):
+    if sensor in ("OCI", "HYPSO", "ENMAP"):
         # Avoid network download of NASA k_no2.txt / k_oz.csv in offline tests
         extra_kw["K_NO2"] = {b: 0.0 for b in bands}
         extra_kw["K_OZ"] = {b: 0.0 for b in bands}
