@@ -225,6 +225,7 @@ def test_run_v5_prisma_passes_opened_dataset(tmp_path, monkeypatch):
     calls, captured = [], {}
     _install_fake_reader(monkeypatch, "eoread.readers.prisma", "Level1_PRISMA", calls)
     _fake_run_polymer(monkeypatch, captured)
+    monkeypatch.setattr(pj, "prisma_v5_flips", lambda path: "")  # no flip for this file
     pj._run_v5(
         {
             "input": f"/data/input/{L1_NAME}",
@@ -320,3 +321,153 @@ def test_read_level1_name_dispatch_regression(sensor, name, dispatched):
     )
     # Every product that read_level1 cannot dispatch must be opened explicitly.
     assert (pj.v5_level1_reader(sensor) is not None) is (not dispatched)
+
+
+# --------------------------------------------------------------- UPG-08: v5 crop orientation
+def test_build_v5_roi_mirrors_flipped_axes():
+    l1 = {"sline": 100, "eline": 400, "scol": 50, "ecol": -1}
+    assert pj.build_v5_roi(l1) == {"y": slice(100, 400), "x": slice(50, None)}
+    assert pj.build_v5_roi(l1, "x") == {"y": slice(100, 400), "x": slice(None, -50)}
+    assert pj.build_v5_roi(l1, "y") == {"y": slice(-400, -100), "x": slice(50, None)}
+    assert pj.build_v5_roi({"sline": 0, "eline": 200}, "y") == {"y": slice(-200, None)}
+    assert pj.build_v5_roi({}, "yx") is None
+
+
+@pytest.mark.parametrize("flips", ["", "y", "x", "yx"])
+@pytest.mark.parametrize(
+    "l1",
+    [
+        {"sline": 3, "eline": 9, "scol": 2, "ecol": 7},
+        {"sline": 0, "eline": 5},
+        {"scol": 4},
+        {"sline": 6, "eline": -1, "scol": 0, "ecol": 3},
+    ],
+)
+def test_v5_roi_selects_the_same_pixels_as_the_v4_crop(flips, l1):
+    np = pytest.importorskip("numpy")
+    native = np.arange(12 * 10).reshape(12, 10)  # v4 grid: one id per pixel
+    canonical = native
+    if "y" in flips:
+        canonical = canonical[::-1, :]
+    if "x" in flips:
+        canonical = canonical[:, ::-1]
+    crop = pj._native_crop(l1)
+    ys = slice(*crop.get("y", (0, None)))
+    xs = slice(*crop.get("x", (0, None)))
+    roi = pj.build_v5_roi(l1, flips)
+    got = canonical[roi.get("y", slice(None)), roi.get("x", slice(None))]
+    assert sorted(got.ravel()) == sorted(native[ys, xs].ravel())
+
+
+def _write_prisma_geo(path, lat_rows_increase, lon_cols_increase, shape=(6, 5)):
+    h5py = pytest.importorskip("h5py")
+    np = pytest.importorskip("numpy")
+    ny, nx = shape
+    lat = np.linspace(45.0, 45.5, ny)[:, None] * np.ones((1, nx))
+    lon = np.linspace(10.0, 10.5, nx)[None, :] * np.ones((ny, 1))
+    if not lat_rows_increase:
+        lat = lat[::-1, :]
+    if not lon_cols_increase:
+        lon = lon[:, ::-1]
+    with h5py.File(path, "w") as f:
+        g = f.create_group(pj._PRISMA_HCO_GEO)
+        g["Latitude_VNIR"] = lat.astype("float32")
+        g["Longitude_VNIR"] = lon.astype("float32")
+
+
+@pytest.mark.parametrize(
+    "lat_up,lon_up,expected",
+    [(True, True, ""), (False, True, "y"), (True, False, "x"), (False, False, "yx")],
+)
+def test_prisma_v5_flips_mirror_eoread_orientation(tmp_path, lat_up, lon_up, expected):
+    p = tmp_path / L1_NAME
+    _write_prisma_geo(p, lat_up, lon_up)
+    assert pj.prisma_v5_flips(p) == expected
+    assert pj.v5_native_flips({"input": str(p), "sensor": "auto"}) == expected
+
+
+def test_run_v5_prisma_crop_is_mapped_to_the_reoriented_grid(tmp_path, monkeypatch):
+    calls, captured = [], {}
+    _install_fake_reader(monkeypatch, "eoread.readers.prisma", "Level1_PRISMA", calls)
+    _fake_run_polymer(monkeypatch, captured)
+    p = tmp_path / L1_NAME
+    _write_prisma_geo(p, lat_rows_increase=True, lon_cols_increase=False)  # eoread flips x
+    pj._run_v5(
+        {
+            "input": str(p),
+            "sensor": "auto",
+            "output_dir": str(tmp_path),
+            "ancillary": "none",
+            "l1_kwargs": {"sline": 100, "eline": 400, "scol": 50, "ecol": 300},
+        },
+        {},
+    )
+    assert captured["roi"] == {"y": slice(100, 400), "x": slice(-300, -50)}
+
+
+@pytest.mark.parametrize(
+    "fname,sensor,flips",
+    [
+        ("S2B_MSIL1C_20250320T104639_N0511_R051_T31UDS_20250320T142408.SAFE", "MSI", "y"),
+        ("LC08_L1TP_044034_20250620_20250627_02_T1", "LANDSAT8", "y"),
+        ("MER_RR__1PRACR20080101_100000_000026252065_00122_30500_0000.N1", "MERIS", "y"),
+        ("VENUS-XS_20230116-112657-000_L1C_VILAINE_C_V3-1", "VENUS", "y"),
+        ("vancouver_2022-07-30_1825Z-l1b.nc", "HYPSO", "y"),
+        ("PACE_OCI.20250430T130447.L1B.V3.nc", "PACE_OCI", ""),
+    ],
+)
+def test_v5_static_flips(fname, sensor, flips):
+    cfg = {"input": f"/data/input/{fname}", "sensor": sensor}
+    assert pj.v5_crop_supported(cfg)
+    assert pj.v5_native_flips(cfg) == flips
+
+
+CROP = {"sline": 10, "eline": 200}
+OLCI_NAME = "S3A_OL_1_EFR____20160720T093226_20160720T093526_20241003T153523_0179_006_307_1980_MAR_R_NT_004.SEN3"
+
+
+@pytest.mark.parametrize(
+    "fname,sensor,api",
+    [
+        (L1_NAME, "auto", "v5"),  # PRISMA: mapped per file
+        ("S2B_MSIL1C_20250320T104639_N0511_R051_T31UDS_20250320T142408.SAFE", "MSI", "v5"),
+        ("MER_RR__1PRACR20080101_100000_000026252065_00122_30500_0000.N1", "MERIS", "v5"),
+        (OLCI_NAME, "OLCI", "v4"),  # flip decided per file by eoread: crop is v4-only
+        ("ENV_ME_1_RRG____20071102T084033_20071102T092429_________________2636_063_050______DSI_R_NT____.SEN3", "MERIS", "v4"),
+        ("H2014069115230.L1B_ISS.nc", "HICO", "v4"),
+        ("A2024001120000.L1C.nc", "MODIS", "v4"),
+        ("GC1SG1_201912050159F05712_1BSG_VNRDQ_1007.h5", "SGLI", "v5"),  # v5-only: no fallback
+    ],
+)
+def test_auto_api_with_crop(fname, sensor, api):
+    cfg = {"input": f"/data/input/{fname}", "sensor": sensor, "api": "auto", "l1_kwargs": dict(CROP)}
+    assert pj.resolve_api(cfg) == api
+    # Without a crop every v5-capable sensor stays on v5.
+    assert pj.resolve_api({**cfg, "l1_kwargs": {}}) == "v5"
+
+
+def test_preflight_rejects_v5_crop_without_orientation_mapping(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")
+    olci = tmp_path / OLCI_NAME
+    olci.mkdir()
+    cfg = {"input": str(olci), "sensor": "OLCI", "api": "v5", "ancillary": "NASA", "l1_kwargs": dict(CROP)}
+    err = pj._preflight(cfg)
+    assert err and "cannot crop" in err and "OLCI" in err
+    assert pj._preflight({**cfg, "l1_kwargs": {}}) is None
+    assert pj._preflight({**cfg, "api": "auto"}) is None  # auto -> v4 crop
+
+    sgli = tmp_path / "GC1SG1_201912050159F05712_1BSG_VNRDQ_1007.h5"
+    sgli.write_bytes(b"x")
+    err = pj._preflight({"input": str(sgli), "sensor": "SGLI", "api": "auto", "ancillary": "NASA", "l1_kwargs": dict(CROP)})
+    assert err and "cannot crop" in err
+
+
+def test_run_v5_refuses_unmapped_crop(tmp_path, monkeypatch):
+    _fake_run_polymer(monkeypatch, {})
+    with pytest.raises(ValueError, match="cannot crop"):
+        pj._run_v5(
+            {"input": f"/data/input/{OLCI_NAME}", "sensor": "OLCI", "output_dir": str(tmp_path),
+             "ancillary": "none", "l1_kwargs": dict(CROP)},
+            {},
+        )

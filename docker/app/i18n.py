@@ -929,6 +929,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "process.v4_reason.regions": {"en": "custom mask regions", "it": "regioni di maschera personalizzate"},
     "process.v4_reason.datasets": {"en": "v4 dataset selection", "it": "selezione dataset v4"},
     "process.v4_reason.input": {"en": "v4-only input format", "it": "formato di input solo v4"},
+    "process.v4_reason.crop": {"en": "crop of a scene that v5 re-orients per file", "it": "ritaglio di una scena che la v5 riorienta file per file"},
     "process.v5_hint": {
         "en": "Uses Polymer v5.0.0 pipeline (xarray/dask; supports all 15 sensors, NASA & ERA5 ancillary, NetCDF4 output).",
         "it": "Usa la pipeline Polymer v5.0.0 (xarray/dask; supporta tutti i 15 sensori, dati meteo NASA ed ERA5, output NetCDF4).",

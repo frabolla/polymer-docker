@@ -227,6 +227,13 @@ mounted read-write into the container.
   optional OLCI `STREAK`/`CLOUD_EDGE` post-processing) and the legacy **v4 API**
   (`polymer.v4.main.run_atm_corr`, automatic fallback for ASCII CSV, SNAP
   NetCDF, HDF4 output, embedded Sentinel-2 `ECMWFT`, and external/custom masks).
+- **Crop with Polymer v5:** the crop rows/columns always refer to the original
+  product grid (as in v4). v5 re-orients the image (south up), and the
+  interface converts the crop for PRISMA, MSI, Landsat 8/9, MERIS `.N1`, VENµS,
+  HYPSO, PACE OCI and EnMAP. For OLCI, MERIS `.SEN3`, HICO, MODIS, VIIRS and
+  SeaWiFS a crop makes `auto` use v4 (an explicit v5 is refused), and SGLI /
+  HawkEye scenes must be processed whole. The v5 output image itself is
+  stored in this south-up orientation; latitude/longitude stay exact.
 - **Sensor validation status:** currently **PRISMA** is the only sensor
   validated end-to-end through this Docker GUI (at least two atmospheric
   corrections on real imagery verified with a remote-sensing expert), with

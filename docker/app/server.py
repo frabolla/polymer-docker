@@ -408,6 +408,7 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
             "external_mask_path": ext_mask_val,
             "custom_mask_regions": list(raw_regions),
             "polymer_kwargs": pk,
+            "l1_kwargs": l1_kwargs,
         }
     )
     fmt_val = "netcdf4" if eff_api == "v5" else raw_fmt

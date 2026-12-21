@@ -480,6 +480,26 @@ def test_prisma_api_note_and_v4_fallback_reason(page, app):
     assert note in page.locator(".field:has(#f-api)").inner_text()
 
 
+def test_crop_keeps_prisma_on_v5_and_sends_olci_to_v4(page):
+    # Continues from the PRISMA test (PRISMA selected, API auto).
+    _go(page, "#/run/tuning")
+    page.fill("#p-eline", "200")
+    page.locator("#p-eline").dispatch_event("change")
+    page.wait_for_timeout(300)
+    _go(page, "#/run/essentials")
+    assert "auto → v5" in page.locator("#summary-mount").inner_text()
+    assert "will run with Polymer v4" not in page.locator(".field:has(#f-api)").inner_text()
+
+    _go(page, "#/run/scenes")
+    page.locator(f'input[data-product="{PRISMA}"]').uncheck()
+    page.locator(f'input[data-product="{OLCI}"]').check()
+    _go(page, "#/run/essentials")
+    assert "auto → v4" in page.locator("#summary-mount").inner_text()
+
+    page.locator('[data-action="form-reset"]').click()
+    _confirm(page)
+
+
 def test_quit_writes_shutdown_request(page, app):
     page.locator('[data-action="shutdown-open"]').click()
     assert page.locator('[data-ui="shutdown-desktop"]').count() == 1

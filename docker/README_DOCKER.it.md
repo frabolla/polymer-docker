@@ -230,6 +230,14 @@ cartella viene montata in lettura e scrittura nel container.
   personalizzate, post-processing OLCI `STREAK`/`CLOUD_EDGE` opzionale) sia
   l'**API legacy v4** (`polymer.v4.main.run_atm_corr`, fallback automatico per
   CSV ASCII, SNAP NetCDF, HDF4, `ECMWFT` integrato Sentinel-2 e maschere esterne).
+- **Ritaglio con Polymer v5:** righe e colonne del ritaglio si riferiscono
+  sempre alla griglia originale del prodotto (come in v4). La v5 riorienta
+  l'immagine (sud in alto) e l'interfaccia converte il ritaglio per PRISMA,
+  MSI, Landsat 8/9, MERIS `.N1`, VENµS, HYPSO, PACE OCI ed EnMAP. Per OLCI,
+  MERIS `.SEN3`, HICO, MODIS, VIIRS e SeaWiFS un ritaglio fa usare la v4 in
+  `auto` (una v5 esplicita viene rifiutata), mentre le scene SGLI / HawkEye
+  vanno elaborate intere. L'immagine di output v5 resta in questo orientamento
+  sud in alto; latitudine e longitudine restano esatte.
 - **Stato di validazione dei sensori:** al momento **PRISMA** è l'unico sensore
   validato end-to-end tramite questa GUI Docker (almeno due correzioni
   atmosferiche su immagini reali verificate con un esperto di telerilevamento),

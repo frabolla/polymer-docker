@@ -228,7 +228,8 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
     `v4OnlyReason` in `app.js`: keep them in sync): v5 for every sensor,
     PRISMA included; v4 only for v4-only inputs/options (CSV, SNAP NetCDF,
     HDF4 output, ECMWFT, external mask, mask regions, v4 dataset presets or an
-    explicit `datasets` list). Missing meteo credentials never switch the API:
+    explicit `datasets` list, or a crop that cannot be mapped onto the v5 grid —
+    see below). Missing meteo credentials never switch the API:
     `_preflight` blocks the job instead. An explicit "v4"/"v5" always wins; the
     UI shows "PRISMA: v5 recommended; v4 available" under the API selector.
 - **Single-open Level1 in `polymer_job.py`**: concrete `Level1_*` readers open
@@ -263,6 +264,18 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
   `none`. The old `_pace_v5_compat()` workarounds for the pre-2.0 eoread PACE
   reader were dropped; PACE end-to-end was verified on 2026-12-18 with that
   older stack only, not yet with eoread 2.0.x.
+- **Crop (sline/eline/scol/ecol) in v5**: the GUI crop is defined on the native
+  product grid, as v4 applies it, but eoread v2 readers re-orient the image to
+  south-up / west-to-east. `build_v5_roi(l1_kwargs, flips)` mirrors the flipped
+  axes with negative slices. Flips: always "y" for MSI, Landsat 8/9, VENUS,
+  HYPSO and MERIS N1, none for PACE OCI and EnMAP (`_V5_STATIC_FLIPS`); PRISMA
+  per file by `prisma_v5_flips()` (replicates `Level1_PRISMA._orient` on the
+  L1 `Latitude_VNIR`/`Longitude_VNIR`). OLCI, MERIS SAFE, HICO, NASA L1C and
+  SGLI readers decide per file from geolocation not probed here: a crop makes
+  "auto" use v4 for them, and `_preflight` rejects it with v5 (SGLI/HawkEye
+  have no v4). `V5_CROP_SENSORS` (params_schema) mirrors this for `app.js`.
+  If an eoread reader changes its orientation rule, update both places. The
+  v5 output itself stays in the eoread orientation (flipped w.r.t. v4).
 - **Auxiliary data (~1 GB, incl. `LUT.hdf`) is NOT baked in** — downloaded by
   the user via `aux_job.py` into `data/auxdata/`.
 - **PRISMA needs THREE things** (v4 `polymer/v4/level1_prisma.py`, v5

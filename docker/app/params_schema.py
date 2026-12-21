@@ -35,6 +35,11 @@ SENSORS = [
 # Sensors supported exclusively by the Polymer v5 pipeline.
 V5_ONLY_SENSORS = {"PACE_OCI", "HYPSO", "ENMAP", "SGLI", "VENUS", "HAWKEYE"}
 
+# Sensors whose crop (sline/eline/scol/ecol, native grid as in v4) can be mapped
+# onto the re-oriented Polymer v5 grid (polymer_job.v5_crop_supported; MERIS
+# only for .N1 products). For the others a crop makes "auto" fall back to v4.
+V5_CROP_SENSORS = {"PRISMA", "MSI", "LANDSAT8", "VENUS", "HYPSO", "PACE_OCI", "ENMAP"}
+
 # Sensors supported by the Polymer v5 pipeline (all 15 sensors in v5.0.0).
 V5_SUPPORTED_SENSORS = {
     "OLCI",
@@ -290,6 +295,7 @@ def to_dict() -> dict:
         "SENSORS": list(SENSORS),
         "V5_ONLY_SENSORS": sorted(V5_ONLY_SENSORS),
         "V5_SUPPORTED_SENSORS": sorted(V5_SUPPORTED_SENSORS),
+        "V5_CROP_SENSORS": sorted(V5_CROP_SENSORS),
         "NEEDS_EXPLICIT_SENSOR": sorted(NEEDS_EXPLICIT_SENSOR),
         "VALIDATED_SENSORS": sorted(VALIDATED_SENSORS),
         "APIS": list(APIS),

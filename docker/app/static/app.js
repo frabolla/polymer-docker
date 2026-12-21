@@ -704,6 +704,7 @@
     if (String(ancillary || "").toLowerCase() === "ecmwft") return "ecmwft";
     if ((f.externalMaskPath || "").trim()) return "external_mask";
     if ((f.customMaskRegions || []).length > 0) return "regions";
+    if (cropActive() && !v5OnlySet().has(String(sensor || "auto").toUpperCase()) && !v5CropSupported(prodName, sensor)) return "crop";
     const v4Preset = String((f.paramValues && f.paramValues.v4_dataset_preset) || "default").trim().toLowerCase();
     if (v4Preset && v4Preset !== "default") return "datasets";
     if (String((f.paramValues && f.paramValues.datasets) || "").trim()) return "datasets";
@@ -815,17 +816,33 @@
     };
   }
 
+  // True when the crop parameters select less than the full scene (polymer_job.has_crop).
+  function cropActive() {
+    const f = state.f;
+    const sline = Number(f.paramValues.sline ?? 0);
+    const eline = Number(f.paramValues.eline ?? -1);
+    const scol = Number(f.paramValues.scol ?? 0);
+    const ecol = Number(f.paramValues.ecol ?? -1);
+    return (Number.isFinite(sline) && sline > 0)
+      || (Number.isFinite(scol) && scol > 0)
+      || (Number.isFinite(eline) && eline >= 0)
+      || (Number.isFinite(ecol) && ecol >= 0);
+  }
+
+  // polymer_job.v5_crop_supported: can a crop be mapped onto the v5 grid?
+  function v5CropSupported(prodName, sensor) {
+    const s = String(sensor || "auto").toUpperCase();
+    if (s === "MERIS") return String(prodName || "").toUpperCase().endsWith(".N1");
+    return ((state.schema && state.schema.V5_CROP_SENSORS) || []).includes(s);
+  }
+
   function estimateCropScale(sensor, resM) {
     const f = state.f;
     const sline = Number(f.paramValues.sline ?? 0);
     const eline = Number(f.paramValues.eline ?? -1);
     const scol = Number(f.paramValues.scol ?? 0);
     const ecol = Number(f.paramValues.ecol ?? -1);
-    const active = (Number.isFinite(sline) && sline > 0)
-      || (Number.isFinite(scol) && scol > 0)
-      || (Number.isFinite(eline) && eline >= 0)
-      || (Number.isFinite(ecol) && ecol >= 0);
-    if (!active) return 1.0;
+    if (!cropActive()) return 1.0;
     let refPx = 3000 * 3000;
     if (sensor === "msi") refPx = resM === "10" ? 10980 * 10980 : resM === "20" ? 5490 * 5490 : 1830 * 1830;
     else if (sensor === "olci") refPx = 4090 * 4865;

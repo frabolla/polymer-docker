@@ -636,6 +636,8 @@ def resolve_api(cfg: dict) -> str:
       - HDF4 output format or '.hdf' output filename
       - Embedded Sentinel-2 ECMWF ('ECMWFT') ancillary
       - External mask file or custom rectangular mask regions
+      - A crop (sline/eline/scol/ecol) of a product whose v5 reader re-orients
+        the image per file in a way not mirrored here (see v5_crop_supported)
       - Explicit v4 dataset preset (other than 'default') or explicit v4 'datasets' list
     """
     api = (cfg.get("api") or "auto").lower()
@@ -665,6 +667,9 @@ def resolve_api(cfg: dict) -> str:
         return "v4"
 
     if (cfg.get("external_mask_path") or "").strip() or (cfg.get("custom_mask_regions") or []):
+        return "v4"
+
+    if has_crop(cfg.get("l1_kwargs")) and not v5_crop_supported(cfg):
         return "v4"
 
     pk = dict(cfg.get("polymer_kwargs") or {})
@@ -1192,22 +1197,124 @@ def build_level2(cfg: dict):
     return Level2(outdir=out_dir, ext=ext, **l2_kwargs)
 
 
-def build_v5_roi(l1_kwargs: dict) -> dict | None:
-    """Convert crop bounds (sline/eline/scol/ecol) into Polymer v5 roi dict."""
+def _native_crop(l1_kwargs: dict) -> dict[str, tuple[int, int | None]]:
+    """
+    Crop bounds (sline/eline/scol/ecol) as `{"y"|"x": (start, stop)}` slices of
+    the native product grid, as Polymer v4 applies them (stop None = to the
+    end). Axes without a crop are left out.
+    """
     sline = l1_kwargs.get("sline")
     eline = l1_kwargs.get("eline")
     scol = l1_kwargs.get("scol")
     ecol = l1_kwargs.get("ecol")
-    roi: dict = {}
+    out: dict[str, tuple[int, int | None]] = {}
     if (sline is not None and int(sline) > 0) or (eline is not None and int(eline) >= 0):
         y0 = int(sline) if sline is not None else 0
         y1 = int(eline) if (eline is not None and int(eline) >= 0) else None
-        roi["y"] = slice(y0, y1)
+        out["y"] = (y0, y1)
     if (scol is not None and int(scol) > 0) or (ecol is not None and int(ecol) >= 0):
         x0 = int(scol) if scol is not None else 0
         x1 = int(ecol) if (ecol is not None and int(ecol) >= 0) else None
-        roi["x"] = slice(x0, x1)
+        out["x"] = (x0, x1)
+    return out
+
+
+def has_crop(l1_kwargs: dict | None) -> bool:
+    """True when sline/eline/scol/ecol select less than the full scene."""
+    return bool(_native_crop(dict(l1_kwargs or {})))
+
+
+def build_v5_roi(l1_kwargs: dict, flips: str = "") -> dict | None:
+    """
+    Convert crop bounds (sline/eline/scol/ecol) into a Polymer v5 roi dict.
+
+    The bounds are given in the native product orientation (as in v4), while
+    run_polymer applies `roi` to the eoread dataset, which the reader may have
+    flipped to its canonical south-up / west-to-east orientation. `flips` lists
+    the flipped axes ("y", "x", "yx" or "", see v5_native_flips): the native
+    range [start, stop) on a flipped axis of length n is [n - stop, n - start),
+    written with negative indices so that n is not needed.
+    """
+    roi: dict = {}
+    for axis, (start, stop) in _native_crop(l1_kwargs).items():
+        if axis in flips:
+            roi[axis] = slice(-stop if stop else None, -start if start else None)
+        else:
+            roi[axis] = slice(start, stop)
     return roi or None
+
+
+# Axes that a Polymer v5 (eoread) reader always flips with respect to the native
+# product grid, in which the GUI crop is defined (as in v4). The readers of
+# OLCI, MERIS SAFE, HICO, the NASA L1C sensors and SGLI decide the flip per file
+# from geolocation that is not probed here, so a crop of those products is a
+# v4-only option. PRISMA is decided per file in prisma_v5_flips().
+_V5_STATIC_FLIPS: dict[str, str] = {
+    "msi": "y",
+    "landsat8": "y",
+    "venus": "y",
+    "hypso": "y",
+    "pace_oci": "",
+    "enmap": "",
+}
+_PRISMA_HCO_GEO = "HDFEOS/SWATHS/PRS_L1_HCO/Geolocation Fields"
+
+
+def prisma_v5_flips(l1_path: str | Path) -> str:
+    """
+    Axes that eoread.readers.prisma.Level1_PRISMA flips for this file.
+
+    Mirrors Level1_PRISMA._orient: rows are flipped when the (float32) latitude
+    decreases from the first to the last row at the centre column, columns when
+    the longitude decreases from the first to the last column at the centre row.
+    """
+    import h5py
+    import numpy as np
+
+    with h5py.File(l1_path, "r") as f:
+        lat = f[f"{_PRISMA_HCO_GEO}/Latitude_VNIR"]
+        lon = f[f"{_PRISMA_HCO_GEO}/Longitude_VNIR"]
+        ny, nx = lat.shape
+        cy, cx = ny // 2, nx // 2
+        flips = ""
+        if np.float32(lat[0, cx]) > np.float32(lat[-1, cx]):
+            flips += "y"
+        if np.float32(lon[cy, 0]) > np.float32(lon[cy, -1]):
+            flips += "x"
+    return flips
+
+
+def v5_crop_supported(cfg: dict) -> bool:
+    """True when a crop can be mapped onto the v5 (eoread) grid for this input."""
+    sensor = effective_v4_sensor(cfg)
+    if sensor == "prisma":
+        return True
+    if sensor == "meris":
+        # Level1_MERIS (N1) always flips rows; the SAFE reader decides per file.
+        return Path(str(cfg.get("input") or "")).suffix.upper() == ".N1"
+    return sensor in _V5_STATIC_FLIPS
+
+
+def v5_native_flips(cfg: dict) -> str | None:
+    """Axes the v5 reader flips for this input, or None when unknown."""
+    if not v5_crop_supported(cfg):
+        return None
+    sensor = effective_v4_sensor(cfg)
+    if sensor == "prisma":
+        return prisma_v5_flips(cfg["input"])
+    if sensor == "meris":
+        return "y"
+    return _V5_STATIC_FLIPS[sensor]
+
+
+def _v5_crop_error(cfg: dict) -> str:
+    sensor = effective_v4_sensor(cfg)
+    label = f"{sensor.upper()} product" if sensor not in ("", "auto") else "product"
+    return (
+        f"Polymer API v5 cannot crop this {label} in the same pixel coordinates as "
+        "v4: its reader re-orients the image per file. Process the full scene, or "
+        "choose API v4 (or Auto) for a crop."
+    )
 
 
 def blocks_for_level1(probe) -> int | None:
@@ -1474,6 +1581,9 @@ def _preflight(cfg: dict) -> str | None:
             "SeaHawk HawkEye requires a Level-1C (.L1C) product converted beforehand "
             "with NASA OBPG l2gen (raw L1A files cannot be converted inside this container)."
         )
+
+    if api == "v5" and has_crop(cfg.get("l1_kwargs")) and not v5_crop_supported(cfg):
+        return _v5_crop_error(cfg)
 
     raw_out_name = str(cfg.get("output_name") or "")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_out_name):
@@ -2102,7 +2212,19 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     pk.pop("external_mask", None)
     _pop_non_solver_kwargs(pk)
     normalize_rod_version(pk)
-    roi = build_v5_roi(dict(cfg.get("l1_kwargs") or {}))
+    l1_crop = dict(cfg.get("l1_kwargs") or {})
+    flips = ""
+    if has_crop(l1_crop):
+        flips = v5_native_flips(cfg)
+        if flips is None:
+            raise ValueError(_v5_crop_error(cfg))
+    roi = build_v5_roi(l1_crop, flips)
+    if roi:
+        print(
+            f"[polymer_job] v5 crop: native {_native_crop(l1_crop)} -> roi {roi} "
+            f"(axes flipped by the reader: {flips or 'none'})",
+            flush=True,
+        )
 
     sensor = effective_v4_sensor(cfg)
     call_kw: dict = {
