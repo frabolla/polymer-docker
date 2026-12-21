@@ -159,7 +159,7 @@ def estimate_job_disk_mb(cfg: dict) -> dict[str, float]:
     """Estimate output and cache disk requirements (MiB) for a single Polymer job."""
     src = Path(cfg.get("input", ""))
     api = resolve_api(cfg)
-    sensor = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
+    sensor = effective_v4_sensor(cfg)
     res_m = str(cfg.get("resolution") or "60")
     crop_scale = _crop_scale_factor(cfg, sensor, res_m)
     input_mb = _product_size_mb(src) if src.exists() else 0.0
@@ -256,7 +256,7 @@ def estimate_job_ram_mb(
 ) -> dict[str, float | int]:
     """Estimate peak physical RAM (MiB) for one Polymer subprocess."""
     api = resolve_api(cfg)
-    sensor = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
+    sensor = effective_v4_sensor(cfg)
     res_m = str(cfg.get("resolution") or "60")
     crop_scale = _crop_scale_factor(cfg, sensor, res_m)
     hw_cpus = max(1, os.cpu_count() or 1)
@@ -1667,7 +1667,7 @@ def inspect_job_preflight(cfg: dict) -> dict:
     """
     src = Path(cfg.get("input", ""))
     api = resolve_api(cfg)
-    sensor = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
+    sensor = effective_v4_sensor(cfg)
     errors: list[str] = []
     warnings: list[str] = []
     info: list[str] = [f"Sensor: {sensor} · API: {api}"]
@@ -2073,7 +2073,7 @@ def run(args) -> int:
     ram_stop_ev = _start_ram_watchdog(cfg.get("max_ram_gb"), args.result, args.run_id)
 
     api = resolve_api(cfg)
-    resolved = effective_v4_sensor(cfg) if api == "v4" else resolve_sensor(cfg)
+    resolved = effective_v4_sensor(cfg)
     print(f"[polymer_job] run-id  = {args.run_id or '-'}", flush=True)
     print(f"[polymer_job] input   = {cfg['input']}", flush=True)
     print(

@@ -189,10 +189,18 @@ class _SyntheticLevel1:
         yield block
 
 
+def _require_polymer_cython():
+    """Skip synthetic pipeline tests when Polymer Cython/v5 runtime deps are absent (lean CI)."""
+    try:
+        import polymer.polymer_main  # noqa: F401
+    except ImportError as exc:
+        pytest.skip(f"Polymer compiled runtime not available: {exc}")
+
+
 @pytest.mark.parametrize("sensor", V4_SENSORS)
 def test_v4_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str):
     """Run Polymer v4 end-to-end on a 6x6 synthetic water block for every v4 sensor."""
-    pytest.importorskip("polymer.polymer_main")
+    _require_polymer_cython()
     netCDF4 = pytest.importorskip("netCDF4")
 
     from polymer.v4.level2_nc import Level2_NETCDF
@@ -218,7 +226,7 @@ def test_v4_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str):
 @pytest.mark.parametrize("sensor", ["OLCI", "MERIS", "MODIS", "VIIRS", "SeaWiFS"])
 def test_v4_synthetic_ascii_all_sensors(tmp_path: Path, sensor: str):
     """Run Polymer v4 via Level1_ASCII on a synthetic CSV for each ASCII-supported sensor."""
-    pytest.importorskip("polymer.polymer_main")
+    _require_polymer_cython()
     netCDF4 = pytest.importorskip("netCDF4")
 
     from polymer.v4.level1_ascii import (
@@ -351,7 +359,7 @@ class _SyntheticFlagsReader:
 @pytest.mark.parametrize("sensor,platform,bands", V5_SENSORS, ids=[s[0] for s in V5_SENSORS])
 def test_v5_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str, platform: str, bands: list[int]):
     """Run Polymer v5 end-to-end on a 4x4 synthetic xarray.Dataset for every v5 sensor."""
-    pytest.importorskip("polymer.polymer_main")
+    _require_polymer_cython()
     xr = pytest.importorskip("xarray")
     pytest.importorskip("eoread")
     pytest.importorskip("eotools")
