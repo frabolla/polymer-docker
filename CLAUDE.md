@@ -46,9 +46,11 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   switch). Streaming uploads/downloads, serial/parallel batches with CPU
   balancing and batch ETA, **Quit Polymer** shutdown modal (with optional
   Docker Desktop & browser-tab close).
-- **Polymer API v4 + v5 support** (`polymer.main.run_atm_corr` and
-  `polymer.main_v5.run_polymer`), supporting `PACE_OCI`, `HYPSO`, and `OLCI` on v5,
-  plus v4 `Level1_NETCDF`, `Level1_ASCII` (`.csv`), `ECMWFT` ancillary for MSI,
+- **Polymer API v4 + v5 support** on upstream Polymer v5.0.0 (branch
+  `upgrade/polymer-v5.0.0`): v4 = `polymer.v4.main.run_atm_corr`, v5 =
+  `polymer.main.run_polymer`; v5 covers every GUI sensor (OLCI, MSI, MERIS,
+  MODIS, VIIRS, SeaWiFS, PRISMA, Landsat-8/9, HICO, PACE_OCI, HYPSO, EnMAP, SGLI,
+  VENUS, HawkEye) and is the default with API "auto". Plus v4 `Level1_NETCDF`, `Level1_ASCII` (`.csv`), `ECMWFT` ancillary for MSI,
   explicit `altitude` forwarding, all upstream `atm_model` / `metrics` /
   `absorption` / `bbopt` options, and configurable Level-2 `datasets` + `compress`.
 - **Masks Manager**: land handling (`mask` / `process` / `gsw` with configurable
@@ -72,10 +74,12 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
   ancillary_era5|postprocess_modis|shell|exec` and guided TUI submenu `c`),
   with safe host ↔ `/data/{input,output}` path mapping; Stage 2 of
   `docker/Dockerfile` also installs a `/usr/local/bin/polymer` wrapper.
-- **Reproducible builds**: multi-arch OCI digest pinned on
-  `mambaorg/micromamba:1.5-jammy`, explicit `@EXPLICIT` conda lockfile for
-  `linux-aarch64` (`docker/conda-linux-aarch64.lock`), and pinned `pyepr==1.2.0` +
-  FastAPI/Uvicorn/python-multipart versions.
+- **Builds**: multi-arch OCI digest pinned on `mambaorg/micromamba:1.5-jammy`,
+  conda envs from `docker/environment.{amd64,arm64}.yml`, pinned `pyepr==1.2.0` +
+  FastAPI/Uvicorn/python-multipart versions. HYGEOS packages (`hygeos-core`,
+  `eoread`, `eotools`, `luts`) are installed from PyPI within the version ranges
+  of `pyproject.toml`; the former `conda-linux-aarch64.lock` was dropped in the
+  v5 upgrade (exact pinning is an open item, review code UPG-04).
 
 **Verified working:**
 - CI `docker-build` workflow is green on `master`: runs `pytest docker/tests`,
@@ -113,10 +117,11 @@ Install/
   README.md / LEGGIMI.md     Installer guides (EN/IT)
 docker/
   Dockerfile                 Two stages. builder: apt git+make+build-essential,
-                             creates conda env (environment.yml on amd64,
-                             conda-linux-aarch64.lock + pyepr==1.2.0 on arm64),
-                             installs pinned fastapi/uvicorn/python-multipart and
-                             HYGEOS pixi.lock commits, compiles Cython modules.
+                             creates conda env (environment.amd64.yml, or
+                             environment.arm64.yml + pyepr==1.2.0 on arm64),
+                             installs HYGEOS PyPI packages + pinned
+                             fastapi/uvicorn/python-multipart, compiles Cython
+                             modules (meson).
                              final: runtime only (ca-certificates curl wget tini),
                              base image pinned by multi-arch OCI digest.
   docker-compose.yml         service "polymer"; 127.0.0.1:8501; binds
@@ -125,9 +130,9 @@ docker/
                              ${POLYMER_OUTPUT_DIR:-../data/output}. Optional
                              POLYMER_DNS override; shm_size 2gb; healthcheck on
                              /api/health.
-  conda-linux-aarch64.lock   @EXPLICIT conda-forge lockfile for linux-aarch64.
-  environment.arm64.yml      Input spec used to generate conda-linux-aarch64.lock;
-                             keep in sync with pyproject.toml & environment.yml.
+  environment.amd64.yml / environment.arm64.yml
+                             Conda env specs per architecture; keep in sync
+                             with pyproject.toml.
   Dockerfile.dockerignore    Trims build context (excludes data/, Install/, tests/).
   auxdata/common/            NASA k_no2.txt + k_o3_anderson.txt (eotools' URLs are
                              dead); seeded into /data/auxdata/static/common by
@@ -162,7 +167,10 @@ docker/
     sound.py                 chime_wav_bytes(): short success WAV in memory
     params_schema.py         Sensors (v4+v5), APIs, formats, masks, L2_FLAGS,
                              PARAM_GROUPS exposed via /api/bootstrap.
-    polymer_job.py           Subprocess runner (v4 run_atm_corr + v5 run_polymer).
+    polymer_job.py           Subprocess runner (v4 polymer.v4.main.run_atm_corr +
+                             v5 polymer.main.run_polymer). resolve_api(),
+                             _V5_EXPLICIT_READERS / _v5_level1_input(),
+                             prisma_l2c_companion(), _preflight().
                              effective_v4_sensor() + single-open Level1 lifecycle,
                              blocks_for_level1(), normalize_calib(), GSW/landmask,
                              load_external_mask() (.nc/.hdf/.h5/.tif/.npy) +
@@ -205,14 +213,24 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
 ## 4. Key technical decisions & gotchas
 
 - **Polymer APIs**:
-  - **v4** (`polymer.main.run_atm_corr(Level1, Level2)`): covers OLCI, MSI,
-    MERIS, MODIS, VIIRS, SeaWiFS, PRISMA, Landsat-8, HICO. Supports HDF4/NetCDF4,
-    external masks, rectangular regions, custom cloud thresholds, and GSW
-    `threshold` + `agg`.
-  - **v5** (`polymer.main_v5.run_polymer`): covers OLCI, PACE_OCI, HYPSO.
-    NetCDF4 output only (`outputs="tags"|"created_modified"|"all"|"named"`).
-    External masks, rectangular regions, custom GSW threshold, and disabling
-    cloud mask are v4-only (documented in UI and guarded in `_preflight`).
+  - **v4** (`polymer.v4.main.run_atm_corr(Level1, Level2)`, readers in
+    `polymer.v4.level1_*`): covers OLCI, MSI, MERIS, MODIS, VIIRS, SeaWiFS,
+    PRISMA, Landsat-8, HICO. Supports HDF4/NetCDF4, external masks, rectangular
+    regions, custom cloud thresholds, and GSW `threshold` + `agg`.
+  - **v5** (`polymer.main.run_polymer`, eoread v2 readers): covers all the v4
+    sensors plus PACE_OCI, HYPSO, EnMAP, SGLI, VENUS, HawkEye (L1C).
+    NetCDF4 output only (`outputs="tags"|"created_modified"|"all"|"named"`);
+    hyperspectral sensors default to `split_bands=False` (3D `rho_w(y, x,
+    bands)` + `flags`, handled by quicklook/GeoTIFF/ENVI). External masks,
+    rectangular regions, custom GSW threshold, and disabling cloud mask are
+    v4-only (documented in UI and guarded in `_preflight`).
+  - **API "auto"** (`resolve_api`, mirrored by `resolveEffectiveApi` /
+    `v4OnlyReason` in `app.js`: keep them in sync): v5 for every sensor,
+    PRISMA included; v4 only for v4-only inputs/options (CSV, SNAP NetCDF,
+    HDF4 output, ECMWFT, external mask, mask regions, v4 dataset presets or an
+    explicit `datasets` list). Missing meteo credentials never switch the API:
+    `_preflight` blocks the job instead. An explicit "v4"/"v5" always wins; the
+    UI shows "PRISMA: v5 recommended; v4 available" under the API selector.
 - **Single-open Level1 in `polymer_job.py`**: concrete `Level1_*` readers open
   files/ancillary/GSW in `__init__` and have no-op `__enter__`/`__exit__`.
   `run()` builds `l1` once (resolving `effective_v4_sensor` even when
@@ -228,17 +246,30 @@ VERSION                      "0.2.0" — read by app_version() (COPYd to /app/VE
   not the `DIR_POLYMER_*` names. The Dockerfile sets them to the bind-mounted
   `/data/auxdata/static` and `/data/ancillary`; unset, `DIR_STATIC` would fall
   back to the unmounted `/data/static` and v5 downloads would be lost.
-- **PACE OCI / HYPSO on v5**: `eoread.autodetect` cannot detect them, so
-  `_v5_level1_input()` opens them with their eoread reader;
-  `_pace_v5_compat()` fixes the pinned reader's string band coords, `height`
-  (-> `altitude`) and float watermask, and `_run_v5` passes `bands_l1=None`
-  (upstream `Params.__getattr__` raises KeyError). v5 has no built-in
-  climatologies: `_preflight` rejects ancillary `none`. Verified end to end on
-  a real PACE L1B crop with NASA ancillary (2026-12-18).
+- **Opening Level-1 products in v5**: `polymer.main.read_level1` picks the
+  eoread reader from the product name (`hygeos_core.geo.product_name`
+  patterns), which has no pattern for PRISMA, HYPSO, SGLI, EnMAP or NASA L1C
+  files, a PACE-OCI pattern without a reader, and a VENUS pattern that does not
+  match the distributed names. `_v5_level1_input()` therefore opens those with
+  the reader upstream uses in `tests/testcases.py` (`_V5_EXPLICIT_READERS`:
+  `eoread.readers.prisma.Level1_PRISMA`, `pace.Level1B_PACE_OCI`,
+  `hypso.Level1B_HYPSO`, `sgli.Level1B_SGLI`, `venus.Level1C_VENUS`,
+  `polymer.sensors.enmap.Level1B_EnMAP`, `eoread.readers.nasa.Level1_NASA`),
+  forwarding `chunks` and `level1_kwargs`, and hands the dataset to
+  `run_polymer`; OLCI, MSI, MERIS, OLI and HICO are passed as a Path.
+  `test_prisma_v5.py::test_read_level1_name_dispatch_regression` (run in CI
+  with hygeos-core) fails when hygeos-core changes this. v5 has no built-in
+  climatologies (only OLCI/MERIS embed meteo): `_preflight` rejects ancillary
+  `none`. The old `_pace_v5_compat()` workarounds for the pre-2.0 eoread PACE
+  reader were dropped; PACE end-to-end was verified on 2026-12-18 with that
+  older stack only, not yet with eoread 2.0.x.
 - **Auxiliary data (~1 GB, incl. `LUT.hdf`) is NOT baked in** — downloaded by
   the user via `aux_job.py` into `data/auxdata/`.
-- **PRISMA needs THREE things** (`polymer/level1_prisma.py`):
-  1. `PRS_L1_STD_OFFL_*.he5` + matching `PRS_L2C_STD_*.he5` in the same folder;
+- **PRISMA needs THREE things** (v4 `polymer/v4/level1_prisma.py`, v5
+  `eoread.readers.prisma`), checked by `_preflight` for both APIs:
+  1. `PRS_L1_STD_OFFL_*.he5` + matching `PRS_L2C_STD_*.he5` in the same folder
+     (v4: exact name only; v5: exact name, else a single `PRS_L2C_*` file with
+     the same acquisition start time — see `prisma_l2c_companion()`);
   2. NASA Earthdata or Copernicus ERA5 credentials (no built-in climatologies);
   3. `/data/ancillary/METEO` + `wget` (NASA) or `/data/ancillary/ERA5` + `cdsapi`
      (ERA5).
@@ -308,6 +339,12 @@ docker exec polymer-gui sh -lc 'cd /app && micromamba run -n polymer python poly
    combining `process_land` with `mask`/`gsw` are all implemented.)
 6. **macOS bind-mount perms**: bind mounts on macOS may not honour `chmod 700` on
    `data/config` (credential files still get `0600`).
+7. **PRISMA / PACE OCI / HYPSO / SGLI / VENUS on Polymer v5.0.0** (eoread 2.0.x
+   readers opened by `_v5_level1_input`): wiring is unit- and UI-tested, but no
+   real product has been processed yet. To do: the same PRISMA scene with v4
+   and v5 (NASA or ERA5), comparing `Rw<nm>` (v4) with `rho_w` (v5) on water
+   pixels and the LAND/CLOUD flags. Upstream itself skips its HYPSO v5 test
+   (the eoread reader fails on its L1C sample).
 
 ## 8. Git / workflow conventions
 

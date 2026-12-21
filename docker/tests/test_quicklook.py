@@ -320,3 +320,113 @@ def test_export_envi_lossless_and_header(tmp_path):
     np.testing.assert_allclose(cube[2], logchl, equal_nan=True)
     np.testing.assert_allclose(cube[3], lat, equal_nan=True)
     np.testing.assert_allclose(cube[4], lon, equal_nan=True)
+
+
+# PRISMA VNIR nominal wavelengths written by Polymer v5 as `bands` labels
+# (polymer.params.bands_prisma, used by prisma_bands_l1 / bands_rw).
+_PRISMA_V5_BANDS = [
+    406, 415, 423, 431, 438, 446, 453, 460, 468, 475,
+    482, 489, 497, 504, 512, 519, 527, 535, 542, 550,
+    559, 567, 575, 583, 592, 601, 609, 618, 627, 636,
+    645, 655, 664, 674, 684, 694, 703, 713, 723, 733,
+    744, 754, 764, 775, 785, 796, 806, 817, 827, 838,
+    849, 859, 870, 881, 892, 902, 913, 923, 934, 944,
+    956, 967, 977,
+]
+
+
+def _write_prisma_v5_l2(path, h=14, w=11):
+    """A Polymer v5 PRISMA Level-2 (split_bands=False): rho_w(y, x, bands) + flags."""
+    rng = np.random.default_rng(5)
+    nb = len(_PRISMA_V5_BANDS)
+    # Rotated swath (PRISMA scenes are not North-up).
+    yy, xx = np.meshgrid(np.arange(h), np.arange(w), indexing="ij")
+    lat = (45.6 - 0.002 * yy - 0.0008 * xx).astype("float32")
+    lon = (10.6 + 0.0009 * yy + 0.0025 * xx).astype("float32")
+    flags = np.zeros((h, w), dtype="uint16")
+    flags[0, :] = 1  # LAND
+    flags[1, :3] = 2  # CLOUD_BASE
+    rho_w = rng.random((h, w, nb), dtype="float32") * 0.05
+    rho_w[0, :, :] = np.nan  # land pixels
+    xr.Dataset(
+        data_vars={
+            "latitude": (("y", "x"), lat),
+            "longitude": (("y", "x"), lon),
+            "flags": (("y", "x"), flags, {
+                "flag_meanings": "LAND CLOUD_BASE L1_INVALID",
+                "flag_masks": np.array([1, 2, 4], dtype="uint16"),
+            }),
+            "rho_w": (("y", "x", "bands"), rho_w),
+            "cwav": (("bands",), (np.array(_PRISMA_V5_BANDS, dtype="float32") + 0.37)),
+            "Rnir": (("y", "x"), rng.random((h, w), dtype="float32")),
+            "logchl": (("y", "x"), rng.random((h, w), dtype="float32")),
+        },
+        coords={"bands": np.array(_PRISMA_V5_BANDS, dtype="int64")},
+        attrs={"sensor": "PRISMA", "split_bands": 0},
+    ).to_netcdf(path)
+    return str(path)
+
+
+def test_prisma_v5_quicklook_rgb_flags_and_north_up(tmp_path):
+    p = _write_prisma_v5_l2(tmp_path / "PRS_L1_STD_OFFL_x.he5.polymer.nc")
+
+    # The RGB composite picks the nearest PRISMA bands in the 3D rho_w cube.
+    ds = xr.open_dataset(p)
+    try:
+        assert int(quicklook._find_band_var(ds, quicklook._RW_PREFIXES, 665)["bands"]) == 664
+        assert int(quicklook._find_band_var(ds, quicklook._RW_PREFIXES, 443)["bands"]) == 446
+    finally:
+        ds.close()
+
+    png = tmp_path / "rgb.png"
+    assert quicklook.make_png(p, str(png)) == quicklook.i18n.t("quicklook.rgb")
+    assert png.stat().st_size > 0
+
+    png_flags = tmp_path / "flags.png"
+    assert "flags" in quicklook.make_flags_png(p, str(png_flags))
+    assert png_flags.stat().st_size > 0
+
+    pytest.importorskip("scipy")
+    png_n = tmp_path / "rgb_north.png"
+    quicklook.make_png(p, str(png_n), north_up=True)
+    assert png_n.stat().st_size > 0
+    png_fn = tmp_path / "flags_north.png"
+    quicklook.make_flags_png(p, str(png_fn), north_up=True)
+    assert png_fn.stat().st_size > 0
+
+
+def test_prisma_v5_envi_export_keeps_every_band(tmp_path):
+    p = _write_prisma_v5_l2(tmp_path / "prisma_v5.nc")
+    bin_p, hdr_p, names = quicklook.export_envi(p, str(tmp_path / "prisma_v5.envi"))
+    rw_names = [n for n in names if n.startswith("rho_w")]
+    assert rw_names == [f"rho_w{b}" for b in _PRISMA_V5_BANDS]
+    assert {"flags", "logchl", "Rnir", "latitude", "longitude"} <= set(names)
+    assert "cwav" not in names
+
+    hdr = hdr_p.read_text(encoding="utf-8")
+    assert f"bands   = {len(names)}" in hdr
+    # ENVI wavelengths come from the actual central wavelengths (cwav).
+    assert "406.37" in hdr and "977.37" in hdr
+
+    # Lossless: the cube round-trips bit for bit (BSQ float32).
+    raw = np.fromfile(bin_p, dtype="<f4").reshape(len(names), 14, 11)
+    ds = xr.open_dataset(p)
+    try:
+        idx = names.index("rho_w664")
+        ref = ds["rho_w"].sel(bands=664).values
+        np.testing.assert_array_equal(raw[idx], ref)
+    finally:
+        ds.close()
+
+
+def test_prisma_v5_geotiff_multiband(tmp_path):
+    rasterio = pytest.importorskip("rasterio")
+    pytest.importorskip("scipy")
+    p = _write_prisma_v5_l2(tmp_path / "prisma_v5.nc")
+    tif = tmp_path / "prisma_v5.tif"
+    names = quicklook.export_geotiff_multiband(p, str(tif))
+    assert [n for n in names if n.startswith("rho_w")] == [f"rho_w{b}" for b in _PRISMA_V5_BANDS]
+    assert "flags" in names
+    with rasterio.open(str(tif)) as src:
+        assert src.crs.to_epsg() == 4326
+        assert src.count == len(names)

@@ -68,6 +68,7 @@ def test_preflight_api_sensor_compatibility(tmp_path, monkeypatch):
     # PRISMA and MSI are now supported in Polymer v5.0.0!
     prisma = tmp_path / "PRS_L1_STD_OFFL_test.he5"
     prisma.write_bytes(b"x")
+    (tmp_path / "PRS_L2C_STD_test.he5").write_bytes(b"x")
     assert pj._preflight({"input": str(prisma), "sensor": "PRISMA", "api": "v5", "ancillary": "NASA"}) is None
 
     msi = tmp_path / "S2A_MSIL1C.SAFE"
@@ -653,7 +654,7 @@ def test_preflight_v5_named_outputs_validation(tmp_path, monkeypatch):
     mod_v5.run_polymer = fake_run_polymer
     monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
     monkeypatch.setitem(sys.modules, "polymer.main", mod_v5)
-    monkeypatch.setattr(pj, "_v5_level1_input", lambda cfg, chunks=None: cfg["input"])
+    monkeypatch.setattr(pj, "_v5_level1_input", lambda cfg, chunks=None, level1_kwargs=None: cfg["input"])
     pj._run_v5(
         {
             "input": str(pace),
@@ -1186,7 +1187,7 @@ def test_v5_era5_preflight_token_warning_and_auto_ancillary(tmp_path, monkeypatc
     monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
     monkeypatch.setitem(sys.modules, "polymer.main", mod_v5)
     monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
-    monkeypatch.setattr(pj, "_v5_level1_input", lambda cfg, chunks=None: cfg["input"])
+    monkeypatch.setattr(pj, "_v5_level1_input", lambda cfg, chunks=None, level1_kwargs=None: cfg["input"])
     pj._run_v5({"input": str(pace), "output_dir": str(tmp_path), "ancillary": "auto"}, {})
     assert "ancillary" in captured and captured["ancillary"] is None
 

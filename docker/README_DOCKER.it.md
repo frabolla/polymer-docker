@@ -131,8 +131,8 @@ Nella pagina **Preparazione** (una volta sola):
 2. Apri **Nuova correzione** e segui i cinque passi; un riepilogo laterale
    mostra le impostazioni effettive e cosa resta da sistemare:
    1. **Scene** — seleziona un prodotto, o più prodotti per un lotto.
-   2. **Sensore e meteo** — sensore e API di Polymer (`auto` li rileva; per
-      **PRISMA** / **HICO** sceglili a mano), formato di output (`NetCDF4`
+   2. **Sensore e meteo** — sensore e API di Polymer (`auto` li rileva, PRISMA
+      compreso; per **HICO** sceglilo a mano), formato di output (`NetCDF4`
       predefinito, `HDF4` in v4, più esportazione **ENVI** georeferenziata senza
       perdite facoltativa), fonte dei dati meteo, preset dell'algoritmo e nome
       dell'output.
@@ -210,10 +210,17 @@ cartella viene montata in lettura e scrittura nel container.
 - L'immagine si costruisce nativa per `linux/amd64` e `linux/arm64` da
   `docker/environment.amd64.yml` e `docker/environment.arm64.yml` (installando
   i pacchetti PyPI ufficiali HYGEOS per Polymer v5.0.0).
-- **PRISMA in v4 richiede due file** (`PRS_L1_STD_OFFL_*.he5` **e** `PRS_L2C_STD_*.he5`,
-  stesso nome, entrambi in `data/input/`) **e** un account NASA Earthdata /
-  Copernicus CDS per i dati meteo. L'interfaccia controlla entrambi e non parte
-  altrimenti, indicando cosa manca.
+- **PRISMA richiede due file** (`PRS_L1_STD_OFFL_*.he5` **e** `PRS_L2C_STD_*.he5`,
+  stesso nome, entrambi in `data/input/`; con la v5 è accettato anche un unico
+  file `PRS_L2C_*` con la stessa ora di acquisizione) **e** un account NASA
+  Earthdata / Copernicus CDS per i dati meteo, sia in v4 sia in v5.
+  L'interfaccia controlla entrambi e non parte altrimenti, indicando cosa manca
+  (non cambia mai API per aggirare il problema).
+- **PRISMA e l'API di Polymer:** con `auto` PRISMA usa la **v5** (consigliata,
+  indicata sotto il selettore API); scegli **v4** esplicitamente per usare la
+  catena legacy. `auto` passa alla v4 solo se è selezionata un'opzione
+  disponibile solo in v4 (output HDF4, maschere esterne/personalizzate, preset
+  dataset v4), e l'interfaccia indica quale.
 - MODIS/VIIRS/SeaWiFS/HawkEye richiedono file **Level-1C** già preparati con `l2gen` (NASA
   OBPG), non incluso qui.
 - L'interfaccia supporta sia l'**API v5.0.0** di Polymer (`run_polymer`,
@@ -225,7 +232,9 @@ cartella viene montata in lettura e scrittura nel container.
   CSV ASCII, SNAP NetCDF, HDF4, `ECMWFT` integrato Sentinel-2 e maschere esterne).
 - **Stato di validazione dei sensori:** al momento **PRISMA** è l'unico sensore
   validato end-to-end tramite questa GUI Docker (almeno due correzioni
-  atmosferiche su immagini reali verificate con un esperto di telerilevamento).
+  atmosferiche su immagini reali verificate con un esperto di telerilevamento),
+  con l'API **v4**; PRISMA su v5.0.0 non è ancora stato verificato su immagini
+  reali.
   Tutti gli altri sensori restano disponibili nell'interfaccia, ma non hanno
   ancora completato questa verifica (vedi la tabella in
   [`README.md`](../README.md#notes-and-limits)).

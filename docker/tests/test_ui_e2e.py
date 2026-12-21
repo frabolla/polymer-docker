@@ -58,6 +58,7 @@ res.write_text(json.dumps({"rc": 0, "output": str(out)}))
 OLCI = "S3A_OL_1_EFR____20240612T094512_20240612T094812_20240613T143210_0179_113_350_2160_PS1_O_NT_003.SEN3"
 MSI = "S2B_MSIL1C_20240701T101559_N0510_R065_T32TQQ_20240701T121800.SAFE"
 FAILING = "S3B_OL_1_EFR____FAIL_TEST.SEN3"
+PRISMA = "PRS_L1_STD_OFFL_20210721102700_20210721102705_0001.he5"
 
 
 def _free_port() -> int:
@@ -442,6 +443,41 @@ def test_profiles_roundtrip_after_reset(page):
     page.wait_for_timeout(400)
     assert _api(page, "/api/profiles")["profiles"] == []
     page.keyboard.press("Escape")
+
+
+def test_prisma_api_note_and_v4_fallback_reason(page, app):
+    inp = app["root"] / "input"
+    (inp / PRISMA).write_bytes(b"x")
+    (inp / PRISMA.replace("PRS_L1_STD_OFFL_", "PRS_L2C_STD_", 1)).write_bytes(b"x")
+    page.locator('[data-action="form-reset"]').click()
+    _confirm(page)
+    page.reload()
+    page.wait_for_selector(".nav-item.active")
+    _go(page, "#/run/scenes")
+    page.locator(f'input[data-product="{PRISMA}"]').check()
+    _go(page, "#/run/essentials")
+    note = "PRISMA: Polymer v5 recommended"
+    page.wait_for_selector("#f-api")
+    field = page.locator(".field:has(#f-api)")
+    assert note in field.inner_text()
+    assert "auto → v5" in page.locator("#summary-mount").inner_text()
+
+    # A v4-only option under Auto: the note explains why PRISMA goes to v4.
+    page.select_option("#f-fmt", "hdf4")
+    page.wait_for_timeout(300)
+    assert "will run with Polymer v4" in field.inner_text()
+    assert "HDF4 output" in field.inner_text()
+
+    # Explicit v4 stays available for PRISMA (no fallback message then).
+    page.select_option("#f-fmt", "netcdf4")
+    page.select_option("#f-api", "v4")
+    page.wait_for_timeout(300)
+    field = page.locator(".field:has(#f-api)")
+    assert note in field.inner_text()
+    assert "will run with Polymer v4" not in field.inner_text()
+    page.select_option("#f-api", "auto")
+    page.wait_for_timeout(300)
+    assert note in page.locator(".field:has(#f-api)").inner_text()
 
 
 def test_quit_writes_shutdown_request(page, app):

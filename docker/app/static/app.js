@@ -690,21 +690,46 @@
     });
   }
 
-  function hasV4OnlyOption({ prodName = "", sensor = "auto", ancillary = "", outName = "" } = {}) {
+  // Why "auto" must fall back to Polymer v4 ("" = it does not). Mirrors
+  // polymer_job.resolve_api: keep the two in sync. PRISMA has no special case:
+  // like every v5-capable sensor it uses v5 unless one of these applies.
+  function v4OnlyReason({ prodName = "", sensor = "auto", ancillary = "", outName = "" } = {}) {
     const f = state.f;
     const lowName = String(prodName || "").toLowerCase();
     const lowSensor = String(sensor || "auto").toLowerCase();
-    if (lowName.endsWith(".csv")) return true;
-    if (lowName.endsWith(".nc") && ["", "auto", "olci", "meris", "msi"].includes(lowSensor)) return true;
-    if (String(f.fmt || "netcdf4").toLowerCase() === "hdf4") return true;
-    if (String(outName || "").toLowerCase().endsWith(".hdf")) return true;
-    if (String(ancillary || "").toLowerCase() === "ecmwft") return true;
-    if ((f.externalMaskPath || "").trim()) return true;
-    if ((f.customMaskRegions || []).length > 0) return true;
+    if (lowName.endsWith(".csv")) return "input";
+    if (lowName.endsWith(".nc") && ["", "auto", "olci", "meris", "msi"].includes(lowSensor)) return "input";
+    if (String(f.fmt || "netcdf4").toLowerCase() === "hdf4") return "hdf4";
+    if (String(outName || "").toLowerCase().endsWith(".hdf")) return "hdf4";
+    if (String(ancillary || "").toLowerCase() === "ecmwft") return "ecmwft";
+    if ((f.externalMaskPath || "").trim()) return "external_mask";
+    if ((f.customMaskRegions || []).length > 0) return "regions";
     const v4Preset = String((f.paramValues && f.paramValues.v4_dataset_preset) || "default").trim().toLowerCase();
-    if (v4Preset && v4Preset !== "default") return true;
-    if (String((f.paramValues && f.paramValues.datasets) || "").trim()) return true;
-    return false;
+    if (v4Preset && v4Preset !== "default") return "datasets";
+    if (String((f.paramValues && f.paramValues.datasets) || "").trim()) return "datasets";
+    return "";
+  }
+
+  function hasV4OnlyOption(args = {}) {
+    return Boolean(v4OnlyReason(args));
+  }
+
+  // Note shown under the API selector when PRISMA scenes are selected.
+  function prismaApiNoteHtml() {
+    const f = state.f;
+    if (!hasAnySelectedSensor("PRISMA")) return "";
+    let html = `<span class="help help-accent">${esc(t("process.prisma_api_note"))}</span>`;
+    if (f.api === "auto") {
+      const reason = v4OnlyReason({
+        sensor: "PRISMA",
+        ancillary: f.ancillary,
+        outName: f.outputName,
+      });
+      if (reason) {
+        html += `<span class="help">${esc(t("process.prisma_api_v4_forced", { reason: t(`process.v4_reason.${reason}`) }))}</span>`;
+      }
+    }
+    return html;
   }
 
   function resolveEffectiveApi({ prodName = "", sensor = "auto", rawApi = "auto", ancillary = "", outName = "" } = {}) {
@@ -2767,6 +2792,7 @@
               ${sc.APIS.map((a) => `<option value="${esc(a)}"${f.api === a ? " selected" : ""}>${esc(apiLabel(a))}</option>`).join("")}
             </select>
             <span class="help">${esc(t("process.api_help"))}</span>
+            ${prismaApiNoteHtml()}
             ${effApi === "v5" ? `<span class="help help-accent">${esc(t("process.v5_hint"))}</span>` : ""}
           </div>
           <div class="field">

@@ -1,0 +1,322 @@
+"""PRISMA on Polymer v5 (and the other explicitly opened v5 Level-1 readers).
+
+Covers the API choice for PRISMA, the explicit eoread readers used instead of
+polymer.main.read_level1, the L2C companion preflight for both APIs and the v4
+reader when v4 is chosen explicitly. Polymer and eoread are replaced by fake
+modules, so no scientific stack is needed (the name-dispatch regression test at
+the end runs only where hygeos-core is installed, e.g. in the container image).
+"""
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+import polymer_job as pj
+
+L1_NAME = "PRS_L1_STD_OFFL_20210721102700_20210721102705_0001.he5"
+L2C_NAME = "PRS_L2C_STD_20210721102700_20210721102705_0001.he5"
+
+
+def _prisma(tmp_path, l2c=True, creds=True, monkeypatch=None, **extra):
+    l1 = tmp_path / L1_NAME
+    l1.write_bytes(b"x")
+    if l2c:
+        (tmp_path / L2C_NAME).write_bytes(b"x")
+    if monkeypatch is not None:
+        monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: creds)
+        monkeypatch.setattr(pj, "_has_cds_credentials", lambda: False)
+        monkeypatch.setattr(pj, "_has_meteo_credentials", lambda: creds)
+    return {"input": str(l1), "sensor": "auto", "api": "auto", "ancillary": "auto", **extra}
+
+
+# --------------------------------------------------------------- API selection
+def test_prisma_auto_uses_v5():
+    cfg = {"input": f"/data/input/{L1_NAME}", "sensor": "auto", "api": "auto"}
+    assert pj.resolve_sensor(cfg) == "prisma"
+    assert pj.resolve_api(cfg) == "v5"
+    assert pj.resolve_api({**cfg, "sensor": "PRISMA"}) == "v5"
+    assert pj.resolve_api({**cfg, "ancillary": "ERA5"}) == "v5"
+
+
+def test_prisma_explicit_api_choice_wins():
+    cfg = {"input": f"/data/input/{L1_NAME}", "sensor": "PRISMA"}
+    assert pj.resolve_api({**cfg, "api": "v4"}) == "v4"
+    assert pj.resolve_api({**cfg, "api": "v5"}) == "v5"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"fmt": "hdf4"},
+        {"output_name": "prisma_out.hdf"},
+        {"external_mask_path": "/data/auxdata/masks/m.npy"},
+        {"custom_mask_regions": [{"sline": 0, "eline": 10, "scol": 0, "ecol": 10}]},
+        {"polymer_kwargs": {"v4_dataset_preset": "all"}},
+        {"polymer_kwargs": {"datasets": ["Rw", "bitmask"]}},
+    ],
+)
+def test_prisma_auto_falls_back_to_v4_only_for_v4_only_options(extra):
+    cfg = {"input": f"/data/input/{L1_NAME}", "sensor": "auto", "api": "auto", **extra}
+    assert pj.resolve_api(cfg) == "v4"
+
+
+def test_prisma_without_credentials_is_blocked_not_sent_to_v4(tmp_path, monkeypatch):
+    cfg = _prisma(tmp_path, creds=False, monkeypatch=monkeypatch)
+    assert pj.resolve_api(cfg) == "v5"  # no silent fallback to v4
+    err = pj._preflight(cfg)
+    assert err and "NASA Earthdata" in err and "v4 and v5" in err
+    # Same block when v4 is chosen explicitly: v4 PRISMA needs meteo data too.
+    err_v4 = pj._preflight({**cfg, "api": "v4"})
+    assert err_v4 and "v4 and v5" in err_v4
+
+
+def test_prisma_v5_preflight_ok_with_credentials_and_l2c(tmp_path, monkeypatch):
+    cfg = _prisma(tmp_path, monkeypatch=monkeypatch)
+    assert pj._preflight(cfg) is None
+    assert pj._preflight({**cfg, "api": "v4"}) is None
+
+
+# --------------------------------------------------------------- L2C companion
+@pytest.mark.parametrize("api", ["v4", "v5"])
+def test_prisma_missing_l2c_blocked_for_both_apis(tmp_path, monkeypatch, api):
+    cfg = _prisma(tmp_path, l2c=False, monkeypatch=monkeypatch, api=api)
+    err = pj._preflight(cfg)
+    assert err and "L2C companion" in err and L2C_NAME in err
+
+
+def test_prisma_l2c_lookup_matches_each_reader(tmp_path):
+    l1 = tmp_path / L1_NAME
+    l1.write_bytes(b"x")
+    assert pj.prisma_l2c_companion(l1, "v5") is None
+    assert pj.prisma_l2c_companion(l1, "v4") is None
+
+    # A renamed L2C with the same acquisition start time: eoread (v5) finds it,
+    # polymer.v4.level1_prisma (exact name only) does not.
+    other = tmp_path / "PRS_L2C_STD_20210721102700_20210721102705_0001_copy.he5"
+    other.write_bytes(b"x")
+    assert pj.prisma_l2c_companion(l1, "v5") == other
+    assert pj.prisma_l2c_companion(l1, "v4") is None
+
+    exact = tmp_path / L2C_NAME
+    exact.write_bytes(b"x")
+    assert pj.prisma_l2c_companion(l1, "v5") == exact
+    assert pj.prisma_l2c_companion(l1, "v4") == exact
+
+
+def test_prisma_v5_timestamp_fallback_is_not_ambiguous(tmp_path):
+    l1 = tmp_path / L1_NAME
+    l1.write_bytes(b"x")
+    for suffix in ("a", "b"):
+        (tmp_path / f"PRS_L2C_STD_20210721102700_20210721102705_{suffix}.he5").write_bytes(b"x")
+    assert pj.prisma_l2c_companion(l1, "v5") is None  # two candidates: none chosen
+
+
+def test_prisma_v5_preflight_accepts_timestamp_matched_l2c(tmp_path, monkeypatch):
+    cfg = _prisma(tmp_path, l2c=False, monkeypatch=monkeypatch)
+    (tmp_path / "PRS_L2C_STD_20210721102700_20210721102705_9999.he5").write_bytes(b"x")
+    assert pj._preflight(cfg) is None  # v5 (auto)
+    err = pj._preflight({**cfg, "api": "v4"})
+    assert err and "exact name" in err
+
+
+def test_prisma_l2_file_selected_as_input(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "_has_meteo_credentials", lambda: True)
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    l2c = tmp_path / L2C_NAME
+    l2c.write_bytes(b"x")
+    err = pj._preflight({"input": str(l2c), "sensor": "auto", "ancillary": "NASA"})
+    assert err and "Level-1" in err
+
+
+# --------------------------------------------------------------- v5 readers
+EXPECTED_V5_READERS = {
+    "prisma": ("eoread.readers.prisma", "Level1_PRISMA"),
+    "pace_oci": ("eoread.readers.pace", "Level1B_PACE_OCI"),
+    "hypso": ("eoread.readers.hypso", "Level1B_HYPSO"),
+    "sgli": ("eoread.readers.sgli", "Level1B_SGLI"),
+    "venus": ("eoread.readers.venus", "Level1C_VENUS"),
+    "enmap": ("polymer.sensors.enmap", "Level1B_EnMAP"),
+    "modis": ("eoread.readers.nasa", "Level1_NASA"),
+    "viirs": ("eoread.readers.nasa", "Level1_NASA"),
+    "seawifs": ("eoread.readers.nasa", "Level1_NASA"),
+    "hawkeye": ("eoread.readers.nasa", "Level1_NASA"),
+}
+
+
+def test_v5_reader_table():
+    for sensor, reader in EXPECTED_V5_READERS.items():
+        assert pj.v5_level1_reader(sensor) == reader, sensor
+    for sensor in ("olci", "msi", "meris", "landsat8", "hico", "auto", ""):
+        assert pj.v5_level1_reader(sensor) is None, sensor
+
+
+def _install_fake_reader(monkeypatch, module_name, class_name, calls):
+    class FakeReader:
+        def __new__(cls, path, **kw):
+            calls.append((class_name, Path(path), kw))
+            return {"opened_by": class_name}
+
+    mod = types.ModuleType(module_name)
+    setattr(mod, class_name, FakeReader)
+    parts = module_name.split(".")
+    for i in range(1, len(parts)):
+        parent = ".".join(parts[:i])
+        if parent not in sys.modules:
+            monkeypatch.setitem(sys.modules, parent, types.ModuleType(parent))
+    monkeypatch.setitem(sys.modules, module_name, mod)
+
+
+@pytest.mark.parametrize(
+    "sensor,fname",
+    [
+        ("PRISMA", L1_NAME),
+        ("PACE_OCI", "PACE_OCI.20250430T130447.L1B.V3.nc"),
+        ("HYPSO", "vancouver_2022-07-30_1825Z-l1b.nc"),
+        ("SGLI", "GC1SG1_201912050159F05712_1BSG_VNRDQ_1007.h5"),
+        ("VENUS", "VENUS-XS_20230116-112657-000_L1C_VILAINE_C_V3-1"),
+    ],
+)
+def test_v5_level1_input_opens_explicit_reader(monkeypatch, sensor, fname):
+    module_name, class_name = EXPECTED_V5_READERS[sensor.lower()]
+    calls = []
+    _install_fake_reader(monkeypatch, module_name, class_name, calls)
+    cfg = {"input": f"/data/input/{fname}", "sensor": sensor}
+    ds = pj._v5_level1_input(cfg, chunks=500, level1_kwargs={"verbose": True})
+    assert ds == {"opened_by": class_name}
+    assert calls == [(class_name, Path(cfg["input"]), {"chunks": 500, "verbose": True})]
+
+
+def test_v5_level1_input_prisma_autodetected(monkeypatch):
+    calls = []
+    _install_fake_reader(monkeypatch, "eoread.readers.prisma", "Level1_PRISMA", calls)
+    ds = pj._v5_level1_input({"input": f"/data/input/{L1_NAME}", "sensor": "auto"})
+    assert ds == {"opened_by": "Level1_PRISMA"}
+    assert calls[0][2] == {}  # no chunks: reader default
+
+
+@pytest.mark.parametrize(
+    "sensor,fname",
+    [
+        ("OLCI", "S3A_OL_1_EFR____20160720T093226_20160720T093526_20241003T153523_0179_006_307_1980_MAR_R_NT_004.SEN3"),
+        ("MSI", "S2B_MSIL1C_20250320T104639_N0511_R051_T31UDS_20250320T142408.SAFE"),
+        ("HICO", "H2014069115230.L1B_ISS.nc"),
+    ],
+)
+def test_v5_level1_input_path_for_name_dispatched_sensors(sensor, fname):
+    cfg = {"input": f"/data/input/{fname}", "sensor": sensor}
+    assert pj._v5_level1_input(cfg, chunks=500) == Path(cfg["input"])
+
+
+def _fake_run_polymer(monkeypatch, captured):
+    mod_v5 = types.ModuleType("polymer.main")
+
+    def fake_run_polymer(level1, **kw):
+        captured["level1"] = level1
+        captured.update(kw)
+        return Path("/data/output/out.nc")
+
+    mod_v5.run_polymer = fake_run_polymer
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.main", mod_v5)
+
+
+def test_run_v5_prisma_passes_opened_dataset(tmp_path, monkeypatch):
+    calls, captured = [], {}
+    _install_fake_reader(monkeypatch, "eoread.readers.prisma", "Level1_PRISMA", calls)
+    _fake_run_polymer(monkeypatch, captured)
+    pj._run_v5(
+        {
+            "input": f"/data/input/{L1_NAME}",
+            "sensor": "auto",
+            "output_dir": str(tmp_path),
+            "ancillary": "none",
+            "l1_kwargs": {"sline": 100, "eline": 400, "scol": 50, "ecol": -1},
+            "v5_kwargs": {"chunks": 256},
+        },
+        {},
+    )
+    assert captured["level1"] == {"opened_by": "Level1_PRISMA"}
+    assert calls[0][2] == {"chunks": 256}
+    # Crop -> v5 roi on the eoread (y, x) dims; split_bands left to the
+    # sensor default (False for hyperspectral PRISMA).
+    assert captured["roi"] == {"y": slice(100, 400), "x": slice(50, None)}
+    assert captured["split_bands"] is None
+    assert "level1_kwargs" not in captured  # ignored by run_polymer for datasets
+
+
+def test_run_v5_msi_keeps_path_and_level1_kwargs(tmp_path, monkeypatch):
+    captured = {}
+    _fake_run_polymer(monkeypatch, captured)
+    src = "/data/input/S2B_MSIL1C_20250320T104639_N0511_R051_T31UDS_20250320T142408.SAFE"
+    pj._run_v5(
+        {"input": src, "sensor": "MSI", "resolution": "20", "output_dir": str(tmp_path), "ancillary": "none"},
+        {},
+    )
+    assert captured["level1"] == Path(src)
+    assert captured["level1_kwargs"] == {"resolution": 20}
+
+
+# --------------------------------------------------------------- v4 reader
+def test_prisma_explicit_v4_uses_v4_reader(monkeypatch):
+    calls = []
+
+    class FakeV4Reader:
+        def __init__(self, path, **kw):
+            calls.append((path, kw))
+
+    for name in ("polymer", "polymer.v4"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    lvl1 = types.ModuleType("polymer.v4.level1")
+    lvl1.Level1 = object
+    prisma_v4 = types.ModuleType("polymer.v4.level1_prisma")
+    prisma_v4.Level1_PRISMA = FakeV4Reader
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1", lvl1)
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1_prisma", prisma_v4)
+
+    cfg = {"input": f"/data/input/{L1_NAME}", "sensor": "auto", "api": "v4", "ancillary": "none"}
+    assert pj.resolve_api(cfg) == "v4"
+    l1 = pj.build_level1(cfg)
+    assert isinstance(l1, FakeV4Reader)
+    assert calls and calls[0][0] == cfg["input"]
+
+
+# --------------------------------------------------------------- UPG-01 regression
+NAME_DISPATCH_CASES = [
+    # (sensor, real product name, dispatched by read_level1?)
+    ("prisma", L1_NAME, False),
+    ("pace_oci", "PACE_OCI.20250430T130447.L1B.V3.nc", False),
+    ("hypso", "vancouver_2022-07-30_1825Z-l1b.nc", False),
+    ("sgli", "GC1SG1_201912050159F05712_1BSG_VNRDQ_1007.h5", False),
+    ("venus", "VENUS-XS_20230116-112657-000_L1C_VILAINE_C_V3-1", False),
+    ("olci", "S3A_OL_1_EFR____20160720T093226_20160720T093526_20241003T153523_0179_006_307_1980_MAR_R_NT_004.SEN3", True),
+    ("msi", "S2B_MSIL1C_20250320T104639_N0511_R051_T31UDS_20250320T142408.SAFE", True),
+    ("meris", "ENV_ME_1_RRG____20071102T084033_20071102T092429_________________2636_063_050______DSI_R_NT____.SEN3", True),
+    ("hico", "H2014069115230.L1B_ISS.nc", True),
+    ("landsat8", "LC08_L1TP_044034_20250620_20250627_02_T1", True),
+]
+
+
+def _read_level1_dispatches(name: str) -> bool:
+    """What polymer.main.read_level1 does with the name before opening any file."""
+    from hygeos_core.geo.product_name import get_pattern
+
+    try:
+        pattern = get_pattern(Path(name).stem)
+    except Exception:
+        return False  # "No pattern matches product ID"
+    reader = pattern.get("reader")
+    # read_level1 asserts the reader then calls reader.split(): a NaN cell
+    # (PACE-OCI row without reader) passes the assert and fails on split().
+    return isinstance(reader, str) and bool(reader.strip()) and reader.strip() != "_"
+
+
+@pytest.mark.parametrize("sensor,name,dispatched", NAME_DISPATCH_CASES)
+def test_read_level1_name_dispatch_regression(sensor, name, dispatched):
+    pytest.importorskip("hygeos_core.geo.product_name")
+    assert _read_level1_dispatches(name) is dispatched, (
+        f"hygeos-core now {'dispatches' if not dispatched else 'rejects'} {name}: "
+        "review _V5_EXPLICIT_READERS"
+    )
+    # Every product that read_level1 cannot dispatch must be opened explicitly.
+    assert (pj.v5_level1_reader(sensor) is not None) is (not dispatched)

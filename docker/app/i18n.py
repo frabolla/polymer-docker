@@ -915,6 +915,20 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "{n} product(s) selected",
         "it": "{n} prodotti selezionati",
     },
+    "process.prisma_api_note": {
+        "en": "PRISMA: Polymer v5 recommended (default with Auto); v4 still available.",
+        "it": "PRISMA: Polymer v5 consigliata (predefinita con Automatico); v4 disponibile.",
+    },
+    "process.prisma_api_v4_forced": {
+        "en": "PRISMA will run with Polymer v4 because a v4-only option is selected ({reason}).",
+        "it": "PRISMA userà Polymer v4 perché è selezionata un'opzione disponibile solo in v4 ({reason}).",
+    },
+    "process.v4_reason.hdf4": {"en": "HDF4 output", "it": "output HDF4"},
+    "process.v4_reason.ecmwft": {"en": "ECMWFT ancillary", "it": "dati meteo ECMWFT"},
+    "process.v4_reason.external_mask": {"en": "external mask", "it": "maschera esterna"},
+    "process.v4_reason.regions": {"en": "custom mask regions", "it": "regioni di maschera personalizzate"},
+    "process.v4_reason.datasets": {"en": "v4 dataset selection", "it": "selezione dataset v4"},
+    "process.v4_reason.input": {"en": "v4-only input format", "it": "formato di input solo v4"},
     "process.v5_hint": {
         "en": "Uses Polymer v5.0.0 pipeline (xarray/dask; supports all 15 sensors, NASA & ERA5 ancillary, NetCDF4 output).",
         "it": "Usa la pipeline Polymer v5.0.0 (xarray/dask; supporta tutti i 15 sensori, dati meteo NASA ed ERA5, output NetCDF4).",

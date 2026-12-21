@@ -111,6 +111,21 @@ _V5_SUPPORTED_SENSORS = {
 }
 _V5_EMBEDDED_METEO_SENSORS = {"olci", "meris"}
 _V5_NASA_L1C_SENSORS = {"modis", "viirs", "seawifs", "hawkeye"}
+# Polymer v5 Level-1 readers opened explicitly, as in upstream tests/testcases.py.
+# polymer.main.read_level1 picks the eoread reader from the product name via
+# hygeos_core.geo.product_name, which has no pattern for PRISMA, HYPSO, SGLI,
+# EnMAP or the NASA L1C files, a PACE-OCI pattern without a reader (read_level1
+# then fails on it), and a VENUS pattern that does not match the distributed
+# names. Every other v5 sensor (OLCI, MSI, MERIS, OLI, HICO) is passed as a Path.
+_V5_EXPLICIT_READERS: dict[str, tuple[str, str]] = {
+    "prisma": ("eoread.readers.prisma", "Level1_PRISMA"),
+    "pace_oci": ("eoread.readers.pace", "Level1B_PACE_OCI"),
+    "hypso": ("eoread.readers.hypso", "Level1B_HYPSO"),
+    "sgli": ("eoread.readers.sgli", "Level1B_SGLI"),
+    "venus": ("eoread.readers.venus", "Level1C_VENUS"),
+    "enmap": ("polymer.sensors.enmap", "Level1B_EnMAP"),
+    **{s: ("eoread.readers.nasa", "Level1_NASA") for s in _V5_NASA_L1C_SENSORS},
+}
 # Mirrors polymer.main.TagOutputs so OLCI post-processing can auto-include `logchl`
 # without forcing the full `debug` tag set into the output NetCDF.
 _V5_TAG_OUTPUT_VARS: dict[str, list[str]] = {
@@ -610,8 +625,12 @@ def resolve_api(cfg: dict) -> str:
     """
     Determine Polymer API ('v4' or 'v5') from explicit choice, sensor, and options.
 
-    In Polymer v5.0.0, 'auto' defaults to 'v5' for all supported sensors and
-    falls back to 'v4' only when a v4-only input or feature is requested:
+    In Polymer v5.0.0, 'auto' defaults to 'v5' for all supported sensors
+    (PRISMA included: v5 opens it with eoread.readers.prisma.Level1_PRISMA, see
+    _V5_EXPLICIT_READERS) and falls back to 'v4' only when a v4-only input or
+    feature is requested. Missing meteo credentials never trigger the fallback:
+    _preflight reports them instead. Keep in sync with resolveEffectiveApi /
+    hasV4OnlyOption in static/app.js. The v4-only inputs and features are:
       - ASCII CSV input
       - SNAP subsetted NetCDF (.nc) for OLCI/MERIS/MSI/unknown sensor
       - HDF4 output format or '.hdf' output filename
@@ -1371,6 +1390,62 @@ def normalize_rod_version(pk: dict) -> None:
     pk["rod_version"] = rv
 
 
+_PRISMA_L1_PREFIX = "PRS_L1_STD_OFFL_"
+_PRISMA_L2C_PREFIX = "PRS_L2C_STD_"
+
+
+def prisma_l2c_companion(l1: Path, api: str = "v5") -> Path | None:
+    """
+    The PRISMA Level-2C companion of Level-1 product `l1` (it carries the
+    per-pixel viewing angles), or None when it is not on disk.
+
+    - v4 (polymer.v4.level1_prisma) only looks for the standard name
+      PRS_L1_STD_OFFL_<...> -> PRS_L2C_STD_<...>;
+    - v5 (eoread.readers.prisma) tries that name first, then a single
+      PRS_L2C_*_<start>_*.he5 file with the same acquisition start time.
+    """
+    l1 = Path(l1)
+    if l1.name.startswith(_PRISMA_L1_PREFIX):
+        cand = l1.with_name(l1.name.replace(_PRISMA_L1_PREFIX, _PRISMA_L2C_PREFIX, 1))
+        if cand.exists():
+            return cand
+    if api == "v4":
+        return None
+    m = re.search(r"_(\d{14})_(\d{14})_", l1.name)
+    if m:
+        hits = sorted(l1.parent.glob(f"PRS_L2C_*_{m.group(1)}_*.he5"))
+        if len(hits) == 1:
+            return hits[0]
+    return None
+
+
+def _prisma_l2c_error(src: Path, api: str) -> str | None:
+    """Preflight message when the PRISMA L2C companion of `src` cannot be found."""
+    if src.name.upper().startswith("PRS_L2"):
+        return (
+            "This is a PRISMA Level-2 file. Select the Level-1 product "
+            f"({_PRISMA_L1_PREFIX}...he5) as input: its L2C companion is found "
+            "automatically in the same folder."
+        )
+    if prisma_l2c_companion(src, api) is not None:
+        return None
+    if src.name.startswith(_PRISMA_L1_PREFIX):
+        expected = src.name.replace(_PRISMA_L1_PREFIX, _PRISMA_L2C_PREFIX, 1)
+    else:
+        expected = f"{_PRISMA_L2C_PREFIX}..."
+    if api == "v4":
+        return (
+            "PRISMA needs both files: the L1 and its L2C companion "
+            f"'{expected}' in the same folder (this one is missing). Polymer API "
+            "v4 only finds it under this exact name."
+        )
+    return (
+        "PRISMA needs both files: the L1 and its L2C companion "
+        f"'{expected}' (or a single PRS_L2C_* file with the same acquisition "
+        "time) in the same folder (this one is missing)."
+    )
+
+
 def _preflight(cfg: dict) -> str | None:
     """Cheap input checks before doing any real work. Returns an error string or None."""
     raw_input = str(cfg.get("input") or "").strip()
@@ -1455,21 +1530,16 @@ def _preflight(cfg: dict) -> str | None:
                 "PRISMA cannot use built-in climatologies ('none'). Choose NASA "
                 "Earthdata or Copernicus ERA5 as the meteorological source."
             )
-        if api == "v4" and src.name.startswith("PRS_L1_STD_OFFL_"):
-            companion = src.with_name(
-                src.name.replace("PRS_L1_STD_OFFL_", "PRS_L2C_STD_", 1)
-            )
-            if not companion.exists():
-                return (
-                    "PRISMA needs both files: the L1 and its L2C companion "
-                    f"'{companion.name}' in the same folder (this one is missing)."
-                )
+        l2c_err = _prisma_l2c_error(src, api)
+        if l2c_err:
+            return l2c_err
         if not _has_meteo_credentials():
+            # Both Polymer v4 and v5 need it for PRISMA: no API fallback helps.
             return (
                 "PRISMA needs meteorological data (ozone / wind / pressure) that "
-                "Polymer downloads from NASA Earthdata or Copernicus ERA5. Add a "
-                "NASA Earthdata account or a Copernicus CDS key in the Setup tab, "
-                "then run again."
+                "Polymer downloads from NASA Earthdata or Copernicus ERA5, with "
+                "both Polymer API v4 and v5. Add a NASA Earthdata account or a "
+                "Copernicus CDS key in the Setup tab, then run again."
             )
 
     if (
@@ -1949,28 +2019,38 @@ def _humanize_error(text: str) -> str:
     return f"Processing failed: {last}"
 
 
-def _v5_level1_input(cfg: dict, chunks=None):
+def v5_level1_reader(sensor: str) -> tuple[str, str] | None:
+    """
+    `(module, class)` of the explicit Polymer v5 Level-1 reader for `sensor`, or
+    None when polymer.main.read_level1 can dispatch the product by its name.
+
+    See _V5_EXPLICIT_READERS for why these sensors cannot go through read_level1.
+    """
+    return _V5_EXPLICIT_READERS.get((sensor or "").lower())
+
+
+def _v5_level1_input(cfg: dict, chunks=None, level1_kwargs: dict | None = None):
     """
     Level-1 input for polymer.main.run_polymer: a Path or an already-opened xr.Dataset.
 
-    In Polymer v5.0.0:
-    - NASA L1C products (MODIS, VIIRS, SeaWiFS, and HawkEye L1C) are opened with
-      eoread.readers.nasa.Level1_NASA.
-    - EnMAP L1B products live in polymer.sensors.enmap.Level1B_EnMAP (outside
-      eoread.readers.*, so read_level1 does not dispatch them by name).
-    - All other sensors (OLCI, MSI, MERIS, OLI, HICO, PRISMA, PACE_OCI, HYPSO,
-      SGLI, VENUS) are passed as Path so read_level1 dispatches them.
+    Sensors listed in _V5_EXPLICIT_READERS (PRISMA, PACE OCI, HYPSO, SGLI, VENUS,
+    EnMAP and the NASA L1C sensors) are opened here with their reader, as the
+    upstream tests do, and the dataset is handed to run_polymer. The others (OLCI,
+    MSI, MERIS, OLI, HICO) are returned as a Path: run_polymer then reads them
+    with read_level1 and applies `chunks` / `level1_kwargs` itself.
     """
     path = Path(cfg["input"])
-    sensor = effective_v4_sensor(cfg)
-    kw = {"chunks": chunks} if chunks else {}
-    if sensor in _V5_NASA_L1C_SENSORS:
-        from eoread.readers.nasa import Level1_NASA
-        return Level1_NASA(path, **kw)
-    if sensor == "enmap":
-        from polymer.sensors.enmap import Level1B_EnMAP
-        return Level1B_EnMAP(path, **kw)
-    return path
+    reader = v5_level1_reader(effective_v4_sensor(cfg))
+    if reader is None:
+        return path
+    import importlib
+
+    module_name, class_name = reader
+    cls = getattr(importlib.import_module(module_name), class_name)
+    kw = dict(level1_kwargs or {})
+    if chunks:
+        kw["chunks"] = chunks
+    return cls(path, **kw)
 
 
 def _ensure_v5_olci_postprocess_outputs(call_kw: dict, pk: dict) -> None:
@@ -2044,9 +2124,9 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
         ]
     if bool(cfg.get("postprocess_olci", False)) and sensor in ("olci", "auto", ""):
         _ensure_v5_olci_postprocess_outputs(call_kw, pk)
+    level1_kwargs: dict = {}
     if sensor == "msi":
-        res = int(cfg.get("resolution") or 60)
-        call_kw["level1_kwargs"] = {"resolution": res}
+        level1_kwargs["resolution"] = int(cfg.get("resolution") or 60)
 
     dem = (v5.get("dem") or "").strip()
     if dem:
@@ -2066,7 +2146,10 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     else:
         raise ValueError(f"Unknown ancillary source: {anc_kind!r}")
 
-    level1 = _v5_level1_input(cfg, call_kw.get("chunks"))
+    level1 = _v5_level1_input(cfg, call_kw.get("chunks"), level1_kwargs)
+    if isinstance(level1, Path) and level1_kwargs:
+        # read_level1 receives them through run_polymer (ignored for datasets).
+        call_kw["level1_kwargs"] = level1_kwargs
     return run_polymer(level1, **call_kw, **pk)
 
 
