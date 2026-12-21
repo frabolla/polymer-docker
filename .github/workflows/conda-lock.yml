@@ -16,6 +16,12 @@ name: conda-lock
 
 on:
   workflow_dispatch:
+  # TEMPORARY: lets the first lock files be generated from the upgrade branch
+  # (GitHub only dispatches workflows that exist on the default branch).
+  # Remove once docker/conda-lock/*.lock are committed.
+  push:
+    branches: [upgrade/polymer-v5.0.0]
+    paths: [.github/workflows/conda-lock.yml]
 
 permissions:
   contents: read
