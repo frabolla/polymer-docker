@@ -1,0 +1,72 @@
+# Generate the reproducible-build lock files used by docker/Dockerfile:
+#   docker/conda-lock/polymer-<arch>.lock          explicit conda lock (@EXPLICIT, md5)
+#   docker/conda-lock/pip-constraints-<arch>.txt   every PyPI/conda package version
+# for linux-64 and linux-aarch64, on native runners.
+#
+# Run by hand (Actions -> conda-lock -> Run workflow) after changing
+# docker/environment.*.yml or the pinned PyPI packages in docker/Dockerfile,
+# then download the "conda-lock-*" artifacts and commit their files into
+# docker/conda-lock/ (see docker/conda-lock/README.md).
+#
+# It builds only the Dockerfile "builder" stage, with the existing lock files
+# removed so the environment is resolved afresh. It NEVER pushes an image
+# (Polymer's licence forbids redistribution): the artifacts hold only package
+# names, versions, URLs and checksums.
+name: conda-lock
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lock:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            arch: linux-64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: linux-aarch64
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Drop existing lock files (resolve afresh)
+        run: rm -f docker/conda-lock/*.lock docker/conda-lock/pip-constraints-*.txt
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the builder stage (${{ matrix.platform }}, no push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: builder
+          platforms: ${{ matrix.platform }}
+          push: false
+          load: true
+          tags: polymer-builder:lock
+
+      - name: Export lock files
+        run: |
+          mkdir -p out
+          docker run --rm --entrypoint micromamba polymer-builder:lock \
+            env export -n polymer --explicit --md5 > "out/polymer-${{ matrix.arch }}.lock"
+          docker run --rm --entrypoint micromamba polymer-builder:lock \
+            run -n polymer python -m pip list --format=freeze --exclude-editable \
+            > "out/pip-constraints-${{ matrix.arch }}.txt"
+          grep -q '^@EXPLICIT' "out/polymer-${{ matrix.arch }}.lock"
+          grep -E '^(hygeos-core|eoread|eotools|luts)==' "out/pip-constraints-${{ matrix.arch }}.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conda-lock-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error

@@ -614,6 +614,14 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "PRISMA cannot use built-in climatologies ('None'). Choose **NASA Earthdata** or **Copernicus ERA5** as the meteorological data source.",
         "it": "PRISMA non può usare le climatologie interne ('Nessuno'). Scegli **NASA Earthdata** oppure **Copernicus ERA5** come fonte dei dati meteo.",
     },
+    "process.v5_needs_meteo": {
+        "en": "{sensors}: Polymer v5 needs meteorological data (ozone, wind, pressure) and has no built-in climatologies for this sensor (only OLCI and MERIS embed them in the product). Add a NASA Earthdata account or a Copernicus CDS key on the **Setup** page and choose **NASA Earthdata** or **Copernicus ERA5** as the meteorological source. Polymer v4 does not help here: it also downloads these data from NASA Earthdata.",
+        "it": "{sensors}: Polymer v5 richiede dati meteo (ozono, vento, pressione) e per questo sensore non ha climatologie interne (solo OLCI e MERIS li includono nel prodotto). Aggiungi un account NASA Earthdata o una chiave Copernicus CDS nella pagina **Preparazione** e scegli **NASA Earthdata** o **Copernicus ERA5** come fonte dei dati meteo. Polymer v4 non risolve: anche la v4 scarica questi dati da NASA Earthdata.",
+    },
+    "process.v5_needs_meteo_msi": {
+        "en": "For Sentinel-2 MSI you can also choose **ECMWFT** (ECMWF data embedded in the product), which runs with Polymer v4 and needs no account.",
+        "it": "Per Sentinel-2 MSI puoi anche scegliere **ECMWFT** (dati ECMWF inclusi nel prodotto), che usa Polymer v4 e non richiede account.",
+    },
     "process.v5_outputs_named_missing": {
         "en": "Polymer v5 output mode 'named' requires a non-empty JSON list in 'Output variable names'.",
         "it": "La modalità di output Polymer v5 'named' richiede una lista JSON non vuota in 'Nomi variabili di output'.",
@@ -631,8 +639,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "process.output_name": {"en": "Output file name (optional)", "it": "Nome file di output (facoltativo)"},
     "process.output_name_help": {
-        "en": "Empty = automatic name based on the input product.",
-        "it": "Vuoto = nome automatico basato sul prodotto di input.",
+        "en": "Empty = automatic name based on the input product. Only letters, digits, '.', '_' and '-' are kept; any other character (spaces included) becomes '_'.",
+        "it": "Vuoto = nome automatico basato sul prodotto di input. Restano solo lettere, cifre, '.', '_' e '-'; ogni altro carattere (spazi compresi) diventa '_'.",
     },
     "process.preview_unavailable": {
         "en": "(Preview unavailable: {exc})",
@@ -942,8 +950,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Salta le credenziali meteo per ora",
     },
     "firstrun.skip_creds_note": {
-        "en": "Built-in climatologies will be used (works for OLCI/MSI/MERIS; PRISMA still requires NASA or CDS credentials).",
-        "it": "Verranno usate le climatologie interne (funziona per OLCI/MSI/MERIS; PRISMA richiede comunque credenziali NASA o CDS).",
+        "en": "Without credentials only OLCI and MERIS (meteo data embedded in the product) and Sentinel-2 MSI with the ECMWFT source can be processed; the other sensors, PRISMA included, need NASA or CDS credentials.",
+        "it": "Senza credenziali si possono elaborare solo OLCI e MERIS (dati meteo inclusi nel prodotto) e Sentinel-2 MSI con la fonte ECMWFT; gli altri sensori, PRISMA compreso, richiedono credenziali NASA o CDS.",
     },
 
     # -- parameter group headers

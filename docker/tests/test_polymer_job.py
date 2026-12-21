@@ -76,6 +76,32 @@ def test_preflight_api_sensor_compatibility(tmp_path, monkeypatch):
     assert pj._preflight({"input": str(msi), "sensor": "MSI", "api": "v5", "ancillary": "NASA"}) is None
 
 
+def test_preflight_auto_v5_without_meteo_blocks_with_clear_message(tmp_path, monkeypatch):
+    # UPG-02(b): "auto" stays on v5 without credentials and the job is blocked;
+    # the message never suggests v4 as a generic remedy (v4 readers fall back to
+    # NASA Earthdata too), only ECMWFT for MSI.
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: False)
+    monkeypatch.setattr(pj, "_has_cds_credentials", lambda: False)
+    msi = tmp_path / "S2A_MSIL1C_2024.SAFE"
+    msi.mkdir()
+    cfg_msi = {"input": str(msi), "sensor": "auto", "api": "auto", "ancillary": "none"}
+    assert pj.resolve_api(cfg_msi) == "v5"
+    err = pj._preflight(cfg_msi)
+    assert err and "NASA" in err and "ERA5" in err and "ECMWFT" in err
+    assert "switch API to v4" not in err
+
+    l8 = tmp_path / "LC08_L1TP_190029_20240101_20240110_02_T1"
+    l8.mkdir()
+    err_l8 = pj._preflight({"input": str(l8), "sensor": "auto", "api": "auto", "ancillary": "auto"})
+    assert err_l8 and "NASA" in err_l8 and "ECMWFT" not in err_l8
+
+    # OLCI embeds meteo data: no block in v5.
+    olci = tmp_path / "S3A_OL_1_EFR____2024.SEN3"
+    olci.mkdir()
+    assert pj._preflight({"input": str(olci), "sensor": "auto", "api": "auto", "ancillary": "none"}) is None
+
+
 def test_preflight_missing_input(tmp_path):
     err = pj._preflight({"input": str(tmp_path / "nope.he5"), "sensor": "OLCI"})
     assert err and "not found" in err
@@ -1458,9 +1484,7 @@ def test_estimate_ram_and_disk_reflect_settings(tmp_path):
     assert batch["status"] in ("warn", "critical")
 
 
-def test_validate_weights_and_params_no_eval(tmp_path):
-    import ast
-    from pathlib import Path
+def test_validate_weights_rejects_strings_before_polymer(tmp_path):
     import pytest
 
     pk = {"weights_corr": [1, 1, 0.5], "weights_oc": (1, 0, 2.5)}
@@ -1495,61 +1519,22 @@ def test_validate_weights_and_params_no_eval(tmp_path):
     })
     assert err and "weights_corr" in err
 
-    # Upstream polymer/params.py must never call eval() in Params.finalize().
-    params_path = Path(__file__).resolve().parents[2] / "polymer" / "params.py"
-    tree = ast.parse(params_path.read_text(encoding="utf-8"))
-    eval_calls = [
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "eval"
-    ]
-    assert eval_calls == []
 
 
-def test_safemove_handles_spaces_and_shell_metacharacters(tmp_path, monkeypatch):
-    import importlib.util
-    from pathlib import Path
-    import sys
-    import types
+def test_output_names_are_shell_safe_for_upstream_safemove(tmp_path):
+    # polymer/ stays identical to upstream, whose v4 safemove runs `mv` through
+    # os.system: Level-2 names are reduced to [A-Za-z0-9._-] before Polymer.
+    assert pj.safe_output_name("my scene (1).polymer.nc") == "my_scene__1_.polymer.nc"
+    assert pj.safe_output_name("out; touch x $(id).nc") == "out__touch_x___id_.nc"
+    assert pj.safe_output_name("acqua-è_2024.nc") == "acqua-__2024.nc"
+    assert pj.safe_output_name("S2A_MSIL1C.polymer.nc") == "S2A_MSIL1C.polymer.nc"
 
-    # Load the real polymer/utils.py module with lightweight stubs for optional scientific deps.
-    fake_np = types.ModuleType("numpy")
-    for attr in ("ones", "sqrt", "zeros_like", "nan", "isnan"):
-        setattr(fake_np, attr, object())
-    fake_scipy = types.ModuleType("scipy")
-    fake_ndimage = types.ModuleType("scipy.ndimage")
-    fake_ndimage.convolve = object()
-    fake_ndimage.distance_transform_edt = object()
-    fake_interp = types.ModuleType("scipy.interpolate")
-    fake_interp.RectBivariateSpline = object()
-    monkeypatch.setitem(sys.modules, "numpy", fake_np)
-    monkeypatch.setitem(sys.modules, "scipy", fake_scipy)
-    monkeypatch.setitem(sys.modules, "scipy.ndimage", fake_ndimage)
-    monkeypatch.setitem(sys.modules, "scipy.interpolate", fake_interp)
-
-    utils_path = Path(__file__).resolve().parents[2] / "polymer" / "v4" / "utils.py"
-    spec = importlib.util.spec_from_file_location("_polymer_utils_test", utils_path)
-    mod = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(mod)
-
-    # Spaces and parentheses (e.g., Level2.finish moving <filename>.tmp -> <filename>).
-    dst_spaces = tmp_path / "my scene (1).polymer.nc"
-    src_tmp = tmp_path / "my scene (1).polymer.nc.tmp"
-    src_tmp.write_text("netcdf-payload", encoding="utf-8")
-    mod.safemove(str(src_tmp), str(dst_spaces))
-    assert dst_spaces.read_text(encoding="utf-8") == "netcdf-payload"
-    assert not src_tmp.exists()
-
-    # Shell metacharacters must be treated literally and never executed by a shell.
-    marker = tmp_path / "pwned_marker"
-    dst_inject = tmp_path / f"out; touch {marker.name} $(touch {marker.name}).nc"
-    src_other = tmp_path / "source file.nc"
-    src_other.write_text("safe-data", encoding="utf-8")
-    mod.safemove(str(src_other), str(dst_inject))
-    assert dst_inject.read_text(encoding="utf-8") == "safe-data"
-    assert not marker.exists()
+    # Automatic v4 names keep Polymer's naming unless the input name is unsafe.
+    assert pj.v4_auto_output_name({"input": "/data/input/S3A_OL_1_EFR.SEN3"}, ".polymer.nc") == ""
+    assert (
+        pj.v4_auto_output_name({"input": "/data/input/my scene (1).nc"}, ".polymer.nc")
+        == "my_scene__1_.nc.polymer.nc"
+    )
 
     # Control characters are stripped by safe_output_name and rejected by _preflight.
     assert pj.safe_output_name("bad\x00name\n.nc") == "badname.nc"

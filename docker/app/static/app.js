@@ -733,6 +733,44 @@
     return html;
   }
 
+  // Sensors of selected scenes that would run with Polymer v5 without any
+  // meteorological source. Mirrors the v5 ancillary check in
+  // polymer_job._preflight: only OLCI and MERIS embed meteo data, and PRISMA has
+  // its own messages. "auto" never switches to v4 for this (v4 readers fall back
+  // to NASA Earthdata too), so the job is blocked with a clear message instead.
+  function v5MissingMeteoSensors() {
+    const f = state.f;
+    const creds = (state.setup && state.setup.credentials) || {};
+    const prodMap = productMap();
+    const out = new Set();
+    for (const prodName of f.selectedProducts) {
+      const ov = f.overrides[prodName] || {};
+      const anc = String(ov.ancillary || f.ancillary || "").toLowerCase();
+      if (!anc) continue; // "choose a source" is reported separately
+      const noMeteo = anc === "none" || (anc === "auto" && !creds.earthdata && !creds.cds);
+      if (!noMeteo) continue;
+      const p = prodMap.get(prodName);
+      const sensor = (ov.sensor && ov.sensor !== "auto")
+        ? ov.sensor
+        : (f.sensor && f.sensor !== "auto" ? f.sensor : (p && p.detected_sensor) || "auto");
+      if (["OLCI", "MERIS", "PRISMA"].includes(sensor)) continue;
+      const outName = f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || "");
+      const api = resolveEffectiveApi({ prodName, sensor, rawApi: ov.api || f.api, ancillary: anc, outName });
+      if (api === "v5") out.add(sensor);
+    }
+    return [...out];
+  }
+
+  // Localized error lines for v5MissingMeteoSensors() (empty when none).
+  function v5MissingMeteoMessages() {
+    const sensors = v5MissingMeteoSensors();
+    if (!sensors.length) return [];
+    const names = sensors.map((s) => (s === "auto" ? t("ui.scenes.unknown") : s)).join(", ");
+    const msgs = [t("process.v5_needs_meteo", { sensors: names })];
+    if (sensors.includes("MSI")) msgs.push(t("process.v5_needs_meteo_msi"));
+    return msgs;
+  }
+
   function resolveEffectiveApi({ prodName = "", sensor = "auto", rawApi = "auto", ancillary = "", outName = "" } = {}) {
     if (rawApi === "v4" || rawApi === "v5") return rawApi;
     if (v5OnlySet().has(sensor)) return "v5";
@@ -1374,6 +1412,7 @@
       if (isPrisma && !creds.earthdata && !creds.cds) errs.push(t("process.prisma_needs_creds"));
       if (isPrisma && effAnc === "none") errs.push(t("process.prisma_no_climatology"));
     }
+    if (requireAncillary) errs.push(...v5MissingMeteoMessages());
 
     const l1_kwargs = {};
     const polymer_kwargs = { multiprocessing: Number(f.paramValues.multiprocessing ?? -1) };
@@ -2853,6 +2892,12 @@
         ${(f.ancillary === "NASA" && !creds.earthdata) || (f.ancillary === "ERA5" && !creds.cds)
           ? callout("warn", `${esc(t("process.ancillary_missing_creds", { source: f.ancillary }))} <a href="#/setup">${esc(t("ui.nav.setup"))}</a>`)
           : ""}
+        ${(() => {
+          const msgs = v5MissingMeteoMessages();
+          return msgs.length
+            ? callout("err", `${msgs.map((m) => md(m)).join(" ")} <a href="#/setup">${esc(t("ui.nav.setup"))}</a>`)
+            : "";
+        })()}
       </section>
 
       <section class="card">

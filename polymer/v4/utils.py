@@ -4,9 +4,7 @@
 import numpy as np
 from scipy.ndimage import convolve
 from numpy import ones, sqrt, zeros_like, nan, isnan
-import errno
-import os
-import shutil
+from os import system
 from scipy.interpolate import RectBivariateSpline
 from scipy.ndimage import distance_transform_edt
 from datetime import datetime, timedelta
@@ -29,33 +27,24 @@ def coeff_sun_earth_distance(jday):
     return coef
 
 
-def _move_atomic(src, dst):
-    try:
-        os.replace(src, dst)
-    except OSError as exc:
-        if exc.errno == errno.EXDEV:
-            try:
-                shutil.move(src, dst)
-            except OSError as move_exc:
-                raise IOError('Error moving "{}" to "{}": {}'.format(src, dst, move_exc))
-        else:
-            raise IOError('Error moving "{}" to "{}": {}'.format(src, dst, exc))
-
-
 def safemove(A, B):
     '''
     safely move a file A to B
     by moving to a temporary file B.tmp first
     '''
-    src = os.fspath(A)
-    dst = os.fspath(B)
-    tmp = dst + '.tmp'
-    if tmp == src:
+    if B+'.tmp' == A:
         # no need for intermediary copy
-        _move_atomic(src, dst)
+        cmd = 'mv {} {}'.format(A, B)
+        if system(cmd):
+            raise IOError('Error executing "{}"'.format(cmd))
     else:
-        _move_atomic(src, tmp)
-        _move_atomic(tmp, dst)
+        cmd = 'mv {} {}'.format(A, B+'.tmp')
+        if system(cmd):
+            raise IOError('Error executing "{}"'.format(cmd))
+
+        cmd = 'mv {} {}'.format(B+'.tmp', B)
+        if system(cmd):
+            raise IOError('Error executing "{}"'.format(cmd))
 
 
 def landmask(lat, lon, resolution='l'):

@@ -1165,12 +1165,36 @@ def safe_output_name(name: str) -> str:
     Reduce a user-typed output name to a bare file name inside the output folder.
 
     Directory parts (including Windows-style ones) and ASCII control characters
-    are dropped, so the name can never point outside the output folder.
+    are dropped, so the name can never point outside the output folder. Every
+    other character outside [A-Za-z0-9._-] is replaced with '_': upstream
+    polymer.v4.utils.safemove moves the finished file with `os.system("mv ...")`,
+    so spaces or shell metacharacters would break the move or reach the shell.
     "" means "automatic name".
     """
     cleaned = "".join(ch for ch in (name or "") if ord(ch) >= 32 and ord(ch) != 127)
     base = cleaned.replace("\\", "/").strip().rsplit("/", 1)[-1].strip()
-    return "" if base in ("", ".", "..") else base
+    if base in ("", ".", ".."):
+        return ""
+    return _UNSAFE_NAME_CHARS.sub("_", base)
+
+
+# Characters allowed in Level-2 file names (see safe_output_name).
+_UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def v4_auto_output_name(cfg: dict, ext: str) -> str:
+    """
+    Safe Level-2 file name for a v4 job without an explicit output name, or ""
+    to keep Polymer's own automatic name (<input name><ext>).
+
+    Polymer v4 names the output after the Level-1 product and moves it with a
+    shell `mv` (polymer.v4.utils.safemove), so an input name with spaces or
+    shell metacharacters gets the same '_' replacement as safe_output_name.
+    """
+    in_name = Path(str(cfg.get("input") or "")).name
+    if not in_name or not _UNSAFE_NAME_CHARS.search(in_name):
+        return ""
+    return safe_output_name(in_name + ext)
 
 
 def build_level2(cfg: dict):
@@ -1190,10 +1214,11 @@ def build_level2(cfg: dict):
     if compress is False:
         l2_kwargs["compress"] = False
 
+    ext = ".polymer.nc" if fmt == "netcdf4" else ".polymer.hdf"
+    name = name or v4_auto_output_name(cfg, ext)
     if name:
         filename = str(Path(out_dir) / name)
         return Level2(filename=filename, **l2_kwargs)
-    ext = ".polymer.nc" if fmt == "netcdf4" else ".polymer.hdf"
     return Level2(outdir=out_dir, ext=ext, **l2_kwargs)
 
 
@@ -1659,12 +1684,22 @@ def _preflight(cfg: dict) -> str | None:
     ):
         # In Polymer v5, only OLCI and MERIS carry embedded meteorological data;
         # all other sensors require an ancillary provider (NASA Earthdata or ERA5).
-        return (
-            "Polymer API v5 needs meteorological ancillary data (NASA Earthdata or "
-            "Copernicus ERA5) and has no built-in climatologies for this sensor "
-            "(only OLCI and MERIS embed meteo in Level-1). Choose NASA Earthdata or "
-            "ERA5 in Setup/Processing, or switch API to v4 if supported."
+        # Switching to v4 is no remedy in general: the v4 NASA/MSI/Landsat-8/HICO
+        # readers turn ancillary None into Ancillary_NASA(), which needs an
+        # Earthdata account. Only MSI has an alternative (embedded ECMWF, v4).
+        msg = (
+            "Polymer API v5 needs meteorological data (ozone / wind / pressure) "
+            "for this sensor and has no built-in climatologies: only OLCI and "
+            "MERIS embed them in the Level-1 product. Add a NASA Earthdata "
+            "account or a Copernicus CDS key in the Setup tab and choose NASA or "
+            "ERA5 as the meteorological source."
         )
+        if eff_sensor == "msi":
+            msg += (
+                " For Sentinel-2 MSI you can also choose 'ECMWFT' (ECMWF data "
+                "embedded in the product), which runs with Polymer API v4."
+            )
+        return msg
 
     if (cfg.get("landmask") or "").lower() == "gsw":
         eff_sensor = effective_v4_sensor(cfg)

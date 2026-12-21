@@ -530,6 +530,32 @@ def extract_hygeos_pypi_versions(text: str | None) -> dict[str, str]:
     return versions
 
 
+def _is_exact_pin(spec: str) -> bool:
+    """True for a single exact PyPI pin such as '==2.0.1'."""
+    s = (spec or "").strip()
+    return s.startswith("==") and "," not in s and "*" not in s
+
+
+def _version_satisfies(version: str, spec: str) -> bool:
+    """
+    Whether `version` satisfies the PEP 440 specifier `spec` ('*' = any).
+
+    Uses `packaging` when installed; without it the check is skipped (True),
+    so a missing optional dependency never produces a false alarm.
+    """
+    if not spec or spec == "*":
+        return True
+    try:
+        from packaging.specifiers import SpecifierSet
+        from packaging.version import Version
+    except ImportError:
+        return True
+    try:
+        return Version(version) in SpecifierSet(spec)
+    except Exception:
+        return False
+
+
 def _sha_matches(sha_a: str, sha_b: str) -> bool:
     """Return True when two hex commit SHAs match (supporting short/full SHA prefixes)."""
     a = sha_a.strip().lower()
@@ -744,12 +770,33 @@ def analyze_repository(
     upstream_pyproject_pypi = extract_hygeos_pypi_specs(upstream_pyproject_text)
     upstream_lock_pypi = extract_hygeos_pypi_versions(upstream_pixi_text)
 
+    base_lock_pypi = extract_hygeos_pypi_versions(base_pixi_text)
+
     for pkg in HYGEOS_PYPI_PACKAGES:
         up_spec = upstream_pyproject_pypi.get(pkg, "")
         df_spec = dockerfile_pypi.get(pkg, "")
         base_spec = base_pyproject_pypi.get(pkg, "")
         lock_ver = upstream_lock_pypi.get(pkg, "")
-        if up_spec and df_spec != up_spec:
+        if up_spec and _is_exact_pin(df_spec):
+            # The Dockerfile pins an exact version (reproducible builds): it may
+            # differ on purpose from upstream's pixi.lock. Report only when the
+            # pin falls outside upstream's requirement or upstream moved its
+            # requirement or its lock since the fork base.
+            pinned = df_spec[2:].strip()
+            moved = (base_spec and up_spec != base_spec) or (
+                lock_ver and lock_ver != base_lock_pypi.get(pkg, lock_ver)
+            )
+            if moved or not _version_satisfies(pinned, up_spec):
+                up_label = f"{up_spec} (lock {lock_ver})" if lock_ver else up_spec
+                hygeos_pin_diffs.append(
+                    {
+                        "repo": pkg,
+                        "dockerfile_sha": df_spec,
+                        "base_pixi_sha": base_spec or "n/a",
+                        "upstream_pixi_sha": up_label,
+                    }
+                )
+        elif up_spec and df_spec != up_spec:
             up_label = f"{up_spec} (lock {lock_ver})" if lock_ver else up_spec
             hygeos_pin_diffs.append(
                 {

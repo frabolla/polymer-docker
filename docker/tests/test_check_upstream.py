@@ -151,6 +151,28 @@ def test_extract_hygeos_pypi_specs_and_lock_versions():
     }
 
 
+def test_exact_dockerfile_pins_are_checked_against_upstream_ranges():
+    dockerfile_snippet = '''
+        "hygeos-core[numba]==2.0.2" \\
+        "eoread==2.0.1" \\
+        "eotools==1.0.1" \\
+        "luts==1.0.6" \\
+    '''
+    assert cu.extract_hygeos_pypi_specs(dockerfile_snippet) == {
+        "hygeos-core": "==2.0.2",
+        "eoread": "==2.0.1",
+        "eotools": "==1.0.1",
+        "luts": "==1.0.6",
+    }
+    assert cu._is_exact_pin("==2.0.1")
+    assert not cu._is_exact_pin(">=2.0.0,<3")
+    assert not cu._is_exact_pin("==2.*")
+    assert cu._version_satisfies("1.0.6", "*")
+    pytest.importorskip("packaging")
+    assert cu._version_satisfies("2.0.1", ">=2.0.0,<3")
+    assert not cu._version_satisfies("3.0.0", ">=2.0.0,<3")
+
+
 def test_markdown_to_basic_html_preserves_snake_case_code_and_escaped_pipes():
     md = (
         "- **Impatto**: `docker/app/params_schema.py`, `docker/app/setup_status.py` — _nota breve_\n"
