@@ -49,16 +49,16 @@ Installa, avvia **Docker Desktop** e aspetta che l'icona della balena sia stabil
 1. Avvia il launcher per il tuo sistema (apre una **TUI interattiva** per avviare,
    fermare, riavviare, ricostruire, vedere log/RAM, scegliere le cartelle o
    consultare crediti e licenza del fork):
-   - **Windows** → doppio clic su `start-polymer.bat` nella cartella principale
+   - **Windows** → doppio clic su `start-polymer-Windows.bat` nella cartella principale
      (oppure `docker/launchers/Start-Polymer-Windows.bat`), oppure esegui
-     `start-polymer.bat` da **Terminale di Windows** / Prompt dei comandi, oppure `.\start-polymer.ps1`
-     / `.\start-polymer.bat` da **PowerShell** (se PowerShell blocca gli script `.ps1` tramite `ExecutionPolicy`, usa `.\start-polymer.bat`).
+     `start-polymer-Windows.bat` da **Terminale di Windows** / Prompt dei comandi, oppure `.\start-polymer-Windows.ps1`
+     / `.\start-polymer-Windows.bat` da **PowerShell** (se PowerShell blocca gli script `.ps1` tramite `ExecutionPolicy`, usa `.\start-polymer-Windows.bat`).
      (La prima volta: sul riquadro *"Windows ha protetto il PC"*, **Ulteriori
      informazioni → Esegui comunque**.)
-   - **macOS** → doppio clic su `start-polymer.command` nella cartella principale
-     (oppure `docker/launchers/Start-Polymer-macOS-Linux.command`), oppure `./start-polymer.command` nel **Terminale**.
+   - **macOS** → doppio clic su `start-polymer-macOS-Linux.command` nella cartella principale
+     (oppure `docker/launchers/Start-Polymer-macOS-Linux.command`), oppure `./start-polymer-macOS-Linux.command` nel **Terminale**.
    - **Linux** → da un terminale nella cartella del progetto esegui
-     `./start-polymer.command` (oppure `bash start-polymer.command`). Funziona sia
+     `./start-polymer-macOS-Linux.command` (oppure `bash start-polymer-macOS-Linux.command`). Funziona sia
      con Docker Desktop sia con Docker Engine + `docker-compose-plugin`.
 
 2. **macOS, sblocco una tantum (solo se scaricato come ZIP).** Un launcher preso da uno ZIP scaricato viene messo
@@ -67,7 +67,7 @@ Installa, avvia **Docker Desktop** e aspetta che l'icona della balena sia stabil
 
    ```bash
    xattr -dr com.apple.quarantine  <la cartella del progetto decompressa>
-   chmod +x  <la cartella del progetto decompressa>/start-polymer.command  <la cartella del progetto decompressa>/docker/launchers/Start-Polymer-macOS-Linux.command
+   chmod +x  <la cartella del progetto decompressa>/start-polymer-macOS-Linux.command  <la cartella del progetto decompressa>/docker/launchers/Start-Polymer-macOS-Linux.command
    ```
 
    Poi fai doppio clic. Se macOS lo blocca ancora, tasto destro → **Apri** →
@@ -84,10 +84,10 @@ Installa, avvia **Docker Desktop** e aspetta che l'icona della balena sia stabil
 
 Dopo la prima build, l'avvio richiede pochi secondi (il launcher avvia anche Docker Desktop se è chiuso):
 
-- **Windows (Esplora file / Terminale di Windows / CMD):** doppio clic su `start-polymer.bat` oppure esegui `start-polymer.bat` nella cartella del progetto.
-- **Windows (PowerShell / scheda PowerShell nel Terminale di Windows):** esegui `.\start-polymer.ps1` (oppure `.\start-polymer.bat`) nella cartella del progetto.
-- **macOS (Finder / Terminale):** doppio clic su `start-polymer.command` oppure esegui `./start-polymer.command` nella cartella del progetto.
-- **Avvio diretto (senza menu TUI):** aggiungi `start` (`start-polymer.bat start`, `.\start-polymer.ps1 start`, `./start-polymer.command start`).
+- **Windows (Esplora file / Terminale di Windows / CMD):** doppio clic su `start-polymer-Windows.bat` oppure esegui `start-polymer-Windows.bat` nella cartella del progetto.
+- **Windows (PowerShell / scheda PowerShell nel Terminale di Windows):** esegui `.\start-polymer-Windows.ps1` (oppure `.\start-polymer-Windows.bat`) nella cartella del progetto.
+- **macOS (Finder / Terminale):** doppio clic su `start-polymer-macOS-Linux.command` oppure esegui `./start-polymer-macOS-Linux.command` nella cartella del progetto.
+- **Avvio diretto (senza menu TUI):** aggiungi `start` (`start-polymer-Windows.bat start`, `.\start-polymer-Windows.ps1 start`, `./start-polymer-macOS-Linux.command start`).
 - **Chiusura pulita:** clicca **Chiudi Polymer** in fondo al menu laterale della Web UI, oppure premi **`3`** (*Ferma container*) nella TUI.
 
 > In alternativa, da un terminale nella cartella del repository:
@@ -95,7 +95,7 @@ Dopo la prima build, l'avvio richiede pochi secondi (il launcher avvia anche Doc
 > docker compose -f docker/docker-compose.yml up --build
 > ```
 >
-> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` da Terminale / Prompt dei comandi Windows, o `.\start-polymer.ps1 cli help` da PowerShell) per lanciare `polymer` (v5), `polymer-v4` (v4 legacy), `polymer.get_auxdata`, `polymer.v4.ancillary_era5`, `polymer.postprocess_olci`, `polymer.v4.postprocess_modis`, `polymer.v4.postprocess_viirs` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
+> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer-macOS-Linux.command cli help` (`start-polymer-Windows.bat cli help` da Terminale / Prompt dei comandi Windows, o `.\start-polymer-Windows.ps1 cli help` da PowerShell) per lanciare `polymer` (v5), `polymer-v4` (v4 legacy), `polymer.get_auxdata`, `polymer.v4.ancillary_era5`, `polymer.postprocess_olci`, `polymer.v4.postprocess_modis`, `polymer.v4.postprocess_viirs` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
 
 ## 4. Prima configurazione (nell'interfaccia)
 
@@ -164,8 +164,8 @@ Nella pagina **Preparazione** (una volta sola):
 - Fermare: clicca **Chiudi Polymer** in fondo al menu a sinistra (può
   chiudere anche la scheda del browser, Docker Desktop e il launcher), oppure esegui
   `docker compose -f docker/docker-compose.yml down`.
-- Aggiornare dal launcher: esegui `./start-polymer.command update`
-  (macOS/Linux) o `start-polymer.bat update` (Windows), oppure premi **`u`**
+- Aggiornare dal launcher: esegui `./start-polymer-macOS-Linux.command update`
+  (macOS/Linux) o `start-polymer-Windows.bat update` (Windows), oppure premi **`u`**
   nella TUI del launcher (conserva `data/` e riusa la cache Docker).
 - Aggiornare dopo un `git pull` manuale: riavvia con il launcher (ricostruisce se serve) o
   `docker compose -f docker/docker-compose.yml up --build`.

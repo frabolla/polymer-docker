@@ -13,7 +13,7 @@ interface and cross-platform launchers so non-technical users can run Polymer
 without a Python/conda environment or the command line. **`polymer/` is upstream
 and is NOT modified here** (byte-identical to upstream v5.0.0: check with
 `git diff upstream/master -- polymer`, which must print nothing) — the fork only
-touches `docker/`, `Install/`, `start-polymer.*`, `.github/`, `AGENTS.md`,
+touches `docker/`, `Install/`, `start-polymer-*`, `.github/`, `AGENTS.md`,
 `CLAUDE.md`, `README.md`, `.gitignore`, `VERSION`, `CHANGELOG.TXT`/`pyproject.toml`
 /`meson.build`/`makefile`/`example.py`/`pixi.lock` (these follow upstream v5.0.0).
 
@@ -74,7 +74,7 @@ the `release` workflow.
   safe cache cleanup (`/api/storage/*`), and credential-free diagnostic bundle
   (`/api/diagnostics/bundle`).
 - **Cross-platform TUI launchers & bootstrap installers**:
-  `start-polymer.command`, `start-polymer.bat`, `start-polymer.ps1`,
+  `start-polymer-macOS-Linux.command`, `start-polymer-Windows.bat`, `start-polymer-Windows.ps1`,
   `docker/launchers/polymer-tui.ps1`,
   and `Install/{install-macOS-Linux.sh,install-Windows.ps1,install-Windows.bat}`. Both launchers
   also expose the official upstream Polymer CLI (`cli polymer|get_auxdata|
@@ -129,9 +129,9 @@ the `release` workflow.
 ## 3. File map
 
 ```
-start-polymer.command        macOS/Linux/Git-Bash interactive TUI + CLI launcher
-start-polymer.bat            Windows CMD/Terminal/Explorer entry-point delegating to docker/launchers/
-start-polymer.ps1            Windows PowerShell entry-point delegating to docker/launchers/polymer-tui.ps1
+start-polymer-macOS-Linux.command  macOS/Linux/Git-Bash interactive TUI + CLI launcher
+start-polymer-Windows.bat          Windows CMD/Terminal/Explorer entry-point delegating to docker/launchers/
+start-polymer-Windows.ps1          Windows PowerShell entry-point delegating to docker/launchers/polymer-tui.ps1
 Install/
   install-macOS-Linux.sh     One-line OS/arch bootstrap installer (macOS/Linux)
   install-Windows.ps1        One-line OS/arch bootstrap installer (Windows PowerShell)

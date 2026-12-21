@@ -73,25 +73,25 @@ Script: [`install-macOS-Linux.sh`](install-macOS-Linux.sh)
 After the first setup you do **not** need the install command again. Docker Desktop starts automatically if closed, and the Web UI opens at **<http://localhost:8501>** in a few seconds:
 
 - **Windows 10 / 11:**
-  - **File Explorer:** open `%USERPROFILE%\polymer-docker` (or your install folder) and double-click **`start-polymer.bat`**.
+  - **File Explorer:** open `%USERPROFILE%\polymer-docker` (or your install folder) and double-click **`start-polymer-Windows.bat`**.
   - **Windows Terminal (Command Prompt tab):**
     ```bat
     cd %USERPROFILE%\polymer-docker
-    start-polymer.bat
+    start-polymer-Windows.bat
     ```
   - **PowerShell (or Windows Terminal PowerShell tab):**
     ```powershell
     cd $HOME\polymer-docker
-    .\start-polymer.ps1
+    .\start-polymer-Windows.ps1
     ```
-    *(If PowerShell blocks `.ps1` scripts due to `ExecutionPolicy`, run `.\start-polymer.bat` instead.)*
+    *(If PowerShell blocks `.ps1` scripts due to `ExecutionPolicy`, run `.\start-polymer-Windows.bat` instead.)*
 - **macOS:**
-  - **Finder:** open `~/polymer-docker` (or your install folder) and double-click **`start-polymer.command`**.
+  - **Finder:** open `~/polymer-docker` (or your install folder) and double-click **`start-polymer-macOS-Linux.command`**.
   - **Terminal:**
     ```bash
     cd ~/polymer-docker
-    ./start-polymer.command
+    ./start-polymer-macOS-Linux.command
     ```
-- **Linux:** open a terminal in `~/polymer-docker` and run `./start-polymer.command`.
+- **Linux:** open a terminal in `~/polymer-docker` and run `./start-polymer-macOS-Linux.command`.
 
-In the TUI menu, press **`1`** (*Start Polymer and open browser*) — or pass `start` directly (`start-polymer.bat start`, `.\start-polymer.ps1 start`, `./start-polymer.command start`) to skip the menu. To stop cleanly, click **Quit Polymer** in the Web UI or press **`3`** in the TUI.
+In the TUI menu, press **`1`** (*Start Polymer and open browser*) — or pass `start` directly (`start-polymer-Windows.bat start`, `.\start-polymer-Windows.ps1 start`, `./start-polymer-macOS-Linux.command start`) to skip the menu. To stop cleanly, click **Quit Polymer** in the Web UI or press **`3`** in the TUI.

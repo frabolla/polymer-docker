@@ -85,7 +85,7 @@ IMPACT_RULES: list[tuple[re.Pattern[str], list[str], str]] = [
         [
             "docker/app/aux_job.py",
             "docker/app/setup_status.py",
-            "start-polymer.command",
+            "start-polymer-macOS-Linux.command",
             "docker/launchers/polymer-tui.ps1",
         ],
         "CLI Polymer, download auxdata/ancillary o post-processing",

@@ -73,25 +73,25 @@ Script: [`install-macOS-Linux.sh`](install-macOS-Linux.sh)
 Dopo la prima installazione **non** serve rieseguire il comando di installazione. Docker Desktop si avvia automaticamente se chiuso e la Web UI si apre su **<http://localhost:8501>** in pochi secondi:
 
 - **Windows 10 / 11:**
-  - **Esplora file:** apri `%USERPROFILE%\polymer-docker` (o la cartella scelta) e fai doppio clic su **`start-polymer.bat`**.
+  - **Esplora file:** apri `%USERPROFILE%\polymer-docker` (o la cartella scelta) e fai doppio clic su **`start-polymer-Windows.bat`**.
   - **Terminale di Windows (scheda Prompt dei comandi `cmd`):**
     ```bat
     cd %USERPROFILE%\polymer-docker
-    start-polymer.bat
+    start-polymer-Windows.bat
     ```
   - **PowerShell (o scheda PowerShell nel Terminale di Windows):**
     ```powershell
     cd $HOME\polymer-docker
-    .\start-polymer.ps1
+    .\start-polymer-Windows.ps1
     ```
-    *(Se PowerShell blocca gli script `.ps1` per via della `ExecutionPolicy`, usa `.\start-polymer.bat` al suo posto.)*
+    *(Se PowerShell blocca gli script `.ps1` per via della `ExecutionPolicy`, usa `.\start-polymer-Windows.bat` al suo posto.)*
 - **macOS:**
-  - **Finder:** apri `~/polymer-docker` (o la cartella del progetto) e fai doppio clic su **`start-polymer.command`**.
+  - **Finder:** apri `~/polymer-docker` (o la cartella del progetto) e fai doppio clic su **`start-polymer-macOS-Linux.command`**.
   - **Terminale:**
     ```bash
     cd ~/polymer-docker
-    ./start-polymer.command
+    ./start-polymer-macOS-Linux.command
     ```
-- **Linux:** da terminale in `~/polymer-docker` esegui `./start-polymer.command`.
+- **Linux:** da terminale in `~/polymer-docker` esegui `./start-polymer-macOS-Linux.command`.
 
-Nella TUI premi **`1`** (*Avvia Polymer e apri browser*) — oppure passa `start` direttamente (`start-polymer.bat start`, `.\start-polymer.ps1 start`, `./start-polymer.command start`) per saltare il menu. Per chiudere in modo pulito, clicca **Chiudi Polymer** nella Web UI o premi **`3`** nella TUI.
+Nella TUI premi **`1`** (*Avvia Polymer e apri browser*) — oppure passa `start` direttamente (`start-polymer-Windows.bat start`, `.\start-polymer-Windows.ps1 start`, `./start-polymer-macOS-Linux.command start`) per saltare il menu. Per chiudere in modo pulito, clicca **Chiudi Polymer** nella Web UI o premi **`3`** nella TUI.

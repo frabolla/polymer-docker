@@ -4120,8 +4120,8 @@
     }[upd.status || "unchecked"] || [t("ui.settings.upd_status_unchecked"), "muted"];
     const curVerDisplay = upd.current_version && upd.current_version !== "dev" ? `v${upd.current_version}` : "dev";
     const latVerDisplay = upd.latest_version ? `v${upd.latest_version}` : "–";
-    const unixCmd = "./start-polymer.command update";
-    const winCmd = "start-polymer.bat update";
+    const unixCmd = "./start-polymer-macOS-Linux.command update";
+    const winCmd = "start-polymer-Windows.bat update";
     const tierNote = upd.rebuild_tier === "fast"
       ? `<p class="small">${esc(t("ui.settings.upd_tier_fast"))}</p>`
       : upd.rebuild_tier === "full"

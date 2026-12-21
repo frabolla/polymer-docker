@@ -98,8 +98,8 @@ leave the app open.
 
 ## Part 4 — First start (interactive TUI)
 
-1. Open the folder from Part 3 (you can use **`start-polymer.bat`** /
-   **`start-polymer.command`** directly in the main folder, or open
+1. Open the folder from Part 3 (you can use **`start-polymer-Windows.bat`** /
+   **`start-polymer-macOS-Linux.command`** directly in the main folder, or open
    **`docker`** → **`launchers`**).
 
 2. **macOS only — one-time unlock.** A launcher taken from a downloaded ZIP is
@@ -109,25 +109,25 @@ leave the app open.
       space at the end), then **drag the project folder** from Finder onto the
       Terminal window and press **Return**.
    3. Type `chmod +x ` (again, keep the trailing space), **drag**
-      `start-polymer.command` and `docker/launchers/Start-Polymer-macOS-Linux.command`
+      `start-polymer-macOS-Linux.command` and `docker/launchers/Start-Polymer-macOS-Linux.command`
       from Finder onto the Terminal window, and press **Return**.
 
    (If you got the project with `git clone` instead of a ZIP, you can skip this —
    git keeps the file runnable.)
 
 3. Launch Polymer for your system:
-   - **Windows** → double-click **`start-polymer.bat`** (or
+   - **Windows** → double-click **`start-polymer-Windows.bat`** (or
      `docker/launchers/Start-Polymer-Windows.bat`)
-   - **macOS** → double-click **`start-polymer.command`** (or
+   - **macOS** → double-click **`start-polymer-macOS-Linux.command`** (or
      `docker/launchers/Start-Polymer-macOS-Linux.command`)
    - **Linux** → open a terminal in the project folder and run
-     `./start-polymer.command` (or `bash start-polymer.command`)
+     `./start-polymer-macOS-Linux.command` (or `bash start-polymer-macOS-Linux.command`)
 
    **macOS — first time only:** if you still see *"cannot be opened because it is
    from an unidentified developer"* (or *"Apple could not verify…"*):
    right-click the file → **Open** → **Open**. If there is no **Open** button,
    go to  **System Settings → Privacy & Security**, scroll to the bottom, click
-   **Open Anyway** next to the message about `start-polymer.command`,
+   **Open Anyway** next to the message about `start-polymer-macOS-Linux.command`,
    then confirm with **Open**. After this the normal double-click works.
    **Windows — first time only:** if a blue *"Windows protected your PC"* box
    appears, click **More info → Run anyway**.
@@ -300,7 +300,7 @@ update notice:
 
 1. Make sure no correction jobs are running.
 2. Open the launcher and choose **`u · Check / update Polymer-GUI`** (or run
-   `./start-polymer.command update` on macOS/Linux, `start-polymer.bat update`
+   `./start-polymer-macOS-Linux.command update` on macOS/Linux, `start-polymer-Windows.bat update`
    on Windows). Your `data/` folder is never touched and Docker rebuilds only
    what changed.
 3. Alternatively, stop `polymer-gui` in Docker Desktop, unzip the new release

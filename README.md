@@ -59,7 +59,7 @@ the first time), and opens the interface at **<http://localhost:8501>**
 
 > **Note (Windows first-time WSL 2 / macOS password):** If Windows enables WSL 2
 > for the first time while installing Docker Desktop, restart your PC once and
-> re-run the command (or launch `start-polymer.bat`). On macOS, accept Docker's
+> re-run the command (or launch `start-polymer-Windows.bat`). On macOS, accept Docker's
 > terms and enter your Mac password once when Docker Desktop opens.
 
 #### Option B — Manual download
@@ -71,17 +71,17 @@ the first time), and opens the interface at **<http://localhost:8501>**
    - Linux: <https://docs.docker.com/desktop/setup/install/linux/>
 2. Download this repository: green **Code → Download ZIP** (then unzip it) or `git clone https://github.com/frabolla/polymer-docker.git`.
 3. Launch the interactive **TUI** for your system:
-   - **Windows** → double-click `start-polymer.bat` (or run `start-polymer.bat` in
-     **Windows Terminal** / Command Prompt, or `.\start-polymer.ps1` / `.\start-polymer.bat` in
+   - **Windows** → double-click `start-polymer-Windows.bat` (or run `start-polymer-Windows.bat` in
+     **Windows Terminal** / Command Prompt, or `.\start-polymer-Windows.ps1` / `.\start-polymer-Windows.bat` in
      **PowerShell**; first time: *"Windows protected your PC"* → **More info → Run anyway**).
-   - **macOS** → double-click `start-polymer.command` (or `docker/launchers/Start-Polymer-macOS-Linux.command`).
+   - **macOS** → double-click `start-polymer-macOS-Linux.command` (or `docker/launchers/Start-Polymer-macOS-Linux.command`).
      **macOS from a ZIP** needs a one-time unlock in Terminal:
      `xattr -dr com.apple.quarantine <folder>` then
-     `chmod +x <folder>/start-polymer.command <folder>/docker/launchers/Start-Polymer-macOS-Linux.command`;
+     `chmod +x <folder>/start-polymer-macOS-Linux.command <folder>/docker/launchers/Start-Polymer-macOS-Linux.command`;
      if still blocked, right-click → **Open**, or **System Settings → Privacy &
      Security → Open Anyway**. See [`docker/HOWTO.md`](docker/HOWTO.md) for the
      click-by-click version. (`git clone` avoids this.)
-   - **Linux** → run `./start-polymer.command` (or `bash start-polymer.command`) in a terminal.
+   - **Linux** → run `./start-polymer-macOS-Linux.command` (or `bash start-polymer-macOS-Linux.command`) in a terminal.
      Works with both Docker Desktop and Docker Engine + `docker-compose-plugin`.
 
    From the TUI menu, choose **1 Start Polymer and open browser** (it automatically
@@ -134,29 +134,29 @@ After the first build, you do **not** need the install script again and startup
 takes only a few seconds (Docker Desktop is started automatically if closed).
 
 #### Windows (10 / 11)
-- **File Explorer:** open the `polymer-docker` folder (default: `%USERPROFILE%\polymer-docker`) and **double-click `start-polymer.bat`**.
+- **File Explorer:** open the `polymer-docker` folder (default: `%USERPROFILE%\polymer-docker`) and **double-click `start-polymer-Windows.bat`**.
 - **Windows Terminal (Command Prompt tab):**
   ```bat
   cd %USERPROFILE%\polymer-docker
-  start-polymer.bat
+  start-polymer-Windows.bat
   ```
 - **PowerShell (or Windows Terminal PowerShell tab):**
   ```powershell
   cd $HOME\polymer-docker
-  .\start-polymer.ps1
+  .\start-polymer-Windows.ps1
   ```
-  *(If Windows blocks `.ps1` scripts due to `ExecutionPolicy`, run `.\start-polymer.bat` instead — it invokes PowerShell with `-ExecutionPolicy Bypass` automatically.)*
+  *(If Windows blocks `.ps1` scripts due to `ExecutionPolicy`, run `.\start-polymer-Windows.bat` instead — it invokes PowerShell with `-ExecutionPolicy Bypass` automatically.)*
 
 #### macOS
-- **Finder:** open the `polymer-docker` folder (default: `~/polymer-docker`) and **double-click `start-polymer.command`**.
+- **Finder:** open the `polymer-docker` folder (default: `~/polymer-docker`) and **double-click `start-polymer-macOS-Linux.command`**.
 - **Terminal:**
   ```bash
   cd ~/polymer-docker
-  ./start-polymer.command
+  ./start-polymer-macOS-Linux.command
   ```
 
 #### Inside the TUI (or direct start)
-- In the TUI menu, press **`1`** (*Start Polymer and open browser*) to start the container and open **<http://localhost:8501>** (or skip the menu completely by passing `start`: `start-polymer.bat start`, `.\start-polymer.ps1 start`, or `./start-polymer.command start`).
+- In the TUI menu, press **`1`** (*Start Polymer and open browser*) to start the container and open **<http://localhost:8501>** (or skip the menu completely by passing `start`: `start-polymer-Windows.bat start`, `.\start-polymer-Windows.ps1 start`, or `./start-polymer-macOS-Linux.command start`).
 - To **stop** cleanly when finished: click **Quit Polymer** at the bottom of the Web UI sidebar, or press **`3`** (*Stop container*) in the TUI.
 
 ## After an update (no full rebuild)
@@ -165,7 +165,7 @@ When a new version of this project is released, the web interface notifies you i
 the sidebar footer and **Settings** (with a periodic GitHub Releases check). You
 do **not** rebuild from scratch:
 
-1. Run **`./start-polymer.command update`** (macOS / Linux) or **`start-polymer.bat update`**
+1. Run **`./start-polymer-macOS-Linux.command update`** (macOS / Linux) or **`start-polymer-Windows.bat update`**
    (Windows), or open the launcher TUI and choose **Check / update Polymer-GUI** (`u`).
    It checks for active jobs, stops the container, updates the repository or ZIP
    files while **preserving `data/`**, and rebuilds using Docker's cached layers
@@ -209,18 +209,18 @@ the container from the launcher (TUI option **`c`** → *Official Polymer CLI*,
 or directly via `cli`):
 
 ```bash
-./start-polymer.command cli polymer <input> <output.nc> [-j -1] [--roi y=0:500,x=0:500]
-./start-polymer.command cli polymer-v4 <input> <output> [-fmt hdf4|netcdf4|autodetect]
-./start-polymer.command cli get_auxdata
-./start-polymer.command cli ancillary_era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
-./start-polymer.command cli postprocess_olci <file.nc> <dir_out> [options]
-./start-polymer.command cli postprocess_modis <file.nc> <dir_out> [options]
-./start-polymer.command cli postprocess_viirs <file.nc> <dir_out> [options]
-./start-polymer.command cli shell          # interactive bash in the 'polymer' conda env
-./start-polymer.command cli help           # full CLI help & path mapping
+./start-polymer-macOS-Linux.command cli polymer <input> <output.nc> [-j -1] [--roi y=0:500,x=0:500]
+./start-polymer-macOS-Linux.command cli polymer-v4 <input> <output> [-fmt hdf4|netcdf4|autodetect]
+./start-polymer-macOS-Linux.command cli get_auxdata
+./start-polymer-macOS-Linux.command cli ancillary_era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
+./start-polymer-macOS-Linux.command cli postprocess_olci <file.nc> <dir_out> [options]
+./start-polymer-macOS-Linux.command cli postprocess_modis <file.nc> <dir_out> [options]
+./start-polymer-macOS-Linux.command cli postprocess_viirs <file.nc> <dir_out> [options]
+./start-polymer-macOS-Linux.command cli shell          # interactive bash in the 'polymer' conda env
+./start-polymer-macOS-Linux.command cli help           # full CLI help & path mapping
 ```
 
-(On Windows, use `start-polymer.bat cli ...` in Command Prompt / Terminal, or `.\start-polymer.ps1 cli ...` / `.\start-polymer.bat cli ...` in PowerShell.)
+(On Windows, use `start-polymer-Windows.bat cli ...` in Command Prompt / Terminal, or `.\start-polymer-Windows.ps1 cli ...` / `.\start-polymer-Windows.bat cli ...` in PowerShell.)
 
 Or control Docker Compose directly from the repository root:
 

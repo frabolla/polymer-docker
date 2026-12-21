@@ -134,11 +134,11 @@ fi
 if [ "$OS_NAME" = "Darwin" ] && command -v xattr >/dev/null 2>&1; then
   xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 fi
-chmod +x "$DEST/start-polymer.command" "$DEST/docker/launchers/Start-Polymer-macOS-Linux.command" "$DEST/docker/entrypoint.sh"
+chmod +x "$DEST/start-polymer-macOS-Linux.command" "$DEST/docker/launchers/Start-Polymer-macOS-Linux.command" "$DEST/docker/entrypoint.sh"
 
 cd "$DEST"
 if [ -r /dev/tty ]; then
-  exec ./start-polymer.command start </dev/tty
+  exec ./start-polymer-macOS-Linux.command start </dev/tty
 else
-  exec ./start-polymer.command start
+  exec ./start-polymer-macOS-Linux.command start
 fi

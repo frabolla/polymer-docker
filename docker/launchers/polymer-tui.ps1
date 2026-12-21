@@ -5,18 +5,18 @@ Fork of the original Polymer algorithm by HYGEOS (https://github.com/hygeos/poly
 Docker packaging, Web UI & TUI by Francesco Tarini (@frabolla).
 
 Usage:
-  start-polymer.bat / .\start-polymer.ps1            Open interactive TUI
-  start-polymer.bat / .\start-polymer.ps1 start      Start Docker Desktop, container & browser
-  start-polymer.bat / .\start-polymer.ps1 stop       Stop container
-  start-polymer.bat / .\start-polymer.ps1 restart    Restart container & open browser
-  start-polymer.bat / .\start-polymer.ps1 rebuild    Rebuild Docker image (--no-cache) & start
-  start-polymer.bat / .\start-polymer.ps1 check      Verify RAM, disk space for build & Docker status
-  start-polymer.bat / .\start-polymer.ps1 status     Show live container status & RAM/CPU
-  start-polymer.bat / .\start-polymer.ps1 logs       Follow container logs
-  start-polymer.bat / .\start-polymer.ps1 folders    Pick Input/Output folders
-  start-polymer.bat / .\start-polymer.ps1 cli <cmd>  Run official Polymer CLI in container
-  start-polymer.bat / .\start-polymer.ps1 about      Show fork notice, credits & licence info
-  start-polymer.bat / .\start-polymer.ps1 help       Show help
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1            Open interactive TUI
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 start      Start Docker Desktop, container & browser
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 stop       Stop container
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 restart    Restart container & open browser
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 rebuild    Rebuild Docker image (--no-cache) & start
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 check      Verify RAM, disk space for build & Docker status
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 status     Show live container status & RAM/CPU
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 logs       Follow container logs
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 folders    Pick Input/Output folders
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 cli <cmd>  Run official Polymer CLI in container
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 about      Show fork notice, credits & licence info
+  start-polymer-Windows.bat / .\start-polymer-Windows.ps1 help       Show help
 #>
 $CliArgs = @($args | ForEach-Object { [string]$_ })
 
@@ -190,7 +190,7 @@ function Show-Help {
         Write-Host "  Repo originale : $UpstreamRepo"
         Write-Host "  Pacchetto/UI   : Francesco Tarini (@frabolla) - $ForkRepo"
         Write-Host ""
-        Write-Host "${C_BOLD}Uso:${C_RESET} start-polymer.bat [comando]   (oppure .\start-polymer.ps1 [comando])"
+        Write-Host "${C_BOLD}Uso:${C_RESET} start-polymer-Windows.bat [comando]   (oppure .\start-polymer-Windows.ps1 [comando])"
         Write-Host ""
         Write-Host "${C_BOLD}Comandi:${C_RESET}"
         Write-Host "  ${C_TEAL}start${C_RESET}   | avvia    Avvia Docker Desktop (se chiuso), Polymer e browser"
@@ -212,7 +212,7 @@ function Show-Help {
         Write-Host "  Original repo  : $UpstreamRepo"
         Write-Host "  Packaging/UI   : Francesco Tarini (@frabolla) - $ForkRepo"
         Write-Host ""
-        Write-Host "${C_BOLD}Usage:${C_RESET} start-polymer.bat [command]   (or .\start-polymer.ps1 [command])"
+        Write-Host "${C_BOLD}Usage:${C_RESET} start-polymer-Windows.bat [command]   (or .\start-polymer-Windows.ps1 [command])"
         Write-Host ""
         Write-Host "${C_BOLD}Commands:${C_RESET}"
         Write-Host "  ${C_TEAL}start${C_RESET}              Start Docker Desktop (if stopped), Polymer & browser"
@@ -1267,7 +1267,7 @@ function Test-PortAndMounts {
                 $parentDir = Split-Path -Parent $dirVal
                 if (-not $parentDir -or -not (Test-Path -LiteralPath $parentDir -PathType Container)) {
                     Write-Host "${C_RED}x $(Msg "Configured $($role.ToLower()) folder parent does not exist (disconnected drive?): $dirVal" "La cartella superiore di $($role.ToLower()) configurata non esiste (disco esterno scollegato?): $dirVal")${C_RESET}"
-                    Write-Host "  $(Msg "Reconnect the drive or run 'start-polymer.bat folders' to update/reset folders." "Ricollega il disco oppure esegui 'start-polymer.bat folders' per aggiornare o ripristinare le cartelle.")"
+                    Write-Host "  $(Msg "Reconnect the drive or run 'start-polymer-Windows.bat folders' to update/reset folders." "Ricollega il disco oppure esegui 'start-polymer-Windows.bat folders' per aggiornare o ripristinare le cartelle.")"
                     if (-not (Confirm-LowRequirement "Continue anyway?" "Continuare comunque?")) {
                         return $false
                     }
@@ -2306,8 +2306,8 @@ function Show-CliHelp {
     if ($Script:UiLang -eq "it") {
         Write-Host "${C_BTEAL}Polymer CLI ufficiale (nel container Docker)${C_RESET}"
         Write-Host ""
-        Write-Host "${C_BOLD}Uso:${C_RESET} start-polymer.bat cli <sottocomando> [opzioni...]"
-        Write-Host "     (o in PowerShell: .\start-polymer.ps1 cli <sottocomando> [opzioni...])"
+        Write-Host "${C_BOLD}Uso:${C_RESET} start-polymer-Windows.bat cli <sottocomando> [opzioni...]"
+        Write-Host "     (o in PowerShell: .\start-polymer-Windows.ps1 cli <sottocomando> [opzioni...])"
         Write-Host ""
         Write-Host "${C_BOLD}Sottocomandi:${C_RESET}"
         Write-Host "  ${C_TEAL}polymer${C_RESET} <input> [<output.nc> | -o <dir_out>] [-j N] [--roi y=...,x=...] [-p k=v]"
@@ -2338,8 +2338,8 @@ function Show-CliHelp {
     } else {
         Write-Host "${C_BTEAL}Official Polymer CLI (inside Docker container)${C_RESET}"
         Write-Host ""
-        Write-Host "${C_BOLD}Usage:${C_RESET} start-polymer.bat cli <subcommand> [options...]"
-        Write-Host "       (or in PowerShell: .\start-polymer.ps1 cli <subcommand> [options...])"
+        Write-Host "${C_BOLD}Usage:${C_RESET} start-polymer-Windows.bat cli <subcommand> [options...]"
+        Write-Host "       (or in PowerShell: .\start-polymer-Windows.ps1 cli <subcommand> [options...])"
         Write-Host ""
         Write-Host "${C_BOLD}Subcommands:${C_RESET}"
         Write-Host "  ${C_TEAL}polymer${C_RESET} <input> [<output.nc> | -o <dir_out>] [-j N] [--roi y=...,x=...] [-p k=v]"

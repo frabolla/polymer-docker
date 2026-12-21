@@ -100,8 +100,8 @@ finestra; lascia l'app aperta.
 
 ## Parte 4 — Primo avvio (TUI interattiva)
 
-1. Apri la cartella della Parte 3 (puoi usare **`start-polymer.bat`** /
-   **`start-polymer.command`** direttamente nella cartella principale, oppure
+1. Apri la cartella della Parte 3 (puoi usare **`start-polymer-Windows.bat`** /
+   **`start-polymer-macOS-Linux.command`** direttamente nella cartella principale, oppure
    aprire **`docker`** → **`launchers`**).
 
 2. **Solo macOS — sblocco una tantum.** Un launcher preso da uno ZIP scaricato
@@ -112,26 +112,26 @@ finestra; lascia l'app aperta.
       (lascia lo spazio finale), poi **trascina la cartella del progetto** dal
       Finder sulla finestra del Terminale e premi **Invio**.
    3. Scrivi `chmod +x ` (di nuovo, lascia lo spazio finale), **trascina**
-      `start-polymer.command` e `docker/launchers/Start-Polymer-macOS-Linux.command`
+      `start-polymer-macOS-Linux.command` e `docker/launchers/Start-Polymer-macOS-Linux.command`
       dal Finder sulla finestra del Terminale e premi **Invio**.
 
    (Se hai ottenuto il progetto con `git clone` invece che da ZIP, puoi saltare
    questo passo — git mantiene il file eseguibile.)
 
 3. Avvia Polymer per il tuo sistema:
-   - **Windows** → doppio clic su **`start-polymer.bat`** (oppure
+   - **Windows** → doppio clic su **`start-polymer-Windows.bat`** (oppure
      `docker/launchers/Start-Polymer-Windows.bat`)
-   - **macOS** → doppio clic su **`start-polymer.command`** (oppure
+   - **macOS** → doppio clic su **`start-polymer-macOS-Linux.command`** (oppure
      `docker/launchers/Start-Polymer-macOS-Linux.command`)
    - **Linux** → apri un terminale nella cartella del progetto ed esegui
-     `./start-polymer.command` (oppure `bash start-polymer.command`)
+     `./start-polymer-macOS-Linux.command` (oppure `bash start-polymer-macOS-Linux.command`)
 
    **macOS — solo la prima volta:** se compare ancora *"impossibile aprire perché
    proviene da uno sviluppatore non identificato"* (o *"Apple non può
    verificare…"*): tasto destro sul file → **Apri** → **Apri**. Se non c'è il
    pulsante **Apri**, vai in **Impostazioni di Sistema → Privacy e sicurezza**,
    scorri in fondo, clicca **Apri comunque** accanto al messaggio su
-   `start-polymer.command`, poi conferma con **Apri**. Dopo, il
+   `start-polymer-macOS-Linux.command`, poi conferma con **Apri**. Dopo, il
    doppio clic normale funziona.
    **Windows — solo la prima volta:** se compare il riquadro blu *"Windows ha
    protetto il PC"*, clicca **Ulteriori informazioni → Esegui comunque**.
@@ -315,8 +315,8 @@ in **Impostazioni** compare un avviso:
 
 1. Assicurati che non ci siano elaborazioni in corso.
 2. Apri il launcher e scegli **`u · Controlla / aggiorna Polymer-GUI`** (oppure
-   esegui `./start-polymer.command update` su macOS/Linux o
-   `start-polymer.bat update` su Windows). La cartella `data/` non viene mai
+   esegui `./start-polymer-macOS-Linux.command update` su macOS/Linux o
+   `start-polymer-Windows.bat update` su Windows). La cartella `data/` non viene mai
    toccata e Docker ricostruisce solo ciò che è cambiato.
 3. In alternativa, ferma `polymer-gui` in Docker Desktop, decomprimi il nuovo
    **ZIP** sopra la cartella esistente conservando `data/`, e fai doppio clic

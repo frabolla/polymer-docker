@@ -3,12 +3,12 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-UNIX_TUI = ROOT / "start-polymer.command"
+UNIX_TUI = ROOT / "start-polymer-macOS-Linux.command"
 UNIX_LAUNCHER = ROOT / "docker" / "launchers" / "Start-Polymer-macOS-Linux.command"
 WIN_TUI = ROOT / "docker" / "launchers" / "polymer-tui.ps1"
 WIN_LAUNCHER = ROOT / "docker" / "launchers" / "Start-Polymer-Windows.bat"
-WIN_ROOT_LAUNCHER = ROOT / "start-polymer.bat"
-WIN_PS1_LAUNCHER = ROOT / "start-polymer.ps1"
+WIN_ROOT_LAUNCHER = ROOT / "start-polymer-Windows.bat"
+WIN_PS1_LAUNCHER = ROOT / "start-polymer-Windows.ps1"
 UNIX_INSTALL = ROOT / "Install" / "install-macOS-Linux.sh"
 WIN_INSTALL = ROOT / "Install" / "install-Windows.ps1"
 WIN_INSTALL_BAT = ROOT / "Install" / "install-Windows.bat"
@@ -191,7 +191,7 @@ def test_unix_cli_help_and_dispatch_with_mock_docker(tmp_path):
     # Mock docker binary to inspect exec (running) vs compose run (stopped)
     fake_repo = tmp_path / "repo"
     fake_repo.mkdir()
-    fake_tui = fake_repo / "start-polymer.command"
+    fake_tui = fake_repo / "start-polymer-macOS-Linux.command"
     fake_tui.write_text(UNIX_TUI.read_text(encoding="utf-8"), encoding="utf-8")
     fake_tui.chmod(0o755)
     (fake_repo / "docker").mkdir()

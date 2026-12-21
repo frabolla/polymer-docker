@@ -8,18 +8,18 @@
 # system locale is Italian. Language can be switched anytime inside the TUI.
 #
 # Usage:
-#   ./start-polymer.command              Open interactive TUI (double-click friendly)
-#   ./start-polymer.command start        Start Docker (if needed), container & browser
-#   ./start-polymer.command stop         Stop container
-#   ./start-polymer.command restart      Restart container & open browser
-#   ./start-polymer.command rebuild      Rebuild Docker image (--no-cache) & start
-#   ./start-polymer.command check        Verify RAM, disk space for build & Docker status
-#   ./start-polymer.command status       Show live container status & RAM/CPU
-#   ./start-polymer.command logs         Follow container logs
-#   ./start-polymer.command folders      Pick Input/Output folders
-#   ./start-polymer.command cli <cmd>    Run official Polymer CLI in container
-#   ./start-polymer.command about        Show fork notice, credits & licence info
-#   ./start-polymer.command help         Show help
+#   ./start-polymer-macOS-Linux.command              Open interactive TUI (double-click friendly)
+#   ./start-polymer-macOS-Linux.command start        Start Docker (if needed), container & browser
+#   ./start-polymer-macOS-Linux.command stop         Stop container
+#   ./start-polymer-macOS-Linux.command restart      Restart container & open browser
+#   ./start-polymer-macOS-Linux.command rebuild      Rebuild Docker image (--no-cache) & start
+#   ./start-polymer-macOS-Linux.command check        Verify RAM, disk space for build & Docker status
+#   ./start-polymer-macOS-Linux.command status       Show live container status & RAM/CPU
+#   ./start-polymer-macOS-Linux.command logs         Follow container logs
+#   ./start-polymer-macOS-Linux.command folders      Pick Input/Output folders
+#   ./start-polymer-macOS-Linux.command cli <cmd>    Run official Polymer CLI in container
+#   ./start-polymer-macOS-Linux.command about        Show fork notice, credits & licence info
+#   ./start-polymer-macOS-Linux.command help         Show help
 
 set -euo pipefail
 
@@ -1502,7 +1502,7 @@ check_port_and_mounts() {
         parent_dir="$(dirname "$dir_val")"
         if [ ! -d "$parent_dir" ]; then
           echo "${C_RED}× $(msg "Configured ${role} folder parent does not exist (disconnected drive?): ${dir_val}" "La cartella superiore di ${role} configurata non esiste (disco esterno scollegato?): ${dir_val}")${C_RESET}"
-          echo "  $(msg "Reconnect the drive or run './start-polymer.command folders' to update/reset folders." "Ricollega il disco oppure esegui './start-polymer.command folders' per aggiornare o ripristinare le cartelle.")"
+          echo "  $(msg "Reconnect the drive or run './start-polymer-macOS-Linux.command folders' to update/reset folders." "Ricollega il disco oppure esegui './start-polymer-macOS-Linux.command folders' per aggiornare o ripristinare le cartelle.")"
           _confirm_low_requirement "Continue anyway?" "Continuare comunque?" || return 1
         else
           mkdir -p "$dir_val" 2>/dev/null || true
@@ -1513,7 +1513,7 @@ check_port_and_mounts() {
 
   if ! container_running && _is_port_bound_on_host "$PORT"; then
     echo "${C_RED}× $(msg "Local port 127.0.0.1:${PORT} is already in use by another application." "La porta locale 127.0.0.1:${PORT} e' gia' occupata da un'altra applicazione.")${C_RESET}"
-    echo "  $(msg "Close the application using port ${PORT}, or start with POLYMER_PORT=8502 ./start-polymer.command start" "Chiudi l'applicazione che usa la porta ${PORT}, oppure avvia con POLYMER_PORT=8502 ./start-polymer.command start")"
+    echo "  $(msg "Close the application using port ${PORT}, or start with POLYMER_PORT=8502 ./start-polymer-macOS-Linux.command start" "Chiudi l'applicazione che usa la porta ${PORT}, oppure avvia con POLYMER_PORT=8502 ./start-polymer-macOS-Linux.command start")"
     _confirm_low_requirement "Try starting container on port ${PORT} anyway?" "Provare comunque ad avviare il container sulla porta ${PORT}?" || return 1
   fi
   return 0
@@ -2246,10 +2246,10 @@ cp -R "$SRC_DIR"/. "$REPO_ROOT"/
 if [ "$HOST_OS" = "macos" ] && command -v xattr >/dev/null 2>&1; then
   xattr -dr com.apple.quarantine "$REPO_ROOT" 2>/dev/null || true
 fi
-chmod +x "$REPO_ROOT/start-polymer.command" "$REPO_ROOT/docker/launchers/Start-Polymer-macOS-Linux.command" "$REPO_ROOT/docker/entrypoint.sh" 2>/dev/null || true
+chmod +x "$REPO_ROOT/start-polymer-macOS-Linux.command" "$REPO_ROOT/docker/launchers/Start-Polymer-macOS-Linux.command" "$REPO_ROOT/docker/entrypoint.sh" 2>/dev/null || true
 
 set +e
-POLYMER_TUI_LANG="$UI_LANG" "$REPO_ROOT/start-polymer.command" start
+POLYMER_TUI_LANG="$UI_LANG" "$REPO_ROOT/start-polymer-macOS-Linux.command" start
 rc=$?
 set -e
 
@@ -2263,7 +2263,7 @@ if [ "$rc" -ne 0 ]; then
   if [ "$FROM_TUI" = "1" ] && [ -t 0 ]; then
     read -r -n 1 -s -p "Press any key to continue..." || true
     echo
-    exec "$REPO_ROOT/start-polymer.command" tui
+    exec "$REPO_ROOT/start-polymer-macOS-Linux.command" tui
   fi
   exit "$rc"
 fi
@@ -2271,7 +2271,7 @@ fi
 docker image prune -f >/dev/null 2>&1 || true
 rm -rf "$TMP_WORK"
 if [ "$FROM_TUI" = "1" ]; then
-  exec "$REPO_ROOT/start-polymer.command" tui
+  exec "$REPO_ROOT/start-polymer-macOS-Linux.command" tui
 fi
 exit 0
 APPLY_EOF
@@ -2714,7 +2714,7 @@ do_pick_folders() {
 
   mkdir -p data/config
   cat > data/config/dirs.env <<EOF
-# Written by start-polymer.command. Delete to restore defaults.
+# Written by start-polymer-macOS-Linux.command. Delete to restore defaults.
 POLYMER_INPUT_DIR=${in_dir}
 POLYMER_OUTPUT_DIR=${out_dir}
 EOF
@@ -2904,12 +2904,12 @@ _run_in_container() {
           save_last_build_hash
           ;;
         *)
-          echo "${C_RED}× $(msg "Image 'polymer-gui:local' is required. Run './start-polymer.command start' first." "Immagine 'polymer-gui:local' necessaria. Esegui prima './start-polymer.command start'.")${C_RESET}"
+          echo "${C_RED}× $(msg "Image 'polymer-gui:local' is required. Run './start-polymer-macOS-Linux.command start' first." "Immagine 'polymer-gui:local' necessaria. Esegui prima './start-polymer-macOS-Linux.command start'.")${C_RESET}"
           return 1
           ;;
       esac
     else
-      echo "${C_RED}× $(msg "Image 'polymer-gui:local' not found. Run './start-polymer.command start' or 'rebuild' first." "Immagine 'polymer-gui:local' non trovata. Esegui prima './start-polymer.command start' o 'rebuild'.")${C_RESET}"
+      echo "${C_RED}× $(msg "Image 'polymer-gui:local' not found. Run './start-polymer-macOS-Linux.command start' or 'rebuild' first." "Immagine 'polymer-gui:local' non trovata. Esegui prima './start-polymer-macOS-Linux.command start' o 'rebuild'.")${C_RESET}"
       return 1
     fi
   fi
