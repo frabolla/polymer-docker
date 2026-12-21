@@ -2,10 +2,10 @@
 authors = [{name = "François Steinmetz", email = "fs@hygeos.com"}]
 name = "polymer"
 requires-python = ">= 3.11"
-version = "v4.18"
+version = "5.0.0"
 description = "Polymer atmospheric correction algorithm (http://dx.doi.org/91364/OE.19.009783)"
 dependencies = [
-    "numpy",
+    "numpy>=2",
     "h5py",
     "pyhdf",
     "cython",
@@ -13,22 +13,26 @@ dependencies = [
     "scipy",
     "netcdf4",
     "xarray",
+    "dask",
+    "h5netcdf",
     "cfgrib",
+    "packaging",
+    # pint 0.26.2 does not parse the UDUNITS units such as "m.s-1" (OLCI
+    # wind speed) through cf_xarray, used by eotools (TODO: remove when fixed
+    # in eotools)
+    "pint<0.26.2",
+    "hygeos-core[numba]>=2.0.2",
+    "eoread>=2.0.0,<3",
+    "eotools>=1.0.1,<2",
+    "luts",  # polymer v4
 ]
 
 [project.optional-dependencies]
-git = [
-    "core @ git+https://github.com/hygeos/core",
-    "eoread @ git+https://github.com/hygeos/eoread",
-    "eotools @ git+https://github.com/hygeos/eotools",
-]
-
 msi = ["glymur", "pyproj"]
 gdal = ["gdal"]  # for GSW and landsat8
 era5 = ["cdsapi"]
 meris = ["pyepr"]
-all = ["polymer[git]",
-       "polymer[msi]",
+all = ["polymer[msi]",
        "polymer[gdal]",
        "polymer[era5]",
        "polymer[meris]",
@@ -51,11 +55,19 @@ channels = ["conda-forge"]
 platforms = ["linux-64"]
 
 [tool.pixi.pypi-dependencies]
-# polymer = { path = ".", editable = true, extras = ["git"]}
-core = { git = "git+https://github.com/hygeos/core"}
-eoread = { git = "git+https://github.com/hygeos/eoread" }
-eotools = { git = "git+https://github.com/hygeos/eotools" }
-luts = { git = "git+https://github.com/hygeos/luts" }
+# polymer itself, in editable mode: the Cython modules are compiled by pixi
+# (meson-python), and recompiled when imported after a modification
+polymer = { path = ".", editable = true }
+
+[tool.pixi.pypi-options]
+no-build-isolation = ["polymer"]
+
+# The requirements of [project.dependencies] are installed by pixi from PyPI,
+# unless they are listed in [tool.pixi.dependencies] (conda-forge): the HYGEOS
+# packages (hygeos-core, eoread, eotools, luts) are installed from PyPI, so that
+# local development versions can be used instead, for example by adding to
+# [tool.pixi.pypi-dependencies]:
+# eoread = { path = "../eoread", editable = true }
 
 [tool.setuptools.package-dir]
 polymer = "polymer"
@@ -64,7 +76,7 @@ polymer = "polymer"
 tests = "pytest tests"
 
 [tool.pixi.dependencies]
-numpy = ">=2"
+numpy = "*"
 pytest = "*"
 pytest-html = "*"
 pytest-xdist = "*"
@@ -87,5 +99,10 @@ pint-xarray = "*"
 cf-xarray = "*"
 dask = "*"
 meson = "*"
+meson-python = "*"
+ninja = "*"
 xlrd = "<2"
 pip = "*"
+numba = "*"
+# avoid an outdated sqlite package (dependency of proj), incompatible with gdal
+sqlite = ">=3.50"

@@ -22,6 +22,8 @@
     absorption: "absorption.",
     v4_dataset_preset: "v4_datasets.",
     partial: "partial.",
+    rod_version: "rod_version.",
+    split_bands: "split_bands.",
     dem: "dem.",
     outputs: "v5_mode.",
     outputs_tags: "v5_tag.",
@@ -99,6 +101,7 @@
       api: "auto",
       fmt: "netcdf4",
       exportEnvi: false,
+      postprocessOlci: false,
       resolution: "60",
       preset: "none",
       ancillary: "",
@@ -687,15 +690,61 @@
     });
   }
 
+  function hasV4OnlyOption({ prodName = "", sensor = "auto", ancillary = "", outName = "" } = {}) {
+    const f = state.f;
+    const lowName = String(prodName || "").toLowerCase();
+    const lowSensor = String(sensor || "auto").toLowerCase();
+    if (lowName.endsWith(".csv")) return true;
+    if (lowName.endsWith(".nc") && ["", "auto", "olci", "meris", "msi"].includes(lowSensor)) return true;
+    if (String(f.fmt || "netcdf4").toLowerCase() === "hdf4") return true;
+    if (String(outName || "").toLowerCase().endsWith(".hdf")) return true;
+    if (String(ancillary || "").toLowerCase() === "ecmwft") return true;
+    if ((f.externalMaskPath || "").trim()) return true;
+    if ((f.customMaskRegions || []).length > 0) return true;
+    const v4Preset = String((f.paramValues && f.paramValues.v4_dataset_preset) || "default").trim().toLowerCase();
+    if (v4Preset && v4Preset !== "default") return true;
+    if (String((f.paramValues && f.paramValues.datasets) || "").trim()) return true;
+    return false;
+  }
+
+  function resolveEffectiveApi({ prodName = "", sensor = "auto", rawApi = "auto", ancillary = "", outName = "" } = {}) {
+    if (rawApi === "v4" || rawApi === "v5") return rawApi;
+    if (v5OnlySet().has(sensor)) return "v5";
+    if (hasV4OnlyOption({ prodName, sensor, ancillary, outName })) return "v4";
+    return "v5";
+  }
+
   function effectiveApiForBatch() {
     const f = state.f;
     if (f.api === "v4" || f.api === "v5") return f.api;
-    const v5Only = v5OnlySet();
-    if (v5Only.has(effectiveSensorForBatch())) return "v5";
-    const anyV5Only = f.sensor === "auto" && state.inputs.products.some(
-      (p) => f.selectedProducts.includes(p.name) && v5Only.has(p.detected_sensor)
-    );
-    return anyV5Only ? "v5" : "v4";
+    const effSensor = effectiveSensorForBatch();
+    if (v5OnlySet().has(effSensor)) return "v5";
+    const prodMap = productMap();
+    if (f.selectedProducts.length) {
+      const anyV5Only = f.selectedProducts.some((name) => {
+        const ov = f.overrides[name] || {};
+        const s = (ov.sensor && ov.sensor !== "auto")
+          ? ov.sensor
+          : (f.sensor && f.sensor !== "auto" ? f.sensor : (prodMap.get(name) && prodMap.get(name).detected_sensor) || "auto");
+        return v5OnlySet().has(s);
+      });
+      if (anyV5Only) return "v5";
+      const allV4Fallback = f.selectedProducts.every((name) => {
+        const ov = f.overrides[name] || {};
+        const s = (ov.sensor && ov.sensor !== "auto")
+          ? ov.sensor
+          : (f.sensor && f.sensor !== "auto" ? f.sensor : (prodMap.get(name) && prodMap.get(name).detected_sensor) || "auto");
+        return hasV4OnlyOption({
+          prodName: name,
+          sensor: s,
+          ancillary: ov.ancillary || f.ancillary,
+          outName: f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || ""),
+        });
+      });
+      if (allV4Fallback) return "v4";
+      return "v5";
+    }
+    return hasV4OnlyOption({ sensor: effSensor, ancillary: f.ancillary, outName: f.outputName }) ? "v4" : "v5";
   }
 
   function jobInfo(prodName) {
@@ -705,14 +754,16 @@
     const rawSensor = ov.sensor || f.sensor;
     const sensor = rawSensor && rawSensor !== "auto" ? rawSensor : (p && p.detected_sensor) || "auto";
     const rawApi = ov.api || f.api;
-    const effApi = rawApi === "v4" || rawApi === "v5" ? rawApi : (v5OnlySet().has(sensor) ? "v5" : "v4");
+    const anc = ov.ancillary || f.ancillary;
+    const outName = f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || "");
+    const effApi = resolveEffectiveApi({ prodName, sensor, rawApi, ancillary: anc, outName });
     return {
       product: p,
       sensor,
       api: effApi,
-      ancillary: ov.ancillary || f.ancillary,
+      ancillary: anc,
       landmask: ov.landmask || f.landmask,
-      output: f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || ""),
+      output: outName,
       fmt: effApi === "v5" ? "netcdf4" : f.fmt,
     };
   }
@@ -1016,6 +1067,7 @@
       api: f.api,
       fmt: f.fmt,
       exportEnvi: Boolean(f.exportEnvi),
+      postprocessOlci: Boolean(f.postprocessOlci),
       resolution: f.resolution,
       preset: f.preset,
       ancillary: f.ancillary,
@@ -1045,6 +1097,7 @@
       f.api = d.api || "auto";
       f.fmt = d.fmt || "netcdf4";
       f.exportEnvi = Boolean(d.export_envi);
+      f.postprocessOlci = Boolean(d.postprocess_olci);
       f.resolution = String(d.resolution || "60");
       f.preset = d.preset || "none";
       const ancAllow = new Set((state.schema && state.schema.ANCILLARY_SOURCES) || ["NASA", "ERA5", "none"]);
@@ -1106,6 +1159,7 @@
       f.api = d.api || "auto";
       f.fmt = d.fmt || "netcdf4";
       f.exportEnvi = Boolean(d.exportEnvi);
+      f.postprocessOlci = Boolean(d.postprocessOlci);
       f.resolution = String(d.resolution || "60");
       f.preset = d.preset || "none";
       f.ancillary = d.ancillary ?? "";
@@ -1350,7 +1404,15 @@
           ? ov.sensor
           : (f.sensor && f.sensor !== "auto" ? f.sensor : (prodMeta && prodMeta.detected_sensor) || "auto");
         const rawJobApi = ov.api || f.api;
-        const effJobApi = (rawJobApi === "v4" || rawJobApi === "v5") ? rawJobApi : (v5Only.has(effJobSensor) ? "v5" : "v4");
+        const jobAnc = ov.ancillary || f.ancillary || (requireAncillary ? "none" : "auto");
+        const jobOutName = f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || "");
+        const effJobApi = resolveEffectiveApi({
+          prodName,
+          sensor: effJobSensor,
+          rawApi: rawJobApi,
+          ancillary: jobAnc,
+          outName: jobOutName,
+        });
         if (
           effJobApi === "v5" &&
           v5_kwargs.outputs === "named" &&
@@ -1366,8 +1428,9 @@
           api: ov.api || f.api,
           fmt: f.fmt,
           export_envi: Boolean(f.exportEnvi),
+          postprocess_olci: Boolean(f.postprocessOlci),
           resolution: f.resolution,
-          ancillary: ov.ancillary || f.ancillary || (requireAncillary ? "none" : "auto"),
+          ancillary: jobAnc,
           landmask: effLandmask,
           process_land: effProcessLand,
           cloudmask_enabled: f.cloudmaskEnabled,
@@ -1380,7 +1443,7 @@
           custom_mask_regions: cleanRegions,
           preset: f.preset,
           balance_cores: f.balanceCores,
-          output_name: f.selectedProducts.length === 1 ? f.outputName : (ov.output_name || ""),
+          output_name: jobOutName,
           l1_kwargs,
           polymer_kwargs: jobPk,
           override_kwargs: ovPk,
@@ -2540,6 +2603,7 @@
       [t("ui.sum.meteo"), f.ancillary ? f.ancillary : t("ui.sum.not_chosen"), "essentials"],
       [t("process.fmt"), effApi === "v5" ? "NetCDF" : (f.fmt === "hdf4" ? "HDF" : "NetCDF"), "essentials"],
       [t("ui.sum.envi"), f.exportEnvi ? t("ui.sum.on") : t("ui.sum.off"), "essentials"],
+      ...(f.postprocessOlci ? [[t("ui.sum.postprocess_olci"), t("ui.sum.on"), "essentials"]] : []),
       [t("process.preset"), f.preset === "none" ? "–" : f.preset, "essentials"],
       [t("ui.sum.land"), landmaskLabel(f.landmask), "masks"],
       [t("ui.sum.clouds"), f.cloudmaskEnabled ? t("ui.sum.on") : t("ui.sum.off"), "masks"],
@@ -2665,11 +2729,13 @@
     const sc = state.schema;
     const effApi = effectiveApiForBatch();
     const showMsi = hasAnySelectedSensor("MSI");
+    const showOlci = hasAnySelectedSensor("OLCI") || effectiveSensorForBatch() === "auto";
     const creds = (state.setup && state.setup.credentials) || {};
     const ancNeeds = { NASA: creds.earthdata, ERA5: creds.cds };
     const ancIcon = { NASA: "globe", ERA5: "cloud", ECMWFT: "database", none: "layers" };
 
     const effSensors = selectedEffectiveSensors();
+    const fmtLockedV5 = f.api === "v5" || (effSensors.length > 0 && effSensors.every((s) => v5OnlySet().has(s)));
     const untestedSensors = effSensors.filter((s) => !isSensorValidated(s));
     const sensorStatusHtml = !effSensors.length
       ? ""
@@ -2698,8 +2764,8 @@
           </div>
           <div class="field">
             <label for="f-fmt">${esc(t("process.fmt"))}</label>
-            <select id="f-fmt" data-bind="fmt"${effApi === "v5" ? " disabled" : ""}>
-              ${sc.OUTPUT_FORMATS.map((x) => `<option value="${esc(x)}"${(effApi === "v5" ? x === "netcdf4" : f.fmt === x) ? " selected" : ""}>${esc(fmtLabel(x))}</option>`).join("")}
+            <select id="f-fmt" data-bind="fmt"${fmtLockedV5 ? " disabled" : ""}>
+              ${sc.OUTPUT_FORMATS.map((x) => `<option value="${esc(x)}"${(fmtLockedV5 ? x === "netcdf4" : f.fmt === x) ? " selected" : ""}>${esc(fmtLabel(x))}</option>`).join("")}
             </select>
             <span class="help">${esc(t("process.fmt_help"))}</span>
           </div>
@@ -2764,6 +2830,11 @@
           <input type="checkbox" id="f-export-envi" data-bind="exportEnvi"${f.exportEnvi ? " checked" : ""}>
           <span><strong>${esc(t("process.export_envi"))}</strong><br><span class="help">${esc(t("process.export_envi_help"))}</span></span>
         </label>
+        ${showOlci ? `
+        <label class="check" style="margin-top:8px">
+          <input type="checkbox" id="f-postprocess-olci" data-bind="postprocessOlci"${f.postprocessOlci ? " checked" : ""}>
+          <span><strong>${esc(t("process.postprocess_olci"))}</strong><br><span class="help">${esc(t("process.postprocess_olci_help"))}</span></span>
+        </label>` : ""}
       </section>
       <div data-live-ram-mount="compact">${renderRamEstimateBox(true)}</div>
     `;
@@ -2823,7 +2894,6 @@
             <input type="checkbox" id="f-cloud" data-bind="cloudmaskEnabled"${f.cloudmaskEnabled ? " checked" : ""}>
             <span class="switch-track"></span><span>${esc(t("mask.cloud_enabled"))}</span>
           </label>`)}
-        ${isV5 ? callout("info", esc(t("mask.v5_cloud_note"))) : ""}
         ${f.cloudmaskEnabled
           ? `<div class="form-grid">${cloudParams.map(paramField).join("")}</div>`
           : callout("info", esc(t("mask.cloud_disabled_note")))}
@@ -4248,6 +4318,7 @@
     switch (name) {
       case "sensor":
       case "api":
+      case "fmt":
       case "ancillary":
       case "execMode":
         f[name] = raw;
@@ -4286,6 +4357,7 @@
       case "invertExternalMask":
       case "balanceCores":
       case "exportEnvi":
+      case "postprocessOlci":
         f[name] = Boolean(raw);
         return false;
       default:

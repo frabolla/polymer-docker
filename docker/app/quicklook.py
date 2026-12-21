@@ -6,12 +6,11 @@ PNG preview of a Polymer Level-2 product.
 - make_png(path, out, var=NAME)  -> map of that variable + a value histogram
 - list_2d_vars(path)             -> names that can be shown as a map
 
-Polymer's Level-2 NetCDF (polymer/level2_nc.py) has exactly two dimensions,
-`height` and `width`; every variable is 2D. Multi-band datasets are written as
-one 2D variable per band, named `<dataset><wavelength>` (e.g. `Rw443`, `Rw560`).
-Band centres are not always the exact nominal wavelengths (hyperspectral sensors
-such as PRISMA), so band lookup here matches the nearest wavelength within a
-tolerance rather than requiring an exact name.
+Polymer's Level-2 NetCDF (polymer/main.py in v5 or polymer/v4/level2_nc.py in v4)
+stores 2D per-band variables (`Rw443`, `rho_w_443`, ...) or a 3D `rho_w(y, x, bands)`
+variable (hyperspectral default in v5). Band centres are not always the exact nominal
+wavelengths (hyperspectral sensors such as PRISMA, EnMAP, PACE OCI), so band lookup
+here matches the nearest wavelength within a tolerance rather than requiring an exact name.
 """
 from __future__ import annotations
 
@@ -383,7 +382,12 @@ def make_flags_png(
         else:
             # Categorical summary: 0=Valid water, 1=Land, 2=Cloud, 3=External mask, 4=Other invalid
             cat = np.zeros(arr.shape, dtype=np.uint8)
-            other_bits = (flags["L1_INVALID"] | flags["EXCEPTION"] | flags["OUT_OF_BOUNDS"])
+            other_bits = (
+                flags["L1_INVALID"]
+                | flags["EXCEPTION"]
+                | flags["OUT_OF_BOUNDS"]
+                | flags.get("STREAK", 0)
+            )
             cat[((arr & other_bits) != 0) | invalid_fill] = 4
             cat[(arr & flags["EXTERNAL_MASK"]) != 0] = 3
             cat[(arr & (flags["CLOUD_BASE"] | flags["CLOUD_EDGE"])) != 0] = 2

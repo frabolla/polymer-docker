@@ -63,7 +63,7 @@ Script: [`install-macOS-Linux.sh`](install-macOS-Linux.sh)
    - Se Docker Desktop è già installato ma spento, lo avviano in automatico e attendono che il motore sia pronto.
 5. **Costruiscono e avviano Polymer**
    - Scaricano in anticipo l'immagine base `mambaorg/micromamba:1.5-jammy` (con digest fissato e retry automatici).
-   - Costruiscono l'immagine Docker locale (`environment.yml` su `amd64`, `docker/conda-linux-aarch64.lock` su `arm64`) — **10–20 minuti la prima volta**, pochi secondi ai riavvii successivi.
+   - Costruiscono l'immagine Docker locale (`docker/environment.amd64.yml` su `amd64`, `docker/environment.arm64.yml` su `arm64`) — **10–20 minuti la prima volta**, pochi secondi ai riavvii successivi.
    - Attendono che il server web risponda e aprono automaticamente **<http://localhost:8501>** nel browser.
 
 ---

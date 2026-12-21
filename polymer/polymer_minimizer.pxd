@@ -44,6 +44,6 @@ cdef class PolymerMinimizer(NelderMeadMinimizer):
     cdef int init_pixel(self, float[:] Rprime, float[:] Rprime_noglint,
                    float[:,:] A, float[:,:] pA,
                    float[:] Tmol,
-                   float[:] wav, float sza, float vza, float raa, float ws) except -1
-    cdef float eval(self, float[:] x)
-    cdef float eval_atm(self, float[:] x)
+                   float[:] wav, float sza, float vza, float raa, float ws) except -1 nogil
+    cdef float eval(self, float[:] x) except? -1 nogil
+    cdef float eval_atm(self, float[:] x) except? -1 nogil

@@ -694,7 +694,7 @@ _compute_build_hashes_shell() {
       printf 'docker/Dockerfile:head\n'
       awk '/^ARG POLYMER_GUI_VERSION/{exit} {print}' "$df" | tr -d '\r'
       printf '\n'
-      for rel in environment.yml docker/conda-linux-aarch64.lock meson.build makefile pyproject.toml; do
+      for rel in docker/environment.amd64.yml docker/environment.arm64.yml meson.build makefile pyproject.toml; do
         f="$REPO_ROOT/$rel"
         if [ -f "$f" ]; then
           printf '%s\n' "$rel"
@@ -790,7 +790,7 @@ def skip_file(rel_posix, is_deps):
 
 hd = hashlib.sha256()
 hd.update(b"docker/Dockerfile:head\n" + b"".join(head_lines) + b"\n")
-for rel in ("environment.yml", "docker/conda-linux-aarch64.lock", "meson.build", "makefile", "pyproject.toml"):
+for rel in ("docker/environment.amd64.yml", "docker/environment.arm64.yml", "meson.build", "makefile", "pyproject.toml"):
     p = root / rel
     if p.is_file():
         feed_file(hd, rel, p)
@@ -1129,7 +1129,7 @@ def newest_mtime(paths):
                 pass
     return m
 
-deps_candidates = [root / r for r in ("docker/Dockerfile", "environment.yml", "docker/conda-linux-aarch64.lock", "meson.build", "makefile", "pyproject.toml")]
+deps_candidates = [root / r for r in ("docker/Dockerfile", "docker/environment.amd64.yml", "docker/environment.arm64.yml", "meson.build", "makefile", "pyproject.toml")]
 for d in ("polymer", "tools"):
     if (root / d).is_dir():
         deps_candidates.extend((root / d).rglob("*"))
@@ -2938,16 +2938,20 @@ ${C_BOLD}Uso:${C_RESET}
   ./${me} cli <sottocomando> [opzioni...]
 
 ${C_BOLD}Sottocomandi:${C_RESET}
-  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]
-      Esegue la CLI ufficiale v4 (polymer.cli:main -> run_atm_corr)
+  ${C_TEAL}polymer${C_RESET} <input> [<output.nc> | -o <dir_out>] [-j N] [--roi y=...,x=...] [-p k=v]
+      Esegue la CLI ufficiale v5 (polymer.cli:main -> run_polymer)
+  ${C_TEAL}polymer-v4${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]
+      Esegue la CLI legacy v4 (polymer.v4.cli:main -> run_atm_corr)
   ${C_TEAL}get_auxdata${C_RESET} | auxdata
       Scarica le tabelle ausiliarie statiche in /data/auxdata/static
   ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
-      Scarica i dati meteo Copernicus ERA5 in /data/ancillary/ERA5
+      Scarica i dati meteo Copernicus ERA5 (polymer.v4.ancillary_era5)
+  ${C_TEAL}postprocess_olci${C_RESET} | olci <file.nc> <dir_out> [opzioni]
+      Applica i flag OLCI STREAK e CLOUD_EDGE (polymer.postprocess_olci)
   ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [opzioni]
-      Applica la maschera nuvole MODIS (CLOUD_EDGE, POSTFILTER) a un L2 Polymer
+      Applica la maschera nuvole MODIS (polymer.v4.postprocess_modis)
   ${C_TEAL}postprocess_viirs${C_RESET} | viirs <file.nc> <dir_out> [opzioni]
-      Applica la maschera nuvole VIIRS (CLOUD_EDGE) a un L2 Polymer
+      Applica la maschera nuvole VIIRS (polymer.v4.postprocess_viirs)
   ${C_TEAL}shell${C_RESET}
       Apre una shell bash interattiva nell'ambiente conda 'polymer'
   ${C_TEAL}exec${C_RESET} <comando...>
@@ -2968,16 +2972,20 @@ ${C_BOLD}Usage:${C_RESET}
   ./${me} cli <subcommand> [options...]
 
 ${C_BOLD}Subcommands:${C_RESET}
-  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]
-      Run official v4 CLI (polymer.cli:main -> run_atm_corr)
+  ${C_TEAL}polymer${C_RESET} <input> [<output.nc> | -o <dir_out>] [-j N] [--roi y=...,x=...] [-p k=v]
+      Run official v5 CLI (polymer.cli:main -> run_polymer)
+  ${C_TEAL}polymer-v4${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]
+      Run legacy v4 CLI (polymer.v4.cli:main -> run_atm_corr)
   ${C_TEAL}get_auxdata${C_RESET} | auxdata
       Download static auxiliary data into /data/auxdata/static
   ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
-      Download Copernicus ERA5 ancillary data into /data/ancillary/ERA5
+      Download Copernicus ERA5 ancillary data (polymer.v4.ancillary_era5)
+  ${C_TEAL}postprocess_olci${C_RESET} | olci <file.nc> <dir_out> [options]
+      Add OLCI STREAK and CLOUD_EDGE flags (polymer.postprocess_olci)
   ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [options]
-      Add MODIS CLOUD_EDGE and POSTFILTER mask to a Polymer L2 NetCDF product
+      Add MODIS CLOUD_EDGE and POSTFILTER mask (polymer.v4.postprocess_modis)
   ${C_TEAL}postprocess_viirs${C_RESET} | viirs <file.nc> <dir_out> [options]
-      Add VIIRS CLOUD_EDGE cloud mask to a Polymer L2 NetCDF product
+      Add VIIRS CLOUD_EDGE cloud mask (polymer.v4.postprocess_viirs)
   ${C_TEAL}shell${C_RESET}
       Open an interactive bash shell inside the 'polymer' conda environment
   ${C_TEAL}exec${C_RESET} <command...>
@@ -2994,6 +3002,55 @@ EOF
 }
 
 _cli_run_polymer() {
+  local mapped_args=()
+  local pos_idx=0 expect_val=0 expect_dir_out=0 arg mapped
+  for arg in "$@"; do
+    if [ "$expect_dir_out" -eq 1 ]; then
+      mapped="$(_map_container_path output "$arg")" || return 1
+      mapped_args+=("$mapped")
+      expect_dir_out=0
+      continue
+    fi
+    if [ "$expect_val" -eq 1 ]; then
+      mapped_args+=("$arg")
+      expect_val=0
+      continue
+    fi
+    case "$arg" in
+      -o|--dir-out)
+        mapped_args+=("$arg")
+        expect_dir_out=1
+        ;;
+      --dir-out=*)
+        mapped="$(_map_container_path output "${arg#--dir-out=}")" || return 1
+        mapped_args+=("--dir-out=$mapped")
+        ;;
+      --ext|-j|--multiprocessing|--roi|--chunks|--if-exists|-p|--param)
+        mapped_args+=("$arg")
+        expect_val=1
+        ;;
+      -*)
+        mapped_args+=("$arg")
+        ;;
+      *)
+        if [ "$pos_idx" -eq 0 ]; then
+          mapped="$(_map_container_path input "$arg")" || return 1
+          mapped_args+=("$mapped")
+        elif [ "$pos_idx" -eq 1 ]; then
+          mapped="$(_map_container_path output "$arg")" || return 1
+          mapped_args+=("$mapped")
+        else
+          mapped_args+=("$arg")
+        fi
+        pos_idx=$((pos_idx + 1))
+        ;;
+    esac
+  done
+
+  _run_in_container micromamba run -n polymer python -c "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])" ${mapped_args[@]+"${mapped_args[@]}"}
+}
+
+_cli_run_polymer_v4() {
   local mapped_args=()
   local pos_idx=0 expect_fmt=0 arg mapped
   for arg in "$@"; do
@@ -3028,7 +3085,7 @@ _cli_run_polymer() {
     esac
   done
 
-  _run_in_container micromamba run -n polymer python -c "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])" ${mapped_args[@]+"${mapped_args[@]}"}
+  _run_in_container micromamba run -n polymer python -c "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.v4.cli import main; _c.run_with_earthdata(main, sys.argv[1:])" ${mapped_args[@]+"${mapped_args[@]}"}
 }
 
 _cli_run_postprocess() {
@@ -3080,14 +3137,20 @@ _cli_run_postprocess() {
   _run_in_container micromamba run -n polymer python -m "$module" ${mapped_args[@]+"${mapped_args[@]}"}
 }
 
+_cli_run_postprocess_olci() {
+  _cli_run_postprocess "polymer.postprocess_olci" \
+    "|--size|--kernel|--datasets|" \
+    "$@"
+}
+
 _cli_run_postprocess_modis() {
-  _cli_run_postprocess "polymer.postprocess_modis" \
+  _cli_run_postprocess "polymer.v4.postprocess_modis" \
     "|--thres_Rcloud|--thres_Rcloud_std|--kernel|--dilate_l1_invalid|--thres_postfilter_std|--postfilter_kernel|--datasets|" \
     "$@"
 }
 
 _cli_run_postprocess_viirs() {
-  _cli_run_postprocess "polymer.postprocess_viirs" \
+  _cli_run_postprocess "polymer.v4.postprocess_viirs" \
     "|--thres_Rcloud|--thres_Rnir|--thres_Rgli|--thres_Rcloud_std|--datasets|" \
     "$@"
 }
@@ -3107,11 +3170,17 @@ do_cli() {
     polymer)
       _cli_run_polymer "$@"
       ;;
+    polymer-v4|polymer_v4|v4)
+      _cli_run_polymer_v4 "$@"
+      ;;
     get_auxdata|auxdata)
       _run_in_container micromamba run -n polymer python -m polymer.get_auxdata "$@"
       ;;
     ancillary_era5|era5)
-      _run_in_container micromamba run -n polymer python -m polymer.ancillary_era5 "$@"
+      _run_in_container micromamba run -n polymer python -m polymer.v4.ancillary_era5 "$@"
+      ;;
+    postprocess_olci|olci)
+      _cli_run_postprocess_olci "$@"
       ;;
     postprocess_modis|modis)
       _cli_run_postprocess_modis "$@"
@@ -3464,12 +3533,14 @@ tui_cli_draw() {
   buf+="$(printf "%s├%s┤%s\033[K" "$C_TEAL" "$bar" "$C_RESET")"$'\n'
 
   local items=(
-    "1  $(msg "polymer (run L1 -> L2, v4 CLI)" "polymer (elabora L1 -> L2, CLI v4)")"
-    "2  $(msg "polymer.get_auxdata (download auxdata)" "polymer.get_auxdata (scarica dati aux)")"
-    "3  $(msg "polymer.ancillary_era5 (download ERA5)" "polymer.ancillary_era5 (scarica ERA5)")"
-    "4  $(msg "polymer.postprocess_modis (MODIS cloud)" "polymer.postprocess_modis (nubi MODIS)")"
-    "5  $(msg "polymer.postprocess_viirs (VIIRS cloud)" "polymer.postprocess_viirs (nubi VIIRS)")"
-    "6  $(msg "Interactive shell (polymer env)" "Shell interattiva (ambiente polymer)")"
+    "1  $(msg "polymer (run L1 -> L2, v5 CLI)" "polymer (elabora L1 -> L2, CLI v5)")"
+    "2  $(msg "polymer-v4 (run L1 -> L2, legacy v4 CLI)" "polymer-v4 (elabora L1 -> L2, CLI v4)")"
+    "3  $(msg "polymer.get_auxdata (download auxdata)" "polymer.get_auxdata (scarica dati aux)")"
+    "4  $(msg "polymer.v4.ancillary_era5 (download ERA5)" "polymer.v4.ancillary_era5 (scarica ERA5)")"
+    "5  $(msg "polymer.postprocess_olci (OLCI streak)" "polymer.postprocess_olci (streak OLCI)")"
+    "6  $(msg "polymer.v4.postprocess_modis (MODIS)" "polymer.v4.postprocess_modis (MODIS)")"
+    "7  $(msg "polymer.v4.postprocess_viirs (VIIRS)" "polymer.v4.postprocess_viirs (VIIRS)")"
+    "8  $(msg "Interactive shell (polymer env)" "Shell interattiva (ambiente polymer)")"
     "b  $(msg "Back to main menu" "Torna al menu principale")"
   )
 
@@ -3496,7 +3567,7 @@ tui_cli_draw() {
     buf+="$(printf "\033[K")"$'\n'
   fi
   buf+="$(printf "  %s%s%s\033[K" "$C_DIM" \
-    "$(msg "↑/↓ Move  •  Enter Run  •  1-6 Shortcut  •  b/Esc Back" "↑/↓ Muovi  •  Invio Esegui  •  1-6 Tasto rapido  •  b/Esc Indietro")" \
+    "$(msg "↑/↓ Move  •  Enter Run  •  1-8 Shortcut  •  b/Esc Back" "↑/↓ Muovi  •  Invio Esegui  •  1-8 Tasto rapido  •  b/Esc Indietro")" \
     "$C_RESET")"$'\n'
   buf+=$'\033[J\033[?2026l'
   printf '%s' "$buf"
@@ -3504,7 +3575,7 @@ tui_cli_draw() {
 
 _cli_tui_wizard_polymer() {
   _resolve_host_dirs
-  echo "${C_BTEAL}$(msg "Official Polymer CLI (v4: run_atm_corr)" "Polymer CLI ufficiale (v4: run_atm_corr)")${C_RESET}"
+  echo "${C_BTEAL}$(msg "Official Polymer CLI (v5: run_polymer)" "Polymer CLI ufficiale (v5: run_polymer)")${C_RESET}"
   echo "${C_DIM}$(msg "Input folder:" "Cartella Input:") $HOST_INPUT_DIR${C_RESET}"
   echo
 
@@ -3591,6 +3662,109 @@ _cli_tui_wizard_polymer() {
     return 0
   }
 
+  local jobs_opt=""
+  printf "%s" "$(msg "Threads -j (0=single, -1=all cores, N=threads) [-1]: " "Thread -j (0=singolo, -1=tutti i core, N=thread) [-1]: ")"
+  IFS= read -r jobs_opt || true
+  [ -z "$jobs_opt" ] && jobs_opt="-1"
+
+  echo
+  echo "${C_TEAL}▸ polymer \"$mapped_in\" \"$mapped_out\" -j $jobs_opt --if-exists overwrite${C_RESET}"
+  echo
+  if _cli_run_polymer "$mapped_in" "$mapped_out" -j "$jobs_opt" --if-exists overwrite; then
+    TUI_CLI_MSG="✓ $(msg "polymer completed:" "polymer completato:") $mapped_out"
+    TUI_CLI_MSG_KIND="ok"
+  else
+    TUI_CLI_MSG="× $(msg "polymer failed" "polymer fallito")"
+    TUI_CLI_MSG_KIND="err"
+  fi
+  pause_prompt
+}
+
+_cli_tui_wizard_polymer_v4() {
+  _resolve_host_dirs
+  echo "${C_BTEAL}$(msg "Legacy Polymer v4 CLI (polymer.v4.cli: run_atm_corr)" "Polymer CLI legacy v4 (polymer.v4.cli: run_atm_corr)")${C_RESET}"
+  echo "${C_DIM}$(msg "Input folder:" "Cartella Input:") $HOST_INPUT_DIR${C_RESET}"
+  echo
+
+  local products=()
+  if [ -d "$HOST_INPUT_DIR" ]; then
+    local entry base
+    for entry in "$HOST_INPUT_DIR"/*; do
+      [ -e "$entry" ] || continue
+      base="$(basename "$entry")"
+      case "$base" in
+        .*|README.md) continue ;;
+      esac
+      products+=("$base")
+    done
+  fi
+
+  if [ "${#products[@]}" -gt 0 ]; then
+    echo "${C_BOLD}$(msg "Available products in Input:" "Prodotti disponibili in Input:")${C_RESET}"
+    local i=1
+    for p in "${products[@]}"; do
+      printf "  [%d] %s\n" "$i" "$p"
+      i=$((i + 1))
+    done
+    echo
+  fi
+
+  local raw_in=""
+  printf "%s" "$(msg "Input product (number, name, or path; empty to cancel): " "Prodotto Input (numero, nome o percorso; vuoto per annullare): ")"
+  IFS= read -r raw_in || true
+  if [ -z "$raw_in" ]; then
+    TUI_CLI_MSG="$(msg "Cancelled" "Operazione annullata")"
+    TUI_CLI_MSG_KIND="info"
+    return 0
+  fi
+  if [ "${#products[@]}" -gt 0 ]; then
+    case "$raw_in" in
+      *[!0-9]*|"") ;;
+      *)
+        if [ "$raw_in" -ge 1 ] && [ "$raw_in" -le "${#products[@]}" ]; then
+          raw_in="${products[$((raw_in - 1))]}"
+        fi
+        ;;
+    esac
+  fi
+
+  local mapped_in=""
+  mapped_in="$(_map_container_path input "$raw_in")" || {
+    pause_prompt
+    TUI_CLI_MSG="× $(msg "Invalid input path" "Percorso input non valido")"
+    TUI_CLI_MSG_KIND="err"
+    return 0
+  }
+
+  local base_in stem def_out
+  base_in="$(basename "${mapped_in%/}")"
+  stem="$base_in"
+  case "$stem" in
+    *.SEN3) stem="${stem%.SEN3}" ;;
+    *.SAFE) stem="${stem%.SAFE}" ;;
+    *.he5)  stem="${stem%.he5}" ;;
+    *.hdf)  stem="${stem%.hdf}" ;;
+    *.h5)   stem="${stem%.h5}" ;;
+    *.N1)   stem="${stem%.N1}" ;;
+    *.nc)   stem="${stem%.nc}" ;;
+    *.L1C)  stem="${stem%.L1C}" ;;
+    *.zip)  stem="${stem%.zip}" ;;
+  esac
+  def_out="${stem}_polymer.nc"
+
+  local raw_out=""
+  printf "%s" "$(msg "Output file in /data/output/ [$def_out]: " "File output in /data/output/ [$def_out]: ")"
+  IFS= read -r raw_out || true
+  [ -z "$raw_out" ] && raw_out="$def_out"
+
+  local mapped_out=""
+  mapped_out="$(_map_container_path output "$raw_out")" || {
+    pause_prompt
+    TUI_CLI_MSG="× $(msg "Invalid output path" "Percorso output non valido")"
+    TUI_CLI_MSG_KIND="err"
+    return 0
+  }
+
   local fmt=""
   printf "%s" "$(msg "Format [autodetect/hdf4/netcdf4] (autodetect): " "Formato [autodetect/hdf4/netcdf4] (autodetect): ")"
   IFS= read -r fmt || true
@@ -3607,13 +3781,13 @@ _cli_tui_wizard_polymer() {
   esac
 
   echo
-  echo "${C_TEAL}▸ polymer \"$mapped_in\" \"$mapped_out\" -fmt $fmt${C_RESET}"
+  echo "${C_TEAL}▸ polymer-v4 \"$mapped_in\" \"$mapped_out\" -fmt $fmt${C_RESET}"
   echo
-  if _cli_run_polymer "$mapped_in" "$mapped_out" -fmt "$fmt"; then
-    TUI_CLI_MSG="✓ $(msg "polymer completed:" "polymer completato:") $mapped_out"
+  if _cli_run_polymer_v4 "$mapped_in" "$mapped_out" -fmt "$fmt"; then
+    TUI_CLI_MSG="✓ $(msg "polymer-v4 completed:" "polymer-v4 completato:") $mapped_out"
     TUI_CLI_MSG_KIND="ok"
   else
-    TUI_CLI_MSG="× $(msg "polymer failed" "polymer fallito")"
+    TUI_CLI_MSG="× $(msg "polymer-v4 failed" "polymer-v4 fallito")"
     TUI_CLI_MSG_KIND="err"
   fi
   pause_prompt
@@ -3646,7 +3820,7 @@ _cli_tui_wizard_auxdata() {
 }
 
 _cli_tui_wizard_era5() {
-  echo "${C_BTEAL}polymer.ancillary_era5${C_RESET}"
+  echo "${C_BTEAL}polymer.v4.ancillary_era5${C_RESET}"
   echo "${C_DIM}$(msg "Downloads Copernicus ERA5 files into /data/ancillary/ERA5." "Scarica i file Copernicus ERA5 in /data/ancillary/ERA5.")${C_RESET}"
   if [ ! -f "$REPO_ROOT/data/config/.cdsapirc" ]; then
     echo "${C_YELLOW}! $(msg "Warning: data/config/.cdsapirc not found (configure Copernicus CDS in the Web UI Setup tab)." "Attenzione: data/config/.cdsapirc non trovato (configura Copernicus CDS nella scheda Setup della Web UI).")${C_RESET}"
@@ -3692,9 +3866,9 @@ _cli_tui_wizard_era5() {
   fi
 
   echo
-  echo "${C_TEAL}▸ python -m polymer.ancillary_era5 $d0 $d1 --time_resolution $res${C_RESET}"
+  echo "${C_TEAL}▸ python -m polymer.v4.ancillary_era5 $d0 $d1 --time_resolution $res${C_RESET}"
   echo
-  if _run_in_container micromamba run -n polymer python -m polymer.ancillary_era5 "$d0" "$d1" --time_resolution "$res"; then
+  if _run_in_container micromamba run -n polymer python -m polymer.v4.ancillary_era5 "$d0" "$d1" --time_resolution "$res"; then
     TUI_CLI_MSG="✓ $(msg "ancillary_era5 completed" "ancillary_era5 completato")"
     TUI_CLI_MSG_KIND="ok"
   else
@@ -3760,8 +3934,47 @@ _cli_tui_pick_output_nc() {
   return 0
 }
 
+_cli_tui_wizard_olci() {
+  _cli_tui_pick_output_nc "polymer.postprocess_olci" || return 0
+  local raw_file="$_TUI_PICKED_NC"
+
+  local raw_dir=""
+  printf "%s" "$(msg "Output directory in /data/output/ [olci_post]: " "Cartella output in /data/output/ [olci_post]: ")"
+  IFS= read -r raw_dir || true
+  [ -z "$raw_dir" ] && raw_dir="olci_post"
+
+  local extra_args=() val=""
+  printf "%s" "$(msg "Optional --size [50 or none]: " "Opzionale --size [50 o none]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--size "$val")
+
+  printf "%s" "$(msg "Optional --kernel [auto, HxW, or none]: " "Opzionale --kernel [auto, HxW o none]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--kernel "$val")
+
+  printf "%s" "$(msg "Optional --datasets [comma-separated, Enter for all]: " "Opzionale --datasets [separati da virgola, Invio per tutti]: ")"
+  IFS= read -r val || true
+  [ -n "$val" ] && extra_args+=(--datasets "$val")
+
+  printf "%s" "$(msg "Disable compression (--no-compress)? [y/N]: " "Disabilitare compressione (--no-compress)? [s/N]: ")"
+  IFS= read -r val || true
+  case "$val" in
+    y|Y|yes|YES|s|S|si|SI) extra_args+=(--no-compress) ;;
+  esac
+
+  echo
+  if _cli_run_postprocess_olci "$raw_file" "$raw_dir" ${extra_args[@]+"${extra_args[@]}"}; then
+    TUI_CLI_MSG="✓ $(msg "postprocess_olci completed" "postprocess_olci completato")"
+    TUI_CLI_MSG_KIND="ok"
+  else
+    TUI_CLI_MSG="× $(msg "postprocess_olci failed" "postprocess_olci fallito")"
+    TUI_CLI_MSG_KIND="err"
+  fi
+  pause_prompt
+}
+
 _cli_tui_wizard_modis() {
-  _cli_tui_pick_output_nc "polymer.postprocess_modis" || return 0
+  _cli_tui_pick_output_nc "polymer.v4.postprocess_modis" || return 0
   local raw_file="$_TUI_PICKED_NC"
 
   local raw_dir=""
@@ -3816,7 +4029,7 @@ _cli_tui_wizard_modis() {
 }
 
 _cli_tui_wizard_viirs() {
-  _cli_tui_pick_output_nc "polymer.postprocess_viirs" || return 0
+  _cli_tui_pick_output_nc "polymer.v4.postprocess_viirs" || return 0
   local raw_file="$_TUI_PICKED_NC"
 
   local raw_dir=""
@@ -3884,12 +4097,14 @@ tui_cli_run_action() {
   printf '\033[2J\033[H'
   case "$idx" in
     0) _cli_tui_wizard_polymer ;;
-    1) _cli_tui_wizard_auxdata ;;
-    2) _cli_tui_wizard_era5 ;;
-    3) _cli_tui_wizard_modis ;;
-    4) _cli_tui_wizard_viirs ;;
-    5) _cli_tui_wizard_shell ;;
-    6) return 1 ;;
+    1) _cli_tui_wizard_polymer_v4 ;;
+    2) _cli_tui_wizard_auxdata ;;
+    3) _cli_tui_wizard_era5 ;;
+    4) _cli_tui_wizard_olci ;;
+    5) _cli_tui_wizard_modis ;;
+    6) _cli_tui_wizard_viirs ;;
+    7) _cli_tui_wizard_shell ;;
+    8) return 1 ;;
   esac
   _tui_echo_off
   tput civis 2>/dev/null || printf '\033[?25l'
@@ -3899,7 +4114,7 @@ tui_cli_run_action() {
 
 do_cli_tui() {
   local selected=0
-  local count=7
+  local count=9
   local need_draw=1
   TUI_CLI_MSG=""
   TUI_CLI_MSG_KIND="info"
@@ -3951,6 +4166,8 @@ do_cli_tui() {
       4) selected=3; tui_cli_run_action 3 || true; tui_collect_status ;;
       5) selected=4; tui_cli_run_action 4 || true; tui_collect_status ;;
       6) selected=5; tui_cli_run_action 5 || true; tui_collect_status ;;
+      7) selected=6; tui_cli_run_action 6 || true; tui_collect_status ;;
+      8) selected=7; tui_cli_run_action 7 || true; tui_collect_status ;;
       ESC|b|B|q|Q) break ;;
       *) need_draw=0 ;;
     esac

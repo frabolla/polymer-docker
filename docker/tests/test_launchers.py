@@ -106,10 +106,12 @@ def test_unix_tui_cli_submenu_box_lines_have_uniform_width():
             widths = {len(ln) for ln in box_lines}
             assert len(widths) == 1, f"Misaligned CLI TUI box lines ({lang}, running={running}): {[(len(l), l) for l in box_lines]}"
             joined = "\n".join(box_lines)
+            assert "polymer-v4" in joined
             assert "polymer.get_auxdata" in joined
-            assert "polymer.ancillary_era5" in joined
-            assert "polymer.postprocess_modis" in joined
-            assert "polymer.postprocess_viirs" in joined
+            assert "polymer.v4.ancillary_era5" in joined
+            assert "polymer.postprocess_olci" in joined
+            assert "polymer.v4.postprocess_modis" in joined
+            assert "polymer.v4.postprocess_viirs" in joined
 
 
 def test_unix_cli_path_mapping(tmp_path):
@@ -173,7 +175,7 @@ def test_unix_cli_help_and_dispatch_with_mock_docker(tmp_path):
                 text=True,
             )
             assert res.returncode == 0, res.stderr
-            for kw in ("polymer", "get_auxdata", "ancillary_era5", "postprocess_modis", "postprocess_viirs", "shell", "exec"):
+            for kw in ("polymer", "polymer-v4", "get_auxdata", "ancillary_era5", "postprocess_olci", "postprocess_modis", "postprocess_viirs", "shell", "exec"):
                 assert kw in res.stdout
 
     # Unknown cli subcommand and empty cli exec must fail
@@ -228,7 +230,7 @@ exit 0
 
     # 1) Stopped container -> docker compose ... run --rm --no-deps --entrypoint ... -T polymer ...
     res_stopped = subprocess.run(
-        ["bash", str(fake_tui), "cli", "polymer", "scene.SEN3", "out.nc", "-fmt", "netcdf4"],
+        ["bash", str(fake_tui), "cli", "polymer", "scene.SEN3", "out.nc", "-j", "-1"],
         env={**env_base, "MOCK_RUNNING": "0"},
         capture_output=True,
         text=True,
@@ -237,17 +239,19 @@ exit 0
     lines = log_file.read_text(encoding="utf-8").splitlines()
     run_line = [ln for ln in lines if "compose " in ln and " run " in ln][-1]
     assert "--rm --no-deps --entrypoint  -e HOME=/data/config -T" in run_line
-    assert "polymer micromamba run -n polymer python -c import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:]) /data/input/scene.SEN3 /data/output/out.nc -fmt netcdf4" in run_line
+    assert "polymer micromamba run -n polymer python -c import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:]) /data/input/scene.SEN3 /data/output/out.nc -j -1" in run_line
 
     # 2) Running container -> docker exec ... polymer-gui ...
     log_file.unlink()
     for cmd_args in (
         ["cli", "auxdata"],
         ["cli", "era5", "2024-01-01", "2024-01-02", "--time_resolution", "3"],
+        ["cli", "olci", "out.nc", "olci_out", "--size", "40", "--kernel", "13x13", "--no-compress"],
         ["cli", "modis", "out.nc", "modis_out", "--kernel", "3x3", "--thres_postfilter_std", "0.004", "--postfilter_kernel", "3x5", "--no-compress"],
         ["cli", "viirs", "out.nc", "viirs_out", "--thres_Rnir", "0.06", "--thres_Rcloud_std", "none", "--no-compress"],
         ["cli", "exec", "python", "--version"],
-        ["cli", "polymer", "-fmt", "hdf4", "scene.SEN3", "out.hdf"],
+        ["cli", "polymer-v4", "-fmt", "hdf4", "scene.SEN3", "out.hdf"],
+        ["cli", "polymer", "scene.SEN3", "-o", "sub_dir", "-j", "2"],
     ):
         res_run = subprocess.run(
             ["bash", str(fake_tui), *cmd_args],
@@ -258,13 +262,16 @@ exit 0
         assert res_run.returncode == 0, f"{cmd_args}: {res_run.stderr}"
 
     exec_lines = [ln for ln in log_file.read_text(encoding="utf-8").splitlines() if ln.startswith("ARGS:exec ")]
-    assert len(exec_lines) == 6
+    assert len(exec_lines) == 8
     assert "micromamba run -n polymer python -m polymer.get_auxdata" in exec_lines[0]
-    assert "micromamba run -n polymer python -m polymer.ancillary_era5 2024-01-01 2024-01-02 --time_resolution 3" in exec_lines[1]
-    assert "micromamba run -n polymer python -m polymer.postprocess_modis /data/output/out.nc /data/output/modis_out --kernel 3x3 --thres_postfilter_std 0.004 --postfilter_kernel 3x5 --no-compress" in exec_lines[2]
-    assert "micromamba run -n polymer python -m polymer.postprocess_viirs /data/output/out.nc /data/output/viirs_out --thres_Rnir 0.06 --thres_Rcloud_std none --no-compress" in exec_lines[3]
-    assert "micromamba run -n polymer python --version" in exec_lines[4]
-    assert "_c.run_with_earthdata(main, sys.argv[1:]) -fmt hdf4 /data/input/scene.SEN3 /data/output/out.hdf" in exec_lines[5]
+    assert "micromamba run -n polymer python -m polymer.v4.ancillary_era5 2024-01-01 2024-01-02 --time_resolution 3" in exec_lines[1]
+    assert "micromamba run -n polymer python -m polymer.postprocess_olci /data/output/out.nc /data/output/olci_out --size 40 --kernel 13x13 --no-compress" in exec_lines[2]
+    assert "micromamba run -n polymer python -m polymer.v4.postprocess_modis /data/output/out.nc /data/output/modis_out --kernel 3x3 --thres_postfilter_std 0.004 --postfilter_kernel 3x5 --no-compress" in exec_lines[3]
+    assert "micromamba run -n polymer python -m polymer.v4.postprocess_viirs /data/output/out.nc /data/output/viirs_out --thres_Rnir 0.06 --thres_Rcloud_std none --no-compress" in exec_lines[4]
+    assert "micromamba run -n polymer python --version" in exec_lines[5]
+    assert "from polymer.v4.cli import main; _c.run_with_earthdata(main, sys.argv[1:]) -fmt hdf4 /data/input/scene.SEN3 /data/output/out.hdf" in exec_lines[6]
+    assert "from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:]) /data/input/scene.SEN3 -o /data/output/sub_dir -j 2" in exec_lines[7]
+    assert (fake_repo / "data" / "output" / "olci_out").is_dir()
     assert (fake_repo / "data" / "output" / "modis_out").is_dir()
     assert (fake_repo / "data" / "output" / "viirs_out").is_dir()
 
@@ -288,10 +295,12 @@ def test_windows_launcher_cli_parity_and_structure():
         "Official Polymer CLI (terminal)",
         "Polymer CLI ufficiale (terminale)",
         "from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])",
+        "from polymer.v4.cli import main; _c.run_with_earthdata(main, sys.argv[1:])",
         "polymer.get_auxdata",
-        "polymer.ancillary_era5",
-        "polymer.postprocess_modis",
-        "polymer.postprocess_viirs",
+        "polymer.v4.ancillary_era5",
+        "polymer.postprocess_olci",
+        "polymer.v4.postprocess_modis",
+        "polymer.v4.postprocess_viirs",
         "--thres_postfilter_std",
         "--postfilter_kernel",
         "--entrypoint=",
@@ -652,7 +661,7 @@ printf "PY=%s:%s\\nSH=%s:%s\\n" "$PY_D" "$PY_B" "$SH_D" "$SH_B"
     assert len(build_h) == 16 and build_h != "unknown"
 
     # Synthetic repo: editing VERSION/app changes BUILD_HASH only (light rebuild);
-    # editing environment.yml/polymer changes both DEPS_HASH and BUILD_HASH (full rebuild).
+    # editing docker/environment.amd64.yml/polymer changes both DEPS_HASH and BUILD_HASH (full rebuild).
     fake = tmp_path / "fake_repo"
     (fake / "docker" / "app").mkdir(parents=True)
     (fake / "polymer").mkdir()
@@ -660,7 +669,7 @@ printf "PY=%s:%s\\nSH=%s:%s\\n" "$PY_D" "$PY_B" "$SH_D" "$SH_B"
         "FROM scratch\nRUN echo deps\nARG POLYMER_GUI_VERSION=dev\nCOPY docker/app/ /app/\nARG POLYMER_DEPS_HASH=unknown\n",
         encoding="utf-8",
     )
-    (fake / "environment.yml").write_text("name: polymer\n", encoding="utf-8")
+    (fake / "docker" / "environment.amd64.yml").write_text("name: polymer\n", encoding="utf-8")
     (fake / "polymer" / "main.py").write_text("x = 1\n", encoding="utf-8")
     (fake / "VERSION").write_text("0.3.3\n", encoding="utf-8")
     (fake / "docker" / "app" / "server.py").write_text("app = 1\n", encoding="utf-8")
@@ -701,7 +710,7 @@ printf "PY=%s:%s\\nSH=%s:%s\\n" "$PY_D" "$PY_B" "$SH_D" "$SH_B"
     assert b1b != b1
 
     # Dependency/upstream change -> DEPS_HASH and BUILD_HASH both change
-    (fake / "environment.yml").write_text("name: polymer\ndependencies: [numpy]\n", encoding="utf-8")
+    (fake / "docker" / "environment.amd64.yml").write_text("name: polymer\ndependencies: [numpy]\n", encoding="utf-8")
     d2, b2 = _hashes_for(fake)
     assert d2 != d0
     assert b2 != b1b

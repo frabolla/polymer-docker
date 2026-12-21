@@ -10,13 +10,13 @@ from io import open
 
 
 cdef extern from "fresnel.c":
-    void fresnel_sol(float wave[],np.int32_t nwave,float solz,float ws,float brdf[],int return_tf)
+    void fresnel_sol(float wave[],np.int32_t nwave,float solz,float ws,float brdf[],int return_tf) nogil
 
 
 # water refractive index
 cdef float nw = 1.33
 
-cdef float bbp_huot08(float chl, float lam):
+cdef float bbp_huot08(float chl, float lam) noexcept nogil:
     '''
     Particle backscattering coefficient from Huot et al, 2008
     Huot, Y, Morel A, Twardowski MS, Stramski D, Reynolds RA.  2008.  Particle
@@ -33,10 +33,10 @@ cdef class WaterModel:
     '''
     Base class for water reflectance models
     '''
-    cdef int init_pixel(self, float[:] wav, float sza, float vza, float raa, float ws) except -1:
+    cdef int init_pixel(self, float[:] wav, float sza, float vza, float raa, float ws) except -1 nogil:
         raise Exception('WaterModel.init_pixel(...) shall be implemented')
 
-    cdef float[:] calc_rho(self, float[:] x):
+    cdef float[:] calc_rho(self, float[:] x) nogil:
         raise Exception('WaterModel.calc_rho(...) shall be implemented')
 
 
@@ -223,7 +223,7 @@ cdef class ParkRuddick(WaterModel):
         self.GII_PR = CLUT(np.zeros((ngb, 4)), axes=[gb, None])
 
 
-    cdef int init_pixel(self, float[:] wav, float sza, float vza, float raa, float ws) except -1:
+    cdef int init_pixel(self, float[:] wav, float sza, float vza, float raa, float ws) except -1 nogil:
         '''
         initialize the model parameters for current pixel
         '''
@@ -238,20 +238,21 @@ cdef class ParkRuddick(WaterModel):
         # array initialization (unique)
         #
         if self.Rw is None:
-            self.Rw = np.zeros(len(wav), dtype='float32') + np.nan
-            self.bw = np.zeros(len(wav), dtype='float32') + np.nan
-            self.aw = np.zeros(len(wav), dtype='float32') + np.nan
-            self.a_bric = np.zeros(len(wav), dtype='float32') + np.nan
-            self.e_bric = np.zeros(len(wav), dtype='float32') + np.nan
-            self.a_star = np.zeros(len(wav), dtype='float32') + np.nan
+            with gil:
+                self.Rw = np.zeros(len(wav), dtype='float32') + np.nan
+                self.bw = np.zeros(len(wav), dtype='float32') + np.nan
+                self.aw = np.zeros(len(wav), dtype='float32') + np.nan
+                self.a_bric = np.zeros(len(wav), dtype='float32') + np.nan
+                self.e_bric = np.zeros(len(wav), dtype='float32') + np.nan
+                self.a_star = np.zeros(len(wav), dtype='float32') + np.nan
 
-            if self.debug:
-                self.atot = np.zeros(len(wav), dtype='float32') + np.nan
-                self.bbtot = np.zeros(len(wav), dtype='float32') + np.nan
-                self.btot = np.zeros(len(wav), dtype='float32') + np.nan
-                self.aCDM = np.zeros(len(wav), dtype='float32') + np.nan
-                self.aNAP = np.zeros(len(wav), dtype='float32') + np.nan
-                self.aphy = np.zeros(len(wav), dtype='float32') + np.nan
+                if self.debug:
+                    self.atot = np.zeros(len(wav), dtype='float32') + np.nan
+                    self.bbtot = np.zeros(len(wav), dtype='float32') + np.nan
+                    self.btot = np.zeros(len(wav), dtype='float32') + np.nan
+                    self.aCDM = np.zeros(len(wav), dtype='float32') + np.nan
+                    self.aNAP = np.zeros(len(wav), dtype='float32') + np.nan
+                    self.aphy = np.zeros(len(wav), dtype='float32') + np.nan
         elif wav.shape[0] != self.Rw.shape[0]:
             raise Exception('Invalid length of wav')
 
@@ -332,7 +333,7 @@ cdef class ParkRuddick(WaterModel):
         return 0
 
 
-    cdef float[:] calc_rho(self, float[:] x):
+    cdef float[:] calc_rho(self, float[:] x) nogil:
         '''
         calculate the reflectance above the water surface at all bands,
         for a parameter vector x
@@ -614,7 +615,7 @@ cdef class BRDF:
         self.x = np.zeros(2, dtype='int32')
 
     cdef int init_pixel(self, float[:] lam,
-                  float ths, float thv, float phi, float ws) except -1:
+                  float ths, float thv, float phi, float ws) except -1 nogil:
         '''
         Pixel initialization for wavelengths lam, angles
         ths, thv, phi and wind speed ws
@@ -622,19 +623,21 @@ cdef class BRDF:
         cdef int ichl, iband
         cdef float wav
         cdef int n_chl = self.foqtab.shape[2]
+        cdef int ret
+        cdef double thv_, ths_
 
         if self.n_wav < 0:
             # init wavelength dependent arrays (once)
+            with gil:
+                self.n_wav = len(lam)
+                n_chl = self.foqtab.shape[2]
+                self.foqtab_chl = CLUT(np.zeros((self.n_wav, n_chl)) - 999.,
+                                       axes = [list(lam),
+                                               [log10(x) for x in [0.03,0.1,0.3,1.0,3.0,10.0]]],
+                                       )
 
-            self.n_wav = len(lam)
-            n_chl = self.foqtab.shape[2]
-            self.foqtab_chl = CLUT(np.zeros((self.n_wav, n_chl)) - 999.,
-                                   axes = [list(lam),
-                                           [log10(x) for x in [0.03,0.1,0.3,1.0,3.0,10.0]]],
-                                   )
-
-            # init also the Fresnel transmission
-            self.Tfresnel = np.zeros(self.n_wav, dtype='float32') - 999.
+                # init also the Fresnel transmission
+                self.Tfresnel = np.zeros(self.n_wav, dtype='float32') - 999.
 
         # calculate the angles below the surface
         thv_ = 180./M_PI * asin(sin(thv*M_PI/180.)/nw);
@@ -643,20 +646,24 @@ cdef class BRDF:
         # bracket ths (dim #1)
         ret = self.foqtab.lookup(1, ths)
         if (ret != 0) and ((ths < 0) or (ths > 90)):
-            raise Exception('Error in ths bracketing ({})'.format(ths))
+            with gil:
+                raise Exception('Error in ths bracketing ({})'.format(ths))
 
         # bracket thv (dim #3)
         ret = self.foqtab.lookup(3, thv_)
         if ret != 0 and ((thv_ < 0) or (thv_ > 90)):
-            raise Exception('Error in thv_ bracketing ({})'.format(thv_))
+            with gil:
+                raise Exception('Error in thv_ bracketing ({})'.format(thv_))
 
         # bracket phi (dim #4)
         # NOTE: phi in the BRDF table is defined as (phi_v - phi_s)
         if self.foqtab.lookup(4, 180. - phi) != 0:
-            raise Exception('Error in phi bracketing ({})'.format(180-phi))
+            with gil:
+                raise Exception('Error in phi bracketing ({})'.format(180-phi))
 
         # interpolate foqtab -> foqtab_chl
-        for iband, wav in enumerate(lam):
+        for iband in range(lam.shape[0]):
+            wav = lam[iband]
 
             # bracket wavelength (dim #0)
             self.foqtab.lookup(0, wav)  # ignore interpolation errors
@@ -674,8 +681,10 @@ cdef class BRDF:
         # calculate Fresnel transmission for current pixel
         self.calc_Tfresnel(ths, ths_, thv, thv_, ws, lam)
 
+        return 0
 
-    cdef float foq(self, int iband, float logchl) except -999.:
+
+    cdef float foq(self, int iband, float logchl) except -999. nogil:
         '''
         calculate the f/Q factor for band iband and given chl
         '''
@@ -685,11 +694,12 @@ cdef class BRDF:
 
         return self.foqtab_chl.interp()
 
-    cdef calc_Tfresnel(self,
+    cdef int calc_Tfresnel(self,
                        float ths, float ths_,
                        float thv, float thv_,
-                       float ws, float[:] lam):
+                       float ws, float[:] lam) noexcept nogil:
         cdef int i
+        cdef double mus, mus_, muv, muv_, rs_wa, rt_wa, T_fresnel_wa
 
         mus = cos(ths*M_PI/180.);
         mus_ = cos(ths_*M_PI/180.);
@@ -704,12 +714,13 @@ cdef class BRDF:
         # air-water interface
         # effects of the air-sea transmittance for solar path
         # Wang 2006, from SeaDAS source code
-        cdef float[:] lam_ = lam.copy()
-        fresnel_sol(&lam[0], len(lam), ths, ws,
+        fresnel_sol(&lam[0], lam.shape[0], ths, ws,
                     &self.Tfresnel[0], 1)
 
-        for i in range(len(lam)):
+        for i in range(lam.shape[0]):
             self.Tfresnel[i] *= T_fresnel_wa/(nw*nw)
+
+        return 0
 
 
 cdef class MorelMaritorena(WaterModel):
@@ -724,7 +735,7 @@ cdef class MorelMaritorena(WaterModel):
     cdef float[:] Rw
     cdef float[:] simspec_i
     cdef float lam_join
-    cdef initialized
+    cdef int initialized
     cdef object out_type
     cdef int directional
     cdef BRDF brdf
@@ -799,27 +810,29 @@ cdef class MorelMaritorena(WaterModel):
             self.brdf = BRDF(file_morel_foq)
 
 
-    cdef int init_pixel(self, float[:] wav, float sza, float vza, float raa, float ws) except -1:
-        self.Nwav = len(wav)
+    cdef int init_pixel(self, float[:] wav, float sza, float vza, float raa, float ws) except -1 nogil:
         cdef int i
         cdef float lam
+        self.Nwav = wav.shape[0]
 
         if not self.initialized:
-            self.wav   = np.zeros(self.Nwav+1, dtype='float32')
-            self.Kw_i  = np.zeros(self.Nwav+1, dtype='float32')
-            self.Chi_i = np.zeros(self.Nwav+1, dtype='float32')
-            self.e_i   = np.zeros(self.Nwav+1, dtype='float32')
-            self.bw_i  = np.zeros(self.Nwav+1, dtype='float32')
-            self.simspec_i = np.zeros(self.Nwav+1, dtype='float32')
-            self.Rw = np.zeros(self.Nwav, dtype='float32')
-            self.initialized = 1
+            with gil:
+                self.wav   = np.zeros(self.Nwav+1, dtype='float32')
+                self.Kw_i  = np.zeros(self.Nwav+1, dtype='float32')
+                self.Chi_i = np.zeros(self.Nwav+1, dtype='float32')
+                self.e_i   = np.zeros(self.Nwav+1, dtype='float32')
+                self.bw_i  = np.zeros(self.Nwav+1, dtype='float32')
+                self.simspec_i = np.zeros(self.Nwav+1, dtype='float32')
+                self.Rw = np.zeros(self.Nwav, dtype='float32')
+                self.initialized = 1
 
-            if self.debug:
-                self.bw  = np.zeros(self.Nwav, dtype='float32')
-                self.atot  = np.zeros(self.Nwav, dtype='float32')
-                self.bbtot  = np.zeros(self.Nwav, dtype='float32')
-        elif len(wav) != len(self.Rw):
-            raise Exception('Invalid length of wav')
+                if self.debug:
+                    self.bw  = np.zeros(self.Nwav, dtype='float32')
+                    self.atot  = np.zeros(self.Nwav, dtype='float32')
+                    self.bbtot  = np.zeros(self.Nwav, dtype='float32')
+        elif wav.shape[0] != self.Rw.shape[0]:
+            with gil:
+                raise Exception('Invalid length of wav')
 
         for i in range(self.Nwav):
             self.wav[i] = wav[i]
@@ -850,7 +863,8 @@ cdef class MorelMaritorena(WaterModel):
         return 0
 
 
-    cdef float[:] calc_rho(self, float[:] x):
+    cdef float[:] calc_rho(self, float[:] x) nogil:
+        cdef int i
         cdef float rw_join
 
         # wavelength loop: visible
@@ -867,7 +881,7 @@ cdef class MorelMaritorena(WaterModel):
 
         return self.Rw
 
-    cdef float calc_rho_vis(self, int i, float[:] x) except -999.:
+    cdef float calc_rho_vis(self, int i, float[:] x) except -999. nogil:
         '''
         reflectance calculation for visible bands
         return -1 if invalid wavelength
@@ -884,6 +898,7 @@ cdef class MorelMaritorena(WaterModel):
         cdef float v
         cdef int j
         cdef float bbs_spec
+        cdef double Kd, a_nap, u, a, R
         ays0 = 0.
 
         Kw  = self.Kw_i[i]
@@ -893,7 +908,7 @@ cdef class MorelMaritorena(WaterModel):
         lam = self.wav[i]
 
         if lam > 700:
-            return np.nan
+            return NAN
 
         Kbio = Chi * (10.**(e * logchl))
 
@@ -942,7 +957,7 @@ cdef class MorelMaritorena(WaterModel):
         else:
             return R * 0.544
 
-    cdef float calc_rho_nir(self, int i, float rw_join):
+    cdef float calc_rho_nir(self, int i, float rw_join) noexcept nogil:
         return self.simspec_i[i]*rw_join/self.simspec_i[self.Nwav]
 
     def calc(self, w, logchl, bbs=0., sza=0., vza=0., raa=0., ws=5.):

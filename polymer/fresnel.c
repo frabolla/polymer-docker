@@ -122,9 +122,9 @@ void fresnel_sol(float wave[],int32_t nwave,float solz,float ws,float brdf[],int
     }
 
     static float radeg = 180./M_PI;
-    static int   firstCall = 1;
-    static int   tindx[NBANDS]; 
-    static float tf0[NBANDS];
+    // per-call (not static) arrays, for thread safety
+    int   tindx[NBANDS];
+    float tf0[NBANDS];
     static float twave [] = {412.,443.,490.,510.,555.,670.};
     static float tsigma[] = {0.0,0.1,0.2,0.3,0.4};
 
@@ -172,13 +172,10 @@ void fresnel_sol(float wave[],int32_t nwave,float solz,float ws,float brdf[],int
     float slp;
     float brdf1, brdf2;
 
-    /* on first call, find closest table entry to each input wavelength */
-    if (firstCall) {
-        firstCall = 1;
-        for (iw=0; iw<nwave; iw++) {
-	  tindx[iw] = windex(wave[iw],twave,NTWAVE);
-          tf0  [iw] = linterp(tf0_w,tf0_v,8,wave[iw]);
-	}
+    /* find closest table entry to each input wavelength */
+    for (iw=0; iw<nwave; iw++) {
+        tindx[iw] = windex(wave[iw],twave,NTWAVE);
+        tf0  [iw] = linterp(tf0_w,tf0_v,8,wave[iw]);
     }
 
     sigma = 0.0731*sqrt(MAX(ws,0.0));

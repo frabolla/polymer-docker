@@ -94,7 +94,7 @@ automatically starts Docker Desktop if it is closed):
 > docker compose -f docker/docker-compose.yml up --build
 > ```
 >
-> **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` in Windows Terminal / Command Prompt, or `.\start-polymer.ps1 cli help` in PowerShell) to run `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, `polymer.postprocess_viirs`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
+> **Official Polymer CLI (terminal):** press **`c`** in the TUI (*Official Polymer CLI*) or run `./start-polymer.command cli help` (`start-polymer.bat cli help` in Windows Terminal / Command Prompt, or `.\start-polymer.ps1 cli help` in PowerShell) to run `polymer` (v5), `polymer-v4` (legacy v4), `polymer.get_auxdata`, `polymer.v4.ancillary_era5`, `polymer.postprocess_olci`, `polymer.v4.postprocess_modis`, `polymer.v4.postprocess_viirs`, or open an interactive `polymer` conda shell inside the container (works whether the container is running or stopped; relative names map to `/data/input` and `/data/output`).
 
 ## 4. First-time setup (in the interface)
 
@@ -204,19 +204,22 @@ mounted read-write into the container.
 
 ## Known limits
 
-- The image builds natively for `linux/amd64` and `linux/arm64` (Apple Silicon
-  uses the explicit lockfile `docker/conda-linux-aarch64.lock`, generated from
-  `docker/environment.arm64.yml`, instead of the amd64 lock).
-- **PRISMA needs two files** (`PRS_L1_STD_OFFL_*.he5` **and** `PRS_L2C_STD_*.he5`,
+- The image builds natively for `linux/amd64` and `linux/arm64` from
+  `docker/environment.amd64.yml` and `docker/environment.arm64.yml` (installing
+  the official Polymer v5.0.0 HYGEOS PyPI packages).
+- **PRISMA in v4 needs two files** (`PRS_L1_STD_OFFL_*.he5` **and** `PRS_L2C_STD_*.he5`,
   same name, both in `data/input/`) **and** a NASA Earthdata / Copernicus CDS
   account for the meteo data. The interface checks both and refuses to start
   otherwise, with a message telling you what is missing.
 - MODIS/VIIRS/SeaWiFS need **Level-1C** files prepared beforehand with `l2gen`
   (NASA OBPG), which is not included here.
-- The interface supports both Polymer's **v4 API** (`run_atm_corr` — OLCI, MSI,
-  MERIS, MODIS, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, HICO) and **v5 API**
-  (`run_polymer` — OLCI, PACE OCI, HYPSO, NetCDF output only; external mask
-  files, rectangular mask regions, and custom cloud/GSW thresholds are v4-only).
+- The interface supports both Polymer's **v5.0.0 API** (`run_polymer`, default in
+  `auto` mode — all 15 sensors including OLCI, MSI, MERIS, MODIS, VIIRS,
+  SeaWiFS, PRISMA, Landsat 8/9 OLI, HICO, PACE OCI, HYPSO, EnMAP, SGLI, VENµS,
+  and HawkEye; NetCDF4 output, NASA & ERA5 ancillary, custom cloud thresholds,
+  optional OLCI `STREAK`/`CLOUD_EDGE` post-processing) and the legacy **v4 API**
+  (`polymer.v4.main.run_atm_corr`, automatic fallback for ASCII CSV, SNAP
+  NetCDF, HDF4 output, embedded Sentinel-2 `ECMWFT`, and external/custom masks).
 - **Sensor validation status:** currently **PRISMA** is the only sensor
   validated end-to-end through this Docker GUI (at least two atmospheric
   corrections on real imagery verified with a remote-sensing expert). All other

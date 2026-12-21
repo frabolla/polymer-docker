@@ -7,7 +7,7 @@ cdef class NelderMeadMinimizer:
     cdef float[:,:] ssim
     cdef float[:] xbar
     cdef float[:] y, xcc, xc, xr, xe
-    cdef float eval(self, float[:] x)
+    cdef float eval(self, float[:] x) except? -1 nogil
     cdef int[:] ind
     cdef float[:] center
 
@@ -18,12 +18,12 @@ cdef class NelderMeadMinimizer:
     cdef float[:,:] Q
     cdef float[:,:] Q_Binv
 
-    cdef float size(self)
+    cdef float size(self) except? -1 nogil
     cdef int init(self,
             float[:] x0,
             float[:] dx,
-            )
-    cdef int iterate(self)
+            ) except -1 nogil
+    cdef int iterate(self) except -1 nogil
     cdef float[:] minimize(self,
                 float[:] x0,
                 float[:] dx,

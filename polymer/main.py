@@ -1,542 +1,861 @@
-#!/usr/bin/env python
-# encoding: utf-8
-
-
-from __future__ import print_function, division, absolute_import
+import os
+import shlex
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, Literal, Optional, Union
 
 import numpy as np
-from polymer.luts import read_mlut_hdf, Idx
-from polymer.utils import stdNxN, raiseflag
-from polymer.common import L2FLAGS, L2FLAGS_POLYMER
-from pyhdf.SD import SD
-from multiprocessing import Pool
-from datetime import datetime
-from polymer.params import Params
-from polymer.bodhaine import rod
-from polymer.polymer_main import PolymerSolverCy
-from polymer.water import ParkRuddick, MorelMaritorena
-from warnings import warn
-from polymer.uncertainties import toa_uncertainties
+import xarray as xr
+from hygeos_core.files.save import to_netcdf
+from hygeos_core.provenance import version_attrs
+from hygeos_core.tools import split
+from hygeos_core.process.blockwise import BlockProcessor, CompoundProcessor
+from hygeos_core.tools import Var
+from dask import config as dask_config
+from eoread.flags import FlagsInit, GenericFlags
+from eotools.apply_ancillary import ApplyAncillary
+from eotools.cm.basic import Cloud_mask
+from eotools.gaseous_correction import Gaseous_correction
+from eotools.glint import CalcSunGlint
+from eotools.rayleigh import RayleighCorrection, calc_odr
+from eotools.units import convert
+from eotools.srf import get_SRF, get_SRF_gaussian, integrate_srf, rename
+from eotools.toa_reflectance import Init_rho_toa
+from eotools.water import GSWLandMask
+from eotools.dem import DEM
+from eotools.geometry import InitGeometry
 
-import sys
-if sys.version_info[:2] >= (3, 0):
-    xrange = range
-    imap = map
-else:  # python 2
-    from itertools import imap
-
-
-
-class InitCorr(object):
-    '''
-    Implementation of the initial corrections:
-        * convert to reflectance
-        * gaseous correction
-        * cloud mask
-        * Rayleigh correction
-    '''
-    def __init__(self, params):
-        self.params = params
-
-        # read the look-up table
-        self.mlut = read_mlut_hdf(params.lut_file)
+from polymer.common import L2FLAGS
+from polymer.polymer_solver import PolymerSolver
+from polymer.uncertainties import InitUncertainties
+from polymer.water import ParkRuddick
+from polymer.params import Params, rod_v4_factor
 
 
-    def init_minimizer(self):
-        '''
-        Initialization of the minimizer class
-        '''
-        if self.params.water_model == 'PR05':
-            watermodel = ParkRuddick(
-                            self.params.dir_common,
-                            bbopt=self.params.bbopt,
-                            min_abs=self.params.min_abs,
-                            absorption=self.params.absorption)
-        elif self.params.water_model.startswith('MM01'):
-            directional = {'MM01': False,
-                           'MM01_FOQ': True}[self.params.water_model]
-            watermodel = MorelMaritorena(self.params.dir_common, directional=directional)
-        else:
-            raise Exception('Invalid water model "{}"'.format(self.params.water_model))
+default_output_datasets = [
+    "latitude",
+    "longitude",
+    "rho_w",
+    "logchl",
+    "logfb",
+    "Rgli",
+    "Rnir",
+    "flags",
+]
 
-        return PolymerSolverCy(watermodel, self.params)
-
-
-    def preprocessing(self, block):
-
-        #
-        # filter pixels such that ths > 88° as EXCEPTION
-        #
-        raiseflag(block.bitmask,
-                  L2FLAGS_POLYMER['EXCEPTION'],
-                  block.sza > 88)
-        raiseflag(block.bitmask,
-                  L2FLAGS_POLYMER['EXCEPTION'],
-                  np.isnan(block.ozone))
-
-        #
-        # apply external mask
-        #
-        if self.params.external_mask is not None:
-            ox, oy = block.offset
-            sx, sy = block.size
-            raiseflag(block.bitmask,
-                      L2FLAGS_POLYMER['EXTERNAL_MASK'],
-                      self.params.external_mask[ox:ox+sx,
-                                                oy:oy+sy] != 0
-                      )
-        
-        #
-        # Add TOA uncertainties
-        #
-        if self.params.uncertainties:
-            block.Rtoa_var = toa_uncertainties(block, self.params.dir_common)
+# Modules whose versions are stored in the output attributes
+# "<name>_version", as {name: module name}
+provenance_modules = {
+    "polymer": "polymer",
+    "hygeos_core": "hygeos_core",
+    "eoread": "eoread",
+    "eotools": "eotools",
+    "python": "python",
+    "numpy": "numpy",
+    "xarray": "xarray",
+    "dask": "dask",
+    "h5netcdf": "h5netcdf",
+}
 
 
-    def convert_reflectance(self, block):
-
-        if self.params.partial >= 5:
-            return
-
-        if hasattr(block, 'Rtoa'):
-            return
-
-        block.Rtoa = np.zeros(block.Ltoa.shape)+np.nan
-
-        ok = (block.bitmask & self.params.BITMASK_INVALID) == 0
-
-        for i in xrange(block.nbands):
-
-            block.Rtoa[ok,i] = block.Ltoa[ok,i]*np.pi/(block.mus[ok]*block.F0[ok,i])
-
-    def apply_calib(self, block):
-        '''
-        Apply calibration coefficients on Rtoa
-        '''
-        if self.params.calib is None:
-            return
-
-        ok = (block.bitmask & self.params.BITMASK_INVALID) == 0
-        for i, b in enumerate(block.bands):
-            block.Rtoa[ok,i] *= self.params.calib[b]
+def provenance_attrs() -> dict[str, str]:
+    """
+    Global attributes describing the processing environment: versions of
+    polymer, of the hygeos modules and of the main dependencies, and
+    processing date (UTC, ISO 8601)
+    """
+    attrs = version_attrs(provenance_modules)
+    attrs["date_created"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return attrs
 
 
-    def read_no2_data(self, month):
-        '''
-        read no2 data from month (1..12) or for all months if month < 0
-
-        shape of arrays is (month, lat, lon)
-        '''
-        hdf1 = SD(self.params.no2_climatology)
-        hdf2 = SD(self.params.no2_frac200m)
-
-        if month < 0:
-            months = range(1, 13)
-            nmo = 12
-        else:
-            months = [month]
-            nmo = 1
-
-        self.no2_total_data = np.zeros((nmo,720,1440), dtype='float32')
-        self.no2_tropo_data = np.zeros((nmo,720,1440), dtype='float32')
-        self.no2_frac200m_data = np.zeros((90,180), dtype='float32')
+additional_output_datasets = [
+    "Rtoa",
+    "rho_gc",
+    "Rprime",
+    "Ratm",
+]
 
 
-        for i, m in enumerate(months):
-            # read total and tropospheric no2 data
-            self.no2_total_data[i,:,:] = hdf1.select('tot_no2_{:02d}'.format(m)).get()
+def read_level1(path: Path, **kwargs) -> xr.Dataset:
+    """
+    Read a Level1 product with the eoread reader corresponding to its name
 
-            self.no2_tropo_data[i,:,:] = hdf1.select('trop_no2_{:02d}'.format(m)).get()
+    The eoread module is determined from the product name (hygeos_core.geo.product_name patterns),
+    then the Level1 readers of this module are tried in turn (e.g. MERIS N1
+    and SAFE formats).
 
-        # read fraction of tropospheric NO2 above 200mn
-        self.no2_frac200m_data[:,:] = hdf2.select('f_no2_200m').get()
+    kwargs are passed to the reader (e.g. chunks).
+    """
+    import importlib
+    from hygeos_core.geo.product_name import get_pattern
+    from eoread.reader import Reader
 
-        hdf1.end()
-        hdf2.end()
-
-
-    def get_no2(self, block):
-        '''
-        returns no2_frac, no2_tropo, no2_strat at the pixels coordinates
-        '''
-        ok = (block.bitmask & self.params.BITMASK_INVALID) == 0
-
-        # get month
-        if isinstance(block.month, np.ndarray):
-            mon = -1
-            imon = block.month-1
-        else:
-            mon = block.month
-            imon = 0
-
+    path = Path(path)
+    pattern = get_pattern(path.stem)
+    assert pattern['reader'], f"No reader for product {path.name} ({pattern['Name']})"
+    module_name = pattern['reader'].split()[0]
+    # eoread v2: one module per sensor in eoread.readers
+    module_name = {
+        'eoread.landsat8_oli': 'eoread.oli',
+        'eoread.landsat9_oli': 'eoread.oli',
+    }.get(module_name, module_name).replace('eoread.', 'eoread.readers.', 1)
+    module = importlib.import_module(module_name)
+    readers = [
+        obj for obj in vars(module).values()
+        if isinstance(obj, type) and issubclass(obj, Reader)
+        and (obj.__module__ == module.__name__)
+        and not obj.__name__.startswith('_')
+        and str(obj.level).startswith('L1')
+    ]
+    assert readers, f'No Level1 reader in {module_name}'
+    errors = []
+    for reader in readers:
         try:
-            self.no2_tropo_data
-        except:
-            self.read_no2_data(mon)
-
-        # coordinates of current block in 1440x720 grid
-        ilat = (4*(90 - block.latitude)).astype('int')
-        ilon = (4*block.longitude).astype('int')
-        ilon[ilon<0] += 4*360
-        ilat[~ok] = 0
-        ilon[~ok] = 0
-
-        no2_tropo = self.no2_tropo_data[imon,ilat,ilon]*1e15
-        no2_strat = (self.no2_total_data[imon,ilat,ilon]
-                     - self.no2_tropo_data[imon,ilat,ilon])*1e15
-
-        # coordinates of current block in 90x180 grid
-        ilat = (0.5*(90 - block.latitude)).astype('int')
-        ilon = (0.5*(block.longitude)).astype('int')
-        ilon[ilon<0] += 180
-        ilat[~ok] = 0
-        ilon[~ok] = 0
-        no2_frac = self.no2_frac200m_data[ilat,ilon]
-
-        return no2_frac, no2_tropo, no2_strat
-
-
-    def gas_correction(self, block):
-        '''
-        Correction for gaseous absorption (ozone and NO2)
-        '''
-        params = self.params
-        if self.params.partial >= 4:
-            return
-
-        block.Rtoa_gc = np.zeros(block.Rtoa.shape, dtype='float32') + np.nan
-        nightpixel = block.sza >= 90
-
-        ok = (block.bitmask & self.params.BITMASK_INVALID) == 0
-        ok &= ~nightpixel
-        raiseflag(block.bitmask, L2FLAGS_POLYMER['EXCEPTION'], nightpixel)
-
-        #
-        # ozone correction
-        #
-        # make sure that ozone is in DU
-        ozone_warn = (block.ozone[ok] < 50) | (block.ozone[ok] > 1000)
-        if ozone_warn.any():
-            warn('ozone is assumed in DU ({})'.format(block.ozone[ok][ozone_warn]))
-
-        # bands loop
-        for i, b in enumerate(block.bands):
-
-            tauO3 = params.K_OZ[b] * block.ozone[ok] * 1e-3  # convert from DU to cm*atm
-
-            # ozone transmittance
-            trans_O3 = np.exp(-tauO3 * block.air_mass[ok])
-
-            block.Rtoa_gc[ok,i] = block.Rtoa[ok,i]/trans_O3
-
-        #
-        # NO2 correction
-        #
-        no2_frac, no2_tropo, no2_strat = self.get_no2(block)
-
-        no2_tr200 = no2_frac * no2_tropo
-
-        no2_tr200[no2_tr200<0] = 0
-
-        for i, b in enumerate(block.bands):
-
-            k_no2 = params.K_NO2[b]
-
-            a_285 = k_no2 * (1.0 - 0.003*(285.0-294.0))
-            a_225 = k_no2 * (1.0 - 0.003*(225.0-294.0))
-
-            tau_to200 = a_285*no2_tr200 + a_225*no2_strat
-
-            t_no2  = np.exp(-(tau_to200[ok]/block.mus[ok]))
-            t_no2 *= np.exp(-(tau_to200[ok]/block.muv[ok]))
-
-            block.Rtoa_gc[ok,i] /= t_no2
-
-    def cloudmask(self, block):
-        '''
-        Polymer basic cloud mask
-        '''
-        if self.params.partial >= 3:
-            return
-
-        params = self.params
-        ok = (block.bitmask & self.params.BITMASK_INVALID) == 0
-
-        # flag out night pixels
-        musmin = self.mlut.axis('dim_mu')[-1]
-        nightpixel = block.mus <= musmin
-        ok &= ~nightpixel
-        raiseflag(block.bitmask, L2FLAGS_POLYMER['EXCEPTION'], nightpixel)
-
-        inir_block = block.bands.index(params.band_cloudmask)
-
-        # calculate Rayleigh optical thickness
-        # for NIR band
-        inir_read = params.bands_read().index(params.band_cloudmask)
-        wav = block.wavelen[ok, inir_read]
-        if not hasattr(block, 'tau_ray'):
-            # default: calculate Rayleigh optical thickness on the fly
-            tau_ray = rod(wav/1000., 400., 45.,
-                          block.altitude[ok],
-                          block.surf_press[ok],
-                          rod_version=params.asdict().get('rod_version', 4))
-        else:
-            # if level1 provides its Rayleigh optical thickness, use it
-            tau_ray = block.tau_ray[ok, inir_read]
-
-        block.Rnir = np.zeros(block.size, dtype='float32')
-        block.Rnir[ok] = block.Rtoa_gc[:,:,inir_block][ok] - self.mlut['Rmol'][
-                Idx(block.muv[ok]),
-                Idx(block.raa[ok]),
-                Idx(block.mus[ok]),
-                Idx(tau_ray)]
-
-        if params.thres_Rcloud >= 0:
-            cloudmask = block.Rnir > params.thres_Rcloud
-        else:
-            cloudmask = np.zeros_like(block.Rnir, dtype='uint8')
-        if params.thres_Rcloud_std >= 0:
-            cloudmask |= stdNxN(block.Rnir, 3, ok, fillv=0.) > params.thres_Rcloud_std
-
-        raiseflag(block.bitmask, L2FLAGS['CLOUD_BASE'], cloudmask)
-
-
-    def rayleigh_correction(self, block):
-        '''
-        Rayleigh correction
-        + transmission interpolation
-        '''
-        params = self.params
-        mlut = self.mlut
-        if params.partial >= 2:
-            return
-
-        # flag high air mass
-        # (air_mass > 5)
-        raiseflag(block.bitmask, L2FLAGS_POLYMER['HIGH_AIR_MASS'],
-                  block.air_mass > 5.)
-
-        block.Rprime = np.zeros(block.Rtoa.shape, dtype='float32')+np.nan
-        block.Rprime_noglint = np.zeros(block.Rtoa.shape, dtype='float32')+np.nan
-        block.Rmol = np.zeros(block.Rtoa.shape, dtype='float32')+np.nan
-        block.Rmolgli = np.zeros(block.Rtoa.shape, dtype='float32')+np.nan
-        block.Tmol = np.zeros(block.Rtoa.shape, dtype='float32')+np.nan
-
-        ok = (block.bitmask & self.params.BITMASK_INVALID) == 0
-
-        for i in xrange(block.nbands):
-            wind = block.wind_speed[ok]
-            wmax = np.amax(mlut.axis('dim_wind'))
-            wind[wind > wmax] = wmax  # clip to max wind
-
-            # calculate Rayleigh optical thickness
-            # for current band
-            wav = block.wavelen[ok, i]
-            if not hasattr(block, 'tau_ray'):
-                # default: calculate Rayleigh optical thickness on the fly
-                tau_ray = rod(wav/1000., 400., 45.,
-                              block.altitude[ok],
-                              block.surf_press[ok],
-                              rod_version=params.asdict().get('rod_version', 4))
-            else:
-                # if level1 provides its Rayleigh optical thickness, use it
-                tau_ray = block.tau_ray[ok,i]
-
-            Rmolgli = mlut['Rmolgli'][
-                    Idx(block.muv[ok]),
-                    Idx(block.raa[ok]),
-                    Idx(block.mus[ok]),
-                    Idx(tau_ray),
-                    Idx(wind)]
-            Rmol = mlut['Rmol'][
-                    Idx(block.muv[ok]),
-                    Idx(block.raa[ok]),
-                    Idx(block.mus[ok]),
-                    Idx(tau_ray)]
-
-            block.Rmolgli[ok,i] = Rmolgli
-            block.Rmol[ok,i] = Rmol
-
-            if self.params.glint_precorrection:
-                block.Rprime[ok,i] = block.Rtoa_gc[ok,i] - Rmolgli
-            else:
-                block.Rprime[ok,i] = block.Rtoa_gc[ok,i] - Rmol
-
-            block.Rprime_noglint[ok,i] = block.Rtoa_gc[ok,i] - Rmol
-
-            # TODO: share axes indices
-            # and across wavelengths
-            block.Tmol[ok,i]  = mlut['Tmolgli'][
-                    Idx(block.mus[ok]),
-                    Idx(tau_ray),
-                    Idx(wind)]
-            block.Tmol[ok,i] *= mlut['Tmolgli'][
-                    Idx(block.muv[ok]),
-                    Idx(tau_ray),
-                    Idx(wind)]
-
-
-    def set_attributes(self, block):
-        flag_meanings = ', '.join(['{}:{}'.format(x[0], x[1])
-                                   for x in sorted({**L2FLAGS, **L2FLAGS_POLYMER}.items(),
-                                                   key=lambda x: x[1])])
-        block.attributes['bitmask'] = {
-                'description': flag_meanings,
-                'bitmask_reject': 'bitmask & {} != 0'.format(self.params.BITMASK_REJECT),
-                }
-        block.attributes['Rw'] = {
-                'description': 'water reflectance (dimensionless ; fully normalized)'
-                }
-        block.attributes['logchl'] = {
-                'description': 'log10 of the chl-a concentration in mg/m3',
-                }
-
-
-def process_block(args):
-    '''
-    Process one block of data
-    '''
-
-    (block, c, opt) = args
-
-    if opt is None:
-        opt = c.init_minimizer()
-
-    c.preprocessing(block)
-
-    c.convert_reflectance(block)
-
-    c.apply_calib(block)
-
-    c.gas_correction(block)
-
-    c.cloudmask(block)
-
-    c.rayleigh_correction(block)
-
-    opt.minimize(block)
-
-    c.set_attributes(block)
-
-    return block
-
-
-def blockiterator(level1, params, multi=False):
-    '''
-    Block iterator
-    if multi (boolean), iterate in multiprocessing mode:
-        The minimizer is created in the processing function instead of here,
-        because as a cython class it is not picklable.
-    Otherwise, the minimizer is created once.
-    '''
-
-    c = InitCorr(params)
-
-    if multi:
-        opt = None
-    else:
-        opt = c.init_minimizer()
-
-    for block in level1.blocks(params.bands_read()):
-
-        if params.verbose:
-            print('Processing', block)
-
-        yield (block, c, opt)
-
-
-
-
-def run_atm_corr(level1, level2, **kwargs):
-    '''
-    Polymer atmospheric correction: main function
-    https://www.osapublishing.org/oe/abstract.cfm?uri=oe-19-10-9783
-
-    ARGUMENTS:
-
-    level1: level1 instance
-        Example:
-        Level1('MER_RR__1PRACR20050501_092849_000026372036_00480_16566_0000.N1',
-               sline=1500, eline=2000)   # all-purpose sensor-detecting level1
-        Level1_NASA('A2004181120500.L1C', sensor='MODIS',
-                    sline=1500, eline=2000, srow=100, erow=500)
-        Level1_ASCII('extraction.csv', square=5, sensor='MERIS')
-
-    level2: level2 instance
-        argument fmt determines the level2 class to use
-        ('hdf4, 'netcdf4')
-        See appropriate Level2_* class for argument list (the additional
-        arguments kwargs are passed directly to this class)
-
-        Examples:
-        # using the all-purpose level2
-        Level2(fmt='hdf4', ext='.polymer.hdf', outdir='/data/')
-        Level2(filename='/data/out.hdf', fmt='hdf4', compress=True)
-        Level2('memory')   # store output in memory
-        # using specific level2 classes
-        Level2_NETCDF('out.nc', overwrite=True)
-
-    Additional keyword arguments:
-    see attributes defined in Params class
-    Examples:
-    - multiprocessing: number of threads to use for processing (int)
-        N = 0: single thread (multiprocessing disactivated)
-        N != 0: use multiple threads, with
-        N < 0: use as many threads as there are CPUs on local machine
-    - dir_base: location of base directory to locate auxiliary data
-        (DEPRECATED - use environment variables - check README.md)
-    - calib: a dictionary for applying calibration coefficients
-    - normalize: select water reflectance normalization
-           * no geometry nor wavelength normalization (0)
-           * apply normalization of the water reflectance at nadir-nadir (1)
-           * apply wavelength normalization for MERIS and OLCI (2)
-           * apply both (3)
-
-    RETURNS: the level2 instance
-    '''
-
+            return reader(path, **kwargs)
+        except Exception as e:
+            errors.append(f'{reader.__name__}: {type(e).__name__}: {e}')
+    raise ValueError(f'Could not read {path} with any reader of {module_name}:\n'
+                     + '\n'.join(errors))
+
+
+def run_polymer(
+    level1: Union[Path, str, xr.Dataset],
+    *,
+    roi: Optional[Dict] = None,
+    chunks: Optional[Dict] | int = None,
+    level1_kwargs: Optional[Dict] = None,
+    file_out: Optional[Path | str] = None,
+    ext: str = ".polymer.nc",
+    dir_out: Optional[Path | str] = None,
+    multiprocessing: int = 0,
+    split_bands: Optional[bool] = None,
+    if_exists: Literal["skip", "overwrite", "backup", "error"] = "error",
+    verbose: bool = True,
+    outputs: Literal["created_modified", "all", "tags", "named"] = "tags",
+    outputs_tags: Optional[list[str]] = ["level2"],
+    outputs_names: Optional[list[str]] = None,
+    **kwargs,
+) -> Path:
+    """
+    Polymer: main function at file level
+
+    Arguments:
+        level1 is either a Path or a xr.Dataset (read with the eoread library)
+        roi: definition of the region of interest. A dictionary such as
+             {'x': slice(xmin, xmax, xstep), # or [xmin, xmax, xstep]
+              'y': slice(ymin, ymax, ystep)}
+        chunks: chunking configuration to pass to the Level1 constructor, when
+                `level1` is a path (a dataset is used with its own chunks).
+                Example: {'y': 200, 'x': 200}. Each chunk is a polymer block.
+                None (default): reader default
+        level1_kwargs: additional arguments to the Level1 constructor, when
+                `level1` is a path.
+                Example, per-band viewing geometry for MSI: {'angle_band': 'all'}
+        file_out (Path, optional): path to the output file. If not provided, use the
+            two next arguments to determine the output file.
+        ext (str): output filename extension
+        dir_out (Path, optional): path to the output directory
+        multiprocessing: dask execution mode
+            - 0: single-threaded, synchronous execution (default)
+            - -1: dask threaded scheduler, with one thread per CPU core
+            - N (int > 0): dask threaded scheduler, with N threads
+            The polymer solver releases the GIL, so that threads run in
+            parallel in a single process (no data transfers between workers,
+            auxiliary data read once).
+        split_bands (bool, optional): whether to split the output spectral bands
+            into individual variables. Example: rho_w -> [rho_w_412, rho_w_443, ...]
+            None (default): sensor default (params.split_bands), which is
+            False for hyperspectral sensors and True otherwise.
+        output_datasets: list of datasets to write to the output product.
+            In case of empty list, print all available datasets and exit.
+        if_exists: how to deal with existing output file
+            ["skip", "overwrite", "backup", "error"]
+
+    Returns:
+        The path to the output product.
+    """
     t0 = datetime.now()
-    if ('verbose' not in kwargs) or kwargs['verbose']:
-        print('Starting processing at {}'.format(t0))
+    attrs = {}
+    if isinstance(level1, (Path, str)):
+        attrs["l1_filename"] = str(level1)
+        kw = {"chunks": chunks} if chunks is not None else {}
+        ds = read_level1(Path(level1), **kw, **(level1_kwargs or {}))
+        basename = Path(level1).name
+    elif isinstance(level1, xr.Dataset):
+        ds = level1
+        basename : str = ds.attrs['product_name']
+    else:
+        raise TypeError('Error in level1 dtype')
 
-    # initialize level1 and level2 instances
-    with level2 as l2, level1 as l1:
+    if file_out is None:
+        # determine file_out from dir_out and ext
+        assert dir_out is not None
+        file_out = Path(dir_out) / (basename + ext)
+    assert file_out is not None
+    
+    if (roi is not None):
+        ds = ds.isel({k: (v if isinstance(v, slice)
+                      else slice(*v))
+                      for k, v in roi.items()})
 
-        platform = getattr(l1, 'platform', None)
-        params = Params(sensor=l1.sensor, platform=platform, **kwargs)
-        params.preprocess(l1)
+    if split_bands is not None:
+        # override the sensor default (Params.split_bands)
+        kwargs["split_bands"] = split_bands
 
-        l2.init(l1)
+    # Run polymer main function
+    ds = run_polymer_dataset(
+        ds,
+        outputs=outputs,
+        outputs_tags=outputs_tags,
+        outputs_names=outputs_names,
+        **kwargs,
+    )
 
-        # initialize the block iterator
-        if params.multiprocessing != 0:
-            if params.multiprocessing < 0:
-                nproc = None  # use as many processes as there are CPUs
-            else:
-                nproc = params.multiprocessing
-            pool = Pool(nproc)
-            block_iter = pool.imap_unordered(process_block,
-                    blockiterator(l1, params, True))
+    # params are stored in the dataset attributes (see init)
+    if ds.attrs["split_bands"]:
+        ds = split(ds, 'bands')
+
+    attrs["l2_filename"] = str(file_out)
+    attrs["l2_format"] = "NETCDF4"
+    attrs["history"] = (f"{ds.attrs['date_created']}: "
+                        f"{shlex.join([Path(sys.argv[0]).name] + sys.argv[1:])}")
+    # Private attributes (starting with "_") are used internally, and not
+    # written to the output product
+    ds.attrs = {k: v for k, v in {**ds.attrs, **attrs}.items()
+                if not k.startswith('_')}
+
+    if not isinstance(multiprocessing, int):
+        raise TypeError('multiprocessing should be an int '
+                        '(0: sync, -1: one thread per core, N: N threads)')
+    if multiprocessing == 0:
+        scheduler, num_workers = "sync", None
+    elif multiprocessing == -1:
+        scheduler, num_workers = "threads", os.cpu_count()
+    else:
+        scheduler, num_workers = "threads", multiprocessing
+
+    if (if_exists == "skip") and Path(file_out).exists():
+        # the existing output file is left untouched
+        return Path(file_out)
+
+    with dask_config.set(scheduler=scheduler, num_workers=num_workers):
+        to_netcdf(ds, filename=Path(file_out), if_exists=if_exists,
+                  verbose=verbose)
+
+    # The processing duration is known once the file is written: append it
+    import h5netcdf
+    with h5netcdf.File(file_out, "a") as f:
+        f.attrs["processing_duration"] = str(datetime.now() - t0)
+    
+    return Path(file_out)
+
+
+def band_labels(ds: xr.Dataset, params) -> list | None:
+    """
+    Polymer identifiers of the Level1 bands (nominal wavelengths in nm), in the
+    order of `ds.bands`, or None to keep the Level1 band labels
+
+    - `params.bands_l1` is a list: the nominal wavelengths of the sensor bands,
+      assigned to the Level1 bands in the order of their central wavelength
+      (the order of the bands in the Level1 is not assumed)
+    - `params.bands_l1` is a function of the Level1 dataset: it returns the
+      identifiers in the order of `ds.bands`
+    - `params.bands_l1` is not defined: the Level1 labels are kept if they are
+      wavelengths, otherwise (e.g. "B1") the integer part of the central
+      wavelengths is used
+
+    The identifiers are checked against the central wavelengths of the Level1
+    (`cwav`), when available.
+    """
+    bands_l1 = getattr(params, 'bands_l1', None)
+    has_cwav = ('cwav' in ds) and (ds.cwav.dims == ('bands',))
+
+    def is_number(x) -> bool:
+        try:
+            float(str(x))
+            return True
+        except ValueError:
+            return False
+
+    if bands_l1 is None:
+        if all(is_number(b) for b in ds.bands.values):
+            return None
+        assert has_cwav, 'Non-numeric Level1 band labels and no cwav: please define bands_l1'
+        return [int(c) for c in ds.cwav.values]
+
+    if callable(bands_l1):
+        labels = list(bands_l1(ds))
+        by_rank = False
+    else:
+        labels = list(bands_l1)
+        by_rank = True
+    assert len(labels) == len(ds.bands), \
+        f'bands_l1 has {len(labels)} bands, the Level1 has {len(ds.bands)}'
+
+    if has_cwav:
+        cwav = ds.cwav.values.astype('float64')
+        if by_rank:
+            order_ds = np.argsort(cwav, kind='stable')
+            order_l1 = np.argsort(np.array(labels, dtype='float64'), kind='stable')
+            ranked = np.empty(len(labels), dtype=object)
+            ranked[order_ds] = np.array(labels, dtype=object)[order_l1]
+            labels = ranked.tolist()
+        diff = np.abs(np.array(labels, dtype='float64') - cwav)
+        tol = np.maximum(15., 0.02*cwav)
+        if (diff > tol).any():
+            bad = [(str(b), lab, round(float(c), 1))
+                   for b, lab, c, d, t in zip(ds.bands.values, labels, cwav, diff, tol)
+                   if d > t]
+            raise ValueError('Band identifiers inconsistent with the central '
+                             f'wavelengths of the Level1 (band, id, cwav): {bad}')
+    return labels
+
+
+def init(
+    ds: xr.Dataset, srf: xr.Dataset | None, params
+) -> tuple[xr.Dataset, xr.Dataset | None]:
+    """
+    Initialize dataset `ds` for use with Polymer
+    (in place)
+    
+    Returns:
+        Tuple of (ds, srf) with bands renamed if bands_l1 is defined.
+    """
+    # Rename the bands with the polymer band identifiers (see band_labels)
+    labels = band_labels(ds, params)
+    if labels is not None:
+        setattr(params, 'bands_l1', labels)
+        old = list(ds.bands.values)
+        ds = ds.assign_coords(bands=labels)
+        if srf is not None:
+            # the srf bands are named after the Level1 bands (get_SRF with
+            # rename_method="bands")
+            mapping = dict(zip(old, labels))
+            srf = rename(srf, [mapping[b] for b in srf if b != "id"])
+    if 'bands_group' in ds.coords:
+        ds = ds.drop_vars('bands_group')
+
+    # Central wavelength
+    if ('cwav' not in ds) or params.cwav_from_srf:
+        assert srf is not None
+        ds['cwav'] = xr.DataArray(
+            list(integrate_srf(srf, lambda x: x).values()),
+            dims=['bands'],
+            ).astype('float32')
+    if ds.cwav.dtype == 'float64':
+        ds['cwav'] = ds.cwav.astype('float32')
+    
+    # initialize bands_corr, bands_oc, bands_rw if they are defined from a callable
+    if not isinstance(params.bands_corr, list):
+        assert not isinstance(params.bands_oc, list)
+        assert not isinstance(params.bands_rw, list)
+        # as a list of python scalars, so that the attributes written to the
+        # output file read [412, ...] instead of [np.int64(412), ...]
+        bands_level1 = ds.bands.values.tolist()
+        bands_rw = params.bands_rw(bands_level1)
+        setattr(params, "bands_rw", bands_rw)
+        setattr(params, "bands_corr", params.bands_corr(bands_rw))
+        setattr(params, "bands_oc", params.bands_oc(bands_rw))
+
+        # make sure there are no duplicates in bands_rw
+        assert len(bands_rw) == len(set(bands_rw))
+    
+    # Store the params in the object attributes, to be written in the output
+    # file: the values that can not be written to netcdf (lists, dicts,
+    # None...) are stored as strings, as in polymer v4
+    ds.attrs.update({
+        k: (v if isinstance(v, (str, bool, int, float, np.number, np.ndarray))
+            else str(v))
+        for k, v in params.items()
+    })
+
+    return ds, srf
+
+
+def compat(ds: xr.Dataset) -> xr.Dataset:
+    '''
+    Compatibility of new eoread inputs with current implementation.
+    This compatibility function may be removed eventually.
+
+    '''
+    # (bands_group is used in init to identify the bands, then dropped)
+
+    # cwav is a coordinate of the band variables in some eoread v2 readers:
+    # make it a variable, as it may be replaced (params.cwav, cwav_from_srf),
+    # which would otherwise leave conflicting values on the band variables
+    if 'cwav' in ds.coords:
+        ds = ds.reset_coords('cwav')
+
+    for varname in ds:
+        if ds[varname].dtype == 'float64':
+            ds[varname] = ds[varname].astype('float32')
+    
+    if ds.sensor in ['OLCI', 'MERIS']:
+        # Consider moving global "Central wavelength" to attributes
+        if 'wav' in ds:
+            if 'cwav' in ds:
+                ds = ds.drop_vars('cwav')
+            ds = ds.rename(wav = 'cwav')
+
+    assert 'wav' not in ds
+        
+    return ds
+
+
+def run_polymer_dataset(
+    ds: xr.Dataset,
+    *,
+    outputs: Literal["created_modified", "all", "tags", "named"] = "created_modified",
+    outputs_tags: Optional[list[str]] = None,
+    outputs_names: Optional[list[str]] = None,
+    **kwargs,
+) -> xr.Dataset:
+    """
+    Polymer: main function at dataset level
+
+    Arguments:
+        ds: Input Level-1 dataset.
+        outputs ({"created_modified", "all", "tags", "named"}):
+            How to select output variables for the CompoundProcessor.
+            - "created_modified": variables created or modified by the processors
+            - "all": all variables (created, modified, and input)
+            - "tags": variables with tags matching outputs_tags
+            - "named": variables with names matching outputs_names
+        outputs_tags: list of tags to filter output variables when outputs="tags".
+            Available tags:
+            - "level2": latitude, longitude, flags, rho_w, Rnir, Rgli, SPM
+            - "ancillary": total_column_ozone, altitude, horizontal_wind, sea_level_pressure
+            - "geometry": raa, sza, vza
+            - "debug": cwav, Rtoa, rho_gc, rho_r, rho_rg, t_d, rho_rc,
+                       logchl, logfb, niter, Ratm, Rwmod, eps,
+                       total_column_ozone, altitude, horizontal_wind, sea_level_pressure
+        outputs_names: list of variable names to include when outputs="named".
+        **kwargs: additional arguments passed to Params.
+
+    Returns:
+        The processed dataset with Level-2 products.
+    """
+    ds = compat(ds)
+
+    sensor = getattr(ds, 'sensor', None)
+    platform = getattr(ds, 'platform', None)
+    params = Params(sensor, platform=platform, **kwargs)
+
+    if ("srf_getter" in params.asdict()) or ("cwav" not in ds):
+        # SRF from params, otherwise from the dataset (its `_srf_getter`
+        # attribute, or its platform and sensor)
+        srf = get_SRF(ds, **params.asdict(), rename_method="bands")
+    else:
+        # no SRF: the central wavelengths `cwav` are used
+        srf = None
+
+    ds, srf = init(ds, srf, params)
+
+    # SRF to integrate the solar irradiance, if the Level1 provides neither
+    # Rtoa nor F0
+    srf_F0 = srf
+    if ('Rtoa' not in ds) and ('F0' not in ds) and (srf_F0 is None):
+        if 'fwhm' in ds:
+            srf_F0 = get_SRF_gaussian(ds.cwav, ds.fwhm)
         else:
-            block_iter = imap(process_block,
-                    blockiterator(l1, params, False))
+            srf_F0 = get_SRF(ds, **params.asdict(), rename_method="bands")
 
-        # loop over the blocks
-        for block in block_iter:
-            l2.write(block)
+    # Bands selection (in ds and srf)
+    ds = ds.sel(bands=params.bands_read()).chunk(bands=-1)
+    if srf is not None:
+        srf = srf[params.bands_read()]
+    if srf_F0 is not None:
+        srf_F0 = srf_F0[params.bands_read()]
 
-        # finalize level2 file and include global attributes
-        params.processing_duration = datetime.now()-t0
-        params.update(**l1.attributes('%Y-%m-%d %H:%M:%S'))
-        params.update(**l2.attributes())
+    if params.cwav is not None:
+        # central wavelengths provided in params (override the Level1 ones)
+        missing = [b for b in ds.bands.values if b not in params.cwav]
+        if missing:
+            raise ValueError(f'params.cwav is not provided for bands {missing}')
+        ds['cwav'] = xr.DataArray(
+            [params.cwav[b] for b in ds.bands.values],
+            dims=['bands'],
+            ).astype('float32')
 
-        if params.multiprocessing != 0:
-            pool.terminate()
+    #
+    # Build list of processors
+    #
+    processors = []
 
-        l2.finish(params)
+    # Geometry variable initialization
+    # The view angles vza and vaa may have a `bands` dimension (per-band
+    # viewing geometry, e.g. MSI read with angle_band='all'): it is then used
+    # in all processing steps, except in the water model of the Polymer solver
+    # which uses the geometry of the first band.
+    processors.append(InitGeometry(ds, calc_air_mass=True, calc_scat_angle=True))
 
-        if params.verbose:
-            print('Done in {}'.format(datetime.now()-t0))
+    # TOA reflectance (if not provided by the Level1), from F0 if provided by
+    # the Level1, otherwise from the solar irradiance integrated over srf_F0
+    processors.append(Init_rho_toa(ds, srf_F0))
+    
+    # Flags initialization
+    processors.append(
+        FlagsInit(
+            flags={
+                GenericFlags.LAND: 1 << 0,
+                GenericFlags.L1_INVALID: 1 << 2,
+            },
+            dtype="uint16",
+            flag_reader=ds.attrs["_flag_reader"],
+            flag_reader_kwargs=ds.attrs.get("_flag_reader_kwargs", {}),
+            strict=False,
+        )
+    )
+    
+    # Set ancillary data: altitude
+    if params.dem is not None:
+        processors.append(DEM(ds, source=params.dem))
+    else:
+        assert "altitude" in ds
 
-        return l2
+    # Andillary data: meteo/ozone
+    if params.ancillary is not None:
+        processors.append(ApplyAncillary(ds, params.ancillary))
+    
+    # Vicarious calibration
+    processors.append(ApplyCalib(ds, 'Rtoa', params.calib))
+    
+    # Uncertainties initialization
+    processors.append(InitUncertainties(ds, params))
+    
+    # Land mask
+    if params.gsw_agg is not None:
+        processors.append(GSWLandMask(l1=ds, agg=params.gsw_agg))
+    
+    # Gaseous correction
+    processors.append(
+        Gaseous_correction(ds, srf, input_var="Rtoa", **dict(params.items()))
+    )
+    
+    # As in v4, the cloud mask is applied on the reflectance corrected for
+    # Rayleigh scattering only (sun glint included) in the NIR band, and the
+    # Rayleigh correction is then applied in all bands to the remaining pixels
+    # (params.odr: Rayleigh optical depths at 1013 hPa, as in v4)
+    processors.append(
+        CalcRnir(params.band_cloudmask, srf, params.odr, params.BITMASK_INVALID,
+                 params.rod_version)
+    )
+
+    # Cloud mask
+    processors.append(
+        Cloud_mask(
+            cm_input_var="Rnir",
+            cm_band_nir=None,
+            cm_flag_value=L2FLAGS["CLOUD_BASE"],
+            cm_flag_name="CLOUD_BASE",
+            cm_thres_Rcloud=params.thres_Rcloud,
+            cm_thres_Rcloud_std=params.thres_Rcloud_std,
+            bitmask_invalid=params.BITMASK_INVALID,
+        )
+    )
+
+    # Rayleigh correction
+    processors.append(
+        RayleighCorrectionROD(
+            srf=srf,
+            odr=params.odr,
+            odr_pressure=1013.,
+            rod_version=params.rod_version,
+            bitmask_invalid=params.BITMASK_INVALID,
+        )
+    )
+
+    # Rename RayleighCorrection output to Polymer naming conventions
+    processors.append(RenameRayleigh())
+
+    # Sun glint calculation
+    processors.append(CalcSunGlint())
+
+    # Polymer solver — pass class + kwargs so each worker process can
+    # reconstruct its own fresh Cython instances.
+    processors.append(
+        PolymerSolver(
+            watermodel_cls=ParkRuddick,
+            watermodel_kwargs={
+                "directory": params.dir_common,
+                "bbopt": params.bbopt,
+                "min_abs": params.min_abs,
+                "absorption": params.absorption,
+            },
+            params=params,
+        )
+    )
+
+    # Tag Level-2 output variables for selection
+    processors.append(TagOutputs(params))
+
+    # Apply all processors to the input dataset (lazily)
+    compound = CompoundProcessor(
+        processors,
+        outputs=outputs,
+        outputs_tags=outputs_tags,
+        outputs_names=outputs_names,
+    )
+    res = compound.map_blocks(ds)
+
+    # Processing environment (versions, date)
+    res.attrs.update(provenance_attrs())
+
+    return res
+
+
+def normalize_water_reflectance(
+    ds: xr.Dataset,
+    *,
+    wind_speed: float = 5.0,
+    sza0: float = 0.0,
+    vza0: float = 0.0,
+    raa0: float = 0.0,
+    **kwargs,
+) -> xr.Dataset:
+    """
+    Normalize water-leaving reflectance spectra using PolymerSolver.
+
+    This function wraps PolymerSolver with atm_model='none', meaning no atmospheric
+    correction is performed. The input water reflectance spectrum should be provided
+    as "Rprime" in the input dataset.
+    The solver will fit the water model parameters and return the normalized rho_w.
+
+    Arguments:
+        ds: xarray Dataset with at least these variables:
+            - Rprime (y, x, bands): input water reflectance
+            - wav (bands): wavelengths in nm
+            - sza (y, x): solar zenith angle in degrees
+            - vza (y, x): viewer zenith angle in degrees
+            - raa (y, x): relative azimuth angle in degrees
+            - horizontal_wind (y, x): wind speed in m/s (optional, defaults to wind_speed)
+        wind_speed: default wind speed in m/s if horizontal_wind is not in ds
+        sza0: solar zenith angle for geometry normalization (degrees, default 0.0)
+        vza0: viewer zenith angle for geometry normalization (degrees, default 0.0)
+        raa0: relative azimuth angle for geometry normalization (degrees, default 0.0)
+
+    Returns:
+        The input dataset augmented with rho_w, logchl, logfb and updated flags.
+    """
+    bands = ds.bands.values.tolist()
+
+    params = Params(
+        sensor='default',
+        atm_model='none',
+        bands_corr=bands,
+        bands_oc=bands,
+        bands_rw=bands,
+        sza0=sza0,
+        vza0=vza0,
+        raa0=raa0,
+        **kwargs,
+    )
+    params.finalize()
+
+    # Create dummy variables needed by PolymerSolver
+    if 'cwav' not in ds:
+        ds = ds.assign(cwav=ds.wav)
+    if 'Rprime_noglint' not in ds:
+        ds = ds.assign(Rprime_noglint=ds.Rprime)
+    if 'rho_r' not in ds:
+        ds = ds.assign(rho_r=xr.zeros_like(ds.Rprime))
+    if 'Tmol' not in ds:
+        ds = ds.assign(Tmol=xr.ones_like(ds.Rprime))
+    if 'Rgli' not in ds:
+        ds = ds.assign(Rgli=xr.zeros_like(ds.sza))
+    if 'Rnir' not in ds:
+        ds = ds.assign(Rnir=ds.Rprime.isel(bands=-1))
+    if 'horizontal_wind' not in ds:
+        ds = ds.assign(horizontal_wind=xr.full_like(ds.sza, float(wind_speed)))
+    if 'mus' not in ds:
+        ds = ds.assign(mus=np.cos(np.radians(ds.sza)).astype('float32'))
+    if 'muv' not in ds:
+        ds = ds.assign(muv=np.cos(np.radians(ds.vza)).astype('float32'))
+    if 'flags' not in ds:
+        ds = ds.assign(flags=xr.zeros_like(ds.sza, dtype='uint16'))
+
+    solver = PolymerSolver(
+        watermodel_cls=ParkRuddick,
+        watermodel_kwargs={'directory': params.dir_common},
+        params=params,
+    )
+    solver.process_block(ds)
+
+    return ds
+
+
+class RayleighCorrectionROD(RayleighCorrection):
+    """
+    eotools RayleighCorrection, with the Rayleigh optical depth of polymer v4
+    if rod_version=4 (see Params.rod_version), when it is calculated from the
+    central wavelengths or the SRF (a custom `odr` is used as is)
+
+    (TODO v5.1: remove, with the default rod_version=5)
+    """
+    def __init__(self, *args, rod_version: int = 5, **kwargs):
+        self.rod_version = rod_version
+        super().__init__(*args, **kwargs)
+
+    def process_block(self, block: xr.Dataset):
+        # as eotools RayleighCorrection.process_block, with the odr scaled
+        # by rod_v4_factor
+        odr = calc_odr(
+            block, self.srf, odr=self.odr, odr_pressure=self.odr_pressure
+        )
+        if (self.rod_version == 4) and (self.odr is None):
+            odr = odr * rod_v4_factor(z=convert(block["altitude"], "m"))
+        block['odr'] = odr.transpose(*block.rho_gc.dims)
+
+        if self.bitmask_invalid >= 0:
+            self.interp_valid(block)
+        else:
+            self.interpolator.process_block(block)
+
+        if self.sun_glint_corr:
+            block['rho_rc'] = block['rho_gc'] - block['rho_rg']
+        else:
+            block['rho_rc'] = block['rho_gc'] - block['rho_r']
+
+        if self.transmittance_corr:
+            block['rho_rc'] = block['rho_rc'] / block['t_d']
+
+        for var in ['rho_r', 'rho_rg', 't_d', 'rho_rc']:
+            block[var] = block[var].astype(self.dtype)
+
+
+class CalcRnir(BlockProcessor):
+    """
+    Reflectance corrected for Rayleigh scattering only (sun glint included) in
+    the cloud mask band `Rnir`, for the valid pixels (NaN elsewhere)
+    """
+    def __init__(self, band_cloudmask: int, srf: xr.Dataset | None,
+                 odr: dict | None, bitmask_invalid: int, rod_version: int):
+        self.band_cloudmask = band_cloudmask
+        if srf is not None:
+            srf = srf[[v for v in srf.data_vars if str(v) == str(band_cloudmask)]]
+        self.rayleigh = RayleighCorrectionROD(
+            srf=srf, odr=odr, odr_pressure=1013., bitmask_invalid=bitmask_invalid,
+            rod_version=rod_version)
+
+    def input_vars(self) -> list[Var]:
+        return self.rayleigh.input_vars()
+
+    def created_vars(self) -> list[Var]:
+        return [Var('Rnir', dtype='float32', dims=('y', 'x'))]
+
+    def process_block(self, block: xr.Dataset) -> None:
+        sub = block[list(self.input_vars())].sel(bands=[self.band_cloudmask])
+        self.rayleigh.process_block(sub)
+        block['Rnir'] = (sub['rho_gc'] - sub['rho_r']).isel(
+            bands=0, drop=True).astype('float32')
+
+
+class RenameRayleigh(BlockProcessor):
+    """
+    Rename RayleighCorrection output variables to Polymer naming conventions.
+    
+    Maps:
+        - rho_rc (Rayleigh + glint corrected) -> Rprime
+        - rho_gc - rho_r (Rayleigh only corrected) -> Rprime_noglint
+        - t_d (total transmittance) -> Tmol
+    """
+    def input_vars(self) -> list[Var]:
+        return [
+            Var('rho_rc'),
+            Var('rho_gc'),
+            Var('rho_r'),
+            Var('t_d'),
+        ]
+
+    def created_vars(self) -> list[Var]:
+        return [
+            Var('Rprime', dtype='float32', dims_like='rho_rc'),
+            Var('Rprime_noglint', dtype='float32', dims_like='rho_gc'),
+            Var('Tmol', dtype='float32', dims_like='t_d'),
+        ]
+
+    def process_block(self, block: xr.Dataset) -> None:
+        block['Rprime'] = block['rho_rc'].astype('float32')
+        block['Rprime_noglint'] = (block['rho_gc'] - block['rho_r']).astype('float32')
+        block['Tmol'] = block['t_d'].astype('float32')
+
+
+class TagOutputs(BlockProcessor):
+    """
+    Tag Level-2 output variables for selection.
+
+    Declares a fixed set of variables with tags=["level2"] so they can be
+    selected using outputs="tags" and outputs_tags=["level2"] in CompoundProcessor.
+
+    Tagged variables are: latitude, longitude, flags, rho_w.
+
+    Variables are declared via modified_vars, which merges with created_vars
+    from other processors through CompoundProcessor's merge logic.
+    """
+    def __init__(self, params):
+        self.tags = {
+            "latitude": ["level2"],
+            "longitude": ["level2"],
+            "flags": ["level2"],
+            "rho_w": ["level2"],
+            "total_column_ozone": ["ancillary", "debug"],
+            "altitude": ["ancillary", "debug"],
+            "horizontal_wind": ["ancillary", "debug"],
+            "sea_level_pressure": ["ancillary", "debug"],
+            "raa": ["geometry"],
+            "sza": ["geometry"],
+            "vza": ["geometry"],
+            "cwav": ["level2", "debug"],
+            "Rtoa": ["debug"],
+            "rho_gc": ["debug"],
+            "rho_r": ["debug"],
+            "rho_rg": ["debug"],
+            "t_d": ["debug"],
+            "rho_rc": ["debug"],
+            "Rnir": ["level2"],
+            "Rgli": ["level2"],
+            "logchl": ["debug"],
+            "logfb": ["debug"],
+            "SPM": ["level2"],
+            "niter": ["debug"],
+            "Ratm": ["debug"],
+            "Rwmod": ["debug"],
+            "eps": ["debug"],
+        }
+        if params.uncertainties:
+            self.tags["rho_w_unc"] = ["level2"]
+            self.tags["Rtoa_var"] = ["debug"]
+
+    def modified_vars(self) -> list[Var]:
+        return [Var(varname, tags=self.tags[varname]) for varname in self.tags]
+
+    def process_block(self, block: xr.Dataset) -> None:
+        pass
+
+
+class ApplyCalib(BlockProcessor):
+    """
+    Apply calibration coefficients to a variable (in place).
+    """
+    def __init__(self, ds: xr.Dataset, varname: str, calib: dict|None):
+        self.varname = varname
+        self.calib = calib
+        self.activate = calib is not None
+        if self.activate and calib is not None:
+            self.coeff = xr.DataArray(
+                [calib[x] for x in ds.bands.data],
+                dims=['bands'],
+                coords={'bands': ds.bands.data},
+            ).astype('float32')
+
+    def modified_vars(self) -> list[Var]:
+        if self.activate:
+            return [Var(self.varname)]
+        return []
+
+    def process_block(self, block: xr.Dataset) -> None:
+        coeff = self.coeff.sel(bands=block[self.varname].bands)
+        block[self.varname] = block[self.varname] * coeff
 

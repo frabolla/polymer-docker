@@ -63,7 +63,7 @@ Script: [`install-macOS-Linux.sh`](install-macOS-Linux.sh)
    - If Docker Desktop is already installed but stopped, launches it automatically and waits until the engine is ready.
 5. **Build and start Polymer**
    - Pre-pulls the base image `mambaorg/micromamba:1.5-jammy` (digest-pinned, with automatic retries).
-   - Builds the local Docker image (`environment.yml` on `amd64`, `docker/conda-linux-aarch64.lock` on `arm64`) — **10–20 minutes on the first run**, a few seconds on later starts.
+   - Builds the local Docker image (`docker/environment.amd64.yml` on `amd64`, `docker/environment.arm64.yml` on `arm64`) — **10–20 minutes on the first run**, a few seconds on later starts.
    - Waits until the web server passes its health check and opens **<http://localhost:8501>** in your browser.
 
 ---

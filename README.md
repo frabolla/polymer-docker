@@ -34,6 +34,8 @@ command line.
 
 ### First run (once)
 
+> **Engine version:** aligned with **Polymer v5.0.0** (xarray/dask v5 pipeline powered by `hygeos-core`, `eoread` v2, and `eotools` v1, with the legacy `polymer.v4` chain still available for CSV, SNAP NetCDF, HDF4, embedded Sentinel-2 `ECMWFT`, and external masks).
+
 #### Option A — One-line automatic setup (recommended)
 
 Automatically detects your OS and CPU architecture (`arm64` / `amd64`), downloads
@@ -207,10 +209,13 @@ the container from the launcher (TUI option **`c`** → *Official Polymer CLI*,
 or directly via `cli`):
 
 ```bash
-./start-polymer.command cli polymer <input> <output> [-fmt hdf4|netcdf4|autodetect]
+./start-polymer.command cli polymer <input> <output.nc> [-j -1] [--roi y=0:500,x=0:500]
+./start-polymer.command cli polymer-v4 <input> <output> [-fmt hdf4|netcdf4|autodetect]
 ./start-polymer.command cli get_auxdata
 ./start-polymer.command cli ancillary_era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]
+./start-polymer.command cli postprocess_olci <file.nc> [options]
 ./start-polymer.command cli postprocess_modis <file.nc> <dir_out> [options]
+./start-polymer.command cli postprocess_viirs <file.nc> <dir_out> [options]
 ./start-polymer.command cli shell          # interactive bash in the 'polymer' conda env
 ./start-polymer.command cli help           # full CLI help & path mapping
 ```
@@ -227,29 +232,34 @@ docker compose -f docker/docker-compose.yml down          # stop
 
 ## Notes and limits
 
-- The image builds natively for **linux/amd64** and **linux/arm64**. amd64 uses
-  the exact conda lock `environment.yml`; arm64 (Apple Silicon) uses the
-  explicit lockfile `docker/conda-linux-aarch64.lock` (generated from
-  `docker/environment.arm64.yml`).
+- The image builds natively for **linux/amd64** and **linux/arm64** from
+  `docker/environment.amd64.yml` and `docker/environment.arm64.yml`, installing
+  the official Polymer v5.0.0 HYGEOS PyPI packages (`hygeos-core`, `eoread`,
+  `eotools`, `luts`).
 - **Supported sensors & Docker GUI validation status:**
 
   | Sensor | Polymer API | Docker GUI status | Input / Notes |
   |---|---|---|---|
-  | **PRISMA** | v4 | ✅ Validated | `PRS_L1_STD_OFFL_*.he5` + `PRS_L2C_STD_*.he5` |
-  | **Sentinel-3 OLCI** | v4 / v5 | 🧪 Not yet validated | `.SEN3` |
-  | **Sentinel-2 MSI** | v4 | 🧪 Not yet validated | `.SAFE` |
-  | **ENVISAT MERIS** | v4 | 🧪 Not yet validated | `.N1` |
-  | **MODIS Aqua** | v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
-  | **VIIRS** | v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
-  | **SeaWiFS** | v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
-  | **Landsat-8 OLI** | v4 | 🧪 Not yet validated | — |
-  | **ISS HICO** | v4 | 🧪 Not yet validated | — |
-  | **PACE OCI** | v5 | 🧪 Not yet validated | `.nc` (NetCDF output only; `auto` selects v5) |
-  | **HYPSO** | v5 | 🧪 Not yet validated | `.nc` (NetCDF output only; `auto` selects v5) |
+  | **PRISMA** | v5 / v4 | ✅ Validated (v4) | `PRS_L1_STD_OFFL_*.he5` (+ `PRS_L2C_STD_*.he5` for v4) |
+  | **Sentinel-3 OLCI** | v5 / v4 | 🧪 Not yet validated | `.SEN3` (optional OLCI post-processing adds `STREAK` + `CLOUD_EDGE`) |
+  | **Sentinel-2 MSI** | v5 / v4 | 🧪 Not yet validated | `.SAFE` |
+  | **ENVISAT MERIS** | v5 / v4 | 🧪 Not yet validated | `.N1` or `.SEN3` |
+  | **MODIS Aqua** | v5 / v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
+  | **VIIRS (SNPP / JPSS-1 / JPSS-2)** | v5 / v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
+  | **SeaWiFS** | v5 / v4 | 🧪 Not yet validated | `.L1C` (requires NASA OBPG `l2gen`) |
+  | **Landsat 8/9 OLI** | v5 / v4 | 🧪 Not yet validated | Collection 2 |
+  | **ISS HICO** | v5 / v4 | 🧪 Not yet validated | Level-1B |
+  | **PACE OCI** | v5 | 🧪 Not yet validated | `.nc` (NetCDF4 output only) |
+  | **HYPSO HSI** | v5 | 🧪 Not yet validated | `.nc` (NetCDF4 output only) |
+  | **EnMAP** | v5 | 🧪 Not yet validated | Level-1B (NetCDF4 output only) |
+  | **GCOM-C SGLI** | v5 | 🧪 Not yet validated | Level-1B (NetCDF4 output only) |
+  | **VENµS** | v5 | 🧪 Not yet validated | Level-1C (NetCDF4 output only) |
+  | **SeaHawk HawkEye** | v5 | 🧪 Not yet validated | Level-1A (NetCDF4 output only) |
 
   - **✅ Validated:** at least two atmospheric corrections run on real satellite imagery through this Docker GUI, with results verified alongside a remote-sensing expert.
   - **🧪 Not yet validated:** supported by the upstream Polymer engine, but not yet verified end-to-end through this Docker GUI (review Level-2 outputs carefully).
-- **PRISMA** needs the Level-1 (`PRS_L1_STD_OFFL_*.he5`) **and** its Level-2C
+  - With `API = auto`, Polymer GUI uses **v5** by default and automatically falls back to **v4** when v4-only options are selected (ASCII `.csv`, SNAP `.nc`, `HDF4` output, embedded Sentinel-2 `ECMWFT`, or external/custom masks).
+- **PRISMA** in v4 needs the Level-1 (`PRS_L1_STD_OFFL_*.he5`) **and** its Level-2C
   companion (`PRS_L2C_STD_*.he5`) together in `data/input/`; the interface checks
   this before starting.
 - MODIS / VIIRS / SeaWiFS need **Level-1C** files prepared beforehand with NASA

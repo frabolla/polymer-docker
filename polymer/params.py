@@ -8,27 +8,33 @@ import numpy as np
 from os.path import join, dirname
 from collections import OrderedDict
 from pyhdf.SD import SD
-from polymer.hico import bands_hico, K_OZ_HICO, K_NO2_HICO
-from polymer import prisma
 from scipy.interpolate import interp1d
-from core.env import getdir
+from os import environ
 from pathlib import Path
+import hygeos_core.env  # noqa: F401 (loads the .env files)
 
-# The directory with static auxiliary data is determined from the DIR_POLYMER_AUXDATA
-# environment variable, or $DIR_DATA/static, defaulting to "auxdata" in the current
-# directory.
-dir_static = getdir(
-    "DIR_POLYMER_AUXDATA",
-    getdir("DIR_DATA", Path("auxdata")) / "static"
-)
 
-# The directory with ancillary meteo data is determined from the DIR_POLYMER_ANCILLARY
-# environment variable, or $DIR_DATA/ancillary, defaulting to "ANCILLARY" in the current
-# directory.
-dir_ancillary = getdir(
-    "DIR_POLYMER_ANCILLARY",
-    getdir("DIR_DATA", Path("ANCILLARY")) / "ancillary"
-)
+def _data_dir(envvars: list[str], subdir: str) -> Path:
+    """
+    Returns the directory given by the first defined environment variable in
+    `envvars`, defaulting to $DIR_DATA/<subdir>, or data/<subdir> in the current
+    directory if DIR_DATA is undefined.
+
+    The directory is not required to exist: it is created when downloading data.
+    """
+    for envvar in envvars:
+        if envvar in environ:
+            return Path(environ[envvar])
+    return Path(environ.get("DIR_DATA", "data")) / subdir
+
+
+# The directory with static auxiliary data: $DIR_POLYMER_AUXDATA, or $DIR_STATIC, or
+# $DIR_DATA/static (consistently with eoread and eotools).
+dir_static = _data_dir(["DIR_POLYMER_AUXDATA", "DIR_STATIC"], "static")
+
+# The directory with ancillary meteo data (used in v4): $DIR_POLYMER_ANCILLARY, or
+# $DIR_ANCILLARY, or $DIR_DATA/ancillary.
+dir_ancillary = _data_dir(["DIR_POLYMER_ANCILLARY", "DIR_ANCILLARY"], "ancillary")
 
 # pass these parameters to polymer to obtain the quasi-same results as polymer v3.5
 # polymer(<level>, <level2>, **params_v3_5)
@@ -100,6 +106,173 @@ params_v3_5_OLCI_MM01 = {
         }
 
 
+# Rayleigh optical thicknesses as defined in SeaDAS
+tau_r_seadas_modis = {
+        412: 3.099E-01,
+        443: 2.367E-01,
+        469: 1.914E-01,
+        488: 1.592E-01,
+        531: 1.126E-01,
+        547: 9.906E-02,
+        555: 9.432E-02,
+        645: 5.082E-02,
+        667: 4.443E-02,
+        678: 4.146E-02,
+        748: 2.849E-02,
+        859: 1.613E-02,
+        869: 1.540E-02,
+        1240: 3.617E-03,
+        }
+
+tau_r_seadas_seawifs = {
+        412: 3.128E-01,
+        443: 2.329E-01,
+        490: 1.542E-01,
+        510: 1.326E-01,
+        555: 9.444E-02,
+        670: 4.444E-02,
+        765: 2.553E-02,
+        865: 1.690E-02,
+        }
+
+tau_r_seadas_viirsn = {
+        410 : 3.175E-01,
+        443 : 2.328E-01,
+        486 : 1.600E-01,
+        551 : 9.738E-02,
+        671 : 4.395E-02,
+        745 : 2.865E-02,
+        862 : 1.594E-02,
+        1238: 3.650E-03,
+        1601: 1.305E-03,
+        2257: 3.294E-04,
+        }
+
+tau_r_seadas_viirsj1 = {
+        411 : 3.210E-01,
+        445 : 2.312E-01,
+        489 : 1.573E-01,
+        556 : 9.252E-02,
+        667 : 4.420E-02,
+        746 : 2.815E-02,
+        868 : 1.533E-02,
+        1238: 3.650E-03,
+        1604: 1.296E-03,
+        2258: 3.285E-04,
+        }
+
+# VIIRS JPSS-2 (NOAA-21): from the sensor_band_parameters of the NASA R2025 L2
+tau_r_seadas_viirsj2 = {
+        411 : 3.205E-01,
+        445 : 2.307E-01,
+        489 : 1.578E-01,
+        556 : 9.338E-02,
+        667 : 4.307E-02,
+        746 : 2.791E-02,
+        868 : 1.528E-02,
+        1238: 3.618E-03,
+        1604: 1.266E-03,
+        2258: 3.327E-04,
+        }
+
+
+# Nominal central wavelengths (nm) of the HICO bands, used as band identifiers
+bands_hico = [
+    353,  358,  364,  370,  375,  381,  387,  393,  398,  404,  410,
+    416,  421,  427,  433,  438,  444,  450,  456,  461,  467,  473,
+    479,  484,  490,  496,  501,  507,  513,  519,  524,  530,  536,
+    542,  547,  553,  559,  564,  570,  576,  582,  587,  593,  599,
+    605,  610,  616,  622,  627,  633,  639,  645,  650,  656,  662,
+    668,  673,  679,  685,  690,  696,  702,  708,  713,  719,  725,
+    731,  736,  742,  748,  753,  759,  765,  771,  776,  782,  788,
+    794,  799,  805,  811,  816,  822,  828,  834,  839,  845,  851,
+    857,  862,  868,  874,  880,  885,  891,  897,  902,  908,  914,
+    920,  925,  931,  937,  943,  948,  954,  960,  965,  971,  977,
+    983,  988,  994, 1000, 1006, 1011, 1017, 1023, 1028, 1034, 1040,
+    1046, 1051, 1057,1063, 1069, 1074, 1080]
+
+# Identifiers (nm) of the PRISMA VNIR bands, which are named by position
+bands_prisma = [
+    406, 415, 423, 431, 438, 446, 453, 460, 468, 475,
+    482, 489, 497, 504, 512, 519, 527, 535, 542, 550,
+    559, 567, 575, 583, 592, 601, 609, 618, 627, 636,
+    645, 655, 664, 674, 684, 694, 703, 713, 723, 733,
+    744, 754, 764, 775, 785, 796, 806, 817, 827, 838,
+    849, 859, 870, 881, 892, 902, 913, 923, 934, 944,
+    956, 967, 977,
+    1000, 1001, 1002
+]
+
+
+def prisma_bands_l1(ds) -> list:
+    """
+    Band names of a PRISMA Level1 dataset (eoread): the VNIR bands are named
+    by position (as `bands`, independently of the actual central wavelengths
+    of the product), the SWIR bands by their central wavelength
+
+    The names are returned in the order of `ds.bands`:
+    - eoread v2: the bands are sorted by wavelength, and their group (VNIR or
+      SWIR) is given by the `bands_group` coordinate; the SWIR bands are named
+      by the integer part of their central wavelength
+    - eoread v1: the VNIR bands come first, then the SWIR bands, each in
+      ascending wavelength order, and the SWIR bands are labelled by their
+      central wavelength
+    """
+    cwav = ds.cwav.values
+    if 'bands_group' in ds.coords:
+        vnir = ds.bands_group.values == 'bands_vnir'
+        assert vnir.sum() <= len(bands_prisma)
+        # VNIR band index -> name by position, in ascending wavelength order
+        ivnir = np.flatnonzero(vnir)
+        ivnir = ivnir[np.argsort(cwav[ivnir], kind='stable')]
+        names = dict(zip(ivnir, bands_prisma[:len(ivnir)]))
+        return [names[i] if vnir[i] else int(cwav[i]) for i in range(len(cwav))]
+
+    decrease = np.where(np.diff(cwav) < 0)[0]
+    assert len(decrease) == 1
+    nvnir = decrease[0] + 1
+    assert nvnir <= len(bands_prisma)
+    return bands_prisma[:nvnir] + [int(b) for b in ds.bands.values[nvnir:]]
+
+
+def pace_bands_l1(ds) -> list:
+    '''
+    PACE OCI band names: integer part of the central wavelength (eoread v1
+    labels the bands by their integer central wavelength, as str; eoread v2
+    labels them B001...)
+    '''
+    try:
+        return [int(b) for b in ds.bands.values]
+    except ValueError:
+        return [int(c) for c in ds.cwav.values]
+
+
+def rod_v4_factor(z=0., lat=45.):
+    '''
+    Ratio of the Rayleigh optical depth of polymer v4 (rod_version=4) to the
+    corrected one of eotools (Bodhaine et al., 1999), at altitude z (m)
+
+    v4 evaluates the gravity at the surface, instead of the mass-weighted
+    altitude of the air column (0.73737*z + 5517.56 m): its Rayleigh optical
+    depth is 0.17% lower at sea level, at all wavelengths.
+    (TODO v5.1: remove, with the default rod_version=5)
+    '''
+    from eotools.bodhaine import g
+    return g(lat, 0.73737*z + 5517.56) / g(lat, z)
+
+
+def odr_at_cwav(cwav: dict, rod_version: int) -> dict:
+    '''
+    Rayleigh optical depth at 1013 hPa at the central wavelength of each band
+    ({band: cwav} in nm)
+
+    rod_version: 4 (as in v4) or 5 (corrected formula), see Params.rod_version
+    '''
+    from eotools.bodhaine import rod
+    factor = rod_v4_factor() if rod_version == 4 else 1.
+    return {b: float(rod(w/1000., P=1013.)*factor) for b, w in cwav.items()}
+
+
 class Params(object):
     '''
     A class to store the processing parameters
@@ -118,6 +291,10 @@ class Params(object):
         self.dir_static = dir_static
         self.dir_common = dir_static/'common'
 
+        # download the missing auxiliary data files
+        from polymer.get_auxdata import get_auxdata, AUXDATA_V5
+        get_auxdata(AUXDATA_V5, self.dir_static)
+
         # define common parameters
         self.common(**kwargs)
 
@@ -134,6 +311,15 @@ class Params(object):
         '''
         define common parameters
         '''
+
+        # Rayleigh optical depth (Bodhaine et al., 1999):
+        #   4: as implemented in polymer v4 (gravity at the surface)
+        #   5: corrected formula (gravity at the mass-weighted altitude of the
+        #      air column), 0.17% higher
+        # v5.0 reproduces v4 (TODO v5.1: default 5)
+        # (read here, as the sensor defaults compute odr with it)
+        self.rod_version = kwargs.get('rod_version', 4)
+        assert self.rod_version in [4, 5]
 
         # cloud masking (negative values disactivate)
         self.thres_Rcloud = 0.2
@@ -247,6 +433,25 @@ class Params(object):
         # can be: "zero", "gtopo30", "copernicus", or None (expect altitude in ds)
         self.dem = None
 
+        # central wavelength of each band, in nm ({band: cwav}), for v5
+        # processing. If provided, it overrides the central wavelengths
+        # provided by the Level1 reader or integrated over the SRF.
+        self.cwav = None
+
+        # v5: compute the central wavelengths by integration over the SRF, even
+        # if the Level1 reader provides them (e.g. nominal wavelengths)
+        self.cwav_from_srf = False
+
+        # Rayleigh optical depth of each band at 1013 hPa ({band: odr}), for v5
+        # processing. If provided, it is scaled by the pressure at each pixel
+        # and used instead of the Rayleigh optical depth calculated from the
+        # SRF or the central wavelengths.
+        self.odr = None
+
+        # GSW land mask aggregation factor, for v5 processing. If provided, the
+        # land mask is computed from the Global Surface Water dataset.
+        self.gsw_agg = None
+
         # BITMASK
         # (see common.py for bitmask definition)
         # no product (NaN) in case of...
@@ -261,6 +466,11 @@ class Params(object):
 
         # uncertainties
         self.uncertainties = 0
+
+        # v5: write each spectral band as an individual output variable
+        # (rho_w -> rho_w_412, rho_w_443, ...). Disabled by default for
+        # hyperspectral sensors, whose outputs keep a "bands" dimension.
+        self.split_bands = True
 
     def sensor_specific(self, sensor, platform):
         '''
@@ -278,10 +488,24 @@ class Params(object):
                 self.defaults_msiC()
         elif sensor == 'OLCI':
             self.defaults_olci()
-        elif sensor in ['VIIRS', 'VIIRSN']:
-            self.defaults_viirsn()
-        elif sensor == 'VIIRSJ1':
-            self.defaults_viirsj1()
+        elif sensor in ['VIIRS', 'VIIRSN', 'VIIRSJ1', 'VIIRSJ2']:
+            if sensor == 'VIIRS':
+                # v5 (eoread): the instrument is "VIIRS", identify the satellite
+                # from the platform
+                viirs_platforms = {
+                    None: 'VIIRSN',
+                    'Suomi-NPP': 'VIIRSN',
+                    'JPSS-1': 'VIIRSJ1',   # NOAA-20
+                    'JPSS-2': 'VIIRSJ2',   # NOAA-21
+                }
+                if platform not in viirs_platforms:
+                    raise ValueError(f'Unsupported VIIRS platform "{platform}"')
+                sensor = viirs_platforms[platform]
+            {
+                'VIIRSN': self.defaults_viirsn,
+                'VIIRSJ1': self.defaults_viirsj1,
+                'VIIRSJ2': self.defaults_viirsj2,
+            }[sensor]()
         elif sensor == 'MODIS':
             self.defaults_modis()
         elif sensor == 'SeaWiFS':
@@ -290,20 +514,51 @@ class Params(object):
             self.defaults_hico()
         elif sensor == 'OLI':
             self.defaults_oli()
+            if platform == 'LANDSAT_9':
+                self.defaults_oli_landsat9()
         elif sensor == 'PRISMA':
             self.defaults_prisma()
+        elif sensor == 'ENMAP':
+            self.defaults_enmap()
         elif sensor == 'OCI':
             self.defaults_pace_oci()
         elif sensor == 'HAWKEYE':
             self.defaults_hawkeye()
         elif sensor.startswith('HYPSO'):
             self.defaults_hypso()
+        elif sensor == 'SGLI':
+            self.defaults_sgli()
+        elif sensor == 'VENUS':
+            self.defaults_venus()
 
 
     def defaults_meris(self):
         '''
         define default parameters for ENVISAT/MERIS
         '''
+
+        # v5: eoread bands are the band numbers 1-15 (N1 format)
+        # or M01-M15 (SAFE format)
+        self.bands_l1 =  [412,443,490,510,560,620,665,681,709,754,760,779,865,885,900]
+
+        # embedded meteo data
+        self.ancillary = None
+
+        # zero altitude, as v4 (the N1 reader provides no altitude, the SAFE
+        # reader does: zero altitude for both formats, for consistency)
+        self.dem = 'zero'
+
+        # nominal central wavelengths
+        self.wav_norm = {
+            412: 412.691, 443: 442.559,
+            490: 489.882, 510: 509.819,
+            560: 559.694, 620: 619.601,
+            665: 664.573, 681: 680.821,
+            709: 708.329, 754: 753.371,
+            760: 761.508, 779: 778.409,
+            865: 864.876, 885: 884.944,
+            900: 900.000,
+        }
 
         self.bands_corr = [412,443,490,510,560,620,665,        754,    779,865]
         self.bands_oc =   [412,443,490,510,560,620,665,        754,    779,865]
@@ -357,6 +612,31 @@ class Params(object):
                 865: 2.885E-23 , 885: 4.551E-23,
                 900: 5.522E-23 ,
                 }
+
+        # TOA noise, for the uncertainties
+        # https://space.oscar.wmo.int/instruments/view/meris
+        toa_unc_data_meris = [
+            # Band (nm) | SNR | Ltyp (@ W m-2 sr-1 μm-1)
+            (412, 1871, 47.9),
+            (443, 1650, 41.9),
+            (490, 1418, 31.2),
+            (510, 1222, 23.7),
+            (560, 1156, 18.5),
+            (620, 863, 12.0),
+            (665, 708, 9.2),
+            (681, 589, 8.3),
+            (709, 631, 6.9),
+            (754, 486, 5.6),
+            (760, 205, 3.4),
+            (779, 628, 4.9),
+            (865, 457, 3.2),
+            (885, 271, 3.1),
+            (900, 211, 2.4),
+        ]
+        self.Ltyp = {d[0]: d[2] for d in toa_unc_data_meris}
+        self.snr = {d[0]: d[1] for d in toa_unc_data_meris}
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k]
+                          for k in self.snr}
 
     def defaults_olci(self):
         '''
@@ -555,24 +835,51 @@ class Params(object):
         self.sigma_typ = {k: self.Ltyp[k]/self.snr[k]
                           for k in self.snr}
 
-        # DEM source
-        self.dem = "copernicus"
+        # zero altitude, as v4 (dem="copernicus" for the altitude from the
+        # Copernicus DEM)
+        self.dem = 'zero'
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        # GSW land mask, at full resolution (~30 m), for v5 processing: the MSI
+        # Level1 does not provide a land flag (in v4, the land mask is optional,
+        # see the `landmask` argument of Level1_MSI)
+        self.gsw_agg = 1
+
+        from eoread.ancillary.nasa import Ancillary_NASA
 
         self.ancillary = Ancillary_NASA()
 
     def defaults_msiA(self):
         self.srf_getter = 'eotools.srf.get_SRF_eumetsat'
         self.srf_getter_arg = 'sentinel2_1_msi'
+        # v5.0: reproduce v4, with the equivalent wavelengths of the ESA SRF
+        # (S2-SRF_COPE-GSEG-EOPG-TN-15-0007_3.0), and the Rayleigh optical
+        # depth calculated at these wavelengths (TODO v5.1: remove, to
+        # integrate the Rayleigh optical depth over the SRF)
+        self.cwav = {443: 442.695, 490: 492.437, 560: 559.849, 665: 664.622, 705: 704.115, 740: 740.492, 783: 782.753,
+                     842: 832.790, 865: 864.711, 945: 945.054, 1375: 1373.462, 1610: 1613.659, 2190: 2202.367}
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
     def defaults_msiB(self):
         self.srf_getter = 'eotools.srf.get_SRF_eumetsat'
         self.srf_getter_arg = 'sentinel2_2_msi'
+        # v5.0: reproduce v4, with the equivalent wavelengths of the ESA SRF
+        # (S2-SRF_COPE-GSEG-EOPG-TN-15-0007_3.0), and the Rayleigh optical
+        # depth calculated at these wavelengths (TODO v5.1: remove, to
+        # integrate the Rayleigh optical depth over the SRF)
+        self.cwav = {443: 442.231, 490: 492.133, 560: 558.951, 665: 664.937, 705: 703.828, 740: 739.126, 783: 779.720,
+                     842: 832.949, 865: 863.980, 945: 943.174, 1375: 1376.883, 1610: 1610.419, 2190: 2185.699}
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
     def defaults_msiC(self):
         self.srf_getter = 'eotools.srf.get_SRF_eumetsat'
         self.srf_getter_arg = 'sentinel2_3_msi'
+        # v5.0: reproduce v4, with the equivalent wavelengths of the ESA SRF
+        # (S2-SRF_COPE-GSEG-EOPG-TN-15-0007_3.0), and the Rayleigh optical
+        # depth calculated at these wavelengths (TODO v5.1: remove, to
+        # integrate the Rayleigh optical depth over the SRF)
+        self.cwav = {443: 444.224, 490: 489.028, 560: 560.632, 665: 666.529, 705: 707.065, 740: 741.071, 783: 784.660,
+                     842: 834.613, 865: 865.574, 945: 947.202, 1375: 1372.177, 1610: 1612.004, 2190: 2191.270}
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
     def defaults_viirsn(self):
 
@@ -581,6 +888,17 @@ class Params(object):
         self.bands_rw   = [410,443,486,551,671,745,862               ]
 
         self.band_cloudmask = 862
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
+        # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
+        # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
+        self.odr = tau_r_seadas_viirsn
+        self.cwav = {b: float(b) for b in tau_r_seadas_viirsn}
 
         self.thres_Rcloud_std = 0.005
 
@@ -633,6 +951,17 @@ class Params(object):
                 1238:0.000E+00,
                 }
 
+        # https://www.star.nesdis.noaa.gov/jpss/VIIRS.php (M1-M7, high-gain mode)
+        self.Ltyp = {  # reference radiance (W/m²/µm/sr)
+                410: 44.9, 443: 40.0, 486: 32.0,
+                551: 21.0, 671: 10.0, 745:  9.6, 862: 6.4,
+                }
+        self.snr = {  # required SNR at Ltyp
+                410: 352, 443: 380, 486: 416,
+                551: 362, 671: 342, 745: 199, 862: 215,
+                }
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
+
     def defaults_viirsj1(self):
 
         self.bands_corr = [    445,489,556,667,746,868               ]
@@ -640,6 +969,17 @@ class Params(object):
         self.bands_rw   = [411,445,489,556,667,746,868               ]
 
         self.band_cloudmask = 868
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
+        # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
+        # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
+        self.odr = tau_r_seadas_viirsj1
+        self.cwav = {b: float(b) for b in tau_r_seadas_viirsj1}
 
         self.thres_Rcloud_std = 0.005
 
@@ -677,12 +1017,99 @@ class Params(object):
                 2258: 0.000E+00,
                 }
 
+        # https://www.star.nesdis.noaa.gov/jpss/VIIRS.php (M1-M7, high-gain mode)
+        self.Ltyp = {  # reference radiance (W/m²/µm/sr)
+                411: 44.9, 445: 40.0, 489: 32.0,
+                556: 21.0, 667: 10.0, 746:  9.6, 868: 6.4,
+                }
+        self.snr = {  # required SNR at Ltyp
+                411: 352, 445: 380, 489: 416,
+                556: 362, 667: 342, 746: 199, 868: 215,
+                }
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
+
+    def defaults_viirsj2(self):
+        '''
+        VIIRS on JPSS-2 (NOAA-21)
+        '''
+        self.bands_corr = [    445,489,556,667,746,868               ]
+        self.bands_oc   = [    445,489,556,667,746,868               ]
+        self.bands_rw   = [411,445,489,556,667,746,868               ]
+
+        self.band_cloudmask = 868
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
+        # SeaDAS Rayleigh optical thicknesses and nominal central wavelengths
+        # (as VIIRSN and VIIRSJ1)
+        self.odr = tau_r_seadas_viirsj2
+        self.cwav = {b: float(b) for b in tau_r_seadas_viirsj2}
+
+        self.thres_Rcloud_std = 0.005
+
+        # no vicarious calibration (as VIIRSJ1)
+        self.calib = None
+
+        # K_OZ and K_NO2 from SeaDAS (sensor_band_parameters of the NASA
+        # R2025 VIIRS-J2 L2 products)
+        self.K_OZ = {
+                411 : 2.293E-04,
+                445 : 3.226E-03,
+                489 : 2.097E-02,
+                556 : 9.796E-02,
+                667 : 4.371E-02,
+                746 : 1.058E-02,
+                868 : 2.019E-03,
+                1238: 5.452E-14,
+                1604: 2.223E-14,
+                2258: 1.501E-13,
+                }
+        self.K_NO2 = {
+                411 : 6.041E-19,
+                445 : 4.916E-19,
+                489 : 2.924E-19,
+                556 : 9.326E-20,
+                667 : 7.851E-21,
+                746 : 1.698E-21,
+                868 : 3.966E-23,
+                1238: 0.000E+00,
+                1604: 0.000E+00,
+                2258: 0.000E+00,
+                }
+
+        # https://www.star.nesdis.noaa.gov/jpss/VIIRS.php (M1-M7, high-gain
+        # mode): same specification as SNPP and JPSS-1
+        self.Ltyp = {  # reference radiance (W/m²/µm/sr)
+                411: 44.9, 445: 40.0, 489: 32.0,
+                556: 21.0, 667: 10.0, 746:  9.6, 868: 6.4,
+                }
+        self.snr = {  # required SNR at Ltyp
+                411: 352, 445: 380, 489: 416,
+                556: 362, 667: 342, 746: 199, 868: 215,
+                }
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
+
     def defaults_seawifs(self):
         self.bands_corr = [412,443,490,510,555,670,    865]
         self.bands_oc   = [412,443,490,510,555,670,    865]
         self.bands_rw   = [412,443,490,510,555,670,    865]
 
         self.band_cloudmask = 865
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
+        # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
+        # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
+        self.odr = tau_r_seadas_seawifs
+        self.cwav = {b: float(b) for b in tau_r_seadas_seawifs}
 
         # self.calib = {  # OC-CCI VC 20161017
                 # 412: 0.993524, 443: 0.989207,
@@ -725,6 +1152,17 @@ class Params(object):
         self.bands_rw   = [412,443,    488,531,547,        667,678,748,    869,    ]
 
         self.band_cloudmask = 869
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
+        # v5.0: reproduce v4, with the SeaDAS Rayleigh optical thicknesses and
+        # the nominal central wavelengths (TODO v5.1: integrate both over the SRF)
+        self.odr = tau_r_seadas_modis
+        self.cwav = {b: float(b) for b in tau_r_seadas_modis}
 
         # self.calib = {  # OC_CCI VICARIOUS CALIBRATION 2015 (VIC2, ERA-INTERIM)
                 # 412 : 0.995, 443 : 1.001,
@@ -794,8 +1232,21 @@ class Params(object):
                 1240:0.000E+00,
                 }
 
+        # https://modis.gsfc.nasa.gov/about/specifications.php (bands 8-16)
+        self.Ltyp = {  # reference radiance (W/m²/µm/sr)
+                412: 44.9, 443: 41.9, 488: 32.1,
+                531: 27.9, 547: 21.0, 667:  9.5,
+                678:  8.7, 748: 10.2, 869:  6.2,
+                }
+        self.snr = {  # required SNR at Ltyp
+                412: 880, 443: 838, 488: 802,
+                531: 754, 547: 750, 667: 910,
+                678:1087, 748: 586, 869: 516,
+                }
+        self.sigma_typ = {k: self.Ltyp[k]/self.snr[k] for k in self.snr}
 
     def defaults_hico(self):
+        self.split_bands = False  # hyperspectral
         bands_to_use = [
                                                                         410,
             416,  421,  427,  433,  438,  444,  450,  456,  461,  467,  473,
@@ -833,13 +1284,22 @@ class Params(object):
             805: 1.,811: 1.,816: 1.,822: 1.,828: 1.,834: 1.,839: 1.,845: 1.,851: 1., 857: 1.,862: 1.,868: 1.,
             }
 
-        self.K_OZ = K_OZ_HICO
-        self.K_NO2 = K_NO2_HICO
+        # v5: eoread bands are the nominal central wavelengths (as strings),
+        # renamed to these integer identifiers
+        self.bands_l1 = bands_hico
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # K_OZ and K_NO2 are not defined: in v5, the O3 and NO2 absorption
+        # coefficients are computed at the central wavelengths of the Level1
+        # (v4 uses the SeaDAS tables of polymer.v4.hico)
 
         self.band_cloudmask = 862
     
 
     def defaults_prisma(self):
+        self.split_bands = False  # hyperspectral
         self.bands_corr = [
                                           453, 460, 468, 475,
             482, 489, 497, 504, 512, 519, 527, 535, 542, 550,
@@ -859,11 +1319,64 @@ class Params(object):
             956, 967, 977
         ]
 
-        self.K_OZ = prisma.K_OZ
-        self.K_NO2 = prisma.K_NO2
-        self.calib = {k: 1. for k in prisma.bands}
+        # v5: VNIR bands named by position
+        self.bands_l1 = prisma_bands_l1
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
+        # K_OZ and K_NO2 are not defined: in v5, the O3 and NO2 absorption
+        # coefficients are computed at the central wavelengths of the Level1
+        # (v4 uses the SeaDAS tables of polymer.v4.prisma)
+        self.calib = None
         self.band_cloudmask = 859
         self.thres_Rcloud = 0.1
+
+    def defaults_enmap(self):
+        self.split_bands = False  # hyperspectral
+        from polymer.sensors.enmap import bands_enmap
+        # Only O3 and NO2 are corrected before the Polymer fit: the bands
+        # affected by O2, O2-O2 (O4) and H2O absorption are excluded from the
+        # fit (as for PACE OCI, with windows widened for the 6.5-10 nm FWHM of
+        # the EnMAP bands): O4 ~477 nm (472-482), H2O + O4 ~577 nm and H2O
+        # ~593 nm (563-596), O2-gamma 628 nm and H2O ~650 nm (617-662), O2-B
+        # and H2O ~720 nm (680-746), O2-A (752-775), H2O ~820 nm (783-857),
+        # H2O ~940 nm (>= 880)
+        self.bands_corr = [
+                                               454, 458, 463, 468,
+            486, 491, 496, 500, 505, 510, 515, 520, 525, 530, 535, 540, 545, 550,
+            555, 560,                     599, 604, 610, 616,
+                                    666,
+                                                   863, 871, 879,
+        ]
+        self.bands_oc = self.bands_corr
+        self.bands_rw = bands_enmap
+
+        # v5: VNIR bands named by position, identified by their nominal
+        # wavelengths
+        self.bands_l1 = bands_enmap
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
+        self.calib = None
+        self.band_cloudmask = 847
+
+    def defaults_oli_landsat9(self):
+        '''
+        Landsat9/OLI-2 defaults (in addition to defaults_oli)
+        '''
+        # v5.0: as for Landsat 8, with the equivalent wavelengths of the
+        # Landsat 9 OLI-2 SRF (EUMETSAT, landsat_9_oli) (TODO v5.1: remove)
+        self.cwav = {440: 442.762, 480: 482.303, 560: 560.919, 655: 654.308,
+                     865: 864.608, 1610: 1608.385, 2200: 2201.051}
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
     def defaults_oli(self):
         '''
@@ -872,9 +1385,19 @@ class Params(object):
         import xlrd
         import pandas as pd
 
+        # v5: eoread bands are the band numbers 1-7, 9-11 (8 is the panchromatic band)
+        self.bands_l1 = [440, 480, 560, 655, 865, 1610, 2200, 1375, 10900, 12000]
         self.bands_corr = [440, 480, 560, 655, 865      ]
         self.bands_oc   = [440, 480, 560, 655, 865      ]
         self.bands_rw   = [440, 480, 560, 655, 865      ]
+
+        # v5.0: reproduce v4, with the equivalent wavelengths of the Landsat 8
+        # OLI SRF (Ball_BA_RSR.v1.2), and the Rayleigh optical depth calculated
+        # at these wavelengths (TODO v5.1: remove, to integrate the Rayleigh
+        # optical depth over the SRF)
+        self.cwav = {440: 442.982, 480: 482.589, 560: 561.332, 655: 654.606,
+                     865: 864.571, 1610: 1609.091, 2200: 2201.248}
+        self.odr = odr_at_cwav(self.cwav, self.rod_version)
 
         self.calib = {
                 440: 1.,
@@ -923,8 +1446,7 @@ class Params(object):
 
             wav, srf = np.array(wav), np.array(srf)
 
-            _trapz = getattr(np, "trapezoid", None) or np.trapz
-            self.K_OZ[b] = _trapz(k_oz(wav)*srf*F0(wav))/_trapz(srf*F0(wav))
+            self.K_OZ[b] = np.trapezoid(k_oz(wav)*srf*F0(wav))/np.trapezoid(srf*F0(wav))
 
         self.K_NO2 = {
                 440: 0.,
@@ -938,7 +1460,57 @@ class Params(object):
 
         self.band_cloudmask = 865
 
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+        # zero altitude, as v4 (the Level1 reader provides no altitude)
+        self.dem = 'zero'
+
+    def defaults_sgli(self):
+        '''
+        GCOM-C SGLI defaults (VNR Level1B)
+        '''
+        # eoread bands are the channels VN01 to VN11. VN07/VN08 (673.5 nm) and
+        # VN10/VN11 (868.5 nm) are the high (ocean) and low (land) gain channels.
+        self.bands_l1   = [380, 412, 443, 490, 530, 565, 673, 674, 763, 868, 869]
+        self.bands_corr = [          443, 490, 530, 565, 673,           868     ]
+        self.bands_oc   = [          443, 490, 530, 565, 673,           868     ]
+        self.bands_rw   = [     412, 443, 490, 530, 565, 673,           868, 869]
+
+        self.srf_getter = 'eotools.srf.get_SRF_sgli'
+        self.srf_getter_arg = 'VN'
+
+        self.calib = None
+        self.band_cloudmask = 868
+        self.dem = 'zero'
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
+    def defaults_venus(self):
+        '''
+        VENµS defaults (v5 only)
+        '''
+        # eoread bands are B1-B12. B5 and B6 are both centered at 620 nm: B6
+        # is named 621 (not used).
+        self.bands_l1 =   [420,443,490,555,620,621,667,702,742,782,865,910]
+        self.bands_corr = [    443,490,555,620,    667,    742,782,865    ]
+        self.bands_oc   = [    443,490,555,620,    667,    742,782,865    ]
+        self.bands_rw   = [420,443,490,555,620,    667,    742,782,865    ]
+        self.band_cloudmask = 865
+        self.calib = None
+
+        # DEM source
+        self.dem = "copernicus"
+
+        # GSW land mask, at full resolution
+        self.gsw_agg = 1
+
+        from eoread.ancillary.nasa import Ancillary_NASA
+        self.ancillary = Ancillary_NASA()
+
     def defaults_hypso(self):
+        self.split_bands = False  # hyperspectral
         # hypso_bands = [
         #     379, 383, 386, 390, 393, 397, 401, 404, 408, 411, 415, 418, 422, 425,
         #     429, 432, 436, 439, 443, 446, 450, 453, 457, 460, 464, 467, 471, 474,
@@ -975,7 +1547,7 @@ class Params(object):
         self.band_cloudmask = 791
         self.gsw_agg = 8
         self.calib = None
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
     
 
@@ -983,7 +1555,7 @@ class Params(object):
         """
         Defaults for SeaHawk Hawkeye
         """
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary=Ancillary_NASA()
         self.bands_corr=[     447, 488, 510, 556, 670, 752, 867]
         self.bands_oc=  [     447, 488, 510, 556, 670, 752, 867]
@@ -992,9 +1564,16 @@ class Params(object):
         self.srf_getter="eotools.srf.get_SRF_NASA"
         self.srf_getter_arg="seahawk1_hawkeye"
         self.band_cloudmask=867
+        # the L1C provides the nominal wavelengths: use the central wavelengths
+        # integrated over the SRF
+        self.cwav_from_srf = True
+
+        # DEM source (the L1C provides no altitude)
+        self.dem = "copernicus"
 
 
     def defaults_pace_oci(self):
+        self.split_bands = False  # hyperspectral
 
         def filter_pace_bands(A: List) -> List:
             return [
@@ -1011,26 +1590,47 @@ class Params(object):
         def filter_pace_bands_ac(A: List) -> List:
             """
             From a list of bands, return which bands are used for atmospheric correction
+
+            Only O3 and NO2 are corrected before the Polymer fit: OCI bands
+            (5 nm FWHM, 2.5 nm sampling) affected by O2, O2-O2 (O4) and H2O
+            absorption are excluded. The windows below exclude the bands whose
+            two-way O2 x H2O transmission is lower than 0.99, for a US standard
+            atmosphere and an air mass of 3 (GATIAB/CKDMIP transmission
+            convolved with a 5 nm gaussian SRF): O4 ~477 nm, H2O/O4 ~570-590 nm,
+            O2-gamma and H2O ~628-655 nm, O2-B and H2O ~690-730 nm, O2-A,
+            H2O ~820 nm, H2O ~940 nm (the 1038 nm SWIR band, 80 nm wide, is
+            also affected by H2O).
+
+            The fit starts at 420 nm. Starting at 450 nm, the water reflectance
+            below 450 nm is an extrapolation of the atmospheric model, which
+            overestimates the blue water reflectance in absorbing waters (Lake
+            Leman, vs WISPstation and OLCI). Including the 400-415 nm bands
+            degrades the blue water reflectance in clear waters (Mediterranean,
+            vs OLCI and NASA l2gen).
+            band_cloudmask=859 is read from the full-band Rprime, not from the
+            AC band set.
             """
             return [
                 x
                 for x in A
-                if (not x < 450)
-                and (not 685 <= x <= 695)  # O2 B-band
-                and (not 710 <= x <= 740)  # Water vapour
-                and (not 759 <= x <= 771)  # O2 A-band
-                and (not 810 <= x <= 840)  # Water vapour
-                and (not 930 <= x <= 982)  # H20
-                and (not x > 1100)
+                if (not x < 420)
+                and (not 474 <= x <= 479)   # O4 477 nm
+                and (not 565 <= x <= 590)   # H2O + O4 ~577 nm
+                and (not 620 <= x <= 659)   # O2-gamma 628 nm, H2O ~650 nm
+                and (not 683 <= x <= 743)   # O2-B, H2O ~720 nm
+                and (not 755 <= x <= 771)   # O2-A
+                and (not 786 <= x <= 854)   # H2O ~820 nm
+                and (not x >= 884)          # H2O ~940 nm, 1038 nm SWIR band
             ]
 
+        self.bands_l1 = pace_bands_l1
         self.bands_corr = filter_pace_bands_ac
         self.bands_oc = filter_pace_bands_ac
         self.bands_rw = filter_pace_bands
         self.calib = None
         self.band_cloudmask = 859
 
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         self.ancillary = Ancillary_NASA()
 
     def bands_read(self):
@@ -1077,7 +1677,12 @@ class Params(object):
         self.__dict__['_odict'].update(kwargs)
 
     def __getattr__(self, key):
-        return self.__dict__['_odict'][key]
+        try:
+            return self.__dict__['_odict'][key]
+        except KeyError:
+            # AttributeError (not KeyError) so that hasattr and getattr with a
+            # default work on undefined parameters
+            raise AttributeError(key) from None
 
     def __setattr__(self, key, value):
         self.__dict__['_odict'][key] = value

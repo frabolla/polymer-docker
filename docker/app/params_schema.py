@@ -26,13 +26,33 @@ SENSORS = [
     "HICO",
     "PACE_OCI",
     "HYPSO",
+    "ENMAP",
+    "SGLI",
+    "VENUS",
+    "HAWKEYE",
 ]
 
 # Sensors supported exclusively by the Polymer v5 pipeline.
-V5_ONLY_SENSORS = {"PACE_OCI", "HYPSO"}
+V5_ONLY_SENSORS = {"PACE_OCI", "HYPSO", "ENMAP", "SGLI", "VENUS", "HAWKEYE"}
 
-# Sensors supported by the Polymer v5 pipeline.
-V5_SUPPORTED_SENSORS = {"OLCI", "PACE_OCI", "HYPSO"}
+# Sensors supported by the Polymer v5 pipeline (all 15 sensors in v5.0.0).
+V5_SUPPORTED_SENSORS = {
+    "OLCI",
+    "MSI",
+    "MERIS",
+    "MODIS",
+    "VIIRS",
+    "SeaWiFS",
+    "PRISMA",
+    "LANDSAT8",
+    "HICO",
+    "PACE_OCI",
+    "HYPSO",
+    "ENMAP",
+    "SGLI",
+    "VENUS",
+    "HAWKEYE",
+}
 
 # Sensors whose file-name auto-detection is NOT supported by polymer.level1.Level1
 NEEDS_EXPLICIT_SENSOR = {"PRISMA", "HICO"}
@@ -119,6 +139,12 @@ PARTIAL_OPTIONS = [0, 1, 2, 3, 4, 5]
 # Digital Elevation Model sources for v5 processing.
 DEM_OPTIONS = ["", "zero", "gtopo30", "copernicus"]
 
+# Rayleigh optical depth formula version (polymer/params.py: 4 = v4 compatible default in v5.0, 5 = corrected Bodhaine).
+ROD_VERSION_OPTIONS = [4, 5]
+
+# Polymer v5 band-splitting option ("auto" = sensor default: False for hyperspectral, True otherwise).
+SPLIT_BANDS_OPTIONS = ["auto", "true", "false"]
+
 # Polymer v4 Level-2 dataset presets (polymer/level2.py).
 V4_DATASET_PRESETS = [
     "default",
@@ -159,6 +185,7 @@ L2_FLAGS = {
     "CASE2": 1024,
     "INCONSISTENCY": 2048,
     "ANOMALY_RWMOD_BLUE": 4096,
+    "STREAK": 8192,
 }
 
 # Full structured parameter groups exposed to the web UI via /api/bootstrap.
@@ -179,6 +206,7 @@ PARAM_GROUPS = [
         "api": "both",
         "params": [
             {"name": "atm_model", "type": "select", "default": "T0,-1,Rmol", "options": ATM_MODELS},
+            {"name": "rod_version", "type": "select", "default": 4, "options": ROD_VERSION_OPTIONS},
             {"name": "glint_precorrection", "type": "bool", "default": True},
             {"name": "thres_Rcloud", "type": "float", "default": 0.2, "step": 0.01},
             {"name": "thres_Rcloud_std", "type": "float", "default": 0.04, "step": 0.005},
@@ -232,7 +260,7 @@ PARAM_GROUPS = [
         "api": "v5",
         "params": [
             {"name": "dem", "type": "select", "default": "", "options": DEM_OPTIONS},
-            {"name": "split_bands", "type": "bool", "default": True},
+            {"name": "split_bands", "type": "select", "default": "auto", "options": SPLIT_BANDS_OPTIONS},
             {"name": "outputs", "type": "select", "default": "tags", "options": V5_OUTPUT_MODES},
             {"name": "outputs_tags", "type": "multiselect", "default": ["level2"], "options": V5_OUTPUT_TAGS},
             {"name": "outputs_names", "type": "json", "default": None},
@@ -283,6 +311,8 @@ def to_dict() -> dict:
         "BBOPT_OPTIONS": list(BBOPT_OPTIONS),
         "PARTIAL_OPTIONS": list(PARTIAL_OPTIONS),
         "DEM_OPTIONS": list(DEM_OPTIONS),
+        "ROD_VERSION_OPTIONS": list(ROD_VERSION_OPTIONS),
+        "SPLIT_BANDS_OPTIONS": list(SPLIT_BANDS_OPTIONS),
         "V4_DATASET_PRESETS": list(V4_DATASET_PRESETS),
         "V5_OUTPUT_MODES": list(V5_OUTPUT_MODES),
         "V5_OUTPUT_TAGS": list(V5_OUTPUT_TAGS),

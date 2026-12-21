@@ -88,7 +88,7 @@ def test_app_version_from_file(tmp_path, monkeypatch):
 
 def test_polymer_version_reads_pyproject(monkeypatch):
     monkeypatch.delenv("POLYMER_VERSION", raising=False)
-    assert status.polymer_version() == "4.18"
+    assert status.polymer_version() == "5.0.0"
 
 
 def test_polymer_version_shallow_container_path(tmp_path, monkeypatch):

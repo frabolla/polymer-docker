@@ -1,5 +1,5 @@
-# Minimal build context: only the Polymer source, environment.yml, the docker/
-# folder and the licence are needed.
+# Minimal build context: only the Polymer source, pyproject/build files, the
+# docker/ folder and the licence are needed.
 data/
 Install/
 tests/
@@ -12,6 +12,7 @@ build/
 .agents/
 AGENTS.md
 CLAUDE.md
+BUG_REVIEW_TRACKER.md
 *.so
 *.png
 *.nc
@@ -20,6 +21,5 @@ __pycache__/
 *.pyc
 .pixi/
 pixi.lock
-README_v5.md
 CHANGELOG.TXT
 example.py

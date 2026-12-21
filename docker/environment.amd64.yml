@@ -1,0 +1,64 @@
+# Conda environment spec for Polymer v5.0.0 on linux/amd64.
+#
+# Keep in sync with pyproject.toml ([project.dependencies],
+# [project.optional-dependencies], [tool.pixi.dependencies]) and
+# docker/environment.arm64.yml.
+#
+# PyPI packages (hygeos-core, eoread, eotools, luts, fastapi, uvicorn,
+# python-multipart) are installed in a separate layer in docker/Dockerfile.
+name: polymer
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  # build toolchain for the Cython extensions
+  - cython
+  - meson
+  - meson-python
+  - ninja
+  - gcc
+  - gxx
+  # scientific / IO stack
+  - numpy>=2
+  - scipy
+  - pandas
+  - xarray
+  - dask
+  - h5py
+  - h5netcdf
+  - netcdf4
+  - pyhdf
+  - matplotlib-base
+  - numba
+  - llvmlite
+  - packaging
+  # avoid an outdated sqlite package (dependency of proj), incompatible with gdal
+  - sqlite>=3.50
+  # geospatial (MSI, Landsat-8/9, GSW, EnMAP, GeoTIFF export)
+  - gdal
+  - pyproj
+  - glymur
+  - pyepr
+  - rasterio
+  - rioxarray
+  - shapely
+  - affine
+  # xarray helpers (pint 0.26.2 breaks UDUNITS parsing in cf_xarray/eotools)
+  - pint<0.26.2
+  - pint-xarray
+  - cf-xarray
+  # GRIB / ECMWF (ERA5 ancillary)
+  - cfgrib
+  - eccodes
+  - cdsapi
+  # misc
+  - xlrd<2
+  - python-dotenv
+  - toml
+  - pysolar
+  - findlibs
+  # tests
+  - pytest
+  - pytest-html
+  - pytest-xdist

@@ -95,7 +95,7 @@ Dopo la prima build, l'avvio richiede pochi secondi (il launcher avvia anche Doc
 > docker compose -f docker/docker-compose.yml up --build
 > ```
 >
-> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` da Terminale / Prompt dei comandi Windows, o `.\start-polymer.ps1 cli help` da PowerShell) per lanciare `polymer`, `polymer.get_auxdata`, `polymer.ancillary_era5`, `polymer.postprocess_modis`, `polymer.postprocess_viirs` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
+> **Polymer CLI ufficiale (terminale):** premi **`c`** nella TUI (*Polymer CLI ufficiale*) oppure esegui `./start-polymer.command cli help` (`start-polymer.bat cli help` da Terminale / Prompt dei comandi Windows, o `.\start-polymer.ps1 cli help` da PowerShell) per lanciare `polymer` (v5), `polymer-v4` (v4 legacy), `polymer.get_auxdata`, `polymer.v4.ancillary_era5`, `polymer.postprocess_olci`, `polymer.v4.postprocess_modis`, `polymer.v4.postprocess_viirs` o aprire una shell nell'ambiente conda `polymer` dentro il container (funziona sia a container attivo sia fermo; i nomi relativi puntano a `/data/input` e `/data/output`).
 
 ## 4. Prima configurazione (nell'interfaccia)
 
@@ -207,19 +207,22 @@ cartella viene montata in lettura e scrittura nel container.
 
 ## Limiti noti
 
-- L'immagine si costruisce nativa per `linux/amd64` e `linux/arm64` (su Apple
-  Silicon usa il lockfile esplicito `docker/conda-linux-aarch64.lock`, generato
-  da `docker/environment.arm64.yml`, al posto del lock amd64).
-- **PRISMA richiede due file** (`PRS_L1_STD_OFFL_*.he5` **e** `PRS_L2C_STD_*.he5`,
+- L'immagine si costruisce nativa per `linux/amd64` e `linux/arm64` da
+  `docker/environment.amd64.yml` e `docker/environment.arm64.yml` (installando
+  i pacchetti PyPI ufficiali HYGEOS per Polymer v5.0.0).
+- **PRISMA in v4 richiede due file** (`PRS_L1_STD_OFFL_*.he5` **e** `PRS_L2C_STD_*.he5`,
   stesso nome, entrambi in `data/input/`) **e** un account NASA Earthdata /
   Copernicus CDS per i dati meteo. L'interfaccia controlla entrambi e non parte
   altrimenti, indicando cosa manca.
 - MODIS/VIIRS/SeaWiFS richiedono file **Level-1C** già preparati con `l2gen` (NASA
   OBPG), non incluso qui.
-- L'interfaccia supporta sia l'**API v4** di Polymer (`run_atm_corr` — OLCI,
-  MSI, MERIS, MODIS, VIIRS, SeaWiFS, PRISMA, Landsat-8 OLI, HICO) sia l'**API
-  v5** (`run_polymer` — OLCI, PACE OCI, HYPSO, solo output NetCDF; maschere
-  esterne, regioni rettangolari e soglie personalizzate nuvole/GSW sono solo v4).
+- L'interfaccia supporta sia l'**API v5.0.0** di Polymer (`run_polymer`,
+  predefinita in modalità `auto` — tutti i 15 sensori inclusi OLCI, MSI, MERIS,
+  MODIS, VIIRS, SeaWiFS, PRISMA, Landsat 8/9 OLI, HICO, PACE OCI, HYPSO, EnMAP,
+  SGLI, VENµS e HawkEye; output NetCDF4, dati meteo NASA ed ERA5, soglie nuvole
+  personalizzate, post-processing OLCI `STREAK`/`CLOUD_EDGE` opzionale) sia
+  l'**API legacy v4** (`polymer.v4.main.run_atm_corr`, fallback automatico per
+  CSV ASCII, SNAP NetCDF, HDF4, `ECMWFT` integrato Sentinel-2 e maschere esterne).
 - **Stato di validazione dei sensori:** al momento **PRISMA** è l'unico sensore
   validato end-to-end tramite questa GUI Docker (almeno due correzioni
   atmosferiche su immagini reali verificate con un esperto di telerilevamento).

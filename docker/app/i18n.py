@@ -530,6 +530,14 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Losslessly writes a native-grid ENVI BSQ float32 cube (.envi + .hdr with band names and wavelengths) next to the Polymer output without resampling.",
         "it": "Scrive senza perdita di dati un cubo ENVI BSQ float32 sulla griglia nativa (.envi + .hdr con nomi banda e lunghezze d'onda) accanto all'output Polymer, senza ricampionamento.",
     },
+    "process.postprocess_olci": {
+        "en": "Run OLCI post-processing (STREAK + CLOUD_EDGE flags)",
+        "it": "Esegui post-processing OLCI (flag STREAK + CLOUD_EDGE)",
+    },
+    "process.postprocess_olci_help": {
+        "en": "Applies polymer.postprocess_olci to Sentinel-3 OLCI NetCDF4 outputs to add the chlorophyll streak (STREAK) and cloud-edge halo (CLOUD_EDGE) flags.",
+        "it": "Applica polymer.postprocess_olci agli output NetCDF4 di Sentinel-3 OLCI per aggiungere i flag STREAK (strisce clorofilla) e CLOUD_EDGE (alone nuvole).",
+    },
     "process.ancillary_help": {
         "en": "Where Polymer gets ozone / wind / pressure. Pick it yourself each "
               "run. 'None' uses built-in climatologies (not allowed for PRISMA).",
@@ -849,8 +857,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     # -- API & presets
     "process.api": {"en": "Polymer API", "it": "API Polymer"},
     "process.api_help": {
-        "en": "Auto uses v5 for v5-only sensors (PACE_OCI, HYPSO) and v4 otherwise.",
-        "it": "Auto usa v5 per i sensori solo v5 (PACE_OCI, HYPSO) e v4 negli altri casi.",
+        "en": "Auto uses Polymer v5 by default and falls back to v4 for v4-only inputs/options (CSV, SNAP NetCDF, HDF4, ECMWFT, external masks).",
+        "it": "Auto usa Polymer v5 come predefinito e passa automaticamente a v4 per input/opzioni solo v4 (CSV, SNAP NetCDF, HDF4, ECMWFT, maschere esterne).",
     },
     "api.auto": {"en": "Auto (recommended)", "it": "Automatico (consigliato)"},
     "api.v4": {"en": "v4 (classic pipeline)", "it": "v4 (pipeline classica)"},
@@ -908,8 +916,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "{n} prodotti selezionati",
     },
     "process.v5_hint": {
-        "en": "Uses Polymer v5 pipeline (supports OLCI, PACE_OCI, HYPSO; NetCDF output).",
-        "it": "Usa la pipeline Polymer v5 (supporta OLCI, PACE_OCI, HYPSO; output NetCDF).",
+        "en": "Uses Polymer v5.0.0 pipeline (xarray/dask; supports all 15 sensors, NASA & ERA5 ancillary, NetCDF4 output).",
+        "it": "Usa la pipeline Polymer v5.0.0 (xarray/dask; supporta tutti i 15 sensori, dati meteo NASA ed ERA5, output NetCDF4).",
     },
 
     # -- sidebar resources & first-run skip
@@ -1130,6 +1138,23 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Bitmask salvata per il filtraggio consigliato della qualità dei pixel (predefinito 1023).",
     },
 
+    "param.rod_version.label": {
+        "en": "Rayleigh optical depth formula (rod_version)",
+        "it": "Formula spessore ottico di Rayleigh (rod_version)",
+    },
+    "param.rod_version.help": {
+        "en": "4 reproduces Polymer v4 (default in v5.0); 5 uses the corrected Bodhaine et al. (1999) column-gravity formula (+0.17%).",
+        "it": "4 riproduce Polymer v4 (predefinito in v5.0); 5 usa la formula corretta di Bodhaine et al. (1999) con gravità di colonna (+0,17%).",
+    },
+    "rod_version.4": {
+        "en": "4 — Polymer v4 compatible (default in v5.0)",
+        "it": "4 — Compatibile con Polymer v4 (predefinito in v5.0)",
+    },
+    "rod_version.5": {
+        "en": "5 — Corrected Bodhaine (1999) formula",
+        "it": "5 — Formula Bodhaine (1999) corretta",
+    },
+
     # -- v5 parameters
     "param.dem.label": {"en": "DEM source (v5)", "it": "Sorgente DEM (v5)"},
     "param.dem.help": {
@@ -1138,8 +1163,20 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "param.split_bands.label": {"en": "Split spectral bands", "it": "Separa bande spettrali"},
     "param.split_bands.help": {
-        "en": "Write each spectral band as an individual variable in the v5 output dataset.",
-        "it": "Scrive ogni banda spettrale come variabile separata nel dataset di output v5.",
+        "en": "Auto follows the sensor default (3D bands for hyperspectral sensors, individual variables per band for multispectral sensors).",
+        "it": "Auto segue il predefinito del sensore (variabile 3D per sensori iperspettrali, una variabile per banda per i multispettrali).",
+    },
+    "split_bands.auto": {
+        "en": "Auto (sensor default)",
+        "it": "Auto (predefinito del sensore)",
+    },
+    "split_bands.true": {
+        "en": "Yes — split into per-band variables",
+        "it": "Sì — separa in variabili per banda",
+    },
+    "split_bands.false": {
+        "en": "No — keep 3D spectral variable (bands dim)",
+        "it": "No — mantieni variabile spettrale 3D (dim bands)",
     },
     "param.outputs.label": {"en": "Output selection mode", "it": "Modalità selezione output"},
     "param.outputs.help": {
@@ -1412,8 +1449,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Polymer API v5 usa la soglia acqua predefinita di GSW; qui viene applicato solo il fattore di aggregazione.",
     },
     "mask.v5_cloud_note": {
-        "en": "Polymer API v5 uses fixed cloud thresholds (disabling cloud mask and custom Rcloud thresholds apply to v4 only; NIR band applies to both).",
-        "it": "Polymer API v5 usa soglie nuvole fisse (disattivazione e soglie Rcloud personalizzate valgono solo per v4; la banda NIR vale per entrambi).",
+        "en": "Polymer API v5.0.0 supports custom cloud thresholds (thres_Rcloud, thres_Rcloud_std, band_cloudmask) and disabling the cloud mask.",
+        "it": "Polymer API v5.0.0 supporta soglie nuvole personalizzate (thres_Rcloud, thres_Rcloud_std, band_cloudmask) e la disattivazione della maschera nuvole.",
     },
     "mask.v5_external_note": {
         "en": "Polymer API v5 does not support external mask files or rectangular mask regions (v4 only).",
@@ -1548,6 +1585,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Riproietta l'anteprima PNG usando latitudine e longitudine con il Nord in alto (utile per strisciate ruotate come PRISMA)",
     },
     "ui.sum.envi": {"en": "ENVI (.envi/.hdr)", "it": "ENVI (.envi/.hdr)"},
+    "ui.sum.postprocess_olci": {"en": "OLCI post-process", "it": "Post-processing OLCI"},
 
     # -- processing profiles
     "profiles.title": {"en": "Saved configuration profiles", "it": "Profili di configurazione salvati"},

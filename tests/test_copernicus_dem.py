@@ -3,7 +3,7 @@
 
 import numpy as np
 from tempfile import TemporaryDirectory
-from polymer.copernicus_dem import CopernicusDEM
+from polymer.v4.copernicus_dem import CopernicusDEM
 
 
 def test_download():

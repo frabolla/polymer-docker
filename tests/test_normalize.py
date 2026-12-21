@@ -2,10 +2,10 @@ from matplotlib import pyplot as plt
 import numpy as np
 from pathlib import Path
 import xarray as xr
-from core.env import getdir
-from core.tests.conftest import savefig
+from hygeos_core.env import getdir
+from hygeos_core.tests.conftest import savefig
 from polymer.water import ParkRuddick
-from polymer.main_v5 import normalize_water_reflectance
+from polymer.main import normalize_water_reflectance
 
 
 def test_normalize(request):

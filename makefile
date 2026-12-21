@@ -4,7 +4,7 @@
 main:
 	meson setup build && meson compile -C build
 
-all: auxdata main ancillary
+all: auxdata main
 
 rebuild: clean all
 
@@ -14,9 +14,6 @@ clean:
 
 tests: all
 	pytest -n auto tests/test_olci.py -v
-
-ancillary:
-	mkdir -p ANCILLARY/METEO/
 
 help:
 	@$(SPHINXBUILD) -M help "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)

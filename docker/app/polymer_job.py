@@ -10,11 +10,13 @@ Structure of job.json:
     "input":   "/data/input/S3A_..._.SEN3",
     "sensor":  "auto" | "OLCI" | "MSI" | "MERIS" | "MODIS" | "VIIRS"
                      | "SeaWiFS" | "PRISMA" | "LANDSAT8" | "HICO"
-                     | "PACE_OCI" | "HYPSO",
+                     | "PACE_OCI" | "HYPSO" | "ENMAP" | "SGLI"
+                     | "VENUS" | "HAWKEYE",
     "api":     "auto" | "v4" | "v5",
     "output_dir": "/data/output",
     "output_name": "",           # optional: explicit file name
     "fmt":     "netcdf4" | "hdf4",
+    "postprocess_olci": false,   # optional: apply polymer.postprocess_olci (STREAK + CLOUD_EDGE)
     "resolution": "60",          # MSI only: "10" | "20" | "60"
     "ancillary": "auto" | "NASA" | "ERA5" | "none",
     "landmask": "mask" | "process" | "gsw",
@@ -25,7 +27,7 @@ Structure of job.json:
     "preset": "none" | "v3_5" | "minabs2_OLCI" | "minabs2_MSI",
     "l1_kwargs":     {"sline": 0, "eline": -1, "scol": 0, "ecol": -1},
     "polymer_kwargs": {"multiprocessing": 2, "normalize": 3, ...},
-    "v5_kwargs":     {"dem": "", "split_bands": true, "outputs": "tags",
+    "v5_kwargs":     {"dem": "", "split_bands": "auto", "outputs": "tags",
                       "outputs_tags": ["level2"], "chunks": null}
 }
 
@@ -89,8 +91,26 @@ _V4_OPTIMIZATION_DATASETS = {
     "rho_w_unc",
 }
 _V4_OPTIMIZATION_BAND_PREFIXES = ("Rw", "Ratm", "Rwmod", "rho_w_unc")
-_V5_ONLY_SENSORS = {"pace_oci", "hypso"}
-_V5_SUPPORTED_SENSORS = {"olci", "pace_oci", "hypso"}
+_V5_ONLY_SENSORS = {"pace_oci", "hypso", "enmap", "sgli", "venus", "hawkeye"}
+_V5_SUPPORTED_SENSORS = {
+    "olci",
+    "msi",
+    "meris",
+    "modis",
+    "viirs",
+    "seawifs",
+    "prisma",
+    "landsat8",
+    "hico",
+    "pace_oci",
+    "hypso",
+    "enmap",
+    "sgli",
+    "venus",
+    "hawkeye",
+}
+_V5_EMBEDDED_METEO_SENSORS = {"olci", "meris"}
+_V5_NASA_L1C_SENSORS = {"modis", "viirs", "seawifs"}
 _KEEP = object()  # sentinel: leave the reader's own landmask default alone
 
 
@@ -259,9 +279,9 @@ def estimate_job_ram_mb(
     base_mb = 620.0 if api == "v5" else 480.0
     if sensor == "msi":
         scene_mb = {"10": 2200.0, "20": 950.0, "60": 380.0}.get(res_m, 450.0)
-    elif sensor in ("prisma", "hico", "pace_oci", "hypso"):
+    elif sensor in ("prisma", "hico", "pace_oci", "hypso", "enmap"):
         scene_mb = 1100.0
-    elif sensor in ("olci", "meris", "landsat8"):
+    elif sensor in ("olci", "meris", "landsat8", "sgli", "venus"):
         scene_mb = 500.0
     else:
         scene_mb = 350.0
@@ -456,7 +476,7 @@ def resolve_v4_datasets(cfg: dict) -> list[str] | None:
     if preset == "default" and not want_unc:
         return None
 
-    from polymer.level2 import (
+    from polymer.v4.level2 import (
         analysis_datasets,
         ancillary_datasets,
         default_datasets,
@@ -492,14 +512,24 @@ def resolve_sensor(cfg: dict) -> str:
             return "pace_oci"
         if "HYPSO" in upper:
             return "hypso"
+        if "ENMAP" in upper:
+            return "enmap"
+        if "GC1SG1" in upper or "SGLI" in upper:
+            return "sgli"
+        if "VENUS" in upper or upper.startswith("VE_VM01_"):
+            return "venus"
+        if "HAWKEYE" in upper or "SEAHAWK" in upper:
+            return "hawkeye"
+        if "HICO" in upper:
+            return "hico"
     return sensor
 
 
 def _autodetect_v4_sensor(input_path: str | Path) -> str | None:
-    """Mirror polymer.level1.Level1.autodetect() (+ MERIS SAFE / MSI GRANULE) in pure Python."""
+    """Mirror polymer.v4.level1.Level1.autodetect() (+ MERIS SAFE / MSI GRANULE) in pure Python."""
     raw = str(input_path or "")
     b = Path(raw).name
-    if (b.startswith("MER_RR") or b.startswith("MER_FR") or b.startswith("MER_")) and b.endswith((".N1", ".SEN3")):
+    if (b.startswith("MER_RR") or b.startswith("MER_FR") or b.startswith("MER_") or b.startswith("ENV_ME_1")) and b.endswith((".N1", ".SEN3")):
         return "meris"
     if (b.startswith("S3A_OL_1") or b.startswith("S3B_OL_1")) and b.endswith(".SEN3"):
         return "olci"
@@ -535,11 +565,15 @@ def detect_sensor_label(input_path: str | Path) -> str | None:
         "hico": "HICO",
         "pace_oci": "PACE_OCI",
         "hypso": "HYPSO",
+        "enmap": "ENMAP",
+        "sgli": "SGLI",
+        "venus": "VENUS",
+        "hawkeye": "HAWKEYE",
     }.get(detected)
 
 
 def effective_v4_sensor(cfg: dict) -> str:
-    """Resolve sensor for v4 dispatch, falling back to Level1 filename autodetection."""
+    """Resolve sensor for dispatch, falling back to Level1 filename autodetection."""
     sensor = resolve_sensor(cfg)
     if sensor in ("", "auto"):
         return _autodetect_v4_sensor(cfg.get("input", "")) or "auto"
@@ -547,14 +581,53 @@ def effective_v4_sensor(cfg: dict) -> str:
 
 
 def resolve_api(cfg: dict) -> str:
-    """Determine Polymer API ('v4' or 'v5') from explicit choice and sensor."""
+    """
+    Determine Polymer API ('v4' or 'v5') from explicit choice, sensor, and options.
+
+    In Polymer v5.0.0, 'auto' defaults to 'v5' for all supported sensors and
+    falls back to 'v4' only when a v4-only input or feature is requested:
+      - ASCII CSV input
+      - SNAP subsetted NetCDF (.nc) for OLCI/MERIS/MSI/unknown sensor
+      - HDF4 output format or '.hdf' output filename
+      - Embedded Sentinel-2 ECMWF ('ECMWFT') ancillary
+      - External mask file or custom rectangular mask regions
+      - Explicit v4 dataset preset (other than 'default') or explicit v4 'datasets' list
+    """
     api = (cfg.get("api") or "auto").lower()
-    sensor = resolve_sensor(cfg)
     if api in ("v4", "v5"):
         return api
+
+    sensor = resolve_sensor(cfg)
     if sensor in _V5_ONLY_SENSORS:
         return "v5"
-    return "v4"
+
+    src = Path(cfg.get("input") or "")
+    suffix = src.suffix.lower()
+    if suffix == ".csv":
+        return "v4"
+
+    eff_sensor = effective_v4_sensor(cfg)
+    if suffix == ".nc" and eff_sensor in ("", "auto", "olci", "meris", "msi"):
+        return "v4"
+
+    fmt = str(cfg.get("fmt") or "netcdf4").lower()
+    out_name = safe_output_name(cfg.get("output_name") or "")
+    if fmt == "hdf4" or out_name.lower().endswith(".hdf"):
+        return "v4"
+
+    anc = (cfg.get("ancillary") or "auto").lower()
+    if anc == "ecmwft":
+        return "v4"
+
+    if (cfg.get("external_mask_path") or "").strip() or (cfg.get("custom_mask_regions") or []):
+        return "v4"
+
+    pk = dict(cfg.get("polymer_kwargs") or {})
+    v4_preset = str(pk.get("v4_dataset_preset") or cfg.get("v4_dataset_preset") or "default").strip().lower()
+    if v4_preset not in ("", "default") or pk.get("datasets") is not None or cfg.get("datasets") is not None:
+        return "v4"
+
+    return "v5"
 
 
 def _land_mode(cfg: dict) -> str:
@@ -570,7 +643,7 @@ def _resolve_landmask(cfg: dict):
     if mode == "process":
         return None  # drop any geographic land mask
     if mode == "gsw":
-        from polymer.gsw import GSW
+        from polymer.v4.gsw import GSW
 
         GSW_DIR.mkdir(parents=True, exist_ok=True)
         threshold = float(cfg.get("gsw_threshold", 50.0))
@@ -910,7 +983,7 @@ def fit_external_mask_to_level1(mask, l1, l1_kwargs: dict | None = None):
 
 
 def build_level1(cfg: dict):
-    from polymer.level1 import Level1
+    from polymer.v4.level1 import Level1
 
     src = cfg["input"]
     suffix = Path(src).suffix.lower()
@@ -923,7 +996,7 @@ def build_level1(cfg: dict):
             raise ValueError(
                 f"ASCII CSV input requires sensor OLCI, MERIS, MODIS, VIIRS or SeaWiFS (got '{sensor or 'auto'}')."
             )
-        from polymer.level1_ascii import Level1_ASCII
+        from polymer.v4.level1_ascii import Level1_ASCII
         from polymer.params import dir_static
 
         ascii_kw: dict = {"sensor": ascii_sensor}
@@ -952,7 +1025,7 @@ def build_level1(cfg: dict):
             lm = _resolve_landmask(cfg)
             if lm is not _KEEP:
                 l1_kwargs["landmask"] = lm
-        from polymer.level1_netcdf import Level1_NETCDF
+        from polymer.v4.level1_netcdf import Level1_NETCDF
         return Level1_NETCDF(src, **l1_kwargs)
 
     if sensor in _LANDMASK_SENSORS:
@@ -964,27 +1037,27 @@ def build_level1(cfg: dict):
         return Level1(src, **l1_kwargs)
 
     if sensor == "olci":
-        from polymer.level1_olci import Level1_OLCI
+        from polymer.v4.level1_olci import Level1_OLCI
         return Level1_OLCI(src, **l1_kwargs)
     if sensor == "msi":
-        from polymer.level1_msi import Level1_MSI
+        from polymer.v4.level1_msi import Level1_MSI
         res = str(cfg.get("resolution") or "60")
         return Level1_MSI(src, resolution=res, **l1_kwargs)
     if sensor == "meris":
-        from polymer.level1_meris import Level1_MERIS
+        from polymer.v4.level1_meris import Level1_MERIS
         return Level1_MERIS(src, **l1_kwargs)
     if sensor in ("modis", "viirs", "seawifs"):
-        from polymer.level1_nasa import Level1_MODIS, Level1_SeaWiFS, Level1_VIIRS
+        from polymer.v4.level1_nasa import Level1_MODIS, Level1_SeaWiFS, Level1_VIIRS
         cls = {"modis": Level1_MODIS, "viirs": Level1_VIIRS, "seawifs": Level1_SeaWiFS}[sensor]
         return cls(src, **l1_kwargs)
     if sensor == "prisma":
-        from polymer.level1_prisma import Level1_PRISMA
+        from polymer.v4.level1_prisma import Level1_PRISMA
         return Level1_PRISMA(src, **l1_kwargs)
     if sensor == "landsat8":
-        from polymer.level1_landsat8 import Level1_OLI
+        from polymer.v4.level1_landsat8 import Level1_OLI
         return Level1_OLI(src, **l1_kwargs)
     if sensor == "hico":
-        from polymer.level1_hico import Level1_HICO
+        from polymer.v4.level1_hico import Level1_HICO
         return Level1_HICO(src, **l1_kwargs)
 
     raise ValueError(f"Unknown sensor: {sensor!r}")
@@ -1011,35 +1084,29 @@ def build_ancillary(kind: str):
     if kind == "none":
         return None
     if kind == "era5":
-        from polymer.ancillary_era5 import Ancillary_ERA5
+        from polymer.v4.ancillary_era5 import Ancillary_ERA5
         return Ancillary_ERA5()
     if kind == "ecmwft":
         return "ECMWFT"
     if kind == "nasa":
-        from polymer.ancillary import Ancillary_NASA
+        from polymer.v4.ancillary import Ancillary_NASA
         return Ancillary_NASA()
     raise ValueError(f"Unknown ancillary source: {kind!r}")
 
 
 def build_v5_ancillary(kind: str):
-    """Build an eoread-compatible ancillary reader for Polymer v5."""
+    """Build an eoread v2 ancillary reader for Polymer v5."""
     kind = (kind or "auto").lower()
     if kind == "auto":
         kind = _auto_ancillary_kind() or "none"
     if kind == "none":
         return None
     if kind == "nasa":
-        from eoread.ancillary_nasa import Ancillary_NASA
+        from eoread.ancillary.nasa import Ancillary_NASA
         return Ancillary_NASA()
     if kind == "era5":
-        try:
-            from eoread.ancillary_era5 import Ancillary_ERA5
-            return Ancillary_ERA5()
-        except ImportError as exc:
-            raise ValueError(
-                "Polymer API v5 does not support ERA5 in this eoread version; "
-                "use NASA Earthdata, or switch API to v4."
-            ) from exc
+        from eoread.ancillary.era5 import ERA5
+        return ERA5()
     raise ValueError(f"Unknown ancillary source: {kind!r}")
 
 
@@ -1057,7 +1124,7 @@ def safe_output_name(name: str) -> str:
 
 
 def build_level2(cfg: dict):
-    from polymer.level2 import Level2
+    from polymer.v4.level2 import Level2
 
     fmt = cfg.get("fmt", "netcdf4")
     out_dir = cfg.get("output_dir") or "/data/output"
@@ -1142,6 +1209,7 @@ def _write_result(
     output: str | None,
     error: str,
     envi: str | None = None,
+    postprocess_olci: bool = False,
 ) -> None:
     if not path:
         return
@@ -1151,10 +1219,44 @@ def _write_result(
         payload = {"run_id": run_id, "rc": rc, "output": output, "error": error}
         if envi:
             payload["envi"] = envi
+        if postprocess_olci:
+            payload["postprocess_olci"] = True
         tmp.write_text(json.dumps(payload, ensure_ascii=False))
         tmp.replace(p)  # atomic
     except Exception:
         pass
+
+
+def _maybe_postprocess_olci(cfg: dict, output_path: str) -> bool:
+    """Optionally apply polymer.postprocess_olci (STREAK + CLOUD_EDGE) in place for OLCI NetCDF outputs."""
+    if not bool(cfg.get("postprocess_olci", False)):
+        return False
+    out_p = Path(output_path)
+    if not out_p.is_file():
+        return False
+    if out_p.suffix.lower() != ".nc":
+        print("[polymer_job] WARNING: OLCI post-processing skipped (requires NetCDF output).", flush=True)
+        return False
+    eff_sensor = effective_v4_sensor(cfg)
+    if eff_sensor not in ("olci", "auto", ""):
+        print(f"[polymer_job] OLCI post-processing skipped for sensor '{eff_sensor}'.", flush=True)
+        return False
+    try:
+        import tempfile
+        from polymer.postprocess_olci import olci_postprocess
+
+        print(f"[polymer_job] Applying OLCI post-processing (STREAK + CLOUD_EDGE) -> {out_p.name}", flush=True)
+        with tempfile.TemporaryDirectory(dir=str(out_p.parent)) as tmp_dir:
+            tmp_dir_p = Path(tmp_dir)
+            olci_postprocess(out_p, tmp_dir_p)
+            processed = tmp_dir_p / out_p.name
+            if processed.is_file():
+                os.replace(str(processed), str(out_p))
+        print(f"[polymer_job] OLCI post-processing completed -> {out_p.name}", flush=True)
+        return True
+    except Exception as exc:
+        print(f"[polymer_job] WARNING: OLCI post-processing skipped ({exc})", flush=True)
+        return False
 
 
 def _maybe_export_envi(cfg: dict, output_path: str) -> str | None:
@@ -1192,13 +1294,38 @@ def _has_meteo_credentials() -> bool:
     return _has_nasa_credentials() or _has_cds_credentials()
 
 
-def _v5_era5_supported() -> bool:
-    import importlib.util
+def _normalize_split_bands(val) -> bool | None:
+    """Normalize v5 split_bands value: 'auto'/None/'' -> None (sensor default), else bool."""
+    if val is None or val == "":
+        return None
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("", "auto", "none", "null", "default"):
+            return None
+        if low in ("true", "1", "yes"):
+            return True
+        if low in ("false", "0", "no"):
+            return False
+    return bool(val)
 
+
+def normalize_rod_version(pk: dict) -> None:
+    """Validate and normalize `rod_version` (4 or 5) if provided."""
+    if "rod_version" not in pk or pk["rod_version"] in (None, ""):
+        pk.pop("rod_version", None)
+        return
+    val = pk["rod_version"]
+    if isinstance(val, bool):
+        raise ValueError(f"Invalid 'rod_version': {val!r} (expected 4 or 5).")
     try:
-        return importlib.util.find_spec("eoread.ancillary_era5") is not None
-    except ModuleNotFoundError:
-        return False
+        rv = int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid 'rod_version': {val!r} (expected 4 or 5).") from exc
+    if rv not in (4, 5):
+        raise ValueError(f"Invalid 'rod_version': {rv!r} (expected 4 or 5).")
+    pk["rod_version"] = rv
 
 
 def _preflight(cfg: dict) -> str | None:
@@ -1211,6 +1338,7 @@ def _preflight(cfg: dict) -> str | None:
         return f"Input file not found: {src.name} (in data/input/)."
 
     sensor = resolve_sensor(cfg)
+    eff_sensor = effective_v4_sensor(cfg)
     api = resolve_api(cfg)
 
     if api == "v4" and sensor in _V5_ONLY_SENSORS:
@@ -1220,8 +1348,8 @@ def _preflight(cfg: dict) -> str | None:
         )
     if api == "v5" and sensor not in ("", "auto") and sensor not in _V5_SUPPORTED_SENSORS:
         return (
-            f"Polymer API v5 currently supports OLCI, PACE OCI and HYPSO only "
-            f"(not '{sensor}'). Switch API to 'auto' or 'v4'."
+            f"Polymer API v5 does not support sensor '{sensor}'. "
+            "Choose a supported sensor or switch API to 'v4'."
         )
 
     raw_out_name = str(cfg.get("output_name") or "")
@@ -1242,7 +1370,6 @@ def _preflight(cfg: dict) -> str | None:
             )
 
     kind = (cfg.get("ancillary") or "auto").lower()
-    eff_sensor = effective_v4_sensor(cfg)
     if src.suffix.lower() == ".csv":
         if api == "v5":
             return "ASCII CSV inputs are supported with Polymer API v4 only."
@@ -1273,21 +1400,6 @@ def _preflight(cfg: dict) -> str | None:
             "Copernicus ERA5 was chosen as the meteorological source, but no CDS "
             "key is saved. Add it in the Setup tab, or choose NASA."
         )
-    if api == "v5" and kind == "era5" and not _v5_era5_supported():
-        return (
-            "Polymer API v5 does not support Copernicus ERA5 in this eoread version; "
-            "use NASA Earthdata, or switch API to v4."
-        )
-
-    if api == "v5" and (kind == "none" or (kind == "auto" and _auto_ancillary_kind() is None)):
-        # run_polymer_dataset needs total_column_ozone, horizontal_wind and
-        # sea_level_pressure, which only an ancillary provider adds: v5 has no
-        # built-in climatology fallback.
-        return (
-            "Polymer API v5 needs meteo/ozone ancillary data and has no built-in "
-            "climatologies: choose NASA Earthdata (and save an Earthdata account in "
-            "Setup), or switch API to v4 if the sensor supports it."
-        )
 
     if sensor == "prisma":
         if kind == "none":
@@ -1295,7 +1407,7 @@ def _preflight(cfg: dict) -> str | None:
                 "PRISMA cannot use built-in climatologies ('none'). Choose NASA "
                 "Earthdata or Copernicus ERA5 as the meteorological source."
             )
-        if src.name.startswith("PRS_L1_STD_OFFL_"):
+        if api == "v4" and src.name.startswith("PRS_L1_STD_OFFL_"):
             companion = src.with_name(
                 src.name.replace("PRS_L1_STD_OFFL_", "PRS_L2C_STD_", 1)
             )
@@ -1311,6 +1423,20 @@ def _preflight(cfg: dict) -> str | None:
                 "NASA Earthdata account or a Copernicus CDS key in the Setup tab, "
                 "then run again."
             )
+
+    if (
+        api == "v5"
+        and eff_sensor not in _V5_EMBEDDED_METEO_SENSORS
+        and (kind == "none" or (kind == "auto" and _auto_ancillary_kind() is None))
+    ):
+        # In Polymer v5, only OLCI and MERIS carry embedded meteorological data;
+        # all other sensors require an ancillary provider (NASA Earthdata or ERA5).
+        return (
+            "Polymer API v5 needs meteorological ancillary data (NASA Earthdata or "
+            "Copernicus ERA5) and has no built-in climatologies for this sensor "
+            "(only OLCI and MERIS embed meteo in Level-1). Choose NASA Earthdata or "
+            "ERA5 in Setup/Processing, or switch API to v4 if supported."
+        )
 
     if (cfg.get("landmask") or "").lower() == "gsw":
         eff_sensor = effective_v4_sensor(cfg)
@@ -1391,6 +1517,7 @@ def _preflight(cfg: dict) -> str | None:
     try:
         normalize_calib(pk_in)
         validate_weights(pk_in)
+        normalize_rod_version(pk_in)
         if api == "v4":
             resolve_v4_datasets(cfg)
     except ValueError as exc:
@@ -1622,8 +1749,14 @@ def inspect_job_preflight(cfg: dict) -> dict:
                 "Switch NASA Earthdata to username/password in Setup, or use API v4."
             )
 
-    if api == "v5" and cfg.get("cloudmask_enabled") is False:
-        warnings.append("Polymer API v5 ignores disabling cloud mask (uses fixed thresholds).")
+    if bool(cfg.get("postprocess_olci", False)):
+        if sensor in ("olci", "auto", ""):
+            if api == "v4" and str(cfg.get("fmt") or "netcdf4").lower() == "hdf4":
+                warnings.append("OLCI post-processing (STREAK + CLOUD_EDGE) requires NetCDF4 output and will be skipped for HDF4.")
+            else:
+                info.append("OLCI post-processing enabled: adds STREAK and CLOUD_EDGE flags.")
+        else:
+            warnings.append(f"OLCI post-processing is enabled but ignored for sensor '{sensor}'.")
 
     ext_mask = (cfg.get("external_mask_path") or "").strip()
     if ext_mask and not errors:
@@ -1718,7 +1851,9 @@ _ERROR_HINTS = [
     ),
     (
         # downstream symptom when the meteo/ozone download failed
-        ("polymer/ancillary.py", "polymer/ancillary_era5.py"),
+        ("polymer/ancillary.py", "polymer/ancillary_era5.py",
+         "polymer/v4/ancillary.py", "polymer/v4/ancillary_era5.py",
+         "eoread/ancillary/"),
         "The meteorological data (ozone / wind / pressure) could not be "
         "downloaded. Check your NASA Earthdata account or Copernicus CDS key "
         "in the Setup tab — it is missing, wrong, or the service is unreachable.",
@@ -1761,52 +1896,31 @@ def _humanize_error(text: str) -> str:
 
 
 def _v5_level1_input(cfg: dict, chunks=None):
-    """Level-1 input for run_polymer: a Path, or an already opened xr.Dataset.
+    """
+    Level-1 input for polymer.main.run_polymer: a Path or an already-opened xr.Dataset.
 
-    eoread.autodetect.Level1 (used by run_polymer for Path inputs) cannot
-    detect PACE OCI or HYPSO products: core/geo/patterns.csv has no HYPSO
-    entry, and its PACE-OCI entry has no reader and never matches real
-    "PACE_OCI.<time>.L1B.V3.nc" names. Open those with their eoread reader
-    and hand the dataset to run_polymer instead.
+    In Polymer v5.0.0:
+    - NASA L1C products (MODIS, VIIRS, SeaWiFS, and HawkEye L1C) are opened with
+      eoread.readers.nasa.Level1_NASA.
+    - EnMAP L1B products live in polymer.sensors.enmap.Level1B_EnMAP (outside
+      eoread.readers.*, so read_level1 does not dispatch them by name).
+    - All other sensors (OLCI, MSI, MERIS, OLI, HICO, PRISMA, PACE_OCI, HYPSO,
+      SGLI, VENUS, HawkEye L1A) are passed as Path so read_level1 dispatches them.
     """
     path = Path(cfg["input"])
-    sensor = resolve_sensor(cfg)
+    sensor = effective_v4_sensor(cfg)
     kw = {"chunks": chunks} if chunks else {}
-    if sensor == "pace_oci":
-        from eoread.pace import Level1B_PACE_OCI
-        return _pace_v5_compat(Level1B_PACE_OCI(path, **kw))
-    if sensor == "hypso":
-        from eoread.hypso import Level1_HYPSO
-        return Level1_HYPSO(path, **kw)
+    if sensor in _V5_NASA_L1C_SENSORS or (sensor == "hawkeye" and ".L1C" in path.name.upper()):
+        from eoread.readers.nasa import Level1_NASA
+        return Level1_NASA(path, **kw)
+    if sensor == "enmap":
+        from polymer.sensors.enmap import Level1B_EnMAP
+        return Level1B_EnMAP(path, **kw)
     return path
 
 
-def _pace_v5_compat(ds):
-    """Adapt the pinned eoread PACE OCI dataset to what polymer.main_v5 expects.
-
-    - band coordinates are strings ("400", ...) sorted as text, while the
-      PACE band filters in polymer.params compare them to numbers and
-      require increasing wavelengths: make them integers, sorted;
-    - the terrain height is named "height", while run_polymer_dataset
-      asserts an "altitude" variable when no DEM is configured;
-    - the watermask (0 land, 1 water) is cast to float32 with the other
-      geolocation variables, while eoread.pace.FlagsReader_PACE computes the
-      LAND flag as `~water`, which fails on floats: make it boolean.
-    """
-    if ds["bands"].dtype.kind in "USO":
-        ds = ds.assign_coords(bands=ds["bands"].astype(int))
-    ds = ds.sortby("bands")
-    if "altitude" not in ds and "height" in ds:
-        ds = ds.rename_vars(height="altitude")
-    if "water" in ds and ds["water"].dtype.kind == "f":
-        attrs = dict(ds["water"].attrs)
-        ds["water"] = ds["water"] > 0  # NaN (no data) -> not water -> LAND
-        ds["water"].attrs.update(attrs)
-    return ds
-
-
 def _run_v5(cfg: dict, pk: dict) -> Path:
-    from polymer.main_v5 import run_polymer
+    from polymer.main import run_polymer
 
     out_dir = Path(cfg.get("output_dir") or "/data/output")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1817,14 +1931,16 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     mp = int(pk.pop("multiprocessing", 0) or 0)
     pk.pop("external_mask", None)
     _pop_non_solver_kwargs(pk)
+    normalize_rod_version(pk)
     roi = build_v5_roi(dict(cfg.get("l1_kwargs") or {}))
 
+    sensor = effective_v4_sensor(cfg)
     call_kw: dict = {
         "dir_out": None if file_out else out_dir,
         "file_out": file_out,
         "roi": roi,
         "multiprocessing": mp,
-        "split_bands": bool(v5.get("split_bands", True)),
+        "split_bands": _normalize_split_bands(v5.get("split_bands")),
         "if_exists": "overwrite",
         "outputs": v5.get("outputs") or "tags",
         "outputs_tags": v5.get("outputs_tags") or ["level2"],
@@ -1836,6 +1952,9 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
         call_kw["outputs_names"] = [
             n.strip() if isinstance(n, str) else n for n in v5["outputs_names"]
         ]
+    if sensor == "msi":
+        res = int(cfg.get("resolution") or 60)
+        call_kw["level1_kwargs"] = {"resolution": res}
 
     dem = (v5.get("dem") or "").strip()
     if dem:
@@ -1849,12 +1968,6 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
         pk["ancillary"] = build_v5_ancillary(anc_kind)
     else:
         raise ValueError(f"Unknown ancillary source: {anc_kind!r}")
-
-    if resolve_sensor(cfg) in ("pace_oci", "hypso"):
-        # polymer.main_v5.init() calls hasattr(params, "bands_l1"), but
-        # Params.__getattr__ raises KeyError (not AttributeError) for keys that
-        # the sensor defaults do not set, as for OCI and HYPSO.
-        pk.setdefault("bands_l1", None)
 
     level1 = _v5_level1_input(cfg, call_kw.get("chunks"))
     return run_polymer(level1, **call_kw, **pk)
@@ -1988,6 +2101,7 @@ def run(args) -> int:
         apply_preset(cfg, pk)
         normalize_calib(pk)
         validate_weights(pk)
+        normalize_rod_version(pk)
         ext_mask = (cfg.get("external_mask_path") or "").strip()
         if ext_mask:
             pk["external_mask"] = load_external_mask(
@@ -2010,7 +2124,7 @@ def run(args) -> int:
                 out = str(_run_v5(cfg, pk))
             else:
                 from contextlib import ExitStack
-                from polymer.main import run_atm_corr
+                from polymer.v4.main import run_atm_corr
 
                 l1 = build_level1(cfg)
                 regions = cfg.get("custom_mask_regions") or []
@@ -2073,11 +2187,12 @@ def run(args) -> int:
         _write_result(args.result, args.run_id, 1, None, friendly)
         return 1
 
+    olci_pp = _maybe_postprocess_olci(cfg, out)
     envi_out = _maybe_export_envi(cfg, out)
     if ram_stop_ev is not None:
         ram_stop_ev.set()
     print(f"[polymer_job] COMPLETED -> {out}", flush=True)
-    _write_result(args.result, args.run_id, 0, out, "", envi=envi_out)
+    _write_result(args.result, args.run_id, 0, out, "", envi=envi_out, postprocess_olci=olci_pp)
     return 0
 
 

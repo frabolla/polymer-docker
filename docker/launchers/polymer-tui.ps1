@@ -644,7 +644,7 @@ function Get-BuildHashes {
         $msDeps = New-Object System.IO.MemoryStream
         $hHdr = [System.Text.Encoding]::UTF8.GetBytes("docker/Dockerfile:head`n" + $headSb.ToString() + "`n")
         $msDeps.Write($hHdr, 0, $hHdr.Length)
-        foreach ($rel in @("environment.yml", "docker/conda-linux-aarch64.lock", "meson.build", "makefile", "pyproject.toml")) {
+        foreach ($rel in @("docker/environment.amd64.yml", "docker/environment.arm64.yml", "meson.build", "makefile", "pyproject.toml")) {
             $fp = Join-Path $RepoRoot ($rel.Replace("/", "\"))
             if (Test-Path -LiteralPath $fp -PathType Leaf) {
                 Add-FileToHashStream $msDeps $rel $fp
@@ -1009,8 +1009,8 @@ function Get-RebuildMode {
         }
         $depsPaths = @(
             (Join-Path $RepoRoot "docker\Dockerfile"),
-            (Join-Path $RepoRoot "environment.yml"),
-            (Join-Path $RepoRoot "docker\conda-linux-aarch64.lock"),
+            (Join-Path $RepoRoot "docker\environment.amd64.yml"),
+            (Join-Path $RepoRoot "docker\environment.arm64.yml"),
             (Join-Path $RepoRoot "meson.build"),
             (Join-Path $RepoRoot "makefile"),
             (Join-Path $RepoRoot "pyproject.toml")
@@ -2310,16 +2310,20 @@ function Show-CliHelp {
         Write-Host "     (o in PowerShell: .\start-polymer.ps1 cli <sottocomando> [opzioni...])"
         Write-Host ""
         Write-Host "${C_BOLD}Sottocomandi:${C_RESET}"
-        Write-Host "  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]"
-        Write-Host "      Esegue la CLI ufficiale v4 (polymer.cli:main -> run_atm_corr)"
+        Write-Host "  ${C_TEAL}polymer${C_RESET} <input> [<output.nc> | -o <dir_out>] [-j N] [--roi y=...,x=...] [-p k=v]"
+        Write-Host "      Esegue la CLI ufficiale v5 (polymer.cli:main -> run_polymer)"
+        Write-Host "  ${C_TEAL}polymer-v4${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]"
+        Write-Host "      Esegue la CLI legacy v4 (polymer.v4.cli:main -> run_atm_corr)"
         Write-Host "  ${C_TEAL}get_auxdata${C_RESET} | auxdata"
         Write-Host "      Scarica le tabelle ausiliarie statiche in /data/auxdata/static"
         Write-Host "  ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]"
-        Write-Host "      Scarica i dati meteo Copernicus ERA5 in /data/ancillary/ERA5"
+        Write-Host "      Scarica i dati meteo Copernicus ERA5 (polymer.v4.ancillary_era5)"
+        Write-Host "  ${C_TEAL}postprocess_olci${C_RESET} | olci <file.nc> <dir_out> [opzioni]"
+        Write-Host "      Applica i flag OLCI STREAK e CLOUD_EDGE (polymer.postprocess_olci)"
         Write-Host "  ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [opzioni]"
-        Write-Host "      Applica la maschera nuvole MODIS (CLOUD_EDGE, POSTFILTER) a un L2 Polymer"
+        Write-Host "      Applica la maschera nuvole MODIS (polymer.v4.postprocess_modis)"
         Write-Host "  ${C_TEAL}postprocess_viirs${C_RESET} | viirs <file.nc> <dir_out> [opzioni]"
-        Write-Host "      Applica la maschera nuvole VIIRS (CLOUD_EDGE) a un L2 Polymer"
+        Write-Host "      Applica la maschera nuvole VIIRS (polymer.v4.postprocess_viirs)"
         Write-Host "  ${C_TEAL}shell${C_RESET}"
         Write-Host "      Apre una shell bash interattiva nell'ambiente conda 'polymer'"
         Write-Host "  ${C_TEAL}exec${C_RESET} <comando...>"
@@ -2338,16 +2342,20 @@ function Show-CliHelp {
         Write-Host "       (or in PowerShell: .\start-polymer.ps1 cli <subcommand> [options...])"
         Write-Host ""
         Write-Host "${C_BOLD}Subcommands:${C_RESET}"
-        Write-Host "  ${C_TEAL}polymer${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]"
-        Write-Host "      Run official v4 CLI (polymer.cli:main -> run_atm_corr)"
+        Write-Host "  ${C_TEAL}polymer${C_RESET} <input> [<output.nc> | -o <dir_out>] [-j N] [--roi y=...,x=...] [-p k=v]"
+        Write-Host "      Run official v5 CLI (polymer.cli:main -> run_polymer)"
+        Write-Host "  ${C_TEAL}polymer-v4${C_RESET} <input> <output> [-fmt hdf4|netcdf4|autodetect]"
+        Write-Host "      Run legacy v4 CLI (polymer.v4.cli:main -> run_atm_corr)"
         Write-Host "  ${C_TEAL}get_auxdata${C_RESET} | auxdata"
         Write-Host "      Download static auxiliary data into /data/auxdata/static"
         Write-Host "  ${C_TEAL}ancillary_era5${C_RESET} | era5 <YYYY-MM-DD> <YYYY-MM-DD> [--time_resolution N]"
-        Write-Host "      Download Copernicus ERA5 ancillary data into /data/ancillary/ERA5"
+        Write-Host "      Download Copernicus ERA5 ancillary data (polymer.v4.ancillary_era5)"
+        Write-Host "  ${C_TEAL}postprocess_olci${C_RESET} | olci <file.nc> <dir_out> [options]"
+        Write-Host "      Add OLCI STREAK and CLOUD_EDGE flags (polymer.postprocess_olci)"
         Write-Host "  ${C_TEAL}postprocess_modis${C_RESET} | modis <file.nc> <dir_out> [options]"
-        Write-Host "      Add MODIS CLOUD_EDGE and POSTFILTER mask to a Polymer L2 NetCDF product"
+        Write-Host "      Add MODIS CLOUD_EDGE and POSTFILTER mask (polymer.v4.postprocess_modis)"
         Write-Host "  ${C_TEAL}postprocess_viirs${C_RESET} | viirs <file.nc> <dir_out> [options]"
-        Write-Host "      Add VIIRS CLOUD_EDGE cloud mask to a Polymer L2 NetCDF product"
+        Write-Host "      Add VIIRS CLOUD_EDGE cloud mask (polymer.v4.postprocess_viirs)"
         Write-Host "  ${C_TEAL}shell${C_RESET}"
         Write-Host "      Open an interactive bash shell inside the 'polymer' conda environment"
         Write-Host "  ${C_TEAL}exec${C_RESET} <command...>"
@@ -2363,6 +2371,59 @@ function Show-CliHelp {
 }
 
 function Invoke-CliPolymer {
+    param([string[]]$SubArgs = @())
+    $mappedArgs = @()
+    $posIdx = 0
+    $expectVal = $false
+    $expectDirOut = $false
+    $valFlags = @("--ext", "-j", "--multiprocessing", "--roi", "--chunks", "--if-exists", "-p", "--param")
+    foreach ($arg in $SubArgs) {
+        if ($expectDirOut) {
+            $m = Resolve-ContainerPath "output" $arg
+            if (-not $m) { $Script:LastCliExitCode = 1; return }
+            $mappedArgs += $m
+            $expectDirOut = $false
+            continue
+        }
+        if ($expectVal) {
+            $mappedArgs += $arg
+            $expectVal = $false
+            continue
+        }
+        if ($arg -eq "-o" -or $arg -eq "--dir-out") {
+            $mappedArgs += $arg
+            $expectDirOut = $true
+        } elseif ($arg.StartsWith("--dir-out=")) {
+            $rawDir = $arg.Substring("--dir-out=".Length)
+            $m = Resolve-ContainerPath "output" $rawDir
+            if (-not $m) { $Script:LastCliExitCode = 1; return }
+            $mappedArgs += "--dir-out=$m"
+        } elseif ($valFlags -contains $arg) {
+            $mappedArgs += $arg
+            $expectVal = $true
+        } elseif ($arg.StartsWith("-")) {
+            $mappedArgs += $arg
+        } else {
+            if ($posIdx -eq 0) {
+                $m = Resolve-ContainerPath "input" $arg
+                if (-not $m) { $Script:LastCliExitCode = 1; return }
+                $mappedArgs += $m
+            } elseif ($posIdx -eq 1) {
+                $m = Resolve-ContainerPath "output" $arg
+                if (-not $m) { $Script:LastCliExitCode = 1; return }
+                $mappedArgs += $m
+            } else {
+                $mappedArgs += $arg
+            }
+            $posIdx++
+        }
+    }
+    $pyCmd = "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])"
+    $cmd = @("micromamba", "run", "-n", "polymer", "python", "-c", $pyCmd) + $mappedArgs
+    Invoke-InContainer $cmd
+}
+
+function Invoke-CliPolymerV4 {
     param([string[]]$SubArgs = @())
     $mappedArgs = @()
     $posIdx = 0
@@ -2393,7 +2454,7 @@ function Invoke-CliPolymer {
             $posIdx++
         }
     }
-    $pyCmd = "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:])"
+    $pyCmd = "import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.v4.cli import main; _c.run_with_earthdata(main, sys.argv[1:])"
     $cmd = @("micromamba", "run", "-n", "polymer", "python", "-c", $pyCmd) + $mappedArgs
     Invoke-InContainer $cmd
 }
@@ -2452,16 +2513,22 @@ function Invoke-CliPostprocess {
     Invoke-InContainer $cmd
 }
 
+function Invoke-CliPostprocessOlci {
+    param([string[]]$SubArgs = @())
+    $valFlags = @("--size", "--kernel", "--datasets")
+    Invoke-CliPostprocess "polymer.postprocess_olci" $valFlags $SubArgs
+}
+
 function Invoke-CliPostprocessModis {
     param([string[]]$SubArgs = @())
     $valFlags = @("--thres_Rcloud", "--thres_Rcloud_std", "--kernel", "--dilate_l1_invalid", "--thres_postfilter_std", "--postfilter_kernel", "--datasets")
-    Invoke-CliPostprocess "polymer.postprocess_modis" $valFlags $SubArgs
+    Invoke-CliPostprocess "polymer.v4.postprocess_modis" $valFlags $SubArgs
 }
 
 function Invoke-CliPostprocessViirs {
     param([string[]]$SubArgs = @())
     $valFlags = @("--thres_Rcloud", "--thres_Rnir", "--thres_Rgli", "--thres_Rcloud_std", "--datasets")
-    Invoke-CliPostprocess "polymer.postprocess_viirs" $valFlags $SubArgs
+    Invoke-CliPostprocess "polymer.v4.postprocess_viirs" $valFlags $SubArgs
 }
 
 function Do-Cli {
@@ -2484,10 +2551,15 @@ function Do-Cli {
         "-h"        { Show-CliHelp }
         "--help"    { Show-CliHelp }
         "polymer"   { Invoke-CliPolymer $rest }
+        "polymer-v4" { Invoke-CliPolymerV4 $rest }
+        "polymer_v4" { Invoke-CliPolymerV4 $rest }
+        "v4"         { Invoke-CliPolymerV4 $rest }
         "get_auxdata" { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.get_auxdata") + $rest) }
         "auxdata"     { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.get_auxdata") + $rest) }
-        "ancillary_era5" { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.ancillary_era5") + $rest) }
-        "era5"           { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.ancillary_era5") + $rest) }
+        "ancillary_era5" { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.v4.ancillary_era5") + $rest) }
+        "era5"           { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.v4.ancillary_era5") + $rest) }
+        "postprocess_olci"  { Invoke-CliPostprocessOlci $rest }
+        "olci"              { Invoke-CliPostprocessOlci $rest }
         "postprocess_modis" { Invoke-CliPostprocessModis $rest }
         "modis"             { Invoke-CliPostprocessModis $rest }
         "postprocess_viirs" { Invoke-CliPostprocessViirs $rest }
@@ -2797,12 +2869,14 @@ function Draw-CliTui {
     $lines.Add("$C_TEAL$ml$bar$mr$C_RESET$clr")
 
     $items = @(
-        "1  $(Msg 'polymer (run L1 -> L2, v4 CLI)' 'polymer (elabora L1 -> L2, CLI v4)')",
-        "2  $(Msg 'polymer.get_auxdata (download auxdata)' 'polymer.get_auxdata (scarica dati aux)')",
-        "3  $(Msg 'polymer.ancillary_era5 (download ERA5)' 'polymer.ancillary_era5 (scarica ERA5)')",
-        "4  $(Msg 'polymer.postprocess_modis (MODIS cloud)' 'polymer.postprocess_modis (nubi MODIS)')",
-        "5  $(Msg 'polymer.postprocess_viirs (VIIRS cloud)' 'polymer.postprocess_viirs (nubi VIIRS)')",
-        "6  $(Msg 'Interactive shell (polymer env)' 'Shell interattiva (ambiente polymer)')",
+        "1  $(Msg 'polymer (run L1 -> L2, v5 CLI)' 'polymer (elabora L1 -> L2, CLI v5)')",
+        "2  $(Msg 'polymer-v4 (run L1 -> L2, legacy v4 CLI)' 'polymer-v4 (elabora L1 -> L2, CLI v4)')",
+        "3  $(Msg 'polymer.get_auxdata (download auxdata)' 'polymer.get_auxdata (scarica dati aux)')",
+        "4  $(Msg 'polymer.v4.ancillary_era5 (download ERA5)' 'polymer.v4.ancillary_era5 (scarica ERA5)')",
+        "5  $(Msg 'polymer.postprocess_olci (OLCI streak)' 'polymer.postprocess_olci (streak OLCI)')",
+        "6  $(Msg 'polymer.v4.postprocess_modis (MODIS)' 'polymer.v4.postprocess_modis (MODIS)')",
+        "7  $(Msg 'polymer.v4.postprocess_viirs (VIIRS)' 'polymer.v4.postprocess_viirs (VIIRS)')",
+        "8  $(Msg 'Interactive shell (polymer env)' 'Shell interattiva (ambiente polymer)')",
         "b  $(Msg 'Back to main menu' 'Torna al menu principale')"
     )
 
@@ -2825,7 +2899,7 @@ function Draw-CliTui {
     } else {
         $lines.Add($clr)
     }
-    $hint = Msg "Up/Down Move  |  Enter Run  |  1-6 Shortcut  |  b/Esc Back" "Su/Giu Muovi  |  Invio Esegui  |  1-6 Tasto rapido  |  b/Esc Indietro"
+    $hint = Msg "Up/Down Move  |  Enter Run  |  1-8 Shortcut  |  b/Esc Back" "Su/Giu Muovi  |  Invio Esegui  |  1-8 Tasto rapido  |  b/Esc Indietro"
     $lines.Add("  $C_DIM$hint$C_RESET$clr")
 
     $tail = if ($Script:UseAnsi) { "$ESC[J$ESC[?2026l" } else { "" }
@@ -2836,7 +2910,7 @@ function Draw-CliTui {
 function Invoke-CliWizardPolymer {
     $hostDirs = Resolve-HostDirs
     $hostIn = $hostDirs.Input.Replace("/", "\")
-    Write-Host "${C_BTEAL}$(Msg 'Official Polymer CLI (v4: run_atm_corr)' 'Polymer CLI ufficiale (v4: run_atm_corr)')${C_RESET}"
+    Write-Host "${C_BTEAL}$(Msg 'Official Polymer CLI (v5: run_polymer)' 'Polymer CLI ufficiale (v5: run_polymer)')${C_RESET}"
     Write-Host "${C_DIM}$(Msg 'Input folder:' 'Cartella Input:') $hostIn${C_RESET}"
     Write-Host ""
 
@@ -2895,6 +2969,82 @@ function Invoke-CliWizardPolymer {
         return
     }
 
+    $jobsOpt = Read-Host (Msg "Threads -j (0=single, -1=all cores, N=threads) [-1]" "Thread -j (0=singolo, -1=tutti i core, N=thread) [-1]")
+    if (-not $jobsOpt) { $jobsOpt = "-1" }
+
+    Write-Host ""
+    Write-Host "${C_TEAL}> polymer `"$mappedIn`" `"$mappedOut`" -j $jobsOpt --if-exists overwrite${C_RESET}"
+    Write-Host ""
+    Invoke-CliPolymer @($mappedIn, $mappedOut, "-j", $jobsOpt, "--if-exists", "overwrite")
+    if ($Script:LastCliExitCode -eq 0) {
+        $Script:TuiCliMsg = "v $(Msg 'polymer completed:' 'polymer completato:') $mappedOut"
+        $Script:TuiCliMsgKind = "ok"
+    } else {
+        $Script:TuiCliMsg = "x $(Msg 'polymer failed' 'polymer fallito')"
+        $Script:TuiCliMsgKind = "err"
+    }
+    Pause-Prompt
+}
+
+function Invoke-CliWizardPolymerV4 {
+    $hostDirs = Resolve-HostDirs
+    $hostIn = $hostDirs.Input.Replace("/", "\")
+    Write-Host "${C_BTEAL}$(Msg 'Legacy Polymer v4 CLI (polymer.v4.cli: run_atm_corr)' 'Polymer CLI legacy v4 (polymer.v4.cli: run_atm_corr)')${C_RESET}"
+    Write-Host "${C_DIM}$(Msg 'Input folder:' 'Cartella Input:') $hostIn${C_RESET}"
+    Write-Host ""
+
+    $products = @()
+    if (Test-Path $hostIn) {
+        Get-ChildItem -Path $hostIn -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            if (-not $_.Name.StartsWith(".") -and $_.Name -ne "README.md") {
+                $products += $_.Name
+            }
+        }
+    }
+
+    if ($products.Count -gt 0) {
+        Write-Host "${C_BOLD}$(Msg 'Available products in Input:' 'Prodotti disponibili in Input:')${C_RESET}"
+        for ($i = 0; $i -lt $products.Count; $i++) {
+            Write-Host ("  [{0}] {1}" -f ($i + 1), $products[$i])
+        }
+        Write-Host ""
+    }
+
+    $rawIn = Read-Host (Msg "Input product (number, name, or path; empty to cancel)" "Prodotto Input (numero, nome o percorso; vuoto per annullare)")
+    if (-not $rawIn) {
+        $Script:TuiCliMsg = Msg "Cancelled" "Operazione annullata"
+        $Script:TuiCliMsgKind = "info"
+        return
+    }
+    if ($products.Count -gt 0 -and $rawIn -match '^\d+$') {
+        $num = [int]$rawIn
+        if ($num -ge 1 -and $num -le $products.Count) {
+            $rawIn = $products[$num - 1]
+        }
+    }
+
+    $mappedIn = Resolve-ContainerPath "input" $rawIn
+    if (-not $mappedIn) {
+        Pause-Prompt
+        $Script:TuiCliMsg = "x $(Msg 'Invalid input path' 'Percorso input non valido')"
+        $Script:TuiCliMsgKind = "err"
+        return
+    }
+
+    $baseName = ($mappedIn.TrimEnd("/") -split "/")[-1]
+    $stem = $baseName -replace '\.(SEN3|SAFE|he5|hdf|h5|N1|nc|L1C|zip)$', ''
+    $defOut = "${stem}_polymer.nc"
+
+    $rawOut = Read-Host (Msg "Output file in /data/output/ [$defOut]" "File output in /data/output/ [$defOut]")
+    if (-not $rawOut) { $rawOut = $defOut }
+    $mappedOut = Resolve-ContainerPath "output" $rawOut
+    if (-not $mappedOut) {
+        Pause-Prompt
+        $Script:TuiCliMsg = "x $(Msg 'Invalid output path' 'Percorso output non valido')"
+        $Script:TuiCliMsgKind = "err"
+        return
+    }
+
     $fmt = Read-Host (Msg "Format [autodetect/hdf4/netcdf4] (autodetect)" "Formato [autodetect/hdf4/netcdf4] (autodetect)")
     if (-not $fmt) { $fmt = "autodetect" }
     if (@("autodetect", "hdf4", "netcdf4") -notcontains $fmt) {
@@ -2906,14 +3056,14 @@ function Invoke-CliWizardPolymer {
     }
 
     Write-Host ""
-    Write-Host "${C_TEAL}> polymer `"$mappedIn`" `"$mappedOut`" -fmt $fmt${C_RESET}"
+    Write-Host "${C_TEAL}> polymer-v4 `"$mappedIn`" `"$mappedOut`" -fmt $fmt${C_RESET}"
     Write-Host ""
-    Invoke-CliPolymer @($mappedIn, $mappedOut, "-fmt", $fmt)
+    Invoke-CliPolymerV4 @($mappedIn, $mappedOut, "-fmt", $fmt)
     if ($Script:LastCliExitCode -eq 0) {
-        $Script:TuiCliMsg = "v $(Msg 'polymer completed:' 'polymer completato:') $mappedOut"
+        $Script:TuiCliMsg = "v $(Msg 'polymer-v4 completed:' 'polymer-v4 completato:') $mappedOut"
         $Script:TuiCliMsgKind = "ok"
     } else {
-        $Script:TuiCliMsg = "x $(Msg 'polymer failed' 'polymer fallito')"
+        $Script:TuiCliMsg = "x $(Msg 'polymer-v4 failed' 'polymer-v4 fallito')"
         $Script:TuiCliMsgKind = "err"
     }
     Pause-Prompt
@@ -2942,7 +3092,7 @@ function Invoke-CliWizardAuxdata {
 }
 
 function Invoke-CliWizardEra5 {
-    Write-Host "${C_BTEAL}polymer.ancillary_era5${C_RESET}"
+    Write-Host "${C_BTEAL}polymer.v4.ancillary_era5${C_RESET}"
     Write-Host "${C_DIM}$(Msg 'Downloads Copernicus ERA5 files into /data/ancillary/ERA5.' 'Scarica i file Copernicus ERA5 in /data/ancillary/ERA5.')${C_RESET}"
     $cdsapirc = Join-Path $RepoRoot "data\config\.cdsapirc"
     if (-not (Test-Path $cdsapirc)) {
@@ -2985,9 +3135,9 @@ function Invoke-CliWizardEra5 {
     }
 
     Write-Host ""
-    Write-Host "${C_TEAL}> python -m polymer.ancillary_era5 $d0 $d1 --time_resolution $res${C_RESET}"
+    Write-Host "${C_TEAL}> python -m polymer.v4.ancillary_era5 $d0 $d1 --time_resolution $res${C_RESET}"
     Write-Host ""
-    Invoke-InContainer @("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.ancillary_era5", $d0, $d1, "--time_resolution", $res)
+    Invoke-InContainer @("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.v4.ancillary_era5", $d0, $d1, "--time_resolution", $res)
     if ($Script:LastCliExitCode -eq 0) {
         $Script:TuiCliMsg = "v $(Msg 'ancillary_era5 completed' 'ancillary_era5 completato')"
         $Script:TuiCliMsgKind = "ok"
@@ -3039,8 +3189,37 @@ function Select-CliOutputNcFile {
     return $rawFile
 }
 
+function Invoke-CliWizardOlci {
+    $rawFile = Select-CliOutputNcFile "polymer.postprocess_olci"
+    if (-not $rawFile) { return }
+
+    $rawDir = Read-Host (Msg "Output directory in /data/output/ [olci_post]" "Cartella output in /data/output/ [olci_post]")
+    if (-not $rawDir) { $rawDir = "olci_post" }
+
+    $extra = @()
+    $v = Read-Host (Msg "Optional --size [50 or none]" "Opzionale --size [50 o none]")
+    if ($v) { $extra += @("--size", $v) }
+    $v = Read-Host (Msg "Optional --kernel [auto, HxW, or none]" "Opzionale --kernel [auto, HxW o none]")
+    if ($v) { $extra += @("--kernel", $v) }
+    $v = Read-Host (Msg "Optional --datasets [comma-separated, Enter for all]" "Opzionale --datasets [separati da virgola, Invio per tutti]")
+    if ($v) { $extra += @("--datasets", $v) }
+    $v = Read-Host (Msg "Disable compression (--no-compress)? [y/N]" "Disabilitare compressione (--no-compress)? [s/N]")
+    if ($v -match "^(y|yes|s|si)$") { $extra += "--no-compress" }
+
+    Write-Host ""
+    Invoke-CliPostprocessOlci (@($rawFile, $rawDir) + $extra)
+    if ($Script:LastCliExitCode -eq 0) {
+        $Script:TuiCliMsg = "v $(Msg 'postprocess_olci completed' 'postprocess_olci completato')"
+        $Script:TuiCliMsgKind = "ok"
+    } else {
+        $Script:TuiCliMsg = "x $(Msg 'postprocess_olci failed' 'postprocess_olci fallito')"
+        $Script:TuiCliMsgKind = "err"
+    }
+    Pause-Prompt
+}
+
 function Invoke-CliWizardModis {
-    $rawFile = Select-CliOutputNcFile "polymer.postprocess_modis"
+    $rawFile = Select-CliOutputNcFile "polymer.v4.postprocess_modis"
     if (-not $rawFile) { return }
 
     $rawDir = Read-Host (Msg "Output directory in /data/output/ [modis_post]" "Cartella output in /data/output/ [modis_post]")
@@ -3077,7 +3256,7 @@ function Invoke-CliWizardModis {
 }
 
 function Invoke-CliWizardViirs {
-    $rawFile = Select-CliOutputNcFile "polymer.postprocess_viirs"
+    $rawFile = Select-CliOutputNcFile "polymer.v4.postprocess_viirs"
     if (-not $rawFile) { return }
 
     $rawDir = Read-Host (Msg "Output directory in /data/output/ [viirs_post]" "Cartella output in /data/output/ [viirs_post]")
@@ -3132,12 +3311,14 @@ function Invoke-CliTuiAction {
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
     switch ($Idx) {
         0 { Invoke-CliWizardPolymer }
-        1 { Invoke-CliWizardAuxdata }
-        2 { Invoke-CliWizardEra5 }
-        3 { Invoke-CliWizardModis }
-        4 { Invoke-CliWizardViirs }
-        5 { Invoke-CliWizardShell }
-        6 {
+        1 { Invoke-CliWizardPolymerV4 }
+        2 { Invoke-CliWizardAuxdata }
+        3 { Invoke-CliWizardEra5 }
+        4 { Invoke-CliWizardOlci }
+        5 { Invoke-CliWizardModis }
+        6 { Invoke-CliWizardViirs }
+        7 { Invoke-CliWizardShell }
+        8 {
             $Script:CliTuiShouldExit = $true
             return
         }
@@ -3148,7 +3329,7 @@ function Invoke-CliTuiAction {
 
 function Do-CliTui {
     $selected = 0
-    $count = 7
+    $count = 9
     $needDraw = $true
     $Script:TuiCliMsg = ""
     $Script:TuiCliMsgKind = "info"
@@ -3192,7 +3373,7 @@ function Do-CliTui {
             Invoke-CliTuiAction $selected
             if ($Script:CliTuiShouldExit) { break }
             Update-TuiStatus
-        } elseif ($ch -ge '1' -and $ch -le '6') {
+        } elseif ($ch -ge '1' -and $ch -le '8') {
             $idx = [int][string]$ch - 1
             $selected = $idx
             Invoke-CliTuiAction $idx

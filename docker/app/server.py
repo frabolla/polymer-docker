@@ -389,29 +389,46 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
 
     sensor_val = str(item.get("sensor") or "auto")
     api_val = str(item.get("api") or "auto")
-    eff_api = resolve_api({"input": input_path, "sensor": sensor_val, "api": api_val})
-    fmt_val = "netcdf4" if eff_api == "v5" else str(item.get("fmt") or "netcdf4")
-
     raw_output_name = str(item.get("output_name") or "")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_output_name):
         raise ValueError("Invalid output file name: control characters are not allowed.")
+    clean_output_name = safe_output_name(raw_output_name)
+    raw_fmt = str(item.get("fmt") or "netcdf4")
+    anc_val = str(item.get("ancillary") or "none")
+    ext_mask_val = str(item.get("external_mask_path") or "").strip()
+
+    eff_api = resolve_api(
+        {
+            "input": input_path,
+            "sensor": sensor_val,
+            "api": api_val,
+            "fmt": raw_fmt,
+            "output_name": clean_output_name,
+            "ancillary": anc_val,
+            "external_mask_path": ext_mask_val,
+            "custom_mask_regions": list(raw_regions),
+            "polymer_kwargs": pk,
+        }
+    )
+    fmt_val = "netcdf4" if eff_api == "v5" else raw_fmt
 
     return {
         "input": input_path,
         "sensor": sensor_val,
         "api": api_val,
         "output_dir": str(OUTPUT_DIR),
-        "output_name": safe_output_name(raw_output_name),
+        "output_name": clean_output_name,
         "fmt": fmt_val,
         "export_envi": bool(item.get("export_envi", False)),
+        "postprocess_olci": bool(item.get("postprocess_olci", False)),
         "resolution": str(item.get("resolution") or "60"),
-        "ancillary": str(item.get("ancillary") or "none"),
+        "ancillary": anc_val,
         "landmask": str(item.get("landmask") or "mask"),
         "process_land": bool(item.get("process_land", False)),
         "cloudmask_enabled": bool(item.get("cloudmask_enabled", True)),
         "gsw_threshold": gsw_thr,
         "gsw_agg": gsw_agg,
-        "external_mask_path": str(item.get("external_mask_path") or "").strip(),
+        "external_mask_path": ext_mask_val,
         "external_mask_var": str(item.get("external_mask_var") or "").strip(),
         "invert_external_mask": bool(item.get("invert_external_mask", False)),
         "custom_mask_mode": str(item.get("custom_mask_mode") or "exclude"),

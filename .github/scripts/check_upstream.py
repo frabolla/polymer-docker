@@ -45,7 +45,6 @@ DEFAULT_TARGET_REF = "HEAD"
 
 UPSTREAM_CORE_PATHS = (
     "polymer/",
-    "environment.yml",
     "pyproject.toml",
     "pixi.lock",
     "meson.build",
@@ -55,27 +54,34 @@ UPSTREAM_CORE_PATHS = (
 
 IMPACT_RULES: list[tuple[re.Pattern[str], list[str], str]] = [
     (
-        re.compile(r"^polymer/(params|main|main_v5|common|atm|level2.*)\.py$|^polymer/(water|polymer_minimizer)\.pyx$"),
+        re.compile(
+            r"^polymer/(params|main|common|atm|polymer_solver|uncertainties|mdb)\.py$"
+            r"|^polymer/v4/(main|level2.*)\.py$"
+            r"|^polymer/(water|polymer_minimizer|kmeans1d)\.pyx$"
+        ),
         [
             "docker/app/params_schema.py",
             "docker/app/polymer_job.py",
             "docker/app/i18n.py",
             "docker/app/static/app.js",
         ],
-        "Parametri, sensori v4/v5, flag L2, modelli atmosferici o preset",
+        "Parametri, sensori v5/v4, flag L2, modelli atmosferici o preset",
     ),
     (
-        re.compile(r"^polymer/level1.*\.py$"),
+        re.compile(r"^polymer/v4/level1.*\.py$|^polymer/sensors/.*\.py$"),
         [
             "docker/app/params_schema.py",
             "docker/app/setup_status.py",
             "docker/app/polymer_job.py",
             "docker/tests/test_synthetic_sensors.py",
         ],
-        "Reader Level-1, auto-rilevamento sensori e test sintetici",
+        "Reader Level-1, sensori personalizzati e test sintetici",
     ),
     (
-        re.compile(r"^polymer/(cli|get_auxdata|ancillary.*|postprocess_.*)\.py$"),
+        re.compile(
+            r"^polymer/(cli|get_auxdata|postprocess_.*)\.py$"
+            r"|^polymer/v4/(cli|ancillary.*|postprocess_.*)\.py$"
+        ),
         [
             "docker/app/aux_job.py",
             "docker/app/setup_status.py",
@@ -85,23 +91,30 @@ IMPACT_RULES: list[tuple[re.Pattern[str], list[str], str]] = [
         "CLI Polymer, download auxdata/ancillary o post-processing",
     ),
     (
-        re.compile(r"^(environment\.yml|pyproject\.toml|pixi\.lock|meson\.build|makefile)$"),
+        re.compile(r"^(pyproject\.toml|pixi\.lock|meson\.build|makefile)$"),
         [
             "docker/Dockerfile",
+            "docker/environment.amd64.yml",
             "docker/environment.arm64.yml",
-            "docker/conda-linux-aarch64.lock",
         ],
         "Dipendenze Python/Conda, pacchetti HYGEOS o compilazione Cython",
     ),
 ]
 
 HYGEOS_REPOS = ("core", "eoread", "eotools", "luts")
+HYGEOS_PYPI_PACKAGES = ("hygeos-core", "eoread", "eotools", "luts")
 
 CYTHON_DEF_RE = re.compile(
     r"^(?P<indent>[ \t]*)(?P<kind>cdef\s+class|class|cpdef|cdef|def)\s+(?P<rest>[^\n:]+):"
 )
 HYGEOS_SHA_RE = re.compile(
     r"github\.com/hygeos/(?P<repo>core|eoread|eotools|luts)(?:\.git)?[#@](?P<sha>[0-9a-fA-F]{7,40})"
+)
+HYGEOS_PYPI_SPEC_RE = re.compile(
+    r'["\'](?P<pkg>hygeos-core|eoread|eotools|luts)(?:\[[^\]]*\])?(?P<spec>[<>=!~][^"\']*)?["\']'
+)
+HYGEOS_PYPI_LOCK_RE = re.compile(
+    r"/(?P<pkg>hygeos_core|eoread|eotools|luts)-(?P<ver>[0-9][0-9A-Za-z._-]*?)-(?:py3|cp\d|none)"
 )
 
 
@@ -494,6 +507,29 @@ def extract_hygeos_pins(text: str | None) -> dict[str, str]:
     return pins
 
 
+def extract_hygeos_pypi_specs(text: str | None) -> dict[str, str]:
+    """Extract HYGEOS PyPI version specifiers (hygeos-core, eoread, eotools, luts) from pyproject.toml/Dockerfile."""
+    if not text:
+        return {}
+    specs: dict[str, str] = {}
+    for m in HYGEOS_PYPI_SPEC_RE.finditer(text):
+        pkg = m.group("pkg").lower()
+        spec = (m.group("spec") or "").strip()
+        specs[pkg] = spec or "*"
+    return specs
+
+
+def extract_hygeos_pypi_versions(text: str | None) -> dict[str, str]:
+    """Extract resolved HYGEOS PyPI wheel versions from pixi.lock."""
+    if not text:
+        return {}
+    versions: dict[str, str] = {}
+    for m in HYGEOS_PYPI_LOCK_RE.finditer(text):
+        pkg = m.group("pkg").lower().replace("_", "-")
+        versions[pkg] = m.group("ver")
+    return versions
+
+
 def _sha_matches(sha_a: str, sha_b: str) -> bool:
     """Return True when two hex commit SHAs match (supporting short/full SHA prefixes)."""
     a = sha_a.strip().lower()
@@ -677,10 +713,12 @@ def analyze_repository(
     upstream_changed_paths = {fc.path for fc in changed_files}
     overlapping_patches = sorted(set(local_upstream_patches) & upstream_changed_paths)
 
-    # Compare HYGEOS companion repo SHAs (pixi.lock vs docker/Dockerfile)
+    # Compare HYGEOS companion dependencies (git SHA pins or PyPI specs/versions)
     dockerfile_text = git_show_file(repo_dir, target_ref, "docker/Dockerfile")
     base_pixi_text = git_show_file(repo_dir, base_sha_full, "pixi.lock")
     upstream_pixi_text = git_show_file(repo_dir, upstream_ref, "pixi.lock")
+    base_pyproject_text = git_show_file(repo_dir, base_sha_full, "pyproject.toml")
+    upstream_pyproject_text = git_show_file(repo_dir, upstream_ref, "pyproject.toml")
 
     dockerfile_pins = extract_hygeos_pins(dockerfile_text)
     base_pixi_pins = extract_hygeos_pins(base_pixi_text)
@@ -701,10 +739,31 @@ def analyze_repository(
                 }
             )
 
+    dockerfile_pypi = extract_hygeos_pypi_specs(dockerfile_text)
+    base_pyproject_pypi = extract_hygeos_pypi_specs(base_pyproject_text)
+    upstream_pyproject_pypi = extract_hygeos_pypi_specs(upstream_pyproject_text)
+    upstream_lock_pypi = extract_hygeos_pypi_versions(upstream_pixi_text)
+
+    for pkg in HYGEOS_PYPI_PACKAGES:
+        up_spec = upstream_pyproject_pypi.get(pkg, "")
+        df_spec = dockerfile_pypi.get(pkg, "")
+        base_spec = base_pyproject_pypi.get(pkg, "")
+        lock_ver = upstream_lock_pypi.get(pkg, "")
+        if up_spec and df_spec != up_spec:
+            up_label = f"{up_spec} (lock {lock_ver})" if lock_ver else up_spec
+            hygeos_pin_diffs.append(
+                {
+                    "repo": pkg,
+                    "dockerfile_sha": df_spec or "n/a",
+                    "base_pixi_sha": base_spec or "n/a",
+                    "upstream_pixi_sha": up_label,
+                }
+            )
+
     dep_files_changed = [
         fc.path
         for fc in changed_files
-        if fc.path in ("environment.yml", "pyproject.toml", "pixi.lock", "meson.build", "makefile")
+        if fc.path in ("pyproject.toml", "pixi.lock", "meson.build", "makefile")
     ]
 
     version_text = git_show_file(repo_dir, target_ref, "VERSION")
@@ -838,25 +897,25 @@ def render_markdown_report(status: dict[str, Any]) -> str:
             lines.append("")
 
     # Dependencies & HYGEOS pins
-    lines.append("## 4. Dipendenze e repository HYGEOS (`pixi.lock` vs `docker/Dockerfile`)")
+    lines.append("## 4. Dipendenze e pacchetti HYGEOS (`pyproject.toml` / `pixi.lock` vs `docker/Dockerfile`)")
     if status["dep_files_changed"]:
         lines.append(
             f"- File build/dipendenze modificati su upstream: {', '.join(f'`{f}`' for f in status['dep_files_changed'])}"
         )
     else:
-        lines.append("- Nessun file di build/dipendenze (`environment.yml`, `pyproject.toml`, `pixi.lock`, `meson.build`, `makefile`) modificato su upstream.")
+        lines.append("- Nessun file di build/dipendenze (`pyproject.toml`, `pixi.lock`, `meson.build`, `makefile`) modificato su upstream.")
 
     if status["hygeos_pin_diffs"]:
-        lines.append("- **Disallineamento SHA HYGEOS rilevato**:")
+        lines.append("- **Disallineamento pacchetti HYGEOS rilevato**:")
         lines.append("")
-        lines.append("| Repo | `docker/Dockerfile` | `pixi.lock` (base) | `pixi.lock` (upstream) |")
+        lines.append("| Pacchetto / Repo | `docker/Dockerfile` | Base | Upstream |")
         lines.append("| :--- | :--- | :--- | :--- |")
         for pin in status["hygeos_pin_diffs"]:
             lines.append(
-                f"| `{pin['repo']}` | `{pin['dockerfile_sha'][:10]}` | `{pin['base_pixi_sha'][:10]}` | `{pin['upstream_pixi_sha'][:10]}` |"
+                f"| `{pin['repo']}` | `{pin['dockerfile_sha']}` | `{pin['base_pixi_sha']}` | `{pin['upstream_pixi_sha']}` |"
             )
     else:
-        lines.append("- I pin SHA di `core`, `eoread`, `eotools`, `luts` in `docker/Dockerfile` corrispondono a `pixi.lock` di upstream.")
+        lines.append("- Le versioni di `hygeos-core`, `eoread`, `eotools`, `luts` in `docker/Dockerfile` corrispondono a upstream.")
     lines.append("")
 
     # Impact map & local patches

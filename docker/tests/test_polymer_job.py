@@ -13,41 +13,66 @@ def test_resolve_sensor_autocorrects_prisma():
     assert pj.resolve_sensor(_cfg("whatever.nc", sensor="OLCI")) == "olci"
 
 
-def test_resolve_sensor_detects_pace_oci_and_hypso():
+def test_resolve_sensor_detects_v5_and_new_sensors():
     assert pj.resolve_sensor(_cfg("PACE_OCI.20240401T120000.L1B.nc")) == "pace_oci"
     assert pj.resolve_sensor(_cfg("pace_oci_test.nc")) == "pace_oci"
     assert pj.resolve_sensor(_cfg("HYPSO1_20240101_l1b.nc")) == "hypso"
     assert pj.resolve_sensor(_cfg("scene_hypso_capture.nc")) == "hypso"
+    assert pj.resolve_sensor(_cfg("ENMAP01-____L1B-DT0000001_20240101.ZIP")) == "enmap"
+    assert pj.resolve_sensor(_cfg("GC1SG1_202401010101A00000_L1B_SGLIQ_2000.h5")) == "sgli"
+    assert pj.resolve_sensor(_cfg("VE_VM01_VSC_L1VALD_SITE_20240101")) == "venus"
+    assert pj.resolve_sensor(_cfg("SEAHAWK1_HAWKEYE.20240101T100000.L1A.nc")) == "hawkeye"
 
 
 def test_resolve_api_routing():
+    # Polymer v5.0.0: 'auto' defaults to v5 for all supported sensors.
     assert pj.resolve_api(_cfg("PACE_OCI.20240401.nc")) == "v5"
     assert pj.resolve_api(_cfg("HYPSO1_scene.nc")) == "v5"
-    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI")) == "v4"
-    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", api="auto")) == "v4"
-    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", api="v5")) == "v5"
+    assert pj.resolve_api(_cfg("ENMAP01_L1B_scene")) == "v5"
+    assert pj.resolve_api(_cfg("GC1SG1_20240101_L1B.h5")) == "v5"
+    assert pj.resolve_api(_cfg("VE_VM01_VSC_L1VALD_SITE")) == "v5"
+    assert pj.resolve_api(_cfg("SEAHAWK1_HAWKEYE.L1A.nc")) == "v5"
+    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI")) == "v5"
+    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", api="auto")) == "v5"
+    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", api="v4")) == "v4"
+    assert pj.resolve_api(_cfg("S2A_MSIL1C_2024.SAFE", sensor="MSI")) == "v5"
+    # Automatic fallback to v4 for v4-only inputs/options:
+    assert pj.resolve_api(_cfg("extract.csv", sensor="OLCI")) == "v4"
+    assert pj.resolve_api(_cfg("subset_olci.nc", sensor="OLCI")) == "v4"
+    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", fmt="hdf4")) == "v4"
+    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", output_name="out.hdf")) == "v4"
+    assert pj.resolve_api(_cfg("S2A_MSIL1C.SAFE", sensor="MSI", ancillary="ECMWFT")) == "v4"
+    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", external_mask_path="m.npy")) == "v4"
+    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", custom_mask_regions=[{"sline": 0, "eline": 5}])) == "v4"
+    assert pj.resolve_api(_cfg("S3A_OL_1_EFR.SEN3", sensor="OLCI", polymer_kwargs={"v4_dataset_preset": "all"})) == "v4"
 
 
-def test_preflight_api_sensor_compatibility(tmp_path):
-    pace = tmp_path / "PACE_OCI_test.nc"
-    pace.write_bytes(b"x")
-    err_pace = pj._preflight({"input": str(pace), "sensor": "PACE_OCI", "api": "v4"})
-    assert err_pace and "v5" in err_pace
+def test_preflight_api_sensor_compatibility(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
 
-    hypso = tmp_path / "HYPSO_test.nc"
-    hypso.write_bytes(b"x")
-    err_hypso = pj._preflight({"input": str(hypso), "sensor": "HYPSO", "api": "v4"})
-    assert err_hypso and "v5" in err_hypso
+    for fname, sensor in (
+        ("PACE_OCI_test.nc", "PACE_OCI"),
+        ("HYPSO_test.nc", "HYPSO"),
+        ("ENMAP01_test", "ENMAP"),
+        ("GC1SG1_test.h5", "SGLI"),
+        ("VE_VM01_test", "VENUS"),
+        ("SEAHAWK1_HAWKEYE_test.nc", "HAWKEYE"),
+    ):
+        p = tmp_path / fname
+        p.write_bytes(b"x")
+        err = pj._preflight({"input": str(p), "sensor": sensor, "api": "v4"})
+        assert err and "v5" in err, sensor
+        assert pj._preflight({"input": str(p), "sensor": sensor, "api": "v5", "ancillary": "NASA"}) is None
 
+    # PRISMA and MSI are now supported in Polymer v5.0.0!
     prisma = tmp_path / "PRS_L1_STD_OFFL_test.he5"
     prisma.write_bytes(b"x")
-    err_prisma = pj._preflight({"input": str(prisma), "sensor": "PRISMA", "api": "v5"})
-    assert err_prisma and "OLCI, PACE OCI and HYPSO only" in err_prisma
+    assert pj._preflight({"input": str(prisma), "sensor": "PRISMA", "api": "v5", "ancillary": "NASA"}) is None
 
     msi = tmp_path / "S2A_MSIL1C.SAFE"
     msi.mkdir()
-    err_msi = pj._preflight({"input": str(msi), "sensor": "MSI", "api": "v5"})
-    assert err_msi and "OLCI, PACE OCI and HYPSO only" in err_msi
+    assert pj._preflight({"input": str(msi), "sensor": "MSI", "api": "v5", "ancillary": "NASA"}) is None
 
 
 def test_preflight_missing_input(tmp_path):
@@ -57,12 +82,14 @@ def test_preflight_missing_input(tmp_path):
 
 def test_preflight_prisma_missing_l2c(tmp_path, monkeypatch):
     monkeypatch.setattr(pj, "_has_meteo_credentials", lambda: True)
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")
     l1 = tmp_path / "PRS_L1_STD_OFFL_20210101_20210101_0001.he5"
     l1.write_bytes(b"x")
-    err = pj._preflight({"input": str(l1), "sensor": "auto"})
+    err = pj._preflight({"input": str(l1), "sensor": "auto", "api": "v4"})
     assert err and "L2C companion" in err
 
     (tmp_path / "PRS_L2C_STD_20210101_20210101_0001.he5").write_bytes(b"x")
+    assert pj._preflight({"input": str(l1), "sensor": "auto", "api": "v4"}) is None
     assert pj._preflight({"input": str(l1), "sensor": "auto"}) is None
 
 
@@ -164,6 +191,7 @@ def test_preflight_gsw_needs_dataset(tmp_path, monkeypatch):
     l1 = tmp_path / "scene.he5"
     l1.write_bytes(b"x")
     monkeypatch.setattr(pj, "GSW_DIR", tmp_path / "gsw")  # empty / missing is allowed (auto-downloaded)
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")
 
     assert pj._preflight({"input": str(l1), "sensor": "MSI", "landmask": "gsw"}) is None
 
@@ -177,7 +205,7 @@ def test_preflight_gsw_needs_dataset(tmp_path, monkeypatch):
 def test_preflight_gsw_rejected_for_unsupported_sensor(tmp_path):
     l1 = tmp_path / "A2004181.L1C"
     l1.write_bytes(b"x")
-    err = pj._preflight({"input": str(l1), "sensor": "MODIS", "landmask": "gsw"})
+    err = pj._preflight({"input": str(l1), "sensor": "MODIS", "api": "v4", "landmask": "gsw"})
     assert err and "does not support the GSW land mask" in err
 
 
@@ -392,7 +420,7 @@ def test_effective_v4_sensor_and_auto_gsw_preflight(tmp_path):
 
     modis = tmp_path / "A2004181.L1C"
     modis.write_bytes(b"x")
-    err = pj._preflight({"input": str(modis), "sensor": "auto", "landmask": "gsw"})
+    err = pj._preflight({"input": str(modis), "sensor": "auto", "api": "v4", "landmask": "gsw"})
     assert err and "does not support the GSW land mask" in err
 
 
@@ -425,12 +453,14 @@ def test_build_level1_applies_landmask_when_sensor_auto(monkeypatch):
         def __init__(self, src, **kwargs):
             calls.append((src, kwargs))
 
-    mod_l1 = types.ModuleType("polymer.level1")
+    mod_l1 = types.ModuleType("polymer.v4.level1")
     mod_l1.Level1 = object
-    mod_olci = types.ModuleType("polymer.level1_olci")
+    mod_olci = types.ModuleType("polymer.v4.level1_olci")
     mod_olci.Level1_OLCI = DummyOLCI
-    monkeypatch.setitem(sys.modules, "polymer.level1", mod_l1)
-    monkeypatch.setitem(sys.modules, "polymer.level1_olci", mod_olci)
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.v4", types.ModuleType("polymer.v4"))
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1", mod_l1)
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1_olci", mod_olci)
 
     pj.build_level1({
         "input": "/data/input/S3A_OL_1_EFR.SEN3",
@@ -484,14 +514,16 @@ def test_run_opens_level1_only_once_for_blocks_and_regions(tmp_path, monkeypatch
         filename = str(tmp_path / "out.nc")
 
     captured_pk = {}
-    mod_main = types.ModuleType("polymer.main")
+    mod_main = types.ModuleType("polymer.v4.main")
 
     def fake_run_atm_corr(l1, l2, **pk):
         captured_pk.update(pk)
         return l2
 
     mod_main.run_atm_corr = fake_run_atm_corr
-    monkeypatch.setitem(sys.modules, "polymer.main", mod_main)
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.v4", types.ModuleType("polymer.v4"))
+    monkeypatch.setitem(sys.modules, "polymer.v4.main", mod_main)
     monkeypatch.setattr(pj, "build_level1", fake_build_level1)
     monkeypatch.setattr(pj, "build_level2", lambda cfg: DummyL2())
 
@@ -612,14 +644,15 @@ def test_preflight_v5_named_outputs_validation(tmp_path, monkeypatch):
     }) is None
 
     captured = {}
-    mod_v5 = types.ModuleType("polymer.main_v5")
+    mod_v5 = types.ModuleType("polymer.main")
 
     def fake_run_polymer(inp, **kw):
         captured.update(kw)
         return tmp_path / "out.nc"
 
     mod_v5.run_polymer = fake_run_polymer
-    monkeypatch.setitem(sys.modules, "polymer.main_v5", mod_v5)
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.main", mod_v5)
     monkeypatch.setattr(pj, "_v5_level1_input", lambda cfg, chunks=None: cfg["input"])
     pj._run_v5(
         {
@@ -632,6 +665,7 @@ def test_preflight_v5_named_outputs_validation(tmp_path, monkeypatch):
     )
     assert captured["outputs"] == "named"
     assert captured["outputs_names"] == ["rho_w", "flags"]
+    assert captured["split_bands"] is None
 
 
 def test_load_external_mask_h5_nested_dataset(tmp_path, monkeypatch):
@@ -847,7 +881,7 @@ def test_run_lazy_level1_wrapper_single_open_and_autocrop(tmp_path, monkeypatch)
             pass
 
     captured = {}
-    mod_main = types.ModuleType("polymer.main")
+    mod_main = types.ModuleType("polymer.v4.main")
 
     def fake_run_atm_corr(l1_arg, l2_arg, **pk):
         captured["l1_arg"] = l1_arg
@@ -855,7 +889,9 @@ def test_run_lazy_level1_wrapper_single_open_and_autocrop(tmp_path, monkeypatch)
         return l2_arg
 
     mod_main.run_atm_corr = fake_run_atm_corr
-    monkeypatch.setitem(sys.modules, "polymer.main", mod_main)
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.v4", types.ModuleType("polymer.v4"))
+    monkeypatch.setitem(sys.modules, "polymer.v4.main", mod_main)
     monkeypatch.setattr(pj, "build_level1", lambda cfg: LazyWrapper())
     monkeypatch.setattr(pj, "build_level2", lambda cfg: types.SimpleNamespace(filename=str(tmp_path / "out.nc")))
 
@@ -914,7 +950,7 @@ def test_build_ancillary_ecmwft_and_preflight(tmp_path, monkeypatch):
     }) is None
 
     res = pj.inspect_job_preflight({
-        "input": str(msi), "sensor": "MSI", "ancillary": "none",
+        "input": str(msi), "sensor": "MSI", "api": "v4", "ancillary": "none",
     })
     assert any("NASA Earthdata fallback" in w for w in res["warnings"])
 
@@ -929,16 +965,18 @@ def test_build_level1_altitude_forwarding(tmp_path, monkeypatch):
         def __init__(self, src, **kwargs):
             calls.append((src, kwargs))
 
-    mod_olci = types.ModuleType("polymer.level1_olci")
+    mod_olci = types.ModuleType("polymer.v4.level1_olci")
     mod_olci.Level1_OLCI = DummyReader
-    mod_prisma = types.ModuleType("polymer.level1_prisma")
+    mod_prisma = types.ModuleType("polymer.v4.level1_prisma")
     mod_prisma.Level1_PRISMA = DummyReader
-    mod_hico = types.ModuleType("polymer.level1_hico")
+    mod_hico = types.ModuleType("polymer.v4.level1_hico")
     mod_hico.Level1_HICO = DummyReader
-    monkeypatch.setitem(sys.modules, "polymer.level1_olci", mod_olci)
-    monkeypatch.setitem(sys.modules, "polymer.level1_prisma", mod_prisma)
-    monkeypatch.setitem(sys.modules, "polymer.level1_hico", mod_hico)
-    monkeypatch.setitem(sys.modules, "polymer.level1", types.SimpleNamespace(Level1=object))
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.v4", types.ModuleType("polymer.v4"))
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1_olci", mod_olci)
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1_prisma", mod_prisma)
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1_hico", mod_hico)
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1", types.SimpleNamespace(Level1=object))
 
     pj.build_level1({
         "input": "/data/input/S3A_OL_1.SEN3",
@@ -1000,9 +1038,11 @@ def test_csv_and_snap_netcdf_dispatch_and_preflight(tmp_path, monkeypatch):
         def __init__(self, src, **kwargs):
             calls.append((src, kwargs))
 
-    monkeypatch.setitem(sys.modules, "polymer.level1", types.SimpleNamespace(Level1=object))
-    monkeypatch.setitem(sys.modules, "polymer.level1_ascii", types.SimpleNamespace(Level1_ASCII=DummyL1))
-    monkeypatch.setitem(sys.modules, "polymer.level1_netcdf", types.SimpleNamespace(Level1_NETCDF=DummyL1))
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.v4", types.ModuleType("polymer.v4"))
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1", types.SimpleNamespace(Level1=object))
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1_ascii", types.SimpleNamespace(Level1_ASCII=DummyL1))
+    monkeypatch.setitem(sys.modules, "polymer.v4.level1_netcdf", types.SimpleNamespace(Level1_NETCDF=DummyL1))
     monkeypatch.setitem(sys.modules, "polymer.params", types.SimpleNamespace(dir_static=tmp_path / "static"))
 
     pj.build_level1({"input": str(csv_file), "sensor": "MERIS", "ancillary": "none"})
@@ -1035,7 +1075,9 @@ def test_build_level2_datasets_compress_and_run_pops_ui_keys(tmp_path, monkeypat
         ancillary_datasets=["ozone"],
         uncertainty_datasets=["logchl_unc", "rho_w_unc"],
     )
-    monkeypatch.setitem(sys.modules, "polymer.level2", mod_l2)
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.v4", types.ModuleType("polymer.v4"))
+    monkeypatch.setitem(sys.modules, "polymer.v4.level2", mod_l2)
 
     pj.build_level2({"fmt": "netcdf4", "output_dir": str(tmp_path)})
     assert "datasets" not in l2_calls[-1]
@@ -1084,7 +1126,7 @@ def test_build_level2_datasets_compress_and_run_pops_ui_keys(tmp_path, monkeypat
 
     monkeypatch.setattr(pj, "build_level1", lambda cfg: DummyL1())
     monkeypatch.setitem(
-        sys.modules, "polymer.main",
+        sys.modules, "polymer.v4.main",
         types.SimpleNamespace(run_atm_corr=lambda l1, l2, **pk: captured_pk.update(pk) or l2),
     )
     rc = pj.run(types.SimpleNamespace(config=str(cfg_path), run_id="r_ds", result=str(res_path)))
@@ -1115,28 +1157,42 @@ def test_v5_era5_preflight_token_warning_and_auto_ancillary(tmp_path, monkeypatc
     pace.write_bytes(b"x")
     monkeypatch.setattr(pj, "_has_cds_credentials", lambda: True)
     monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: False)
-    monkeypatch.setattr(pj, "_v5_era5_supported", lambda: False)
 
-    err = pj._preflight({"input": str(pace), "sensor": "PACE_OCI", "api": "v5", "ancillary": "ERA5"})
-    assert err and "ERA5" in err
+    # Polymer v5.0.0 natively supports Copernicus ERA5 via eoread.ancillary.era5.ERA5!
+    assert pj._preflight({"input": str(pace), "sensor": "PACE_OCI", "api": "v5", "ancillary": "ERA5"}) is None
+
+    mod_era5 = types.ModuleType("eoread.ancillary.era5")
+    mod_era5.ERA5 = lambda: "era5_obj"
+    mod_nasa = types.ModuleType("eoread.ancillary.nasa")
+    mod_nasa.Ancillary_NASA = lambda: "nasa_obj"
+    monkeypatch.setitem(sys.modules, "eoread", types.ModuleType("eoread"))
+    monkeypatch.setitem(sys.modules, "eoread.ancillary", types.ModuleType("eoread.ancillary"))
+    monkeypatch.setitem(sys.modules, "eoread.ancillary.era5", mod_era5)
+    monkeypatch.setitem(sys.modules, "eoread.ancillary.nasa", mod_nasa)
+    assert pj.build_v5_ancillary("ERA5") == "era5_obj"
+    assert pj.build_v5_ancillary("NASA") == "nasa_obj"
 
     monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
     monkeypatch.setattr(pj.cred, "read_earthdata", lambda migrate=False: {"mode": "token", "token": "t"})
     pf = pj.inspect_job_preflight({"input": str(pace), "sensor": "PACE_OCI", "api": "v5", "ancillary": "NASA"})
     assert any("Bearer" in w for w in pf["warnings"])
+    # Cloudmask disabling is supported in v5.0.0 (no obsolete warning).
+    pf_nc = pj.inspect_job_preflight({"input": str(pace), "sensor": "PACE_OCI", "api": "v5", "ancillary": "NASA", "cloudmask_enabled": False})
+    assert not any("ignores disabling cloud mask" in w for w in pf_nc["warnings"])
 
     captured = {}
-    mod_v5 = types.ModuleType("polymer.main_v5")
+    mod_v5 = types.ModuleType("polymer.main")
     mod_v5.run_polymer = lambda inp, **kw: (captured.update(kw) or tmp_path / "out.nc")
-    monkeypatch.setitem(sys.modules, "polymer.main_v5", mod_v5)
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.main", mod_v5)
     monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
     monkeypatch.setattr(pj, "_v5_level1_input", lambda cfg, chunks=None: cfg["input"])
     pj._run_v5({"input": str(pace), "output_dir": str(tmp_path), "ancillary": "auto"}, {})
     assert "ancillary" in captured and captured["ancillary"] is None
 
 
-def test_preflight_v5_requires_meteo_ancillary(tmp_path, monkeypatch):
-    """v5 has no built-in climatologies: 'none' (or 'auto' with no account) fails."""
+def test_preflight_v5_requires_meteo_ancillary_except_olci_meris(tmp_path, monkeypatch):
+    """In v5.0.0, only OLCI and MERIS have embedded meteo; other sensors need NASA or ERA5."""
     pace = tmp_path / "PACE_OCI.20260827T095703.L1B.V3.nc"
     pace.write_bytes(b"x")
     base = {"input": str(pace), "sensor": "PACE_OCI", "api": "v5"}
@@ -1144,7 +1200,15 @@ def test_preflight_v5_requires_meteo_ancillary(tmp_path, monkeypatch):
     monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
     for kind in ("none", "auto"):
         err = pj._preflight({**base, "ancillary": kind})
-        assert err and "climatologies" in err and "NASA" in err, kind
+        assert err and "NASA" in err and "ERA5" in err, kind
+
+    # OLCI and MERIS embed meteo in Level-1, so ancillary="none" is valid in v5.
+    olci = tmp_path / "S3A_OL_1_EFR.SEN3"
+    olci.mkdir()
+    assert pj._preflight({"input": str(olci), "sensor": "OLCI", "api": "v5", "ancillary": "none"}) is None
+    meris = tmp_path / "MER_RR__1P.N1"
+    meris.write_bytes(b"x")
+    assert pj._preflight({"input": str(meris), "sensor": "MERIS", "api": "v5", "ancillary": "none"}) is None
 
     monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")
     monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
@@ -1152,8 +1216,8 @@ def test_preflight_v5_requires_meteo_ancillary(tmp_path, monkeypatch):
     assert pj._preflight({**base, "ancillary": "NASA"}) is None
 
 
-def test_v5_pace_and_hypso_opened_with_explicit_eoread_reader(tmp_path, monkeypatch):
-    """eoread's autodetect cannot read real PACE/HYPSO names: use their readers."""
+def test_v5_readers_msi_resolution_nasa_l1c_enmap_rod_and_split_bands(tmp_path, monkeypatch):
+    """v5.0.0 passes MSI resolution via level1_kwargs, opens NASA L1C & EnMAP, supports rod_version & split_bands=None."""
     import sys
     import types
     from pathlib import Path
@@ -1166,70 +1230,75 @@ def test_v5_pace_and_hypso_opened_with_explicit_eoread_reader(tmp_path, monkeypa
             return f"dataset:{name}"
         return reader
 
-    mod_pace = types.ModuleType("eoread.pace")
-    mod_pace.Level1B_PACE_OCI = fake_reader("pace")
-    mod_hypso = types.ModuleType("eoread.hypso")
-    mod_hypso.Level1_HYPSO = fake_reader("hypso")
+    mod_nasa = types.ModuleType("eoread.readers.nasa")
+    mod_nasa.Level1_NASA = fake_reader("nasa")
+    mod_enmap = types.ModuleType("polymer.sensors.enmap")
+    mod_enmap.Level1B_EnMAP = fake_reader("enmap")
     monkeypatch.setitem(sys.modules, "eoread", types.ModuleType("eoread"))
-    monkeypatch.setitem(sys.modules, "eoread.pace", mod_pace)
-    monkeypatch.setitem(sys.modules, "eoread.hypso", mod_hypso)
+    monkeypatch.setitem(sys.modules, "eoread.readers", types.ModuleType("eoread.readers"))
+    monkeypatch.setitem(sys.modules, "eoread.readers.nasa", mod_nasa)
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.sensors", types.ModuleType("polymer.sensors"))
+    monkeypatch.setitem(sys.modules, "polymer.sensors.enmap", mod_enmap)
 
     captured = []
     kwargs_seen = []
-    mod_v5 = types.ModuleType("polymer.main_v5")
+    mod_v5 = types.ModuleType("polymer.main")
     mod_v5.run_polymer = lambda inp, **kw: (
         captured.append(inp) or kwargs_seen.append(kw) or tmp_path / "out.nc"
     )
-    monkeypatch.setitem(sys.modules, "polymer.main_v5", mod_v5)
+    monkeypatch.setitem(sys.modules, "polymer.main", mod_v5)
     monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: None)
-    monkeypatch.setattr(pj, "_pace_v5_compat", lambda ds: ds)
 
-    pace = tmp_path / "PACE_OCI.20260827T095703.L1B.V3.nc"
-    olci = tmp_path / "S3A_OL_1_EFR____20240101T100000_20240101T100300_20240101T120000_0179_100_100_2160_PS1_O_NR_003.SEN3"
-    hypso = tmp_path / "frame-l1a.h5"
-    base = {"output_dir": str(tmp_path), "ancillary": "auto"}
+    msi = tmp_path / "S2A_MSIL1C_2024.SAFE"
+    modis = tmp_path / "A2008106124500.L1C"
+    enmap = tmp_path / "ENMAP01-____L1B-DT00001"
+    olci = tmp_path / "S3A_OL_1_EFR.SEN3"
+    base = {"output_dir": str(tmp_path), "ancillary": "none"}
 
-    pj._run_v5({**base, "input": str(pace), "sensor": "auto"}, {})
-    pj._run_v5({**base, "input": str(hypso), "sensor": "HYPSO",
-                "v5_kwargs": {"chunks": 256}}, {})
+    pj._run_v5({**base, "input": str(msi), "sensor": "MSI", "resolution": "20"}, {"rod_version": "5"})
+    pj._run_v5({**base, "input": str(modis), "sensor": "MODIS", "v5_kwargs": {"chunks": 256, "split_bands": "true"}}, {})
+    pj._run_v5({**base, "input": str(enmap), "sensor": "ENMAP", "v5_kwargs": {"split_bands": "false"}}, {})
     pj._run_v5({**base, "input": str(olci), "sensor": "OLCI"}, {})
 
     assert opened == [
-        ("pace", pace.name, {}),
-        ("hypso", hypso.name, {"chunks": 256}),
+        ("nasa", modis.name, {"chunks": 256}),
+        ("enmap", enmap.name, {}),
     ]
-    assert captured[:2] == ["dataset:pace", "dataset:hypso"]
-    assert captured[2] == olci
-    # OCI/HYPSO defaults lack bands_l1; OLCI keeps its own.
-    assert kwargs_seen[0]["bands_l1"] is None
-    assert kwargs_seen[1]["bands_l1"] is None
-    assert "bands_l1" not in kwargs_seen[2]
+    assert captured == [msi, "dataset:nasa", "dataset:enmap", olci]
+    assert kwargs_seen[0]["level1_kwargs"] == {"resolution": 20}
+    assert kwargs_seen[0]["rod_version"] == 5
+    assert kwargs_seen[0]["split_bands"] is None
+    assert kwargs_seen[1]["split_bands"] is True
+    assert kwargs_seen[2]["split_bands"] is False
+    assert kwargs_seen[3]["split_bands"] is None
 
 
-def test_pace_v5_compat_sorts_integer_bands_and_names_altitude():
-    import pytest
+def test_optional_postprocess_olci(tmp_path, monkeypatch):
+    import sys
+    import types
+    from pathlib import Path
 
-    xr = pytest.importorskip("xarray")
-    np = pytest.importorskip("numpy")
+    out_nc = tmp_path / "S3A_OL_1_EFR.polymer.nc"
+    out_nc.write_bytes(b"before")
+    called = []
 
-    bands = ["1038", "400", "865"]
-    ds = xr.Dataset(
-        {
-            "Rtoa": (("bands", "y"), np.arange(6, dtype="float32").reshape(3, 2)),
-            "height": (("y",), np.array([0.0, 5.0], dtype="float32")),
-            "water": (("y",), np.array([1.0, 0.0], dtype="float32")),
-        },
-        coords={"bands": bands},
-    )
-    out = pj._pace_v5_compat(ds)
+    def fake_olci_postprocess(filename, dir_out):
+        called.append((Path(filename).name, Path(dir_out)))
+        (Path(dir_out) / Path(filename).name).write_bytes(b"after-streak-cloud-edge")
 
-    assert out["bands"].dtype.kind == "i"
-    assert list(out["bands"].values) == [400, 865, 1038]
-    assert list(out["Rtoa"].sel(bands=400).values) == [2.0, 3.0]
-    assert "altitude" in out and "height" not in out
-    # FlagsReader_PACE: LAND = ~water must work and mark the 0 pixel as land
-    assert out["water"].dtype == bool
-    assert list((~out["water"]).values) == [False, True]
+    mod_pp = types.ModuleType("polymer.postprocess_olci")
+    mod_pp.olci_postprocess = fake_olci_postprocess
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.postprocess_olci", mod_pp)
+
+    assert pj._maybe_postprocess_olci({"input": "/data/input/S3A_OL_1_EFR.SEN3", "sensor": "OLCI", "postprocess_olci": True}, str(out_nc)) is True
+    assert len(called) == 1
+    assert out_nc.read_bytes() == b"after-streak-cloud-edge"
+
+    # Skips non-OLCI and disabled flag cleanly.
+    assert pj._maybe_postprocess_olci({"input": "/data/input/S2A.SAFE", "sensor": "MSI", "postprocess_olci": True}, str(out_nc)) is False
+    assert pj._maybe_postprocess_olci({"input": "/data/input/S3A_OL_1_EFR.SEN3", "sensor": "OLCI", "postprocess_olci": False}, str(out_nc)) is False
 
 
 def test_optional_envi_export_records_result_and_tolerates_failure(tmp_path, monkeypatch):
@@ -1429,7 +1498,7 @@ def test_safemove_handles_spaces_and_shell_metacharacters(tmp_path, monkeypatch)
     monkeypatch.setitem(sys.modules, "scipy.ndimage", fake_ndimage)
     monkeypatch.setitem(sys.modules, "scipy.interpolate", fake_interp)
 
-    utils_path = Path(__file__).resolve().parents[2] / "polymer" / "utils.py"
+    utils_path = Path(__file__).resolve().parents[2] / "polymer" / "v4" / "utils.py"
     spec = importlib.util.spec_from_file_location("_polymer_utils_test", utils_path)
     mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -1476,7 +1545,9 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
         ancillary_datasets=["ozone"],
         uncertainty_datasets=["logchl_unc", "logfb_unc", "rho_w_unc"],
     )
-    monkeypatch.setitem(sys.modules, "polymer.level2", mod_l2)
+    monkeypatch.setitem(sys.modules, "polymer", types.ModuleType("polymer"))
+    monkeypatch.setitem(sys.modules, "polymer.v4", types.ModuleType("polymer.v4"))
+    monkeypatch.setitem(sys.modules, "polymer.v4.level2", mod_l2)
 
     # Preset "all" without uncertainties=1 must NOT request uncertainty datasets (would crash Level2.write).
     ds_all_no_unc = pj.resolve_v4_datasets({
@@ -1496,12 +1567,13 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
 
     monkeypatch.setattr(pj, "_dir_free_mb", lambda _p: 50_000.0)
 
-    # uncertainties=1 allowed on native OLCI .SEN3 and MSI .SAFE.
+    # uncertainties=1 allowed on native OLCI .SEN3 and MSI .SAFE in v4.
     olci = tmp_path / "S3A_OL_1_EFR.SEN3"
     olci.mkdir()
     assert pj._preflight({
         "input": str(olci),
         "sensor": "OLCI",
+        "api": "v4",
         "output_dir": str(tmp_path),
         "ancillary": "none",
         "polymer_kwargs": {"uncertainties": 1},
@@ -1512,6 +1584,7 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
     assert pj._preflight({
         "input": str(msi),
         "sensor": "MSI",
+        "api": "v4",
         "output_dir": str(tmp_path),
         "ancillary": "ECMWFT",
         "polymer_kwargs": {"uncertainties": 1},
@@ -1523,6 +1596,7 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
     err_meris = pj._preflight({
         "input": str(meris),
         "sensor": "MERIS",
+        "api": "v4",
         "output_dir": str(tmp_path),
         "ancillary": "none",
         "polymer_kwargs": {"uncertainties": 1},
@@ -1555,16 +1629,18 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
     err_exp_unc = pj._preflight({
         "input": str(olci),
         "sensor": "OLCI",
+        "api": "v4",
         "output_dir": str(tmp_path),
         "ancillary": "none",
         "polymer_kwargs": {"datasets": ["latitude", "logchl_unc"]},
     })
     assert err_exp_unc and "uncertainties=1" in err_exp_unc
 
-    # partial>=1 requires explicit pre-optimization datasets.
+    # partial>=1 requires explicit pre-optimization datasets in v4.
     err_partial_default = pj._preflight({
         "input": str(olci),
         "sensor": "OLCI",
+        "api": "v4",
         "output_dir": str(tmp_path),
         "ancillary": "none",
         "polymer_kwargs": {"partial": 1},
@@ -1574,6 +1650,7 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
     err_partial_opt = pj._preflight({
         "input": str(olci),
         "sensor": "OLCI",
+        "api": "v4",
         "output_dir": str(tmp_path),
         "ancillary": "none",
         "polymer_kwargs": {"partial": 1, "datasets": ["latitude", "Rw443"]},
@@ -1583,6 +1660,7 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
     assert pj._preflight({
         "input": str(olci),
         "sensor": "OLCI",
+        "api": "v4",
         "output_dir": str(tmp_path),
         "ancillary": "none",
         "polymer_kwargs": {"partial": 1, "datasets": ["latitude", "longitude", "bitmask", "Rtoa"]},

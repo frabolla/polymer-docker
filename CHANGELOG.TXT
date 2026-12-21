@@ -6,6 +6,60 @@
                            #####################
 
 
+v5.0.0
+------
+
+Release date: 2026-12-11
+
+* Polymer v5 is the default processing chain:
+    * polymer.main_v5 is renamed polymer.main (run_polymer)
+    * the polymer command (and `python -m polymer`) runs v5, with options for
+      the output directory, region of interest, multiprocessing and processing
+      parameters (-p key=value)
+    * the script polymer_cli.py is removed: use the polymer command, or
+      `python -m polymer`
+    * readers: eoread (v2); processing based on hygeos-core and eotools
+      (blockwise processing with dask ; generic Rayleigh and gaseous
+      correction from eotools)
+* Polymer v4 is moved to the polymer.v4 subpackage (polymer.v4.main,
+  polymer.v4.level1, polymer.v4.level2...). Its command line interface is
+  available as `python -m polymer.v4.cli`
+* Sensors support in v5: MERIS (N1 and SAFE), OLCI, MSI, OLI (Landsat 8 and
+  9), MODIS, SeaWiFS, VIIRS (SNPP, JPSS-1, JPSS-2), PACE OCI, HICO, PRISMA,
+  SGLI, VENUS, HawkEye, EnMAP
+* Auxiliary data: the files required by v5 are downloaded on first use;
+  `python -m polymer.get_auxdata` downloads all the missing files (v5 and v4).
+  The data directories default to $DIR_STATIC and $DIR_ANCILLARY
+  ($DIR_DATA/static and $DIR_DATA/ancillary, or data/ in the current
+  directory), consistently with eoread and eotools
+* Installation: released versions from conda-forge or from
+  the source code with pixi or conda (environment.yml is removed)
+* Dependencies: released versions of hygeos-core (>= 2.0.2), eoread (2.x, >= 2.0.0)
+  and eotools (1.x, >= 1.0.1), from PyPI (the `git` extra is removed);
+  numpy >= 2. The versions of the dependencies are checked at import
+* Fix the CLUT cython error on Windows
+* v5.0 algorithm reproduces the results of v4. With the default parameters, compared to v4:
+    * unchanged: MERIS (N1 and SAFE), MODIS, VIIRS (SNPP, JPSS-1, JPSS-2),
+      SeaWiFS, OLI (Landsat 8)
+    * changed:
+        * OLCI: altitude from the Level1 product (v4: zero altitude), which
+          affects only the waters above sea level (inland waters)
+        * MSI: land mask from the Global Surface Water dataset by default (v4:
+          optional), using its newer release (v1.4, 2021)
+        * OLI (Landsat 9): Landsat 9 OLI-2 spectral response (v4: Landsat 8)
+        * HICO and PRISMA: solar irradiance integrated over the spectral
+          response of each band (v4: fixed tables); O3 and NO2 absorption
+          computed at the central wavelengths (v4: SeaDAS tables)
+    * new in v5: PACE OCI, SGLI, VENUS, HawkEye, EnMAP
+    * Rayleigh optical depth: the formula of v4 is used by default
+      (rod_version=4). The corrected Bodhaine et al. (1999) formula, 0.17%
+      higher, is available with rod_version=5 (will be default in v5.1).
+      This change is mostly compensated by Polymer, so its impact is very
+      small: for OLCI at 412 nm (rho_w ~ 0.008), rho_w changes by 6e-5 per
+      pixel (median absolute difference), as noise (solver convergence)
+
+
+
 v4.18
 -----
 

@@ -203,7 +203,7 @@ def test_licence_gate_then_overview(page):
     assert "Version" not in page.locator(".nav-brand .nav-sub").inner_text()
     nav_ver = page.locator(".nav-foot .nav-version").inner_text()
     assert "Polymer-GUI v0.2.0" in nav_ver
-    assert "Polymer v4.18" in nav_ver
+    assert "Polymer v5.0.0" in nav_ver
     page.wait_for_selector(".nav-foot .nav-update-pill")
     assert "Update v0.3.0" in page.locator(".nav-foot .nav-update-pill").inner_text()
     assert page.locator(".update-banner").count() == 1

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from datetime import datetime
+import importlib.util
 from pathlib import Path
 import sys
 
@@ -29,7 +30,21 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))
 
 import polymer_job
-from polymer.level1 import Level1
+
+
+def _load_v4_level1_class():
+    """Load polymer/v4/level1.py directly without triggering polymer/__init__.py check_dependencies()."""
+    spec = importlib.util.spec_from_file_location(
+        "_polymer_v4_level1_standalone",
+        REPO_ROOT / "polymer" / "v4" / "level1.py",
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.Level1
+
+
+Level1 = _load_v4_level1_class()
 
 
 # ---------------------------------------------------------------------------
@@ -44,6 +59,7 @@ AUTODETECT_SAMPLES = [
     ("S2C_MSIL1C_20250101T100000_N0511_R051_T31UDS_20250101T120000.SAFE", "msi"),
     ("MER_RR__1PRACR20050501_092849_000026372036_00480_16566_0000.N1", "meris"),
     ("MER_FR__1PRACR20050501_092849_000026372036_00480_16566_0000.N1", "meris"),
+    ("ENV_ME_1_FRG____20050501T092849_20050501T093149_20180101T000000_0180_037_079______LR1_R_NT_004.SEN3", "meris"),
     ("A2004181120500.L1C", "modis"),
     ("V2020001120000.L1C", "viirs"),
     ("SNPP_VIIRS.20200101T120000.L1C.nc", "viirs"),
@@ -71,17 +87,21 @@ def test_level1_autodetect_all_sensors(filename: str, expected_sensor: str):
 @pytest.mark.parametrize(
     "sensor,expected_api",
     [
-        ("OLCI", "v4"),
-        ("MSI", "v4"),
-        ("MERIS", "v4"),
-        ("MODIS", "v4"),
-        ("VIIRS", "v4"),
-        ("SeaWiFS", "v4"),
-        ("PRISMA", "v4"),
-        ("LANDSAT8", "v4"),
-        ("HICO", "v4"),
+        ("OLCI", "v5"),
+        ("MSI", "v5"),
+        ("MERIS", "v5"),
+        ("MODIS", "v5"),
+        ("VIIRS", "v5"),
+        ("SeaWiFS", "v5"),
+        ("PRISMA", "v5"),
+        ("LANDSAT8", "v5"),
+        ("HICO", "v5"),
         ("PACE_OCI", "v5"),
         ("HYPSO", "v5"),
+        ("ENMAP", "v5"),
+        ("SGLI", "v5"),
+        ("VENUS", "v5"),
+        ("HAWKEYE", "v5"),
     ],
 )
 def test_polymer_job_supported_sensors_api_resolution(sensor: str, expected_api: str):
@@ -141,8 +161,8 @@ class _SyntheticLevel1:
         ])
 
     def blocks(self, bands: list[int | float]):
-        from polymer.block import Block
-        from polymer.bodhaine import rod
+        from polymer.v4.block import Block
+        from polymer.v4.bodhaine import rod
 
         h, w = self.height, self.width
         block = Block(size=(h, w), offset=(0, 0), bands=list(bands))
@@ -175,8 +195,8 @@ def test_v4_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str):
     pytest.importorskip("polymer.polymer_main")
     netCDF4 = pytest.importorskip("netCDF4")
 
-    from polymer.level2_nc import Level2_NETCDF
-    from polymer.main import run_atm_corr
+    from polymer.v4.level2_nc import Level2_NETCDF
+    from polymer.v4.main import run_atm_corr
 
     l1 = _SyntheticLevel1(sensor=sensor, height=6, width=6)
     l2 = Level2_NETCDF(outdir=str(tmp_path), overwrite=True)
@@ -201,7 +221,7 @@ def test_v4_synthetic_ascii_all_sensors(tmp_path: Path, sensor: str):
     pytest.importorskip("polymer.polymer_main")
     netCDF4 = pytest.importorskip("netCDF4")
 
-    from polymer.level1_ascii import (
+    from polymer.v4.level1_ascii import (
         BANDS_MERIS,
         BANDS_MODIS,
         BANDS_OLCI,
@@ -210,8 +230,8 @@ def test_v4_synthetic_ascii_all_sensors(tmp_path: Path, sensor: str):
         Level1_ASCII,
         headers_default,
     )
-    from polymer.level2_nc import Level2_NETCDF
-    from polymer.main import run_atm_corr
+    from polymer.v4.level2_nc import Level2_NETCDF
+    from polymer.v4.main import run_atm_corr
 
     bands_map = {
         "OLCI": BANDS_OLCI,
@@ -336,7 +356,7 @@ def test_v5_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str, platform
     pytest.importorskip("eoread")
     pytest.importorskip("eotools")
 
-    from polymer.main_v5 import run_polymer
+    from polymer.main import run_polymer
 
     h, w = 4, 4
     rtoa = _synthetic_rtoa(bands, h, w)

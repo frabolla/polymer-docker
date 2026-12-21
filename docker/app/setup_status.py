@@ -9,8 +9,12 @@ import re
 import shutil
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-AUXDATA_DIR = Path(os.environ.get("DIR_POLYMER_AUXDATA", "/data/auxdata/static"))
-ANCILLARY_DIR = Path(os.environ.get("DIR_POLYMER_ANCILLARY", "/data/ancillary"))
+AUXDATA_DIR = Path(
+    os.environ.get("DIR_POLYMER_AUXDATA", os.environ.get("DIR_STATIC", "/data/auxdata/static"))
+)
+ANCILLARY_DIR = Path(
+    os.environ.get("DIR_POLYMER_ANCILLARY", os.environ.get("DIR_ANCILLARY", "/data/ancillary"))
+)
 INPUT_DIR = Path("/data/input")
 OUTPUT_DIR = Path("/data/output")
 
@@ -70,6 +74,7 @@ def cython_modules_ok() -> bool:
     try:
         import polymer.polymer_main  # noqa: F401
         import polymer.water  # noqa: F401
+        import polymer.kmeans1d  # noqa: F401
         return True
     except Exception:
         return False

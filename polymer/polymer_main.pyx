@@ -7,11 +7,12 @@ from cpython.exc cimport PyErr_CheckSignals
 import pandas as pd
 from pathlib import Path
 import xarray as xr
-from core import tools
+from hygeos_core import tools
 
 from polymer.neldermead cimport dot
 from polymer.glint import glitter
 from polymer.atm import atm_func, weighted_pseudoinverse, pseudoinverse
+from eotools.geometry import reduce_geometry
 from polymer.polymer_minimizer cimport PolymerMinimizer
 
 '''
@@ -19,7 +20,7 @@ main polymer iterative optimization module
 '''
 
 
-cdef int in_bounds(float[:] x, float[:,:] bounds):
+cdef int in_bounds(float[:] x, float[:,:] bounds) noexcept nogil:
     '''
     returns whether vector x (N dimensions) is in bounds (Nx2 dimensions)
     '''
@@ -31,11 +32,11 @@ cdef int in_bounds(float[:] x, float[:,:] bounds):
     return r
 
 
-cdef int raiseflag(unsigned short[:,:] bitmask, int i, int j, int flag):
+cdef int raiseflag(unsigned short[:,:] bitmask, int i, int j, int flag) noexcept nogil:
     if not testflag(bitmask, i, j, flag):
         bitmask[i,j] += flag
 
-cdef int testflag(unsigned short[:,:] bitmask, int i, int j, int flag):
+cdef int testflag(unsigned short[:,:] bitmask, int i, int j, int flag) noexcept nogil:
     return bitmask[i,j] & flag != 0
 
 
@@ -119,14 +120,14 @@ cdef class PolymerSolverCy:
               float[:,:,:] Rprime_noglint,
               float[:,:,:] Rmol,
               float[:,:] Rnir,
-              float[:,:] Rgli,
+              Rgli,
               float[:,:,:] Tmol,
               float[:,:,:] cwav,
               float[:] wav_norm,
               float[:,:] sza,
               float[:,:] vza,
               float[:,:] raa,
-              float[:,:] air_mass,
+              air_mass,
               float[:,:] wind_speed,
               unsigned short[:,:] bitmask,
               float[:,:,:] Rtoa_var,
@@ -134,6 +135,9 @@ cdef class PolymerSolverCy:
         '''
         cython method which does the main pixel loop
         (over a block)
+
+        Rgli and air_mass are only used in the atmospheric model (atm_func):
+        they are either (x, y), or (x, y, bands) for per-band viewing geometry.
         '''
 
         cdef int Nx = Rprime.shape[0]
@@ -192,6 +196,9 @@ cdef class PolymerSolverCy:
         cdef float sigmasq
         cdef float delta = 0.05
         cdef float[:,:] Rwmod_fg
+        cdef float[:,:,:,:] A_mv
+        cdef float[:,:,:,:] pA_mv
+        cdef int has_initial_points = self.initial_points.size > 0   # same test as before (computed with the GIL)
 
         
         if self.initial_points.size:
@@ -229,62 +236,52 @@ cdef class PolymerSolverCy:
             A = np.zeros((Nx, Ny, self.N_bands_read, 0), dtype='float32')
             pA = np.zeros((Nx, Ny, 0, 0), dtype='float32')
 
+        A_mv = A
+        pA_mv = pA
+
         #
         # pixel loop
         #
-        for j in range(Ny):
-            for i in range(Nx):
+        with nogil:
+            for j in range(Ny):
+                for i in range(Nx):
 
-                if (bitmask[i,j] & self.BITMASK_INVALID) != 0:
-                    logchl[i,j] = self.nan
-                    fa[i,j] = self.nan
-                    SPM[i,j] = self.nan
-                    logfb[i,j] = self.nan
-                    Rw[i,j,:] = self.nan
-                    Ci[i,j,:] = self.nan
-                    continue
-
-                if self.f.init_pixel(
-                        Rprime[i,j,:],
-                        Rprime_noglint[i,j,:],
-                        A[i,j,:,:], pA[i,j,:,:],
-                        Tmol[i,j,:],
-                        cwav[i,j,:],
-                        sza[i,j], vza[i,j], raa[i,j],
-                        wind_speed[i,j]):
-                    raiseflag(bitmask, i, j, self.L2_FLAG_EXCEPTION)
-                    continue
-
-                # first guess
-                if self.initial_points.size:
-                    self.first_guess(Rwmod_fg, x0, i, j)
-                
-                self.f.init(x0, self.initial_step)
-
-                # visualization of the cost function
-                if self.dbg_pt[0] >= 0:
-                    if ((self.dbg_pt[0] == i) and (self.dbg_pt[1] == j)):
-                        self.visu_costfunction()
-                    else:
+                    if (bitmask[i,j] & self.BITMASK_INVALID) != 0:
+                        logchl[i,j] = self.nan
+                        fa[i,j] = self.nan
+                        SPM[i,j] = self.nan
+                        logfb[i,j] = self.nan
+                        Rw[i,j,:] = self.nan
+                        Ci[i,j,:] = self.nan
                         continue
 
+                    if self.f.init_pixel(
+                            Rprime[i,j,:],
+                            Rprime_noglint[i,j,:],
+                            A_mv[i,j,:,:], pA_mv[i,j,:,:],
+                            Tmol[i,j,:],
+                            cwav[i,j,:],
+                            sza[i,j], vza[i,j], raa[i,j],
+                            wind_speed[i,j]):
+                        raiseflag(bitmask, i, j, self.L2_FLAG_EXCEPTION)
+                        continue
 
-                # optimization loop
-                while self.f.niter < self.max_iter:
+                    # first guess
+                    if has_initial_points:
+                        self.first_guess(Rwmod_fg, x0, i, j)
+                
+                    self.f.init(x0, self.initial_step)
 
-                    self.f.iterate()
+                    # visualization of the cost function
+                    if self.dbg_pt[0] >= 0:
+                        if ((self.dbg_pt[0] == i) and (self.dbg_pt[1] == j)):
+                            with gil:
+                                self.visu_costfunction()
+                        else:
+                            continue
 
-                    if self.f.size() < self.size_end_iter:
-                        break
-                    if not in_bounds(self.f.xmin, self.bounds):
-                        raiseflag(bitmask, i, j, self.L2_FLAG_CASE2)
-                        break
 
-                # case2 optimization if first optimization fails
-                if testflag(bitmask, i, j, self.L2_FLAG_CASE2) and (not self.initial_points.size):
-
-                    self.f.init(self.initial_point_2, self.initial_step)
-
+                    # optimization loop
                     while self.f.niter < self.max_iter:
 
                         self.f.iterate()
@@ -292,155 +289,173 @@ cdef class PolymerSolverCy:
                         if self.f.size() < self.size_end_iter:
                             break
                         if not in_bounds(self.f.xmin, self.bounds):
-                            raiseflag(bitmask, i, j, self.L2_FLAG_OUT_OF_BOUNDS)
+                            raiseflag(bitmask, i, j, self.L2_FLAG_CASE2)
                             break
+
+                    # case2 optimization if first optimization fails
+                    if testflag(bitmask, i, j, self.L2_FLAG_CASE2) and (not has_initial_points):
+
+                        self.f.init(self.initial_point_2, self.initial_step)
+
+                        while self.f.niter < self.max_iter:
+
+                            self.f.iterate()
+
+                            if self.f.size() < self.size_end_iter:
+                                break
+                            if not in_bounds(self.f.xmin, self.bounds):
+                                raiseflag(bitmask, i, j, self.L2_FLAG_OUT_OF_BOUNDS)
+                                break
             
 
 
-                # update water model with final parameters
-                self.f.w.calc_rho(self.f.xmin)
+                    # update water model with final parameters
+                    self.f.w.calc_rho(self.f.xmin)
 
-                logchl[i,j] = self.f.xmin[0]
-                eps[i,j] = self.f.fsim[0]
-                if self.Nparams >= 2:
-                    logfb[i,j] = self.f.xmin[1]
-                if self.Nparams >= 3:
-                    fa[i,j] = self.f.xmin[2]
-                niter[i,j] = self.f.niter
-                SPM[i,j] = self.f.w.SPM
+                    logchl[i,j] = self.f.xmin[0]
+                    eps[i,j] = self.f.fsim[0]
+                    if self.Nparams >= 2:
+                        logfb[i,j] = self.f.xmin[1]
+                    if self.Nparams >= 3:
+                        fa[i,j] = self.f.xmin[2]
+                    niter[i,j] = self.f.niter
+                    SPM[i,j] = self.f.w.SPM
 
-                # calculate water reflectance
-                # and store atmospheric reflectance
-                rw_neg = 0
-                for ib in range(self.N_bands_read):
-                    Rw[i,j,ib] = Rprime[i,j,ib] - self.f.Ratm[ib]
-                    Rw[i,j,ib] /= Tmol[i,j,ib]
-                    if Rw[i,j,ib] < 0:
-                        rw_neg = 1
+                    # calculate water reflectance
+                    # and store atmospheric reflectance
+                    rw_neg = 0
+                    for ib in range(self.N_bands_read):
+                        Rw[i,j,ib] = Rprime[i,j,ib] - self.f.Ratm[ib]
+                        Rw[i,j,ib] /= Tmol[i,j,ib]
+                        if Rw[i,j,ib] < 0:
+                            rw_neg = 1
 
-                    Rwmod[i,j,ib] = self.f.Rwmod[ib]
+                        Rwmod[i,j,ib] = self.f.Rwmod[ib]
 
-                    Ratm[i,j,ib] = self.f.Ratm[ib]
+                        Ratm[i,j,ib] = self.f.Ratm[ib]
                 
-                if self.uncertainties:
-                    # 1) Uncertainty on the marine parameters
-                    # normalize by sigma² = y_min/(N-n), with N = number of observations,
-                    # and n = number of parameters fitted
-                    # see [Nelder Mead, 1965]
-                    sigmasq = self.f.fsim[0]/(self.N_bands_oc-self.Nparams-self.params.Ncoef)
-                    self.f.calc_cov(2*sigmasq)
+                    if self.uncertainties:
+                        with gil:
+                            # 1) Uncertainty on the marine parameters
+                            # normalize by sigma² = y_min/(N-n), with N = number of observations,
+                            # and n = number of parameters fitted
+                            # see [Nelder Mead, 1965]
+                            sigmasq = self.f.fsim[0]/(self.N_bands_oc-self.Nparams-self.params.Ncoef)
+                            self.f.calc_cov(2*sigmasq)
 
-                    logchl_unc[i,j] = self.f.cov[0, 0]
-                    logfb_unc[i,j] = self.f.cov[1, 1]
+                            logchl_unc[i,j] = self.f.cov[0, 0]
+                            logfb_unc[i,j] = self.f.cov[1, 1]
 
-                    # 2) calculate the sensitivity of Rw to the marine parameters
-                    for iparam in range(self.Nparams):
-                        x0[iparam] = self.f.xmin[iparam]
-                    for iparam in range(self.Nparams):
-                        x0[iparam] += delta
-                        self.f.eval(x0)
+                            # 2) calculate the sensitivity of Rw to the marine parameters
+                            for iparam in range(self.Nparams):
+                                x0[iparam] = self.f.xmin[iparam]
+                            for iparam in range(self.Nparams):
+                                x0[iparam] += delta
+                                self.f.eval(x0)
+                                for ib in range(self.N_bands_read):
+                                    # the variation of Rw is equal to the opposite of the variation of Ratm
+                                    d_rw_x[ib, iparam] = (Ratm[i,j,ib] - self.f.Ratm[ib])/delta
+                                x0[iparam] = self.f.xmin[iparam]
+
+                            # 3) calculate rho_w_mod_cov from the Jacobian matrix of the model
+                            # (eq 55 - 58 of E3UB)
+                            # rho_w_mod_cov = d_rw_x . f.cov . d_rw_x'
+                            #    [NbxNb]      [NbxNp] [NpxNp] [NpxNb]
+                            dot(d_rw_x_cov, d_rw_x, self.f.cov, 0)
+                            dot(rho_w_mod_cov, d_rw_x_cov, d_rw_x, 1)
+
+                            for ib in range(self.N_bands_read):
+                                rho_w_unc[i,j,ib] = sqrt(rho_w_mod_cov[ib, ib] + Rtoa_var[i,j,ib])/Tmol[i,j,ib]
+
+                            self.f.w.calc_rho(self.f.xmin)
+
+                
+                    # Store Ci coefficients
+                    for ib in range(self.Ncoef):
+                        Ci[i,j,ib] = self.f.C[ib]
+                
+                    # consistency test at bands_oc
+                    for ioc in range(self.N_bands_oc):
+                        ib = self.i_oc_read[ioc]
+                        if (self.Rprime_consistency and (
+                                  (self.f.Ratm[ib] > Rprime_noglint[i,j,ib])
+                               or (self.f.Rwmod[ib]*Tmol[i,j,ib] > Rprime_noglint[i,j,ib]))):
+                            raiseflag(bitmask, i, j, self.L2_FLAG_INCONSISTENCY)
+                            flag_reinit = 1
+
+                    # water reflectance normalization
+                    if self.normalize:
+                        # Rw -> Rw*Rwmod[nadir,lambda0]/Rwmod
+
                         for ib in range(self.N_bands_read):
-                            # the variation of Rw is equal to the opposite of the variation of Ratm
-                            d_rw_x[ib, iparam] = (Ratm[i,j,ib] - self.f.Ratm[ib])/delta
-                        x0[iparam] = self.f.xmin[iparam]
+                            Rw[i,j,ib] /= self.f.Rwmod[ib]
 
-                    # 3) calculate rho_w_mod_cov from the Jacobian matrix of the model
-                    # (eq 55 - 58 of E3UB)
-                    # rho_w_mod_cov = d_rw_x . f.cov . d_rw_x'
-                    #    [NbxNb]      [NbxNp] [NpxNp] [NpxNb]
-                    dot(d_rw_x_cov, d_rw_x, self.f.cov, 0)
-                    dot(rho_w_mod_cov, d_rw_x_cov, d_rw_x, 1)
+                        if self.normalize & 1:
+                            # activate geometry normalization
+                            sza0 = self.sza0
+                            vza0 = self.vza0
+                            raa0 = self.raa0
+                        else:
+                            sza0 = sza[i,j]
+                            vza0 = vza[i,j]
+                            raa0 = raa[i,j]
 
+                        if self.normalize & 2:
+                            # activate wavelength normalization
+                            wav0 = wav_norm
+                        else:
+                            wav0 = cwav[i,j,:]
+
+                        # calculate model reflectance at nadir
+                        self.f.init_pixel(
+                                Rprime[i,j,:],
+                                Rprime_noglint[i,j,:],
+                                A_mv[i,j,:,:], pA_mv[i,j,:,:],
+                                Tmol[i,j,:],
+                                wav0,
+                                sza0, vza0, raa0,
+                                wind_speed[i,j])
+                        self.f.w.calc_rho(self.f.xmin)
+
+                        for ib in range(self.N_bands_read):
+                            Rw[i,j,ib] *= self.f.Rwmod[ib]
+
+                    # thick aerosol flag
+                    # Rnir/max(Rw) > 10 - 1.5*logchl
+                    # avoid erroneous retrieval in case of very thick aerosol plumes
+                    Rw_max = 0.
                     for ib in range(self.N_bands_read):
-                        rho_w_unc[i,j,ib] = sqrt(rho_w_mod_cov[ib, ib] + Rtoa_var[i,j,ib])/Tmol[i,j,ib]
-
-                    self.f.w.calc_rho(self.f.xmin)
-
+                        if Rw[i,j,ib] > Rw_max:
+                            Rw_max = Rw[i,j,ib]
+                    if (Rnir[i,j]/Rw_max > 10 - 1.5*logchl[i,j]):
+                        raiseflag(bitmask, i, j, self.L2_FLAG_THICK_AEROSOL)
                 
-                # Store Ci coefficients
-                for ib in range(self.Ncoef):
-                    Ci[i,j,ib] = self.f.C[ib]
-                
-                # consistency test at bands_oc
-                for ioc in range(self.N_bands_oc):
-                    ib = self.i_oc_read[ioc]
-                    if (self.Rprime_consistency and (
-                              (self.f.Ratm[ib] > Rprime_noglint[i,j,ib])
-                           or (self.f.Rwmod[ib]*Tmol[i,j,ib] > Rprime_noglint[i,j,ib]))):
-                        raiseflag(bitmask, i, j, self.L2_FLAG_INCONSISTENCY)
-                        flag_reinit = 1
+                    # ANOMALY_RWMOD_BLUE flag
+                    # Removes outliers appearing on MODIS results at high SZA
+                    # on recent years (eg 2019).
+                    if Rw[i,j,0] - Rwmod[i,j,0] > 0.005:
+                        raiseflag(bitmask, i, j, self.L2_FLAG_ANOMALY_RWMOD_BLUE)
 
-                # water reflectance normalization
-                if self.normalize:
-                    # Rw -> Rw*Rwmod[nadir,lambda0]/Rwmod
-
-                    for ib in range(self.N_bands_read):
-                        Rw[i,j,ib] /= self.f.Rwmod[ib]
-
-                    if self.normalize & 1:
-                        # activate geometry normalization
-                        sza0 = self.sza0
-                        vza0 = self.vza0
-                        raa0 = self.raa0
+                    # initialization of next pixel
+                    if (self.force_initialization
+                            or testflag(bitmask, i, j,  self.L2_FLAG_CASE2)
+                            or (rw_neg and self.reinit_rw_neg)
+                            or (flag_reinit)
+                            ):
+                        x0[:] = self.initial_point_1[:]
+                        flag_reinit = 0
                     else:
-                        sza0 = sza[i,j]
-                        vza0 = vza[i,j]
-                        raa0 = raa[i,j]
-
-                    if self.normalize & 2:
-                        # activate wavelength normalization
-                        wav0 = wav_norm
-                    else:
-                        wav0 = cwav[i,j,:]
-
-                    # calculate model reflectance at nadir
-                    self.f.init_pixel(
-                            Rprime[i,j,:],
-                            Rprime_noglint[i,j,:],
-                            A[i,j,:,:], pA[i,j,:,:],
-                            Tmol[i,j,:],
-                            wav0,
-                            sza0, vza0, raa0,
-                            wind_speed[i,j])
-                    self.f.w.calc_rho(self.f.xmin)
-
-                    for ib in range(self.N_bands_read):
-                        Rw[i,j,ib] *= self.f.Rwmod[ib]
-
-                # thick aerosol flag
-                # Rnir/max(Rw) > 10 - 1.5*logchl
-                # avoid erroneous retrieval in case of very thick aerosol plumes
-                Rw_max = 0.
-                for ib in range(self.N_bands_read):
-                    if Rw[i,j,ib] > Rw_max:
-                        Rw_max = Rw[i,j,ib]
-                if (Rnir[i,j]/Rw_max > 10 - 1.5*logchl[i,j]):
-                    raiseflag(bitmask, i, j, self.L2_FLAG_THICK_AEROSOL)
-                
-                # ANOMALY_RWMOD_BLUE flag
-                # Removes outliers appearing on MODIS results at high SZA
-                # on recent years (eg 2019).
-                if Rw[i,j,0] - Rwmod[i,j,0] > 0.005:
-                    raiseflag(bitmask, i, j, self.L2_FLAG_ANOMALY_RWMOD_BLUE)
-
-                # initialization of next pixel
-                if (self.force_initialization
-                        or testflag(bitmask, i, j,  self.L2_FLAG_CASE2)
-                        or (rw_neg and self.reinit_rw_neg)
-                        or (flag_reinit)
-                        ):
-                    x0[:] = self.initial_point_1[:]
-                    flag_reinit = 0
-                else:
-                    x0[:] = self.f.xmin[:]
+                        x0[:] = self.f.xmin[:]
 
 
-            # reinitialize
-            x0[:] = self.initial_point_1[:]
+                # reinitialize
+                x0[:] = self.initial_point_1[:]
 
-            # check for pending signals
-            # (allowing to interrupt execution)
-            PyErr_CheckSignals()
+                # check for pending signals
+                # (allowing to interrupt execution)
+                if j % 100 == 0:
+                    with gil:
+                        PyErr_CheckSignals()
 
         if self.uncertainties:
             ret = (
@@ -495,12 +510,12 @@ cdef class PolymerSolverCy:
         return 0
 
 
-    cdef first_guess(self,
+    cdef int first_guess(self,
                      float[:,:] Rwmod_fg, # Spectra calculated for first guess points
                      float[:] x0,
-                     int i, int j):
+                     int i, int j) except -1 nogil:
         cdef float v_fguess, vmin_fguess
-        cdef int i_fguess=0, ii
+        cdef int i_fguess=0, ii, k
         vmin_fguess = -1
         v_fguess = -1
         for ii in range(self.initial_points.shape[0]):
@@ -533,6 +548,7 @@ cdef class PolymerSolverCy:
             # Use first guess value
             for ii in range(x0.shape[0]):
                 x0[ii] = self.initial_points[i_fguess,ii]
+        return 0
 
         if self.dbg_pt[0] >= 0:
             if ((self.dbg_pt[0] == i) and (self.dbg_pt[1] == j)):
@@ -651,6 +667,14 @@ cdef class PolymerSolverCy:
             assert ds.cwav.ndim == 1
             wav_norm = ds.cwav.astype('float32')
 
+        # Per-band viewing geometry (view angles with a `bands` dimension):
+        # the sun glint reflectance and the air mass are used per band in the
+        # atmospheric model, whereas the water model uses the geometry of the
+        # first band.
+        air_mass = 1/ds.mus + 1/ds.muv
+        def per_band(da):
+            return ['bands'] if 'bands' in da.dims else []
+
         ret = xr.apply_ufunc(
             self.loop,
             ds.Rprime,
@@ -662,18 +686,18 @@ cdef class PolymerSolverCy:
             cwav,
             wav_norm,
             ds.sza,
-            ds.vza,
-            ds.raa,
-            1/ds.mus + 1/ds.muv,
+            reduce_geometry(ds.vza),
+            reduce_geometry(ds.raa),
+            air_mass,
             ds.horizontal_wind.astype('float32'),
             ds.flags,
             Rtoa_var,
             dask='parallelized',
             input_core_dims=[
                 ['bands'], ['bands'], ['bands'],
-                [], [],
+                [], per_band(ds.Rgli),
                 ['bands'], ['bands'], ['bands'],
-                [], [], [], [], [], [],
+                [], [], [], per_band(air_mass), [], [],
                 ['bands'],
                 ],
             output_core_dims=[

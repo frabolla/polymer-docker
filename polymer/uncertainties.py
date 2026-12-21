@@ -3,11 +3,11 @@ import numpy as np
 import pandas as pd
 from scipy.interpolate import interp1d
 import xarray as xr
-from core.tools import Var
-from core.network.download import download_url
-from core.env import getdir
-from core.process.blockwise import BlockProcessor, CompoundProcessor
-from core.interpolate import interp, Linear
+from hygeos_core.tools import Var
+from hygeos_core.network.download import download_url
+from polymer.params import dir_static
+from hygeos_core.process.blockwise import BlockProcessor, CompoundProcessor
+from hygeos_core.interpolate import interp, Linear
 from eotools.solar_irradiance import solar_irradiance_lisird
 from eotools.units import convert
 
@@ -24,7 +24,6 @@ class InitUncertainties(CompoundProcessor):
     sensor-appropriate TOA uncertainty model.
     """
     def __init__(self, ds: xr.Dataset, params):
-        self.ds = ds
         self.params = params
         
         # Compute F0 (solar irradiance) if not already present
@@ -39,9 +38,8 @@ class InitUncertainties(CompoundProcessor):
 
         # Only compute uncertainties if enabled in params
         if params.uncertainties:
-            processors.append(Init_Ltoa(ds))
-
             if ("product_name" in ds.attrs) and (ds.attrs['product_name'].startswith('PACE_OCI')):
+                processors.append(Init_Ltoa(ds))
                 processors.append(TOA_Uncertainties_PACE(ds))
             else:
                 processors.append(TOA_Uncertainties(ds, params))
@@ -66,6 +64,8 @@ class Init_Ltoa(BlockProcessor):
             return []
     
     def process_block(self, block: xr.Dataset) -> None:
+        if not self.activate:
+            return
         Ltoa = (1 / np.pi) * block.mus * block.F0 * block.Rtoa
         block['Ltoa'] = Ltoa.astype('float32').transpose(*block.Rtoa.dims)
         
@@ -86,7 +86,7 @@ class TOA_Uncertainties(BlockProcessor):
         
     def input_vars(self) -> list[Var]:
         return [
-            Var("Ltoa"),
+            Var("Rtoa"),
             Var("F0"),
             Var("mus"),
         ]
@@ -98,7 +98,10 @@ class TOA_Uncertainties(BlockProcessor):
         return True
     
     def process_block(self, block: xr.Dataset):
-        Rtoa_var = (block.Ltoa/self.Ltyp) * (np.pi*self.sigma_typ/(block.F0*block.mus))**2
+        # Ltyp and sigma_typ are in W/m²/µm/sr: convert F0 accordingly
+        F0 = convert(block.F0, "W/m^2/um")
+        Ltoa = block.Rtoa*F0*block.mus/np.pi
+        Rtoa_var = (Ltoa/self.Ltyp) * (np.pi*self.sigma_typ/(F0*block.mus))**2
         block['Rtoa_var'] = Rtoa_var.astype('float32')
 
 
@@ -107,7 +110,9 @@ class TOA_Uncertainties_PACE(BlockProcessor):
         # Load PACE uncerainty model
 
         url = 'https://oceancolor.gsfc.nasa.gov/images/data/PACE_OCI_L1B_LUT_baseline_SNR_1.1.txt'
-        f = download_url(url, dirname=getdir('DIR_STATIC')/'PACE_OCI')
+        dir_pace = dir_static/'PACE_OCI'
+        dir_pace.mkdir(parents=True, exist_ok=True)
+        f = download_url(url, dirname=dir_pace)
 
         # Find the start of data after /end_header
         with open(f, 'r') as file:
@@ -135,7 +140,7 @@ class TOA_Uncertainties_PACE(BlockProcessor):
         self.c2 = interp(data_snr['c2'], wav=Linear(cwav))
         
     def input_vars(self) -> list[Var]:
-        return [Var('Ltoa')]
+        return [Var('Ltoa'), Var('Rtoa')]
 
     def created_vars(self) -> list[Var]:
         return [Var('Rtoa_var', dtype='float32', dims_like='Ltoa')]
@@ -146,8 +151,10 @@ class TOA_Uncertainties_PACE(BlockProcessor):
     def process_block(self, block: xr.Dataset):
         # Convert Ltoa to W/m^2/sr/um as required by c1 and c2
         Ltoa = convert(block.Ltoa, "W/m^2/sr/um")
-        Rtoa_var = (self.c1 + self.c2 * Ltoa) / Ltoa**2
-        block["Rtoa_var"] = Rtoa_var.astype('float32')
+        # SNR = L/sqrt(c1 + c2*L): the relative variance (c1 + c2*L)/L**2 is
+        # converted to the variance of Rtoa
+        Rtoa_var = block.Rtoa**2 * (self.c1 + self.c2 * Ltoa) / Ltoa**2
+        block["Rtoa_var"] = Rtoa_var.astype('float32').transpose(*block.Ltoa.dims)
 
 
 def toa_uncertainties(block, dir_common):

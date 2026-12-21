@@ -3,11 +3,11 @@
 
 
 from tests import conftest
-from polymer.level1_ascii import Level1_ASCII
-from polymer.main import run_atm_corr
+from polymer.v4.level1_ascii import Level1_ASCII
+from polymer.v4.main import run_atm_corr
 from tempfile import TemporaryDirectory
-from polymer.level2_nc import Level2_NETCDF
-from polymer.level2 import default_datasets
+from polymer.v4.level2_nc import Level2_NETCDF
+from polymer.v4.level2 import default_datasets
 import xarray as xr
 from matplotlib import pyplot as plt
 

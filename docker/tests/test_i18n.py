@@ -81,6 +81,8 @@ def test_select_option_keys_defined():
         ("metrics.", params_schema.METRICS_OPTIONS),
         ("absorption.", params_schema.ABSORPTION_OPTIONS),
         ("bbopt.", params_schema.BBOPT_OPTIONS),
+        ("rod_version.", params_schema.ROD_VERSION_OPTIONS),
+        ("split_bands.", params_schema.SPLIT_BANDS_OPTIONS),
         ("v4_datasets.", params_schema.V4_DATASET_PRESETS),
     ]
     missing = [

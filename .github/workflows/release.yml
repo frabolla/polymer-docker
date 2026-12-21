@@ -49,7 +49,7 @@ jobs:
           prev_tag="$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)"
           rebuild_tier="full"
           if [ -n "$prev_tag" ]; then
-            if ! git diff --name-only "$prev_tag" "$GITHUB_SHA" | grep -qE '^(docker/Dockerfile|docker/conda-linux-aarch64\.lock|docker/environment\.arm64\.yml|environment\.yml|polymer/|meson\.build|makefile|pyproject\.toml|tools/)'; then
+            if ! git diff --name-only "$prev_tag" "$GITHUB_SHA" | grep -qE '^(docker/Dockerfile|docker/environment\.amd64\.yml|docker/environment\.arm64\.yml|polymer/|meson\.build|makefile|pyproject\.toml|tools/)'; then
               rebuild_tier="fast"
             fi
           fi

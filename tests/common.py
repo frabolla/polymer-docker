@@ -2,25 +2,35 @@ from pathlib import Path
 
 import numpy as np
 import xarray as xr
-from eoread import eo
 from matplotlib import pyplot as plt
 from tempfile import TemporaryDirectory
-from core.tests.graphics import xrimshow
-from eoread.common import timeit
-from polymer.main_v5 import run_polymer
-from polymer.main import run_atm_corr
-from polymer.level1 import Level1
-from polymer.level2 import default_datasets, analysis_datasets
-from polymer.level2_nc import Level2_NETCDF
+from hygeos_core.tests.graphics import xrimshow
+from hygeos_core.tools import merge
+from polymer.main import run_polymer
+from polymer.v4.main import run_atm_corr
+from polymer.v4.level1 import Level1
+from polymer.v4.level2 import default_datasets, analysis_datasets
+from polymer.v4.level2_nc import Level2_NETCDF
 
 from . import conftest
+from .testcases import read_v5
 
-def run_v4(testcase, roi=None, level1_kwargs=None, **kwargs) -> xr.Dataset:
+# v5 equivalent of the v4 default datasets (polymer.v4.level2.default_datasets)
+DEFAULT_DATASETS_V5 = [
+    "latitude", "longitude", "rho_w", "Rnir", "flags", "logchl", "logfb", "Rgli",
+]
+
+
+def run_v4(testcase, roi=None, datasets="analysis", level1_kwargs=None,
+           **kwargs) -> xr.Dataset:
     """
     Run polymer v4
 
+    datasets: "analysis" (default and analysis datasets, for the comparison
+        with v5) or "default" (default datasets only)
     level1_kwargs: additional arguments passed to the Level1 reader
-        (for example `ancillary`)
+        (for example `ancillary`), in addition to those of the testcase
+        (`v4_level1_kwargs`)
     other kwargs are passed to run_atm_corr
     """
     assert testcase["level1"].exists()
@@ -30,23 +40,27 @@ def run_v4(testcase, roi=None, level1_kwargs=None, **kwargs) -> xr.Dataset:
     sy = roi['y']
     with TemporaryDirectory() as tmpdir:
         # Run polymer v4
-        with timeit('polymer v4'):
+        if True:
             l2 = run_atm_corr(
-                Level1(
+                testcase.get("v4_reader", Level1)(
                     str(testcase["level1"]),
                     sline=sy.start,
                     eline=sy.stop,
                     scol=sx.start,
                     ecol=sx.stop,
+                    **testcase.get("v4_level1_kwargs", dict)(),
                     **(level1_kwargs or {}),
                 ),
                 Level2_NETCDF(
                     outdir=tmpdir,
-                    datasets=default_datasets
-                    + analysis_datasets
-                    + ["Rtoa_gc", "Rmol", "Rmolgli"],
+                    datasets=(
+                        default_datasets
+                        if datasets == "default"
+                        else default_datasets
+                        + analysis_datasets
+                        + ["Rtoa_gc", "Rmol", "Rmolgli"]
+                    ),
                 ),
-                rod_version=5,   # For comparison between v4 and v5
                 **kwargs,
             )
 
@@ -55,22 +69,25 @@ def run_v4(testcase, roi=None, level1_kwargs=None, **kwargs) -> xr.Dataset:
     return ds
 
 
-def run_v5(testcase, roi=None, **kwargs) -> xr.Dataset:
+def run_v5(testcase, roi=None, datasets="analysis", **kwargs) -> xr.Dataset:
     """
     Run polymer v5
+
+    datasets: "analysis" (all bands in a single variable, for the comparison
+        with v4) or "default" (same datasets as the v4 default, split by band)
     """
     if roi is None:
         roi = testcase["roi"]
     with TemporaryDirectory() as tmpdir:
-        with timeit('polymer v5'):
+        if True:
             file_v5 = run_polymer(
-                testcase["level1"],
+                read_v5(testcase),
                 dir_out=tmpdir,
                 roi=roi,
-                split_bands=False,
+                split_bands=(datasets == "default"),
                 # outputs_tags=["level2", "debug"],
                 outputs="named",
-                outputs_names=[
+                outputs_names=DEFAULT_DATASETS_V5 if datasets == "default" else [
                     "Rtoa",
                     "rho_gc",
                     "Rprime",
@@ -79,9 +96,11 @@ def run_v5(testcase, roi=None, **kwargs) -> xr.Dataset:
                     "rho_rc",
                     "Ratm",
                     "rho_w",
+                    "latitude",
+                    "longitude",
+                    "flags",
                 ],
                 verbose=False,
-                dem='zero',
                 **kwargs,
             )
         ds = load_polymer(file_v5)
@@ -95,11 +114,11 @@ def load_polymer(filename: Path):
 
     if "bitmask" in ds:
         # v4
-        ds = eo.merge(ds, 'bands', 'rho_w', r'Rw(\d+)')
-        ds = eo.merge(ds, 'bands', 'Rtoa', r'Rtoa(\d+)')
-        ds = eo.merge(ds, 'bands', 'rho_gc', r'Rtoa_gc(\d+)')
-        ds = eo.merge(ds, 'bands', 'Rprime', r'Rprime(\d+)')
-        ds = eo.merge(ds, 'bands', 'Ratm', r'Ratm(\d+)')
+        ds = merge(ds, 'bands', 'rho_w', r'Rw(\d+)')
+        ds = merge(ds, 'bands', 'Rtoa', r'Rtoa(\d+)')
+        ds = merge(ds, 'bands', 'rho_gc', r'Rtoa_gc(\d+)')
+        ds = merge(ds, 'bands', 'Rprime', r'Rprime(\d+)')
+        ds = merge(ds, 'bands', 'Ratm', r'Ratm(\d+)')
         ds = ds.rename({
             'bitmask': 'flags',
         }).rename_dims({
@@ -217,10 +236,13 @@ def plot_images(request, testcase, ds: xr.Dataset):
     """
     px_roi = _px_roi(testcase, ds)
 
-    for label, data, vmin, vmax in [
-        ('Rtoa(865)', ds.Rtoa.sel(bands=865), 0, 0.07),
-        ('rho_w(560)', ds.rho_w.sel(bands=560), 0, 0.07),
+    # nearest band, for the sensors without 865 or 560 nm (e.g. MODIS 869/555)
+    for varname, band, vmin, vmax in [
+        ('Rtoa', 865, 0, 0.07),
+        ('rho_w', 560, 0, 0.07),
         ]:
+        data = ds[varname].sel(bands=band, method='nearest')
+        label = f'{varname}({data.bands.values})'
         fig, ax, im = xrimshow(data, vmin=vmin, vmax=vmax)
         if px_roi is not None:
             x_coord = float(data.x.values[px_roi['x']])
@@ -267,3 +289,45 @@ def plot(request, testcase, ds: xr.Dataset):
     """
     plot_images(request, testcase, ds)
     plot_spectra(request, testcase, ds)
+
+def compare_stats(v4: xr.Dataset, v5: xr.Dataset) -> dict:
+    """
+    Difference statistics between v4 and v5 outputs (harmonized with load_polymer)
+
+    Bands are matched by position (v4 and v5 may use different band labels).
+    rho_w is compared over the pixels that are valid (finite) in both versions.
+    """
+    nbands = min(v4.sizes['bands'], v5.sizes['bands'])
+    stats = {'nbands_v4': v4.sizes['bands'], 'nbands_v5': v5.sizes['bands']}
+
+    lat4, lat5 = v4.latitude.values, v5.latitude.values
+    stats['lat_maxdiff'] = float(np.nanmax(np.abs(lat5 - lat4)))
+
+    for varname in ['Rtoa', 'rho_w']:
+        A = v4[varname].isel(bands=slice(0, nbands)).transpose('bands', ...).values
+        B = v5[varname].isel(bands=slice(0, nbands)).transpose('bands', ...).values
+        D = np.abs(B - A)[:, np.isfinite(A).all(0) & np.isfinite(B).all(0)]
+        stats[f'{varname}_npix'] = D.shape[1]
+        if D.shape[1] == 0:
+            stats[f'{varname}_median'] = np.nan
+            stats[f'{varname}_p99'] = np.nan
+        else:
+            stats[f'{varname}_median'] = float(np.median(D))
+            stats[f'{varname}_p99'] = float(np.percentile(D, 99))
+
+    # agreement of the validity masks (bitmasks are not directly comparable)
+    valid4 = np.isfinite(v4.rho_w.isel(bands=0).values)
+    valid5 = np.isfinite(v5.rho_w.isel(bands=0).values)
+    stats['valid_v4'] = float(valid4.mean())
+    stats['valid_v5'] = float(valid5.mean())
+    stats['valid_agreement'] = float((valid4 == valid5).mean())
+
+    # agreement of the land flag (the LAND bit is 1 in both versions:
+    # L2FLAGS['LAND'] in v4, GenericFlags.LAND in v5)
+    land4 = (v4.flags.values.astype('int64') & 1) != 0
+    land5 = (v5.flags.values.astype('int64') & 1) != 0
+    stats['land_v4'] = float(land4.mean())
+    stats['land_v5'] = float(land5.mean())
+    stats['land_agreement'] = float((land4 == land5).mean())
+
+    return stats

@@ -122,6 +122,35 @@ def test_extract_hygeos_pins():
     assert cu._sha_matches("aaaaaaa", "bbbbbbb") is False
 
 
+def test_extract_hygeos_pypi_specs_and_lock_versions():
+    pyproject_snippet = '''
+    dependencies = [
+        "hygeos-core[numba]>=2.0.2",
+        "eoread>=2.0.0,<3",
+        "eotools>=1.0.1,<2",
+        "luts",
+    ]
+    '''
+    lock_snippet = """
+    - pypi: https://files.pythonhosted.org/packages/xx/eoread-2.0.0-py3-none-any.whl
+    - pypi: https://files.pythonhosted.org/packages/xx/eotools-1.0.1-py3-none-any.whl
+    - pypi: https://files.pythonhosted.org/packages/xx/hygeos_core-2.0.2-py3-none-any.whl
+    - pypi: https://files.pythonhosted.org/packages/xx/luts-1.0.6-py3-none-any.whl
+    """
+    assert cu.extract_hygeos_pypi_specs(pyproject_snippet) == {
+        "hygeos-core": ">=2.0.2",
+        "eoread": ">=2.0.0,<3",
+        "eotools": ">=1.0.1,<2",
+        "luts": "*",
+    }
+    assert cu.extract_hygeos_pypi_versions(lock_snippet) == {
+        "hygeos-core": "2.0.2",
+        "eoread": "2.0.0",
+        "eotools": "1.0.1",
+        "luts": "1.0.6",
+    }
+
+
 def test_markdown_to_basic_html_preserves_snake_case_code_and_escaped_pipes():
     md = (
         "- **Impatto**: `docker/app/params_schema.py`, `docker/app/setup_status.py` — _nota breve_\n"
@@ -142,12 +171,15 @@ def test_markdown_to_basic_html_preserves_snake_case_code_and_escaped_pipes():
 def test_compute_impact_map():
     changes = [
         cu.FileChange(status="M", path="polymer/params.py"),
-        cu.FileChange(status="M", path="environment.yml"),
+        cu.FileChange(status="M", path="pyproject.toml"),
+        cu.FileChange(status="A", path="polymer/sensors/enmap.py"),
     ]
     impacts = cu.compute_impact_map(changes)
     targets = {t for item in impacts for t in item["docker_targets"]}
     assert "docker/app/params_schema.py" in targets
     assert "docker/Dockerfile" in targets
+    assert "docker/environment.amd64.yml" in targets
+    assert "docker/tests/test_synthetic_sensors.py" in targets
 
 
 def _git(cwd: Path, *args: str) -> str:
