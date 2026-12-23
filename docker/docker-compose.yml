@@ -68,7 +68,7 @@ services:
     # mem_limit: "6g"
     restart: "no"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8501/api/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8501/api/health"]
       interval: 5s
       timeout: 5s
       retries: 30

@@ -8,7 +8,7 @@
 This folder contains everything needed to use **Polymer** without installing
 Python, without compiling anything and without the command line. Parameters are
 set from a web page that opens in your browser. The interface is in English by
-default; Italian can be selected on the Terms screen or in **Settings** (bottom of the left menu).
+default; Italian can be selected on the Terms screen, with the **ENG / ITA** buttons at the bottom of the left menu, or in **Settings**.
 
 > **Licence.** Polymer belongs to HYGEOS and **may not be redistributed** (see
 > `LICENCE.TXT`, Section 2). That is why only the *build recipe* is provided here:
@@ -32,7 +32,7 @@ default; Italian can be selected on the Terms screen or in **Settings** (bottom 
 | Windows 10/11 | <https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe> |
 | macOS (Apple Silicon: M1/M2/M3/M4) | <https://desktop.docker.com/mac/main/arm64/Docker.dmg> |
 | macOS (Intel) | <https://desktop.docker.com/mac/main/amd64/Docker.dmg> |
-| Linux | <https://docs.docker.com/desktop/install/linux/> |
+| Linux | <https://docs.docker.com/desktop/setup/install/linux/> |
 
 Install it, start **Docker Desktop** and wait until the whale icon is steady
 ("running").
@@ -102,7 +102,7 @@ After accepting **Polymer's Terms of use**, the interface opens on the
 **Overview** page: it shows the flow *Prepare → Correct → Review* and a
 readiness checklist. Language (**English** / **Italiano**), theme
 (automatic / light / dark), CPU/RAM limits and the **System performance test & core advisor** can be configured at any time in
-**Settings** (bottom of the left menu; the top bar also has a quick theme button).
+**Settings** (bottom of the left menu, under the **ENG / ITA** language buttons; the top bar also has a quick theme button).
 Everything you enter is saved in `data/config/` and reused on every later start.
 
 On the **Setup** page (once):
@@ -196,7 +196,7 @@ mounted read-write into the container.
 
 | Problem | Fix |
 |---|---|
-| "port 8501 already in use" | change `127.0.0.1:8501:8501` to `127.0.0.1:8502:8501` in `docker/docker-compose.yml` and open `http://localhost:8502` |
+| "port 8501 already in use" | Another program is using that number. Close it, or write the line `POLYMER_PORT=8502` in the file `data/config/dirs.env` (create it if missing), restart Polymer, and use <http://localhost:8502>. |
 | Build failed halfway | `docker compose -f docker/docker-compose.yml build --no-cache` |
 | Processing slower than expected on Apple Silicon | a native `arm64` image is built automatically. If your Docker is set to force `linux/amd64`, disable that so it builds native. |
 | "out of memory" during processing | lower **Number of CPU cores** (`multiprocessing`, default `2`) to `0` or `1` in *Fine-tuning* (more parallel processes use more RAM), run **Settings → Run performance test** to calibrate safe cores, or raise Docker Desktop → *Settings → Resources* RAM (at least 8 GB, 16+ GB recommended) |

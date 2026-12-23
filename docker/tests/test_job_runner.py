@@ -150,8 +150,12 @@ def test_parallel_runs_multiple_jobs_concurrently(runner):
     assert all(h["batch_id"] == bid and h["result"] == "ok" for h in hist)
 
 
-def test_parallel_balances_cpu_cores(monkeypatch):
+def test_parallel_balances_cpu_cores(runner, monkeypatch):
     monkeypatch.setattr(job_runner.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(
+        job_runner, "system_resources",
+        lambda: {"cpu_count": 8, "mem_total_mb": 16384, "mem_available_mb": 12000, "mem_total_gb": 16.0},
+    )
     cfg_auto = _cfg("A", polymer_kwargs={"multiprocessing": -1})
     out = job_runner._prepare_cfg_for_slot(cfg_auto, max_workers=2)
     assert out["polymer_kwargs"]["multiprocessing"] == 4
@@ -388,7 +392,16 @@ def test_state_exposes_counts_and_kill_skips_dead_pid(tmp_path, monkeypatch):
     monkeypatch.setattr(job_runner.subprocess, "Popen", FakePopen)
     monkeypatch.setattr(job_runner, "_pid_alive", lambda pid: alive.get(int(pid), False))
     monkeypatch.setattr(job_runner.os, "getpgid", lambda pid: pid)
-    monkeypatch.setattr(job_runner.os, "killpg", lambda pgid, sig: killed_pg.append(pgid))
+    group_members = {"left": False}
+
+    def fake_killpg(pgid, sig):
+        if not group_members["left"]:
+            raise ProcessLookupError
+        if sig:
+            killed_pg.append(pgid)
+            group_members["left"] = False
+
+    monkeypatch.setattr(job_runner.os, "killpg", fake_killpg)
 
     job_runner.enqueue(
         [
@@ -400,10 +413,15 @@ def test_state_exposes_counts_and_kill_skips_dead_pid(tmp_path, monkeypatch):
     st = job_runner.state()
     assert st["counts"] == {"running": 1, "queued": 1}
 
-    # If the PID is already dead, _kill_process_group must not signal a potentially reused PID.
+    # Nothing left in the group: nothing is signalled.
     alive[9001] = False
     job_runner._kill_process_group(9001)
     assert killed_pg == []
+
+    # The first process exited but its workers are still there: they are stopped.
+    group_members["left"] = True
+    job_runner._kill_process_group(9001)
+    assert killed_pg == [9001]
 
 
 def test_poll_terminates_lingering_process_group_when_result_written_early(runner, monkeypatch):
@@ -432,3 +450,40 @@ def test_poll_terminates_lingering_process_group_when_result_written_early(runne
     st = runner.state()
     assert st["counts"] == {"running": 1, "queued": 0}
     assert st["active"][0]["input"] == "/data/input/NEXT"
+
+
+def test_parallel_jobs_over_the_ram_limit_run_one_at_a_time(runner, monkeypatch):
+    monkeypatch.setattr(job_runner.os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(job_runner.procgroup, "group_pss_kb", lambda pgid: 0)
+    runner.set_resource_settings(max_ram_gb=4.0)
+    runner.enqueue([_cfg("A"), _cfg("B")], mode="parallel", max_workers=2)
+    assert runner.state()["counts"] == {"running": 2, "queued": 0}
+    monkeypatch.setattr(job_runner.procgroup, "group_pss_kb", lambda pgid: 10**9)
+    runner.poll()
+    assert runner.state()["counts"] == {"running": 1, "queued": 1}
+    assert runner._read_queue_unlocked()[0]["solo"] is True
+    first = runner._read_active_unlocked()[0]["run_id"]
+    runner._runner_finish(first, 0)
+    assert runner.state()["counts"] == {"running": 1, "queued": 0}
+
+
+def test_parallel_workers_never_exceed_the_configured_cores(runner, monkeypatch):
+    monkeypatch.setattr(job_runner.os, "cpu_count", lambda: 8)
+    runner.set_resource_settings(max_cores=2)
+    runner.enqueue([_cfg(n) for n in "ABCD"], mode="parallel", max_workers=16)
+    assert runner.get_max_workers() == 2
+    assert runner.state()["counts"] == {"running": 2, "queued": 2}
+
+
+def test_job_that_cannot_start_does_not_block_the_queue(runner, monkeypatch):
+    real = job_runner._start
+
+    def flaky(item, max_workers):
+        if item["cfg"]["input"].endswith("A"):
+            raise OSError("no space left")
+        return real(item, max_workers)
+
+    monkeypatch.setattr(job_runner, "_start", flaky)
+    runner.enqueue([_cfg("A"), _cfg("B")], mode="serial")
+    assert runner.state()["active"][0]["input"] == "/data/input/B"
+    assert "no space left" in runner.read_history()[0]["error"]

@@ -11,6 +11,16 @@ set -euo pipefail
 REPO_URL="https://github.com/frabolla/polymer-docker.git"
 ZIP_URL="https://github.com/frabolla/polymer-docker/archive/refs/heads/master.zip"
 DEST="${POLYMER_INSTALL_DIR:-${HOME:-.}/polymer-docker}"
+while [ "${#DEST}" -gt 1 ] && [ "${DEST%/}" != "$DEST" ]; do DEST="${DEST%/}"; done
+TMP_WORK=""
+STAGE=""
+# Nothing half-downloaded stays behind, also after an error or Ctrl+C.
+_cleanup() { rm -rf ${TMP_WORK:+"$TMP_WORK"} ${STAGE:+"$STAGE"} 2>/dev/null || true; }
+trap _cleanup EXIT
+if [ -e "$DEST" ] && [ ! -d "$DEST" ]; then
+  echo "ERROR: $DEST exists and is not a folder. Set POLYMER_INSTALL_DIR to another path." >&2
+  exit 1
+fi
 
 OS_NAME="$(uname -s)"
 ARCH_RAW="$(uname -m)"
@@ -46,7 +56,7 @@ _check_install_disk_space() {
   done
   [ -e "$probe_dir" ] || return 0
   local free_kb=""
-  free_kb="$(df -Pk "$probe_dir" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  free_kb="$(df -Pk "$probe_dir" 2>/dev/null | awk 'NR==2 {for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+%$/) {print $(i - 1); exit}}' || true)"
   case "$free_kb" in
     ''|*[!0-9]*) return 0 ;;
   esac
@@ -64,7 +74,7 @@ _check_install_disk_space() {
     if [ "${POLYMER_IGNORE_REQS:-0}" = "1" ]; then
       return 0
     fi
-    if [ -r /dev/tty ]; then
+    if (: </dev/tty) 2>/dev/null; then
       printf "Continue installation anyway? [y/N]: "
       local ans=""
       IFS= read -r ans </dev/tty || true
@@ -96,7 +106,10 @@ else
   fi
   if command -v git >/dev/null 2>&1; then
     echo "==> Cloning repository..."
-    git clone "$REPO_URL" "$DEST"
+    mkdir -p "$(dirname "$DEST")"
+    STAGE="${DEST}.tmp.$$"
+    git clone "$REPO_URL" "$STAGE"
+    mv "$STAGE" "$DEST"
   else
     echo "==> Downloading repository archive..."
     TMP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/polymer-install.XXXXXX")"
@@ -126,8 +139,18 @@ else
     fi
 
     mkdir -p "$(dirname "$DEST")"
-    mv "$TMP_DIR"/polymer-docker-* "$DEST"
-    rm -rf "$TMP_WORK"
+    # Move next to the destination first, so that a partial copy is never used.
+    SRC=""
+    for candidate in "$TMP_DIR"/*; do
+      if [ -f "$candidate/docker/docker-compose.yml" ]; then SRC="$candidate"; break; fi
+    done
+    if [ -z "$SRC" ]; then
+      echo "ERROR: the downloaded archive is incomplete." >&2
+      exit 1
+    fi
+    STAGE="${DEST}.tmp.$$"
+    mv "$SRC" "$STAGE"
+    mv "$STAGE" "$DEST"
   fi
 fi
 
@@ -136,8 +159,9 @@ if [ "$OS_NAME" = "Darwin" ] && command -v xattr >/dev/null 2>&1; then
 fi
 chmod +x "$DEST/start-polymer-macOS-Linux.command" "$DEST/docker/launchers/Start-Polymer-macOS-Linux.command" "$DEST/docker/entrypoint.sh"
 
+_cleanup  # "exec" below does not run the exit trap
 cd "$DEST"
-if [ -r /dev/tty ]; then
+if (: </dev/tty) 2>/dev/null; then
   exec ./start-polymer-macOS-Linux.command start </dev/tty
 else
   exec ./start-polymer-macOS-Linux.command start

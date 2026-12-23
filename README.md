@@ -217,6 +217,7 @@ or directly via `cli`):
 ./start-polymer-macOS-Linux.command cli postprocess_modis <file.nc> <dir_out> [options]
 ./start-polymer-macOS-Linux.command cli postprocess_viirs <file.nc> <dir_out> [options]
 ./start-polymer-macOS-Linux.command cli shell          # interactive bash in the 'polymer' conda env
+./start-polymer-macOS-Linux.command cli exec <command...>  # any command in the 'polymer' conda env
 ./start-polymer-macOS-Linux.command cli help           # full CLI help & path mapping
 ```
 

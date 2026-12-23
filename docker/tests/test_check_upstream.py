@@ -389,3 +389,22 @@ def test_upstream_check_workflow_isolates_untrusted_execution():
     assert "Validate downloaded report artifact" in report_part
     assert "secrets.SMTP_USERNAME" in report_part
 
+
+
+def test_cython_parser_reads_multiline_and_ignores_variables():
+    source = (
+        "cdef class Solver:\n"
+        "    cdef int run(self,\n"
+        "                 float x):\n"
+        "        cdef int n = int(x)\n"
+        "        cdef (int, int) pair\n"
+        "        return n\n"
+    )
+    assert set(cu._extract_regex_symbols(source)) == {"Solver", "Solver.run"}
+
+
+def test_python_diff_sees_default_tables_and_class_settings():
+    old = "default_datasets = ['a']\nclass P:\n    bands = [1]\n"
+    new = "default_datasets = ['a', 'b']\nclass P:\n    bands = [2]\n"
+    diff = cu.diff_file_symbols("polymer/x.py", old, new)
+    assert diff.constants_changed == ["~ P.bands", "~ default_datasets"]

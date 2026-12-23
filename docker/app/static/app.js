@@ -133,6 +133,14 @@
     resourceSettings: { max_cores: 2, max_ram_gb: null, default_multiprocessing: 2, hw_cpus: 2, hw_ram_gb: null },
     resDraft: null,
     resSaving: false,
+    exportBusy: {},
+    jobLogSeq: {},
+    sseFailures: 0,
+    previewName: "",
+    copyTimer: null,
+    uploaderOpen: null,
+    modalReturnFocus: null,
+    folderBrowserGen: 0,
     profiles: [],
     inputs: { products: [], mask_candidates: [], masks: [], free_space_mb: 0 },
     masks: [],
@@ -264,22 +272,28 @@
 
   function inlineMd(escaped) {
     const tokens = [];
-    let s = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    // Code spans first: nothing inside them is a link or emphasis.
+    let s = escaped.replace(/\u0000/g, "").replace(/`([^`]+)`/g, (_, code) => {
+      tokens.push(`<code>${code}</code>`);
+      return `\u0000LINK${tokens.length - 1}\u0000`;
+    });
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
       const idx = tokens.length;
       tokens.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
       return `\u0000LINK${idx}\u0000`;
     });
     s = s.replace(/(https?:\/\/[^\s<]+)/g, (url) => {
-      const clean = url.replace(/[.,;!?)]+$/, "");
+      // Escaped quotes and brackets after the address are not part of it.
+      const clean = url.replace(/(?:&quot;|&#39;|&lt;|&gt;|[.,;!?)])+$/, "");
       const trail = url.slice(clean.length);
       const idx = tokens.length;
       tokens.push(`<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>`);
       return `\u0000LINK${idx}\u0000${trail}`;
     });
-    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
     s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
-    s = s.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => tokens[Number(idx)]);
+    // Twice: a link label may itself hold a code span.
+    for (let i = 0; i < 2; i += 1) s = s.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => tokens[Number(idx)]);
     return s;
   }
 
@@ -400,7 +414,21 @@
     return t(map[phase] || "run.phase_download");
   }
 
-  function serverDetail(detail) {
+  // FastAPI validation errors come as a list of {loc, msg} objects.
+  function detailText(detail) {
+    if (!detail) return "";
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      return detail.map((d) => {
+        const where = ((d && d.loc) || []).filter((x) => x !== "body" && x !== "query").join(".");
+        return `${where ? `${where}: ` : ""}${(d && d.msg) || JSON.stringify(d)}`;
+      }).join("; ");
+    }
+    return detail.msg || JSON.stringify(detail);
+  }
+
+  function serverDetail(rawDetail) {
+    const detail = detailText(rawDetail);
     if (!detail) return "";
     const known = [
       "folders.invalid.chars",
@@ -512,9 +540,10 @@
       data = null;
     }
     if (!res.ok) {
-      const err = new Error((data && data.detail) || `HTTP ${res.status}`);
+      const detail = detailText(data && data.detail);
+      const err = new Error(detail || `HTTP ${res.status}`);
       err.status = res.status;
-      err.detail = data && data.detail;
+      err.detail = detail;
       throw err;
     }
     return data;
@@ -592,6 +621,13 @@
     if (f.maxWorkers < 2) f.maxWorkers = 2;
   }
 
+  function clampMultiprocessing() {
+    const v = Number(state.f.paramValues.multiprocessing);
+    if (Number.isFinite(v)) {
+      state.f.paramValues.multiprocessing = Math.max(-1, Math.min(effectiveMaxCores(), v));
+    }
+  }
+
   function applyPreset(code) {
     const f = state.f;
     for (const p of allParams()) {
@@ -609,21 +645,29 @@
     }
   }
 
-  function isParamModified(p) {
+  // What the field would hold if the user had not touched it: the preset value if
+  // the preset sets it, else the default; land processing clears the LAND bit.
+  function paramBaseline(p) {
     const f = state.f;
-    if (f.dirtyParams.has(p.name)) return true;
-    const val = f.paramValues[p.name];
-    const defVal = paramDefault(p);
-    if (p.type === "json") {
-      const defStr = defVal != null ? String(defVal) : "";
-      return String(val ?? "").trim() !== defStr;
-    }
+    const presetVals = PRESET_VALUES[f.preset];
+    let base = presetVals && p.name in presetVals ? presetVals[p.name] : paramDefault(p);
+    if (p.name === "BITMASK_INVALID" && (f.landmask === "process" || f.processLandExtra)) base = Number(base) & ~1;
+    return base;
+  }
+
+  function sameAsBaseline(p, val) {
+    const base = paramBaseline(p);
+    if (p.type === "json") return String(val ?? "").trim() === (base != null ? String(base) : "");
     if (p.type === "multiselect") {
       const cur = Array.isArray(val) ? val : [];
-      const defArr = Array.isArray(defVal) ? defVal : [];
-      return cur.length !== defArr.length || cur.some((x, i) => x !== defArr[i]);
+      const defArr = Array.isArray(base) ? base : [];
+      return cur.length === defArr.length && !cur.some((x, i) => x !== defArr[i]);
     }
-    return val !== defVal;
+    return val === base;
+  }
+
+  function isParamModified(p) {
+    return !sameAsBaseline(p, state.f.paramValues[p.name]);
   }
 
   function productMap() {
@@ -944,7 +988,7 @@
     const capCores = effectiveMaxCores();
     const rs = state.resourceSettings || {};
     const cfgRamGb = rs.max_ram_gb != null ? Number(rs.max_ram_gb) : null;
-    const maxWorkers = f.execMode === "parallel" ? Math.max(2, Math.min(Number(f.maxWorkers || 2), capCores)) : 1;
+    const maxWorkers = f.execMode === "parallel" ? Math.max(1, Math.min(Math.max(2, Number(f.maxWorkers || 2)), capCores)) : 1;
     const selected = f.selectedProducts.length ? f.selectedProducts : [];
     const slots = selected.length ? Math.min(maxWorkers, selected.length) : (f.execMode === "parallel" ? maxWorkers : 1);
 
@@ -1258,13 +1302,13 @@
           f.advancedText += (f.advancedText ? "\n" : "") + "calib = null";
         } else if (def.type === "json") {
           f.paramValues[k] = v != null ? JSON.stringify(v) : "";
-          f.dirtyParams.add(k);
+          if (!sameAsBaseline(def, f.paramValues[k])) f.dirtyParams.add(k);
         } else if (def.type === "multiselect") {
           f.paramValues[k] = Array.isArray(v) ? [...v] : [];
-          f.dirtyParams.add(k);
+          if (!sameAsBaseline(def, f.paramValues[k])) f.dirtyParams.add(k);
         } else if (known.has(k)) {
           f.paramValues[k] = v;
-          if (!(k === "multiprocessing" && v === def.default)) f.dirtyParams.add(k);
+          if (!sameAsBaseline(def, v)) f.dirtyParams.add(k);
         } else {
           f.advancedText += (f.advancedText ? "\n" : "") + `${k} = ${JSON.stringify(v)}`;
         }
@@ -1306,6 +1350,9 @@
       f.dirtyParams = new Set(Array.isArray(d.dirtyParams) ? d.dirtyParams : []);
       f.paramValues = { ...(d.paramValues || {}) };
       initParamDefaults();
+      // Untouched fields follow today's Settings and preset, not the saved ones.
+      applyPreset(f.preset);
+      clampMultiprocessing();
       f.advancedText = d.advancedText || "";
     }
     if (!f.dirtyParams.has("BITMASK_INVALID") && (f.landmask === "process" || f.processLandExtra)) {
@@ -1408,7 +1455,8 @@
     const out = {};
     for (const part of parts) {
       const s = part.trim();
-      if (!s || !s.includes("=")) continue;
+      if (!s) continue;
+      if (!s.includes("=")) throw new Error(t("ui.issue.param_syntax", { text: s }));
       const eq = s.indexOf("=");
       const k = s.slice(0, eq).trim();
       const v = s.slice(eq + 1).trim();
@@ -1426,7 +1474,10 @@
     const f = state.f;
     const errs = [];
     if (!f.selectedProducts.length) errs.push(t("ui.issue.no_scenes"));
-    if (requireAncillary && !f.ancillary) errs.push(t("process.ancillary_need_choice"));
+    // A source chosen per product makes the global one unnecessary.
+    if (requireAncillary && !f.ancillary && f.selectedProducts.some((n) => !(f.overrides[n] || {}).ancillary)) {
+      errs.push(t("process.ancillary_need_choice"));
+    }
 
     const freeMb = (state.inputs && state.inputs.free_space_mb) ?? (state.setup && state.setup.free_space_mb) ?? 0;
     const est = estimateRunResources();
@@ -1457,7 +1508,9 @@
     if (requireAncillary) errs.push(...v5MissingMeteoMessages());
 
     const l1_kwargs = {};
-    const polymer_kwargs = { multiprocessing: Number(f.paramValues.multiprocessing ?? -1) };
+    const mpRaw = Number(f.paramValues.multiprocessing ?? effectiveDefaultMp());
+    const mp = Number.isFinite(mpRaw) ? Math.max(-1, Math.min(effectiveMaxCores(), mpRaw)) : effectiveDefaultMp();
+    const polymer_kwargs = { multiprocessing: mp };
     const v5_kwargs = {};
 
     try {
@@ -1761,6 +1814,8 @@
     const es = new EventSource(url);
     state.sse = es;
     es.onmessage = (evt) => {
+      if (state.sseFailures >= 2) toast("ok", t("ui.err.reconnected"));
+      state.sseFailures = 0;
       try {
         onStream(JSON.parse(evt.data));
       } catch (_) {}
@@ -1769,10 +1824,12 @@
       es.close();
       if (state.sse === es) state.sse = null;
       if (!state.sseRetryTimer && !state.shutdownDone) {
+        state.sseFailures += 1;
+        if (state.sseFailures === 2) toast("warn", t("ui.err.connection_lost"));
         state.sseRetryTimer = setTimeout(() => {
           state.sseRetryTimer = null;
           connectSSE();
-        }, 2500);
+        }, Math.min(30000, 2500 * 2 ** (state.sseFailures - 1)));
       }
     };
   }
@@ -1820,8 +1877,11 @@
   }
 
   async function fetchJobLog(runId) {
+    const seq = (state.jobLogSeq[runId] || 0) + 1;
+    state.jobLogSeq[runId] = seq;
     try {
       const res = await api(`/api/jobs/${encodeURIComponent(runId)}/log?tail=300`);
+      if (state.jobLogSeq[runId] !== seq) return; // a newer request answers
       state.jobLogCache[runId] = res.log || "";
       const el = document.querySelector(`[data-job-log="${CSS.escape(runId)}"]`);
       if (el) {
@@ -2097,11 +2157,17 @@
       ? `Host ${ri.hostGb} GB · Docker ${total} GB`
       : t("sidebar.resources");
     const diskTitle = t("ui.disk.space_bar", { in_gb: fmtSizeMb(inFreeMb), out_gb: fmtSizeMb(outFreeMb) });
-    mount.innerHTML = `
+    setHtml(mount, `
       <span title="${esc(t("sidebar.resources"))}">${icon("cpu", 14)} ${esc(String(cpus))} CPU</span>
       <span class="${ramWarnCls}" title="${esc(ramTitle)}">RAM ${esc(avail)}/${esc(total)} GB</span>
       <span class="${minFreeMb < 1500 ? "tele-warn" : ""}" title="${esc(diskTitle)}">${esc(t("sidebar.disk"))} ${esc(fmtSizeMb(outFreeMb))}</span>
-    `;
+    `);
+  }
+
+  function setHtml(el, html) {
+    if (el._html === html) return;
+    el._html = html;
+    el.innerHTML = html;
   }
 
   function renderJobsChip() {
@@ -2110,7 +2176,7 @@
     const active = (state.jobs && state.jobs.active) || [];
     const queue = (state.jobs && state.jobs.queue) || [];
     if (!active.length && !queue.length) {
-      mount.innerHTML = "";
+      setHtml(mount, "");
       return;
     }
     const bp = (state.jobs && state.jobs.batch_progress) || {};
@@ -2118,13 +2184,13 @@
     const label = queue.length
       ? t("topbar.jobs_active_queued", { n: active.length, q: queue.length, pct })
       : t("topbar.jobs_active", { n: active.length, pct });
-    mount.innerHTML = `
+    setHtml(mount, `
       <a href="#/activity/live" class="jobs-chip">
         <span class="pulse-dot" aria-hidden="true"></span>
         <span>${esc(label)}</span>
         <span class="chip-bar"><span style="width:${pct}%"></span></span>
       </a>
-    `;
+    `);
   }
 
   function renderPage() {
@@ -2163,7 +2229,9 @@
 
   function renderLiveRegions() {
     const ovMount = document.getElementById("ov-activity-mount");
-    if (ovMount) ovMount.innerHTML = renderOverviewActivity();
+    if (ovMount) setHtml(ovMount, renderOverviewActivity());
+    const benchBusy = state.benchmarkBusy || jobCounts().total > 0;
+    document.querySelectorAll('[data-action="benchmark-run"]').forEach((b) => { b.disabled = benchBusy; });
     const liveMount = document.getElementById("live-mount");
     if (liveMount && liveMount.dataset.sig === liveSignature()) {
       patchLiveContent();
@@ -2230,7 +2298,7 @@
 
   function progressBar(pct, indeterminate = false) {
     const v = Math.min(100, Math.max(0, Number(pct) || 0));
-    return `<div class="progress${indeterminate ? " indeterminate" : ""}"><span style="${indeterminate ? "" : `width:${v}%`}"></span></div>`;
+    return `<div class="progress${indeterminate ? " indeterminate" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100"${indeterminate ? "" : ` aria-valuenow="${Math.round(v)}"`}><span style="${indeterminate ? "" : `width:${v}%`}"></span></div>`;
   }
 
   function emptyState(iconName, title, body, action = "") {
@@ -2493,7 +2561,7 @@
                   <strong>${esc(t("status.earthdata"))}</strong>
                   ${c.earthdata ? badge(`✓ ${t("config.saved_as", { who: savedWho })}`, "ok") : badge(t("config.not_saved"), "muted")}
                 </div>
-                <div class="segmented segmented-sm" role="tablist" aria-label="${esc(t("status.earthdata"))}">
+                <div class="segmented segmented-sm" role="group" aria-label="${esc(t("status.earthdata"))}">
                   <button type="button" class="${nasaMode === "password" ? "active" : ""}" data-action="nasa-mode" data-mode="password">${esc(t("config.nasa_mode_password"))}</button>
                   <button type="button" class="${nasaMode === "token" ? "active" : ""}" data-action="nasa-mode" data-mode="token">${esc(t("config.nasa_mode_token"))}</button>
                 </div>
@@ -2587,7 +2655,7 @@
     `;
     if (returnHtml) return html;
     const mount = document.getElementById("aux-region");
-    if (mount) mount.innerHTML = html;
+    if (mount) setHtml(mount, html);
     return "";
   }
 
@@ -2779,7 +2847,8 @@
     const products = state.inputs.products || [];
     const sel = new Set(f.selectedProducts);
     const showFilter = products.length > 1;
-    const uploadOpen = !products.length || state.uploadFiles.length || state.uploadProgress !== null || state.uploadMessages.length;
+    const uploading = state.uploadFiles.length || state.uploadProgress !== null || state.uploadMessages.length;
+    const uploadOpen = uploading || (state.uploaderOpen ?? !products.length);
 
     let detection = "";
     if (f.selectedProducts.length === 1) {
@@ -2840,7 +2909,7 @@
   function renderUploader() {
     const files = state.uploadFiles;
     return `
-      <div class="dropzone" id="dropzone" data-action="pick-upload">
+      <div class="dropzone" id="dropzone" data-action="pick-upload" tabindex="0" role="button" aria-label="${esc(t("upload.label"))}">
         <input type="file" id="upload-input" multiple hidden>
         <div class="dz-ico">${icon("upload", 24)}</div>
         <div>${esc(t("upload.label"))}</div>
@@ -2933,7 +3002,7 @@
         </div>
         ${!f.ancillary ? callout("info", esc(t("process.ancillary_need_choice"))) : ""}
         ${(f.ancillary === "NASA" && !creds.earthdata) || (f.ancillary === "ERA5" && !creds.cds)
-          ? callout("warn", `${esc(t("process.ancillary_missing_creds", { source: f.ancillary }))} <a href="#/setup">${esc(t("ui.nav.setup"))}</a>`)
+          ? callout("warn", `${inlineMd(esc(t("process.ancillary_missing_creds", { source: f.ancillary })))} <a href="#/setup">${esc(t("ui.nav.setup"))}</a>`)
           : ""}
         ${(() => {
           const msgs = v5MissingMeteoMessages();
@@ -3510,7 +3579,7 @@
   function renderActivity() {
     const tab = state.route.tab;
     return `
-      <div class="segmented" role="tablist">
+      <div class="segmented" role="group">
         <a href="#/activity/live" role="tab" class="${tab === "live" ? "active" : ""}" aria-selected="${tab === "live"}">${icon("activity", 15)} ${esc(t("ui.act.live"))}</a>
         <a href="#/activity/history" role="tab" class="${tab === "history" ? "active" : ""}" aria-selected="${tab === "history"}">${icon("list", 15)} ${esc(t("tab.history"))}</a>
       </div>
@@ -3538,7 +3607,7 @@
         <div class="live-meta">
           <span class="live-controls">
             <label for="live-workers" class="small">${esc(t("exec.live_workers"))}</label>
-            <input type="number" id="live-workers" min="1" max="${Math.max(4, cpus)}" value="${esc(jobs.max_workers || 1)}" data-ui="live-workers">
+            <input type="number" id="live-workers" min="1" max="${Math.min(32, cpus)}" value="${esc(jobs.max_workers || 1)}" data-ui="live-workers">
             <button type="button" class="btn btn-danger-ghost btn-sm" data-action="cancel-all">${esc(t("exec.cancel_all"))}</button>
           </span>
         </div>
@@ -3728,7 +3797,7 @@
           <tbody>
             ${rows.map((r) => {
               const isOk = r.result === "ok";
-              const rc = String(r.result || "").match(/\((\d+)\)/);
+              const rc = String(r.result || "").match(/\((-?\d+)\)/);
               const outBase = r.output ? baseName(r.output) : "";
               const outCell = outBase
                 ? (outNames.has(outBase)
@@ -3764,8 +3833,7 @@
     const current = files.find((x) => x.name === state.selectedOutput) || files[0];
     state.selectedOutput = current.name;
     const flagNames = Object.keys((state.schema && state.schema.L2_FLAGS) || {});
-    const northSuffix = state.previewIsNorthUp ? "_north_up" : "";
-    const pngName = `${current.name}${state.previewMode === "flags" ? "_flags" : (state.previewVar ? `_${state.previewVar}` : "_preview")}${northSuffix}.png`;
+    const pngName = state.previewName || `${current.name}_preview.png`;
 
     return `
       <div class="results">
@@ -3785,16 +3853,17 @@
             </div>
             <div class="btn-row">
               <a class="btn btn-primary btn-sm" href="/api/outputs/${encodeURIComponent(current.name)}/download" download>${icon("download", 14)} ${esc(t("results.download"))}</a>
-              <a class="btn btn-ghost btn-sm" href="/api/outputs/${encodeURIComponent(current.name)}/envi" download>${icon("layers", 14)} ${esc(current.envi_file ? t("results.download_envi") : t("results.export_envi"))}${current.envi_size_mb != null ? ` (${esc(fmtSizeMb(current.envi_size_mb))})` : ""}</a>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="export" data-kind="envi" data-name="${esc(current.name)}"${state.exportBusy.envi ? " disabled" : ""}>${icon("layers", 14)} ${esc(state.exportBusy.envi ? t("results.exporting") : current.envi_file ? t("results.download_envi") : t("results.export_envi"))}${current.envi_size_mb != null ? ` (${esc(fmtSizeMb(current.envi_size_mb))})` : ""}</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="export" data-kind="geotiff" data-name="${esc(current.name)}"${state.exportBusy.geotiff ? " disabled" : ""}>${icon("layers", 14)} ${esc(state.exportBusy.geotiff ? t("results.exporting") : t("results.export_geotiff"))}</button>
               <button type="button" class="btn btn-ghost btn-sm" data-action="open-folder" data-kind="output">${icon("external", 14)} ${esc(t("results.open_folder"))}</button>
             </div>
           </div>
           ${current.size_mb > 500 ? callout("warn", md(t("results.too_big", { size: current.size_mb }))) : ""}
 
           <div class="viewer-tools">
-            <div class="segmented segmented-sm" role="tablist">
-              <button type="button" class="${state.previewMode === "var" ? "active" : ""}" data-action="preview-mode" data-mode="var">${esc(t("results.mode_var"))}</button>
-              <button type="button" class="${state.previewMode === "flags" ? "active" : ""}" data-action="preview-mode" data-mode="flags">${esc(t("results.mode_flags"))}</button>
+            <div class="segmented segmented-sm" role="group">
+              <button type="button" class="${state.previewMode === "var" ? "active" : ""}" aria-pressed="${state.previewMode === "var"}" data-action="preview-mode" data-mode="var">${esc(t("results.mode_var"))}</button>
+              <button type="button" class="${state.previewMode === "flags" ? "active" : ""}" aria-pressed="${state.previewMode === "flags"}" data-action="preview-mode" data-mode="flags">${esc(t("results.mode_flags"))}</button>
             </div>
             ${state.previewMode === "var" ? `
               <select id="res-var" data-ui="previewVar" aria-label="${esc(t("results.variable"))}">
@@ -3855,6 +3924,59 @@
     state.previewError = "";
   }
 
+  // Above this size the browser streams the export straight to disk: kept in the
+  // page's memory first, a multi-GB file could crash the tab.
+  const EXPORT_IN_MEMORY_MAX_MB = 200;
+
+  function clickDownload(href, fileName) {
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  // Small files are fetched first, so that a failure shows a message instead of
+  // saving an error page.
+  async function downloadExport(kind, name) {
+    if (state.exportBusy[kind]) return;
+    const out = state.outputs.find((o) => o.name === name) || {};
+    const url = `/api/outputs/${encodeURIComponent(name)}/${kind}${kind === "geotiff" ? "?all_bands=true" : ""}`;
+    if (Math.max(Number(out.size_mb) || 0, Number(out.envi_size_mb) || 0) > EXPORT_IN_MEMORY_MAX_MB) {
+      clickDownload(url, "");
+      toast("info", t("results.export_streaming"));
+      return;
+    }
+    state.exportBusy[kind] = true;
+    renderPage();
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        let detail = "";
+        try {
+          detail = detailText((await res.json()).detail);
+        } catch (_) {}
+        throw new Error(detail || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const match = (res.headers.get("Content-Disposition") || "").match(/filename\*?=(?:utf-8'')?"?([^";]+)"?/i);
+      let fileName = match ? match[1] : `${name}.${kind === "geotiff" ? "tif" : "zip"}`;
+      try {
+        fileName = decodeURIComponent(fileName);
+      } catch (_) {}
+      const href = URL.createObjectURL(blob);
+      clickDownload(href, fileName);
+      setTimeout(() => URL.revokeObjectURL(href), 60000);
+      refreshOutputs();
+    } catch (err) {
+      toast("err", errText(err));
+    } finally {
+      state.exportBusy[kind] = false;
+      renderPage();
+    }
+  }
+
   async function generatePreview() {
     const target = state.selectedOutput;
     if (!target) return;
@@ -3897,6 +4019,8 @@
       state.previewUrl = URL.createObjectURL(blob);
       state.previewCaption = caption;
       state.previewIsNorthUp = wantNorthUp;
+      const kind = path.endsWith("flags-preview") ? "_flags" : (params.get("var") ? `_${params.get("var")}` : "_preview");
+      state.previewName = `${target}${kind}${wantNorthUp ? "_north_up" : ""}.png`;
     } catch (err) {
       if (gen !== state.previewGen || state.selectedOutput !== target) return;
       state.previewError = err.message;
@@ -4202,7 +4326,7 @@
         `}
         <div class="btn-row">
           <button type="button" class="btn btn-primary" data-action="update-check"${state.updateChecking ? " disabled" : ""}>${icon("refresh", 15)} ${esc(state.updateChecking ? t("ui.settings.upd_checking") : t("ui.settings.upd_check_btn"))}</button>
-          ${upd.release_url ? `<a class="btn btn-ghost" href="${esc(upd.release_url)}" target="_blank" rel="noopener noreferrer">${icon("external", 14)} ${esc(t("ui.settings.upd_release_notes"))}</a>` : ""}
+          ${/^https:\/\//i.test(upd.release_url || "") ? `<a class="btn btn-ghost" href="${esc(upd.release_url)}" target="_blank" rel="noopener noreferrer">${icon("external", 14)} ${esc(t("ui.settings.upd_release_notes"))}</a>` : ""}
           <a class="btn btn-ghost" href="https://github.com/frabolla/polymer-docker" target="_blank" rel="noopener noreferrer">${icon("external", 14)} ${esc(t("ui.settings.upd_github_repo"))}</a>
         </div>
       </section>
@@ -4230,12 +4354,33 @@
     const mount = document.getElementById("modal-root");
     if (!mount) return;
     const m = state.modal;
+    const appRoot = document.getElementById("app-root");
     if (!m) {
       mount.innerHTML = "";
       document.body.classList.remove("modal-open");
+      if (appRoot) appRoot.inert = false;
+      // Give the keyboard focus back to what opened the dialog.
+      const back = state.modalReturnFocus;
+      state.modalReturnFocus = null;
+      if (back) {
+        const el = back.el.isConnected ? back.el : back.selector && document.querySelector(back.selector);
+        if (el) el.focus({ preventScroll: true });
+      }
       return;
     }
+    if (!state.modalReturnFocus) {
+      const from = document.activeElement;
+      if (from && from !== document.body) {
+        // If the page is rebuilt meanwhile, find the same control by its id or data attributes.
+        const selector = from.id ? `#${CSS.escape(from.id)}`
+          : from.dataset && from.dataset.action
+            ? [...from.attributes].filter((a) => a.name.startsWith("data-")).map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join("")
+            : "";
+        state.modalReturnFocus = { el: from, selector };
+      }
+    }
     document.body.classList.add("modal-open");
+    if (appRoot) appRoot.inert = true; // the page behind cannot be reached by keyboard
     let inner = "";
     if (m.kind === "confirm") inner = renderConfirmModal(m);
     else if (m.kind === "shutdown") inner = renderShutdownModal();
@@ -4332,7 +4477,7 @@
               : `<div class="pad muted small">${esc(t("folders.no_subfolders"))}</div>`)}
           </div>
           <div class="input-group">
-            <input type="text" id="wd-newfolder" data-ui="newFolderName" value="${esc(state.newFolderName)}" placeholder="${esc(t("folders.new_folder_ph"))}">
+            <input type="text" id="wd-newfolder" maxlength="120" data-ui="newFolderName" value="${esc(state.newFolderName)}" placeholder="${esc(t("folders.new_folder_ph"))}">
             <button type="button" class="btn btn-ghost btn-sm" data-action="wd-create">${esc(t("folders.create_folder"))}</button>
           </div>
         </div>
@@ -4414,10 +4559,12 @@
   }
 
   async function loadFolderBrowser(root, sub) {
+    const gen = ++state.folderBrowserGen;
     state.folderBrowser = { ...state.folderBrowser, root, sub: sub || "", loading: true, error: "" };
     renderModal();
     try {
       const res = await api(`/api/folders/browse?root=${encodeURIComponent(root)}&sub=${encodeURIComponent(sub || "")}`);
+      if (gen !== state.folderBrowserGen) return; // the user has moved on
       state.folderBrowser = {
         root: res.root || root,
         sub: res.sub || "",
@@ -4428,6 +4575,7 @@
         error: "",
       };
     } catch (err) {
+      if (gen !== state.folderBrowserGen) return;
       state.folderBrowser = { ...state.folderBrowser, loading: false, error: errText(err) };
     }
     renderModal();
@@ -4582,11 +4730,13 @@
       if (def.type === "bool") f.paramValues[name] = el.checked;
       else if (def.type === "int") {
         let v = el.value === "" ? def.default : parseInt(el.value, 10);
-        if (name === "multiprocessing" && Number.isFinite(v)) {
-          const maxC = effectiveMaxCores();
-          if (v > maxC) {
-            v = maxC;
-            el.value = String(maxC);
+        if (name === "multiprocessing") {
+          if (el.value === "" || !Number.isFinite(v)) {
+            v = effectiveDefaultMp(); // emptied: back to the Settings value
+            f.dirtyParams.delete(name);
+          } else if (v > effectiveMaxCores() || v < -1) {
+            v = Math.max(-1, Math.min(effectiveMaxCores(), v));
+            el.value = String(v);
           }
         }
         f.paramValues[name] = v;
@@ -4776,6 +4926,8 @@
               mpInput.value = String(cVal);
               state.resDraft.default_multiprocessing = cVal;
             }
+            const help = mpInput.closest(".field").querySelector(".help");
+            if (help) help.textContent = t("ui.settings.default_mp_help", { max: cVal });
           }
         }
         break;
@@ -4814,6 +4966,8 @@
         state.openGroups.delete(groupKey);
         state.closedGroups.add(groupKey);
       }
+    } else if (ui === "uploader") {
+      state.uploaderOpen = el.open;
     } else if (ui === "aux-log") {
       state.auxLogOpen = el.open;
     } else if (ui === "job-log") {
@@ -4832,6 +4986,9 @@
     try {
       const res = await api("/api/jobs/settings", { method: "POST", body: JSON.stringify({ max_workers: val }) });
       state.jobs = res.state;
+      // The server may lower the number to the allowed CPU cores: show what it uses.
+      const inp = document.getElementById("live-workers");
+      if (inp) inp.value = String(res.max_workers);
       renderLiveRegions();
     } catch (err) {
       toast("err", errText(err));
@@ -4888,11 +5045,16 @@
           state.uploadMessages = [`HTTP ${xhr.status}`];
         }
       } else {
-        state.uploadMessages = [`HTTP ${xhr.status}`];
+        let detail = "";
+        try {
+          detail = serverDetail(JSON.parse(xhr.responseText).detail);
+        } catch (_) {}
+        state.uploadMessages = [detail || `HTTP ${xhr.status}`];
       }
       renderPage();
+      refreshStatus(); // free disk space changed
     };
-    xhr.onerror = () => {
+    xhr.onerror = xhr.onabort = xhr.ontimeout = () => {
       state.uploadProgress = null;
       state.uploadMessages = [t("ui.err.network")];
       renderPage();
@@ -5036,7 +5198,9 @@
       const hwRam = rs.hw_ram_gb != null ? Number(rs.hw_ram_gb) : null;
       const maxCores = Math.max(1, Math.min(hwCpus, parseInt(d.max_cores, 10) || hwCpus));
       const rawRam = d.max_ram_gb !== "" && d.max_ram_gb != null ? parseFloat(d.max_ram_gb) : null;
-      const maxRam = rawRam != null && Number.isFinite(rawRam) ? Math.max(1.0, hwRam != null ? Math.min(hwRam, rawRam) : rawRam) : null;
+      // An emptied field goes back to all the available RAM.
+      let maxRam = rawRam != null && Number.isFinite(rawRam) ? Math.max(1.0, hwRam != null ? Math.min(hwRam, rawRam) : rawRam) : hwRam;
+      if (hwRam != null && hwRam < 1.0) maxRam = null;
       let defMp = parseInt(d.default_multiprocessing, 10);
       if (!Number.isFinite(defMp)) defMp = Math.min(2, maxCores);
       if (defMp < -1) defMp = 0;
@@ -5065,6 +5229,7 @@
         } else if (Number(state.f.paramValues.multiprocessing) > maxCores) {
           state.f.paramValues.multiprocessing = maxCores;
         }
+        scheduleDraftSave();
         toast("ok", t("ui.settings.res_saved"));
       } catch (err) {
         toast("err", errText(err));
@@ -5295,7 +5460,8 @@
         if (btn) btn.innerHTML = `${icon(state.copiedKey === key ? "check" : "copy", 14)} ${esc(state.copiedKey === key ? t("folders.copied") : t("folders.copy"))}`;
       };
       label(el.dataset.key);
-      setTimeout(() => {
+      clearTimeout(state.copyTimer);
+      state.copyTimer = setTimeout(() => {
         const key = state.copiedKey;
         state.copiedKey = null;
         if (key) label(key);
@@ -5376,8 +5542,12 @@
         toast("ok", t("folders.saved_restart"));
         renderPage();
       } catch (err) {
-        state.modal.error = errText(err);
-        renderModal();
+        if (state.modal && state.modal.kind === "folders") {
+          state.modal.error = errText(err);
+          renderModal();
+        } else {
+          toast("err", errText(err));
+        }
       }
     },
     "wd-reset": async () => {
@@ -5393,6 +5563,7 @@
       }
     },
     "storage-refresh": () => refreshStorage(),
+    export: (el) => downloadExport(el.dataset.kind, el.dataset.name),
     cleanup: async () => {
       const targets = Object.entries(state.cleanup).filter(([, v]) => v).map(([k]) => k);
       if (!targets.length) return;
@@ -5405,8 +5576,13 @@
         state.storage = res.summary || state.storage;
         state.cleanup = { ancillary: false, gsw_cache: false, run_logs: false };
         toast("ok", t("maint.cleaned", { n: res.deleted_files || 0, mb: res.freed_mb || 0 }));
-        if (res.summary && res.summary.free_space_mb != null) {
-          state.setup.free_space_mb = res.summary.free_space_mb;
+        if (res.skipped && res.skipped.length) toast("info", t("maint.skipped_busy"));
+        if (res.summary) {
+          ["free_space_mb", "input_free_space_mb", "output_free_space_mb"].forEach((k) => {
+            if (res.summary[k] == null) return;
+            state.setup[k] = res.summary[k];
+            if (state.inputs) state.inputs[k] = res.summary[k];
+          });
           renderTelemetry();
         }
       } catch (err) {
@@ -5514,6 +5690,9 @@
       go("run", "scenes");
     },
     preflight: () => {
+      // A form that cannot be turned into jobs would otherwise fail without a word.
+      const { errs } = buildJobsPayload({ requireAncillary: false });
+      if (errs.length) toast("warn", errs.join(" "));
       invalidatePreflight();
       runPreflight();
     },
@@ -5778,6 +5957,10 @@
       closeModal(false);
     } else if (ev.key === "Escape" && state.navOpen) {
       ACTIONS["nav-close"]();
+    } else if ((ev.key === "Enter" || ev.key === " ") && ev.target && ev.target.id === "dropzone") {
+      ev.preventDefault();
+      const inp = document.getElementById("upload-input");
+      if (inp) inp.click();
     }
   }
 
@@ -5812,6 +5995,13 @@
   });
   document.addEventListener("toggle", onToggle, true);
   document.addEventListener("keydown", onKey);
+  window.addEventListener("pagehide", () => {
+    if (state.sse) state.sse.close();
+    state.sse = null;
+  });
+  window.addEventListener("pageshow", (ev) => {
+    if (ev.persisted) connectSSE();
+  });
   ["dragover", "dragleave", "drop"].forEach((evt) => document.addEventListener(evt, onDrag));
   window.addEventListener("hashchange", onRoute);
 

@@ -1,4 +1,5 @@
 """Cross-platform launcher, TUI alignment, and fork-attribution checks."""
+import os
 import subprocess
 from pathlib import Path
 
@@ -328,7 +329,10 @@ def test_windows_launcher_cli_parity_and_structure():
 
     win_bat = WIN_LAUNCHER.read_text(encoding="utf-8")
     assert "if not defined PS_EXE" in win_bat
-    assert 'if "%~1"==""' in win_bat
+    # The argument is not expanded inside a comparison, and no bare "where" that would
+    # also run a file planted in the current folder.
+    assert "if not [%1]==[]" in win_bat and '"%~1"' not in win_bat
+    assert "where powershell" not in win_bat
     assert "-ExecutionPolicy Bypass" in win_bat
 
     install_bat = WIN_INSTALL_BAT.read_text(encoding="utf-8")
@@ -1279,3 +1283,85 @@ def test_windows_tui_critical_hardening():
         assert "SecurityProtocol = [Net.SecurityProtocolType]::Tls12\n" not in content, (
             f"Direct SecurityProtocol overwrite disables TLS 1.3 in {script_name}"
         )
+
+
+def test_dockerignore_copies_are_identical_and_recursive():
+    text = (ROOT / "docker" / "Dockerfile.dockerignore").read_text(encoding="utf-8")
+    assert (ROOT / ".dockerignore").read_text(encoding="utf-8") == text
+    for pattern in ("data/", "**/*.so", "**/__pycache__/", "**/*.pyc"):
+        assert pattern in text.splitlines()
+
+
+def test_entrypoint_dns_keeps_search_lines_and_rejects_non_addresses(tmp_path):
+    entry = (ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
+    func = entry[entry.index("configure_dns() {"):entry.index("configure_dns || true")]
+    resolv = tmp_path / "resolv.conf"
+    resolv.write_text("nameserver 10.0.0.1\nsearch example.lan\noptions ndots:2\n")
+    script = "set -euo pipefail\n" + func.replace("/etc/resolv.conf", str(resolv)) + "configure_dns\n"
+    env = dict(os.environ, POLYMER_DNS="9.9.9.9, cafe,*,2620:fe::fe")
+    subprocess.run(["bash", "-c", script], env=env, check=True, cwd=tmp_path, capture_output=True)
+    assert resolv.read_text().splitlines() == [
+        "nameserver 9.9.9.9", "nameserver 2620:fe::fe", "search example.lan", "options ndots:2",
+    ]
+
+
+def test_old_launcher_names_forward_to_the_new_ones():
+    # One release only: updates from 0.4.x still call the old names.
+    for old, new in (
+        ("start-polymer.command", "start-polymer-macOS-Linux.command"),
+        ("start-polymer.bat", "start-polymer-Windows.bat"),
+        ("start-polymer.ps1", "start-polymer-Windows.ps1"),
+    ):
+        raw = (ROOT / old).read_bytes()
+        assert new.encode() in raw and raw.isascii()
+        assert (b"\r\n" in raw) == (not old.endswith(".command"))
+    assert os.access(ROOT / "start-polymer.command", os.X_OK) or os.name == "nt"
+
+
+def test_windows_update_can_always_go_back():
+    text = (ROOT / "docker" / "launchers" / "polymer-tui.ps1").read_text(encoding="utf-8")
+
+    def body(name):
+        start = text.index(f"function {name} {{")
+        return text[start:text.index("\n}", start)]
+
+    git_back = body("Restore-GitRevision")
+    assert git_back.index("$LASTEXITCODE -ne 0") < git_back.index("reset --hard")
+    assert "reset --hard" not in body("Invoke-GitUpdate")
+    zip_update = body("Invoke-ZipUpdate")
+    assert zip_update.count("Restore-UpdateBackup $backupDir") == 2
+    assert "if (-not $keepBackup) { Remove-Item" in zip_update
+    # Stopping or asking for the status must not start Docker Desktop.
+    assert "Ensure-Docker" not in body("Do-Stop") + body("Do-Status")
+
+
+def test_unix_folder_rules_and_dirs_env(tmp_path):
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "data" / "config").mkdir(parents=True)
+    (fake_repo / "data" / "config" / "dirs.env").write_text(
+        "POLYMER_INPUT_DIR=/old\nPOLYMER_PORT=8502\nPOLYMER_OUTPUT_DIR=\n", encoding="utf-8"
+    )
+    script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+REPO_ROOT="{fake_repo}"; cd "$REPO_ROOT"
+_resolve_host_dirs; echo "rc=$? $HOST_INPUT_DIR"
+for p in /etc /private/tmp /srv/x "/home/a:b" /Users "C:/Windows/System32" "C:/" /home/me/data "D:/scene"; do
+  if _validate_folder_path "$p" >/dev/null; then echo "ok $p"; else echo "no $p"; fi
+done
+_write_dirs_env /new/in /new/out; cat data/config/dirs.env
+_write_dirs_env "" ""; cat data/config/dirs.env
+_normalize_semver v1.2.3rc1; echo; _normalize_semver 1.2.3.4; echo
+"""
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stdout + res.stderr
+    out = res.stdout.splitlines()
+    assert out[0] == "rc=0 /old"
+    assert out[1:10] == [
+        "no /etc", "no /private/tmp", "no /srv/x", "no /home/a:b", "no /Users",
+        "no C:/Windows/System32", "no C:/", "ok /home/me/data", "ok D:/scene",
+    ]
+    rest = [ln for ln in out[10:] if not ln.startswith("#")]
+    assert rest == [
+        "POLYMER_INPUT_DIR=/new/in", "POLYMER_OUTPUT_DIR=/new/out", "POLYMER_PORT=8502",
+        "POLYMER_PORT=8502", "1.2.3", "1.2.3",
+    ]

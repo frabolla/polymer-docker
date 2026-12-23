@@ -35,7 +35,7 @@ Write-Host "======================================================" -ForegroundC
 Write-Host ""
 
 $ComposeCheck = Join-Path $Dest "docker\docker-compose.yml"
-$ReqMb = if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) { 2048 } else { 8704 }
+$ReqMb = if ((Test-Path -LiteralPath $Dest) -and (Test-Path -LiteralPath $ComposeCheck)) { 2048 } else { 8704 }
 try {
     $Probe = $Dest
     while ($Probe -and -not (Test-Path -LiteralPath $Probe)) {
@@ -75,55 +75,62 @@ try {
     if ($_.Exception.Message -like "Insufficient disk space*") { throw }
 }
 
-if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) {
+if ((Test-Path -LiteralPath $Dest) -and (Test-Path -LiteralPath $ComposeCheck)) {
     Write-Host "==> Existing installation found in $Dest"
-    if ((Test-Path (Join-Path $Dest ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    if ((Test-Path -LiteralPath (Join-Path $Dest ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
         Write-Host "==> Updating via git pull..."
         $ErrorActionPreference = "Continue"
         & git -C $Dest pull --ff-only
         $ErrorActionPreference = "Stop"
     }
 } else {
-    if (Test-Path $Dest) {
-        $existingItems = @(Get-ChildItem -Path $Dest -Force -ErrorAction SilentlyContinue)
+    if (Test-Path -LiteralPath $Dest) {
+        $existingItems = @(Get-ChildItem -LiteralPath $Dest -Force -ErrorAction SilentlyContinue)
         if ($existingItems.Count -eq 0) {
-            Remove-Item -Path $Dest -Force
+            Remove-Item -LiteralPath $Dest -Force
         } else {
             throw "$Dest already exists and is not a Polymer Docker installation. Remove/rename it or set POLYMER_INSTALL_DIR."
         }
     }
     if (Get-Command git -ErrorAction SilentlyContinue) {
         Write-Host "==> Cloning repository..."
+        # git writes progress to stderr: that must not count as a PowerShell error.
+        $ErrorActionPreference = "Continue"
         & git clone $RepoUrl $Dest
+        $ErrorActionPreference = "Stop"
         if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit code $LASTEXITCODE)." }
     } else {
         Write-Host "==> Downloading repository archive..."
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $TmpZip = Join-Path $env:TEMP "polymer-docker-master.zip"
         $TmpDir = Join-Path $env:TEMP ("polymer-extract-" + [Guid]::NewGuid().ToString("N"))
+        $ProgressPreference = "SilentlyContinue"  # the progress bar makes PS 5.1 very slow
         Invoke-WebRequest -UseBasicParsing -Uri $ZipUrl -OutFile $TmpZip
         New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
-        Expand-Archive -Path $TmpZip -DestinationPath $TmpDir -Force
-        $Extracted = Get-ChildItem -Path $TmpDir -Directory | Select-Object -First 1
+        Expand-Archive -LiteralPath $TmpZip -DestinationPath $TmpDir -Force
+        $Extracted = Get-ChildItem -LiteralPath $TmpDir -Directory | Where-Object {
+            Test-Path -LiteralPath (Join-Path $_.FullName "docker\docker-compose.yml")
+        } | Select-Object -First 1
         if (-not $Extracted) { throw "Extracted folder not found." }
         $Parent = Split-Path -Parent $Dest
-        if ($Parent -and -not (Test-Path $Parent)) { New-Item -ItemType Directory -Path $Parent -Force | Out-Null }
-        Move-Item -Path $Extracted.FullName -Destination $Dest -Force
-        Remove-Item -Path $TmpZip, $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        if ($Parent -and -not (Test-Path -LiteralPath $Parent)) { New-Item -ItemType Directory -Path $Parent -Force | Out-Null }
+        # Move-Item cannot move a folder to another drive (TEMP on C:, Dest on D:).
+        Copy-Item -LiteralPath $Extracted.FullName -Destination $Dest -Recurse -Force
+        Remove-Item -LiteralPath $TmpZip, $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
 try {
-    Get-ChildItem -Path $Dest -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $Dest -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
 } catch {}
 
 $TuiScript = Join-Path $Dest "docker\launchers\polymer-tui.ps1"
 $PsExeCmd = Get-Command powershell.exe -ErrorAction SilentlyContinue
 $PsExe = if ($PsExeCmd) { $PsExeCmd.Source } else { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
-if (-not (Test-Path $PsExe)) {
+if (-not (Test-Path -LiteralPath $PsExe)) {
     $PwshCmd = Get-Command pwsh.exe -ErrorAction SilentlyContinue
     if ($PwshCmd) { $PsExe = $PwshCmd.Source }
 }
-if (-not (Test-Path $PsExe)) { throw "PowerShell executable not found." }
+if (-not (Test-Path -LiteralPath $PsExe)) { throw "PowerShell executable not found." }
 & $PsExe -NoProfile -ExecutionPolicy Bypass -File $TuiScript start
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

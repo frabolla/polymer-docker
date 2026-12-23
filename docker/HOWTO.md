@@ -45,7 +45,7 @@ Parts 1–3 are done once. After that, using Polymer is a double-click.
 
 ### macOS
 
-1. Find out which Mac you have: click the **Apple menu ** (top-left) →
+1. Find out which Mac you have: click the **Apple menu** (top-left) →
    **About This Mac**.
    - It says **"Chip: Apple M1 / M2 / M3 / M4"** → you have **Apple Silicon**.
    - It says **"Processor: Intel"** → you have **Intel**.
@@ -91,7 +91,7 @@ leave the app open.
 3. Open your **Downloads** folder and **extract** (unzip) the file:
    - Windows: right-click the ZIP → **Extract All… → Extract**.
    - macOS: double-click the ZIP.
-4. You now have a folder, e.g. **`polymer-docker-main`**. Drag it into your
+4. You now have a folder, e.g. **`polymer-docker-master`**. Drag it into your
    **Documents** folder so it is easy to find later.
 
 ---
@@ -189,7 +189,7 @@ an account now, click **Skip meteorological credentials for now**.
 
 1. Put your **Level-1** products into the **`data/input`** folder. This folder is
    **inside the folder you unzipped in Part 3**
-   (`…/polymer-docker-main/data/input`). It appeared automatically at first
+   (`…/polymer-docker-master/data/input`). It appeared automatically at first
    start. Just drag your product folders/files into it with the mouse.
    (**Setup → 3 · Folders** shows the exact path and has a **Copy path** button.)
 
@@ -315,9 +315,9 @@ update notice:
 | Launcher window says **"Docker is not running"** | Open Docker Desktop, wait for **"Engine running"** (bottom-left), then double-click the launcher again. |
 | Whale icon 🐳 keeps moving / **"Docker Desktop starting…"** never ends | Right-click the whale → **Restart**. Still stuck → restart the computer. |
 | Browser says **it can't connect** to `localhost:8501` | On the first start, wait a few more minutes. Then check Docker Desktop → **Containers**: the `polymer-gui` row should say **Running**. Click its **`8501:8501`** link. |
-| Message **"port 8501 already in use"** | Another program is using that number. Close it, or open `docker/docker-compose.yml` with a text editor (Notepad / TextEdit), change `127.0.0.1:8501:8501` to `127.0.0.1:8502:8501`, save, restart Polymer, and use <http://localhost:8502>. |
+| Message **"port 8501 already in use"** | Another program is using that number. Close it, or write the line `POLYMER_PORT=8502` in the file `data/config/dirs.env` (create it if missing), restart Polymer, and use <http://localhost:8502>. |
 | Build stops with **"load metadata for docker.io/mambaorg/micromamba …"** or a network / TLS error | Docker could not reach Docker Hub. Check you are online; if you use a **VPN or a company proxy**, disconnect it (or have IT allow `hub.docker.com` / `registry-1.docker.io`); wait a minute and double-click the launcher again. The launcher now retries the download automatically. |
-| Auxiliary-data download or credential check fails with **"Name or service not known"** / **"Temporary failure in name resolution"** | The container cannot resolve internet addresses. Make sure your host has internet access; if you are behind a VPN or public Wi-Fi, Polymer now uses the host's DNS automatically. If your network still needs a specific DNS server, set `POLYMER_DNS=<ip>` in `docker/docker-compose.yml` (or restart Docker Desktop: right-click the whale → **Restart**). |
+| Auxiliary-data download or credential check fails with **"Name or service not known"** / **"Temporary failure in name resolution"** | The container cannot resolve internet addresses. Make sure your host has internet access; if you are behind a VPN or public Wi-Fi, Polymer now uses the host's DNS automatically. If your network still needs a specific DNS server, add the line `POLYMER_DNS=<ip>` to `data/config/dirs.env` (or restart Docker Desktop: right-click the whale → **Restart**). |
 | Processing stops with **"out of memory"** | In **Settings**, click **Run performance test** and click **Apply recommended settings** to automatically calibrate CPU cores and parallel workers to your Docker RAM. Or in **New correction → Fine-tuning**, reduce **Number of CPU cores** (`multiprocessing`) to `0` or `1`, and in Docker Desktop → ⚙ **Settings → Resources** → set **Memory** to at least **8 GB** (**16+ GB** recommended) → **Apply & restart**. |
 | Processing is **slower than expected on an Apple Silicon Mac** | A native Apple-Silicon version is built automatically. If it still feels emulated, check Docker Desktop is not forcing "Rosetta" / `linux/amd64` for this image. |
 | Nothing works, you want a clean slate | Docker Desktop → 🐞 **Troubleshoot → Clean / Purge data**, then redo Part 4. |

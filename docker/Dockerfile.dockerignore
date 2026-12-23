@@ -1,3 +1,5 @@
+# Same content as docker/Dockerfile.dockerignore (keep them identical): this copy
+# is read by the legacy builder (DOCKER_BUILDKIT=0), which ignores the other one.
 # Minimal build context: only the Polymer source, pyproject/build files, the
 # docker/ folder and the licence are needed.
 data/
@@ -13,12 +15,17 @@ build/
 AGENTS.md
 CLAUDE.md
 BUG_REVIEW_TRACKER.md
-*.so
+**/*.so
+**/*.pyd
+**/*.o
 *.png
-*.nc
-*.hdf
-__pycache__/
-*.pyc
+**/*.nc
+**/*.hdf
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/.DS_Store
+**/.pytest_cache/
 .pixi/
 pixi.lock
 CHANGELOG.TXT

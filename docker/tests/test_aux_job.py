@@ -21,6 +21,8 @@ def aux(tmp_path, monkeypatch):
 
     monkeypatch.setattr(aux_job.subprocess, "Popen", FakePopen)
     monkeypatch.setattr(aux_job, "_pid_alive", lambda pid: alive["v"])
+    # The fake pid must never reach a real process group.
+    monkeypatch.setattr(aux_job.procgroup, "kill_group", lambda pid, *markers, **kw: None)
 
     aux_job._alive = alive
     aux_job._started = started
@@ -129,6 +131,24 @@ def test_clear_forgets_last_run(aux):
         "tail": "",
         "log": str(aux.LOG),
     }
+
+
+def test_clear_is_refused_while_downloading(aux):
+    aux.start()
+    aux.clear()
+    assert aux.STATE.exists() and aux.status()["running"] is True
+
+
+def test_elapsed_time_stops_when_the_download_ends(aux, monkeypatch):
+    monkeypatch.setattr(aux, "_dns_ok", lambda *a, **k: True)
+    monkeypatch.setattr(aux, "_download_once", lambda: 0)
+    aux.start()
+    aux._run()
+    aux._alive["v"] = False
+    first = aux.status()["elapsed_s"]
+    real = time.time
+    monkeypatch.setattr(aux.time, "time", lambda: real() + 500)
+    assert aux.status()["elapsed_s"] == first
 
 
 def test_start_after_finish_runs_again(aux):

@@ -91,6 +91,15 @@ IMPACT_RULES: list[tuple[re.Pattern[str], list[str], str]] = [
         "CLI Polymer, download auxdata/ancillary o post-processing",
     ),
     (
+        re.compile(
+            r"^polymer/(neldermead|polymer_main)\.pyx$"
+            r"|^polymer/(gsw|copernicus_dem)\.py$"
+            r"|^polymer/(v4/)?(level1_)?(prisma|hico)\.py$"
+        ),
+        ["docker/app/polymer_job.py", "docker/app/benchmark.py"],
+        "Nucleo di calcolo, maschere terra/quota o reader usati dal benchmark e dai job",
+    ),
+    (
         re.compile(r"^(pyproject\.toml|pixi\.lock|meson\.build|makefile)$"),
         [
             "docker/Dockerfile",
@@ -105,7 +114,7 @@ HYGEOS_REPOS = ("core", "eoread", "eotools", "luts")
 HYGEOS_PYPI_PACKAGES = ("hygeos-core", "eoread", "eotools", "luts")
 
 CYTHON_DEF_RE = re.compile(
-    r"^(?P<indent>[ \t]*)(?P<kind>cdef\s+class|class|cpdef|cdef|def)\s+(?P<rest>[^\n:]+):"
+    r"^(?P<indent>[ \t]*)(?P<kind>cdef\s+class|class|cpdef|cdef|def)\s+(?P<rest>.+)$"
 )
 HYGEOS_SHA_RE = re.compile(
     r"github\.com/hygeos/(?P<repo>core|eoread|eotools|luts)(?:\.git)?[#@](?P<sha>[0-9a-fA-F]{7,40})"
@@ -176,9 +185,11 @@ def run_git(
 ) -> subprocess.CompletedProcess[str]:
     """Run a git command in `cwd` and return its CompletedProcess."""
     proc = subprocess.run(
-        ["git", *args],
+        # quotePath=false: non-ASCII file names are listed as they are.
+        ["git", "-c", "core.quotePath=false", *args],
         cwd=str(cwd),
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
     )
     if check and proc.returncode != 0:
@@ -313,6 +324,15 @@ def _unparse_safe(node: ast.AST | None) -> str:
     return ast.dump(node)
 
 
+def _is_tracked_value(name: str, value: ast.expr) -> bool:
+    """Module settings worth reporting: constants and default tables."""
+    return name.isupper() or isinstance(value, (ast.Dict, ast.List, ast.Tuple, ast.Set, ast.Constant))
+
+
+def _decorators(node: ast.AST) -> str:
+    return "".join(f"@{_unparse_safe(d)} " for d in getattr(node, "decorator_list", []))
+
+
 def extract_python_symbols(
     source: str,
 ) -> tuple[dict[str, SymbolInfo], dict[str, str], str]:
@@ -334,7 +354,7 @@ def extract_python_symbols(
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             kind = "async_function" if isinstance(node, ast.AsyncFunctionDef) else "function"
             ret = f" -> {_unparse_safe(node.returns)}" if node.returns else ""
-            sig = f"({ _format_args(node.args) }){ret}"
+            sig = f"{_decorators(node)}({ _format_args(node.args) }){ret}"
             symbols[node.name] = SymbolInfo(
                 kind=kind,
                 qualname=node.name,
@@ -355,8 +375,12 @@ def extract_python_symbols(
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     mkind = "async_method" if isinstance(item, ast.AsyncFunctionDef) else "method"
                     ret = f" -> {_unparse_safe(item.returns)}" if item.returns else ""
-                    msig = f"({ _format_args(item.args) }){ret}"
+                    msig = f"{_decorators(item)}({ _format_args(item.args) }){ret}"
                     qual = f"{node.name}.{item.name}"
+                    # A property setter must not hide the getter of the same name.
+                    for dec in item.decorator_list:
+                        if isinstance(dec, ast.Attribute) and dec.attr in ("setter", "deleter"):
+                            qual = f"{qual}.{dec.attr}"
                     symbols[qual] = SymbolInfo(
                         kind=mkind,
                         qualname=qual,
@@ -364,14 +388,22 @@ def extract_python_symbols(
                         docstring=_first_doc_line(item),
                         body_digest=_node_digest(item.body),
                     )
+            for item in node.body:
+                if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
+                    targets = item.targets if isinstance(item, ast.Assign) else [item.target]
+                    for target in targets:
+                        if isinstance(target, ast.Name):
+                            constants[f"{node.name}.{target.id}"] = hashlib.sha256(
+                                ast.dump(item.value).encode("utf-8")
+                            ).hexdigest()[:12]
         elif isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id.isupper():
+                if isinstance(target, ast.Name) and _is_tracked_value(target.id, node.value):
                     constants[target.id] = hashlib.sha256(
                         ast.dump(node.value).encode("utf-8")
                     ).hexdigest()[:12]
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.target.id.isupper() and node.value is not None:
+            if node.value is not None and _is_tracked_value(node.target.id, node.value):
                 constants[node.target.id] = hashlib.sha256(
                     ast.dump(node.value).encode("utf-8")
                 ).hexdigest()[:12]
@@ -391,7 +423,23 @@ def _extract_regex_symbols(source: str) -> dict[str, SymbolInfo]:
             continue
         indent = len(m.group("indent").expandtabs(4))
         kind_raw = " ".join(m.group("kind").split())
-        rest = m.group("rest").strip()
+        rest = m.group("rest").split("#", 1)[0].strip()
+        # A signature may span several lines: join until the parentheses close.
+        follow = idx + 1
+        while rest.count("(") > rest.count(")") and follow < min(idx + 40, len(lines)):
+            rest += " " + lines[follow].split("#", 1)[0].strip()
+            follow += 1
+        if kind_raw in ("class", "cdef class"):
+            if not rest.endswith(":"):
+                continue
+            rest = rest[:-1].strip()
+        else:
+            # A function has "name(...)" before any "=", and a def ends with ":".
+            # ".pxd" declarations have no ":"; "cdef int n = f(x)" is a variable.
+            head = rest.split("(", 1)[0]
+            if "(" not in rest or "=" in head or not head.split():
+                continue
+            rest = rest.rsplit(":", 1)[0].strip() if rest.endswith(":") else rest
         if indent <= class_indent:
             current_class = None
             class_indent = -1
@@ -512,6 +560,7 @@ def extract_hygeos_pypi_specs(text: str | None) -> dict[str, str]:
     if not text:
         return {}
     specs: dict[str, str] = {}
+    text = re.sub(r"(?m)^[ \t]*#.*$", "", text)  # a commented-out pin is not a pin
     for m in HYGEOS_PYPI_SPEC_RE.finditer(text):
         pkg = m.group("pkg").lower()
         spec = (m.group("spec") or "").strip()
@@ -617,25 +666,19 @@ def check_dry_run_merge(
         return MergeCheck(status="up-to-date")
 
     proc = run_git(
-        ["merge-tree", "--write-tree", target_ref, upstream_ref],
+        ["merge-tree", "--write-tree", "--name-only", "--no-messages", target_ref, upstream_ref],
         cwd=cwd,
         check=False,
     )
     if proc.returncode == 0:
         return MergeCheck(status="clean")
     if proc.returncode == 1:
+        # First line: the merged tree; then one conflicted file per line.
         conflicts: list[str] = []
-        for line in proc.stdout.splitlines():
-            # Lines after tree OID contain either tab-separated mode/oid/stage/path
-            # or human-readable "CONFLICT (...): Merge conflict in <path>".
-            if "\t" in line:
-                path = line.split("\t", 1)[1].strip()
-                if path and path not in conflicts:
-                    conflicts.append(path)
-            elif "CONFLICT" in line and " in " in line:
-                path = line.rsplit(" in ", 1)[-1].strip()
-                if path and path not in conflicts:
-                    conflicts.append(path)
+        for line in proc.stdout.splitlines()[1:]:
+            path = line.strip()
+            if path and path not in conflicts:
+                conflicts.append(path)
         return MergeCheck(
             status="conflicts",
             conflicting_files=conflicts,
@@ -736,7 +779,8 @@ def analyze_repository(
         for fc in local_changed
         if any(fc.path == p.rstrip("/") or fc.path.startswith(p) for p in UPSTREAM_CORE_PATHS)
     ]
-    upstream_changed_paths = {fc.path for fc in changed_files}
+    # A renamed file also overlaps a local patch made under its old name.
+    upstream_changed_paths = {p for fc in changed_files for p in (fc.path, fc.old_path) if p}
     overlapping_patches = sorted(set(local_upstream_patches) & upstream_changed_paths)
 
     # Compare HYGEOS companion dependencies (git SHA pins or PyPI specs/versions)
@@ -909,7 +953,8 @@ def render_markdown_report(status: dict[str, Any]) -> str:
         lines.append("| :--- | :--- | :--- | :--- |")
         for c in status["commits"][:50]:
             subj = c["subject"].replace("|", "\\|")
-            lines.append(f"| `{c['sha']}` | {c['date']} | {c['author']} | {subj} |")
+            author = c["author"].replace("|", "\\|")
+            lines.append(f"| `{c['sha']}` | {c['date']} | {author} | {subj} |")
         if len(status["commits"]) > 50:
             lines.append(f"\n_...altri {len(status['commits']) - 50} commit omessi._")
     lines.append("")
@@ -1212,7 +1257,7 @@ def send_report_email(
             server.login(username, password)
             server.send_message(email_msg)
 
-    print(f"Report email sent to {recipient} via {host}:{port}.")
+    print("Report email sent.")  # CI logs are public: no address, no server
     return True
 
 

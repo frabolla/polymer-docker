@@ -48,6 +48,8 @@ MIN_MARGINAL_GAIN = 0.15
 DEFAULT_IO_SIZE_MB = 16
 
 _BENCH_LOCK = threading.Lock()
+# A worker killed by the kernel would otherwise leave the pool waiting forever.
+_POOL_TIMEOUT_S = 120.0
 _BLAS_THREAD_VARS = (
     "OMP_NUM_THREADS",
     "OPENBLAS_NUM_THREADS",
@@ -254,9 +256,15 @@ def _measure_disk_io(target_dir: Path, size_mb: int = DEFAULT_IO_SIZE_MB) -> dic
         w_dt = max(1e-4, time.perf_counter() - t0)
         write_mb_s = round((test_bytes / (1024.0 * 1024.0)) / w_dt, 1)
 
-        t1 = time.perf_counter()
-        total_read = 0
         with tmp_path.open("rb") as fh:
+            # Drop the cached pages, otherwise this measures RAM, not the disk.
+            if hasattr(os, "posix_fadvise"):
+                try:
+                    os.posix_fadvise(fh.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                except OSError:
+                    pass
+            t1 = time.perf_counter()
+            total_read = 0
             while True:
                 buf = fh.read(1024 * 1024)
                 if not buf:
@@ -357,6 +365,9 @@ def _compute_recommendations(
 
     standard_mp = 0 if ram_cap_std == 0 else max(1, min(ram_cap_std, cpu_cap))
     heavy_mp = 0 if ram_cap_heavy == 0 else max(1, min(ram_cap_heavy, cpu_cap))
+    # A single worker process only costs memory: 0 runs the same work in-process.
+    standard_mp = 0 if standard_mp == 1 else standard_mp
+    heavy_mp = 0 if heavy_mp == 1 else heavy_mp
 
     rec_max_cores = max(1, min(cpus, max(cpu_cap, standard_mp if standard_mp > 0 else 1)))
     rec_default_mp = standard_mp
@@ -456,10 +467,13 @@ def _with_staleness(data: dict | None) -> dict | None:
     cur_ram = hw.get("mem_total_mb")
     prev_sys = data.get("system") or {}
     stale = False
-    if cur_cpus and prev_sys.get("cpu_count") and int(prev_sys["cpu_count"]) != cur_cpus:
-        stale = True
-    if cur_ram and prev_sys.get("mem_total_mb") and abs(int(prev_sys["mem_total_mb"]) - int(cur_ram)) > 256:
-        stale = True
+    try:
+        if cur_cpus and prev_sys.get("cpu_count") and int(prev_sys["cpu_count"]) != cur_cpus:
+            stale = True
+        if cur_ram and prev_sys.get("mem_total_mb") and abs(int(prev_sys["mem_total_mb"]) - int(cur_ram)) > 256:
+            stale = True
+    except (AttributeError, TypeError, ValueError):
+        return None  # damaged benchmark.json: same as never measured
     out = dict(data)
     out["stale"] = stale
     return out
@@ -549,9 +563,9 @@ def _run_benchmark_impl(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, An
                     initializer=_init_pool_worker,
                     initargs=(engine, None),
                 ) as pool:
-                    pool.map(_warmup_worker, [engine], chunksize=1)
+                    pool.map_async(_warmup_worker, [engine], chunksize=1).get(_POOL_TIMEOUT_S)
                     t0 = time.perf_counter()
-                    res = pool.apply(_run_compute_chunk, ((100, total_iters, engine),))
+                    res = pool.apply_async(_run_compute_chunk, ((100, total_iters, engine),)).get(_POOL_TIMEOUT_S)
                     elapsed = max(1e-4, time.perf_counter() - t0)
                 if res.get("mem_mb") is not None:
                     worker_mem_samples.append(float(res["mem_mb"]))
@@ -576,9 +590,9 @@ def _run_benchmark_impl(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, An
                     initargs=(engine, barrier),
                 ) as pool:
                     # Synchronously warm all k workers (including Cython imports) before starting timer.
-                    pool.map(_warmup_worker, [engine] * k, chunksize=1)
+                    pool.map_async(_warmup_worker, [engine] * k, chunksize=1).get(_POOL_TIMEOUT_S)
                     t0 = time.perf_counter()
-                    results = pool.map(_run_compute_chunk, tasks, chunksize=1)
+                    results = pool.map_async(_run_compute_chunk, tasks, chunksize=1).get(_POOL_TIMEOUT_S)
                     elapsed = max(1e-4, time.perf_counter() - t0)
                 mem_vals = [float(r["mem_mb"]) for r in results if r.get("mem_mb") is not None]
                 if mem_vals:

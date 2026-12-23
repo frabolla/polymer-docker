@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import time
 import urllib.error
 import urllib.request
@@ -94,7 +95,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 def _write_json(path: Path, data: dict[str, Any]) -> None:
     try:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.tmp")
+        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         tmp.replace(path)
     except Exception:
@@ -125,6 +126,15 @@ def _allowed_asset_url(url: str) -> bool:
         return False
 
 
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    """Re-check every redirect target (HTTPS, known GitHub hosts)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _allowed_asset_url(newurl):
+            raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _http_get_json(url: str, *, user_agent: str, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
     req = urllib.request.Request(
         url,
@@ -133,7 +143,7 @@ def _http_get_json(url: str, *, user_agent: str, timeout: float = REQUEST_TIMEOU
             "User-Agent": user_agent,
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.build_opener(_CheckedRedirect).open(req, timeout=timeout) as resp:
         raw = resp.read(256 * 1024).decode("utf-8", errors="replace")
     data = json.loads(raw)
     if not isinstance(data, dict):
@@ -191,6 +201,8 @@ def _build_response(current_version: str, cache: dict[str, Any], *, prefs: dict[
     latest = normalize_version(str(cache.get("latest_version") or ""))
     tag = str(cache.get("tag") or (f"v{latest}" if latest else ""))
     release_url = str(cache.get("release_url") or RELEASES_HTML_URL)
+    if not release_url.startswith("https://github.com/"):  # the cache file is not trusted
+        release_url = RELEASES_HTML_URL
     release_title = str(cache.get("release_title") or "")
     published_at = str(cache.get("published_at") or "")
     rebuild_tier = str(cache.get("rebuild_tier") or "unknown")

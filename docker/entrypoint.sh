@@ -37,6 +37,9 @@ if [ ! -f /etc/polymer-secrets/cred.key ]; then
 fi
 chmod 600 /etc/polymer-secrets/cred.key 2>/dev/null || true
 
+# Temporary plain-text credential folders left behind by a killed job.
+rm -rf /tmp/polymer_edl_* 2>/dev/null || true
+
 for f in .earthdata.enc .netrc .cdsapirc; do
     if [ -f "/data/config/$f" ]; then
         chmod 600 "/data/config/$f" || true
@@ -85,6 +88,7 @@ fi
 # default resolution fails (e.g. broken WSL2 resolver), or honor POLYMER_DNS.
 configure_dns() {
     local dns_list=""
+    local -a ips=()
     if [ -n "${POLYMER_DNS:-}" ]; then
         dns_list="$(printf '%s' "$POLYMER_DNS" | tr ',' ' ')"
     else
@@ -109,30 +113,41 @@ for ip in ("8.8.8.8", "1.1.1.1"):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.settimeout(2.0)
             s.sendto(pkt, (ip, 53))
-            if len(s.recvfrom(512)[0]) > 12:
-                found.append(ip)
+            resp = s.recvfrom(512)[0]
+        # Only a real answer counts: same id, a response, no error, >= 1 record.
+        if (len(resp) > 12 and resp[:2] == pkt[:2] and resp[2] & 0x80
+                and resp[3] & 0x0F == 0 and int.from_bytes(resp[6:8], "big") > 0):
+            found.append(ip)
     except OSError:
         pass
 if found:
     print(" ".join(found))
 ' 2>/dev/null || true)"
     fi
-    if [ -n "$dns_list" ]; then
-        local tmp_resolv="" ip="" count=0
-        tmp_resolv="$(mktemp)"
-        for ip in $dns_list; do
-            case "$ip" in
-                *[!0-9a-fA-F.:]*) continue ;;
-            esac
+    [ -n "$dns_list" ] || return 0
+    local tmp_resolv="" ip="" count=0
+    # Without a temporary file the current resolv.conf must stay as it is.
+    tmp_resolv="$(mktemp)" || return 0
+    [ -n "$tmp_resolv" ] || return 0
+    read -r -d '' -a ips <<< "$dns_list" || true  # split without globbing
+    for ip in ${ips[@]+"${ips[@]}"}; do
+        if [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || [[ "$ip" == *:*:* && "$ip" =~ ^[0-9a-fA-F:.]+$ ]]; then
             printf 'nameserver %s\n' "$ip" >> "$tmp_resolv"
             count=$((count + 1))
-        done
-        if [ "$count" -gt 0 ]; then
-            cat "$tmp_resolv" > /etc/resolv.conf 2>/dev/null || true
-            echo "==> Configured DNS resolvers: $dns_list"
+        else
+            echo "WARNING: ignoring invalid DNS address: $ip" >&2
         fi
-        rm -f "$tmp_resolv"
+    done
+    if [ "$count" -gt 0 ]; then
+        # Keep the search domains and options of the original file.
+        grep -E '^(search|domain|options)[[:space:]]' /etc/resolv.conf >> "$tmp_resolv" 2>/dev/null || true
+        if cat "$tmp_resolv" > /etc/resolv.conf 2>/dev/null; then
+            echo "==> Configured DNS resolvers: ${ips[*]}"
+        else
+            echo "WARNING: could not write /etc/resolv.conf; keeping the current DNS." >&2
+        fi
     fi
+    rm -f "$tmp_resolv"
 }
 configure_dns || true
 
@@ -145,15 +160,18 @@ RUN_AS=()
 if [ "$(id -u)" = "0" ] && [ -n "${POLYMER_UID:-}" ] && [ "${POLYMER_UID}" != "0" ]; then
     uid="$POLYMER_UID"
     gid="${POLYMER_GID:-$POLYMER_UID}"
-    case "$uid:$gid" in
-        *[!0-9:]*)
+    case "${uid:-x}/${gid:-x}" in
+        *[!0-9/]*)
             echo "WARNING: ignoring non-numeric POLYMER_UID/POLYMER_GID ($uid:$gid)" >&2
             ;;
         *)
             # Hand over what the folders above or older (root) versions created.
-            find /data -uid 0 -exec chown -h "$uid:$gid" {} + 2>/dev/null || true
-            chown -R "$uid:$gid" /etc/polymer-secrets 2>/dev/null || true
-            RUN_AS=(setpriv --reuid="$uid" --regid="$gid" --clear-groups --)
+            # Never walk into /data/input: those are the user's own images.
+            chown -h "$uid:$gid" /data /data/input 2>/dev/null || true
+            find /data/config /data/output /data/auxdata /data/ancillary -uid 0 \
+                -exec chown -h "$uid:$gid" {} + 2>/dev/null || true
+            chown -hR "$uid:$gid" /etc/polymer-secrets 2>/dev/null || true
+            RUN_AS=(setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs --)
             echo "==> Running as host user $uid:$gid"
             ;;
     esac

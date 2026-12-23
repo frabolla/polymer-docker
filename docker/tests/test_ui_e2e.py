@@ -14,6 +14,7 @@ the plain unit-test job keeps working. To run locally:
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -158,6 +159,8 @@ def page(app):
             try:
                 browser = p.chromium.launch(channel="chrome")
             except Exception as exc:  # no browser installed
+                if os.environ.get("CI"):
+                    pytest.fail(f"Chromium must be available in CI: {exc}")
                 pytest.skip(f"no Chromium available for Playwright: {exc}")
         ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US")
         pg = ctx.new_page()
@@ -413,6 +416,39 @@ def test_results_and_history_load_into_form(page):
     page.unroute("**/api/outputs/*/preview*")
     page.unroute("**/api/outputs/*/flags-preview*")
     page.unroute("**/api/outputs/*/vars")
+
+    # Both exports are clickable; a failure shows a message, not a downloaded error file.
+    page.route("**/api/outputs/*/envi", lambda route: route.fulfill(
+        status=200, content_type="application/zip", body=b"PK",
+        headers={"Content-Disposition": 'attachment; filename="scene_envi.zip"'},
+    ))
+    page.route("**/api/outputs/*/geotiff*", lambda route: route.fulfill(
+        status=500, content_type="application/json", body=json.dumps({"detail": "no geolocation here"}),
+    ))
+    with page.expect_download() as download:
+        page.locator('[data-action="export"][data-kind="envi"]').click()
+    assert download.value.suggested_filename == "scene_envi.zip"
+    page.locator('[data-action="export"][data-kind="geotiff"]').click()
+    page.wait_for_selector("text=no geolocation here")
+    # A big export is streamed to disk by the browser, never fetched into the page.
+    kinds = []
+    page.on("request", lambda req: kinds.append(req.resource_type) if req.url.endswith("/envi") else None)
+
+    def big_outputs(route):
+        data = route.fetch().json()
+        data["files"] = [{**f, "size_mb": 900} for f in data["files"]]
+        route.fulfill(json=data)
+
+    page.route("**/api/outputs", big_outputs)
+    page.reload()
+    page.wait_for_selector('[data-action="export"][data-kind="envi"]')
+    with page.expect_download() as download:
+        page.locator('[data-action="export"][data-kind="envi"]').click()
+    assert download.value.url.endswith("/envi") and "fetch" not in kinds
+    page.unroute("**/api/outputs")
+    page.unroute("**/api/outputs/*/envi")
+    page.unroute("**/api/outputs/*/geotiff*")
+
     _go(page, "#/activity/history")
     rows = page.locator("#hist-rows tbody tr")
     assert rows.count() == 2
@@ -517,6 +553,18 @@ def test_scenes_warn_when_sensor_needs_meteo_account(page):
     assert warn.locator('a[href="#/setup"]').count() == 1
     page.locator('[data-action="form-reset"]').click()
     _confirm(page)
+
+
+def test_dialog_holds_the_keyboard_focus_and_gives_it_back(page):
+    _go(page, "#/setup")
+    page.locator('#setup-sec-3 [data-action="folders-open"][data-root="input"]').click()
+    page.wait_for_selector("#wd-newfolder")
+    assert page.evaluate("document.getElementById('app-root').inert") is True
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.getElementById('app-root').inert") is False
+    assert page.evaluate("[document.activeElement.dataset.action, document.activeElement.dataset.root]") == [
+        "folders-open", "input",
+    ]
 
 
 def test_quit_writes_shutdown_request(page, app):

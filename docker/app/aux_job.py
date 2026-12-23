@@ -20,11 +20,13 @@ import argparse
 import fcntl
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
+
+import procgroup
 
 APP_DIR = Path(__file__).parent
 RUN_DIR = Path("/data/output/_run")
@@ -52,6 +54,24 @@ def _read_json(p: Path, default):
         return default
 
 
+def _write_json(p: Path, data) -> None:
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(p)
+
+
+@contextmanager
+def _locked():
+    """Serialise start / cancel / clear (two browser tabs clicking at once)."""
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(RUN_DIR / "auxdata.lock"), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # also releases the flock
+
+
 def _pid_alive(pid: int) -> bool:
     try:
         os.waitpid(pid, os.WNOHANG)  # reap if it is our finished child
@@ -67,20 +87,17 @@ def _pid_alive(pid: int) -> bool:
             return False
         cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
         return b"aux_job" in cmd or b"get_auxdata" in cmd  # guard against PID reuse
+    except (FileNotFoundError, ProcessLookupError):
+        # With /proc available the process has just gone; without it we cannot tell.
+        return not Path("/proc/self/stat").exists()
     except Exception:
         return True
 
 
 def start() -> bool:
     """Launch the download unless one is already running. Returns True if started."""
-    RUN_DIR.mkdir(parents=True, exist_ok=True)
-    # Serialise the check-then-start (two browser tabs clicking at once).
-    fd = os.open(str(RUN_DIR / "auxdata.lock"), os.O_CREAT | os.O_RDWR, 0o644)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with _locked():
         return _start_locked()
-    finally:
-        os.close(fd)  # also releases the flock
 
 
 def _start_locked() -> bool:
@@ -99,14 +116,13 @@ def _start_locked() -> bool:
         )
     finally:
         log_fh.close()  # the child keeps its own copy of the fd
-    STATE.write_text(
-        json.dumps(
-            {
-                "pid": proc.pid,
-                "started_ts": time.time(),
-                "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            }
-        )
+    _write_json(
+        STATE,
+        {
+            "pid": proc.pid,
+            "started_ts": time.time(),
+            "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        },
     )
     return True
 
@@ -122,7 +138,7 @@ def status() -> dict:
     """Snapshot for the UI. `running` is True only while the worker is alive."""
     s = _read_json(STATE, None)
     res = _read_json(RESULT, None)
-    if s is None:
+    if not isinstance(s, dict) or "pid" not in s:
         return {
             "running": False,
             "rc": (res or {}).get("rc"),
@@ -142,7 +158,8 @@ def status() -> dict:
         "rc": rc,
         "error": (res or {}).get("error", ""),
         "started": s.get("started", ""),
-        "elapsed_s": round(time.time() - s.get("started_ts", time.time())),
+        # The clock stops when the download ends.
+        "elapsed_s": round(((res or {}).get("ended_ts") or time.time()) - s.get("started_ts", time.time())),
         "tail": _tail(),
         "log": str(LOG),
     }
@@ -150,32 +167,26 @@ def status() -> dict:
 
 def clear() -> None:
     """Forget the last finished run so its result banner stops showing."""
-    STATE.unlink(missing_ok=True)
-    RESULT.unlink(missing_ok=True)
+    with _locked():
+        if status()["running"]:
+            return
+        STATE.unlink(missing_ok=True)
+        RESULT.unlink(missing_ok=True)
 
 
 def cancel() -> None:
-    RUN_DIR.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(RUN_DIR / "auxdata.lock"), os.O_CREAT | os.O_RDWR, 0o644)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with _locked():
         s = _read_json(STATE, None)
-        if s is None:
+        if not isinstance(s, dict) or "pid" not in s:
             return
-        pid = int(s["pid"])
-        if _pid_alive(pid):
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(os.getpgid(pid), sig)
-                except (OSError, ProcessLookupError):
-                    break
-                time.sleep(0.5)
-                if not _pid_alive(pid):
-                    break
+        # Also stops the downloader if the worker itself already exited.
+        procgroup.kill_group(int(s["pid"]), b"aux_job", b"get_auxdata")
         if not RESULT.exists():  # keep a result the worker wrote before it was stopped
-            RESULT.write_text(json.dumps({"rc": 130, "error": "cancelled"}))
-    finally:
-        os.close(fd)
+            _finish(130, "cancelled")
+
+
+def _finish(rc: int, error: str) -> None:
+    _write_json(RESULT, {"rc": rc, "error": error, "ended_ts": time.time()})
 
 
 # A *.tmp file touched more recently than this may belong to a download that is
@@ -238,7 +249,7 @@ def _run() -> int:
     """Worker body: DNS check, clear stale locks, download, retry once."""
     if not _dns_ok():
         print(f"[aux_job] ERROR: cannot resolve {_DOWNLOAD_HOST} (DNS)", flush=True)
-        RESULT.write_text(json.dumps({"rc": 1, "error": "dns"}))
+        _finish(1, "dns")
         return 1
 
     clear_stale_locks()
@@ -249,7 +260,7 @@ def _run() -> int:
         rc = _download_once()
 
     error = "" if rc == 0 else ("dns" if not _dns_ok() else "incomplete")
-    RESULT.write_text(json.dumps({"rc": rc, "error": error}))
+    _finish(rc, error)
     return rc
 
 

@@ -13,6 +13,11 @@ on:
       - "start-polymer-macOS-Linux.command"
       - "start-polymer-Windows.bat"
       - "start-polymer-Windows.ps1"
+      - "start-polymer.*"
+      - ".dockerignore"
+      - ".github/scripts/**"
+      - "tools/**"
+      - "LICENCE.TXT"
       - "pyproject.toml"
       - "VERSION"
       - "polymer/**"
@@ -26,12 +31,21 @@ on:
       - "start-polymer-macOS-Linux.command"
       - "start-polymer-Windows.bat"
       - "start-polymer-Windows.ps1"
+      - "start-polymer.*"
+      - ".dockerignore"
+      - ".github/scripts/**"
+      - "tools/**"
+      - "LICENCE.TXT"
       - "pyproject.toml"
       - "VERSION"
       - "polymer/**"
       - "meson.build"
       - "makefile"
+      - ".github/workflows/docker-build.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 # Keep only the latest run per branch; cancel superseded ones.
 concurrency:
@@ -41,6 +55,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -113,3 +128,14 @@ jobs:
             run -n polymer python -c "import polymer.polymer_main, polymer.water, polymer.kmeans1d, epr, netCDF4, osgeo.gdal, rioxarray, fastapi, uvicorn; from polymer.main import run_polymer; from polymer.v4.main import run_atm_corr; from polymer.dependencies import check_dependencies; check_dependencies(); print('Polymer v5+v4 OK')"
           docker run --rm --entrypoint bash polymer-gui:ci -lc \
             "cd /app && micromamba run -n polymer python -c 'import ast, glob, server; [ast.parse(open(f).read()) for f in glob.glob(\"*.py\")]; print(\"app OK\")'"
+
+      # Quicklook, export and reader tests need numpy/xarray/netCDF4/GDAL: they
+      # skip themselves in the "test" job, so they run here inside the image.
+      # The synthetic-scene processing tests still skip: they need the Polymer
+      # auxiliary tables (LUT.hdf), which are downloaded by the user only.
+      - name: Scientific tests inside the image
+        timeout-minutes: 15
+        run: |
+          docker run --rm --entrypoint micromamba -v "$PWD:/src:ro" -w /src polymer-gui:ci \
+            run -n polymer python -m pytest -q -p no:cacheprovider \
+            docker/tests/test_quicklook.py docker/tests/test_synthetic_sensors.py

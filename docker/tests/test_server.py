@@ -74,7 +74,7 @@ def client(tmp_path, monkeypatch):
         lambda pid: alive.__setitem__(int(pid), False),
     )
 
-    with TestClient(server.app) as c:
+    with TestClient(server.app, base_url="http://localhost:8501") as c:
         yield c
 
 
@@ -954,3 +954,27 @@ def test_benchmark_endpoints_and_apply(client, monkeypatch):
         json={"mode": "serial", "max_workers": 1, "jobs": [{"input": "S2A_MSIL1C_2024.SAFE"}]},
     )
     assert r_enq_busy.status_code == 409
+
+
+def test_guard_rejects_loose_host_foreign_port_and_cross_site_reads(client):
+    for host in ("testserver", "localhost:evil.com", "[::1]junk", "localhost:99999"):
+        assert client.get("/api/health", headers={"Host": host}).status_code == 403, host
+    other_port = client.post("/api/auxdata/cancel", headers={"Origin": "http://localhost:3000"})
+    assert other_port.status_code == 403
+    for site in ("cross-site", "same-site"):
+        resp = client.get("/api/update", headers={"Sec-Fetch-Site": site})
+        assert resp.status_code == 403, site
+    ok = client.get("/api/health", headers={"Sec-Fetch-Site": "same-origin"})
+    assert ok.status_code == 200 and ok.headers["x-content-type-options"] == "nosniff"
+
+
+def test_output_companion_symlink_is_never_served(client, tmp_path):
+    secret = tmp_path / "secret.key"
+    secret.write_text("TOPSECRET")
+    out = server.OUTPUT_DIR
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "scene.nc").write_bytes(b"not-really-netcdf")
+    (out / "scene.tif").symlink_to(secret)
+    assert server._safe_companion(out / "scene.tif") is None
+    resp = client.get("/api/outputs/scene.nc/geotiff?all_bands=true")
+    assert b"TOPSECRET" not in resp.content

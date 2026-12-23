@@ -105,8 +105,8 @@ the `release` workflow.
   `pytest docker/tests`, the headless-browser UI suite (`e2e` job), native
   `linux/amd64` + `linux/arm64` image builds, and smoke tests importing Polymer
   v4+v5, `epr`, `netCDF4`, `osgeo.gdal`, `fastapi`, `uvicorn`.
-- Local test suite (2026-12-21): `345 passed, 35 skipped` with Playwright
-  (`331 passed, 36 skipped` without it); skips are tests needing
+- Local test suite (2026-12-23): `374 passed, 36 skipped` with Playwright
+  (`359 passed` without it); skips are tests needing
   `xarray`/`netCDF4`/Cython modules outside the Docker image.
 - Full end-to-end PRISMA + Copernicus CDS/ERA5 run + Results preview verified
   earlier (`v0.2.0` era, arm64 and Windows/amd64).
@@ -132,6 +132,7 @@ the `release` workflow.
 start-polymer-macOS-Linux.command  macOS/Linux/Git-Bash interactive TUI + CLI launcher
 start-polymer-Windows.bat          Windows CMD/Terminal/Explorer entry-point delegating to docker/launchers/
 start-polymer-Windows.ps1          Windows PowerShell entry-point delegating to docker/launchers/polymer-tui.ps1
+start-polymer.{command,bat,ps1}    Old names, forwarding to the above; remove after 0.5.0
 Install/
   install-macOS-Linux.sh     One-line OS/arch bootstrap installer (macOS/Linux)
   install-Windows.ps1        One-line OS/arch bootstrap installer (Windows PowerShell)
@@ -158,7 +159,8 @@ docker/
   environment.amd64.yml / environment.arm64.yml
                              Conda env specs per architecture; keep in sync
                              with pyproject.toml.
-  Dockerfile.dockerignore    Trims build context (excludes data/, Install/, tests/).
+  Dockerfile.dockerignore    Trims build context (excludes data/, Install/, tests/);
+                             /.dockerignore is an identical copy (legacy builder).
   auxdata/common/            NASA k_no2.txt + k_o3_anderson.txt (eotools' URLs are
                              dead); seeded into /data/auxdata/static/common by
                              entrypoint.sh when missing (see auxdata/README.md).
@@ -173,6 +175,9 @@ docker/
                              SSE /api/jobs/stream, profiles, preflight, masks,
                              outputs, quicklook/flags/GeoTIFF, cleanup, diagnostics,
                              and /api/shutdown.
+    procgroup.py             Stop detached job process groups, ignore zombies and
+                             reused PIDs, sum their memory (PSS).
+    benchmark.py             System performance test and recommended CPU settings.
     static/                  Single web UI served at / (old /beta URL -> 308 to /):
       index.html             Shell; server.index injects ?v=<mtime> cache-bust on
                              app.js/style.css and an early theme script.

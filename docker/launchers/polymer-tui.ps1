@@ -24,14 +24,14 @@ $ErrorActionPreference = "Continue"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..\..")).Path
-Set-Location $RepoRoot
+Set-Location -LiteralPath $RepoRoot
 
 function Get-ConfiguredPort {
     $p = "$($env:POLYMER_PORT)".Trim()
     if (-not $p) {
         $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
-        if (Test-Path $dirsEnv) {
-            foreach ($ln in (Get-Content -Path $dirsEnv -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        if (Test-Path -LiteralPath $dirsEnv) {
+            foreach ($ln in (Get-Content -LiteralPath $dirsEnv -Encoding UTF8 -ErrorAction SilentlyContinue)) {
                 if ($ln -match '^POLYMER_PORT=(.+)$') {
                     $p = $Matches[1].Trim().Trim('"').Trim("'")
                     break
@@ -60,7 +60,7 @@ $ForkRepo = "https://github.com/frabolla/polymer-docker"
 $ReleasesApiUrl = "https://api.github.com/repos/frabolla/polymer-docker/releases/latest"
 $UpdateCacheFile = Join-Path $RepoRoot "data\config\.polymer_update_cache.json"
 $VersionFile = Join-Path $RepoRoot "VERSION"
-$Version = if (Test-Path $VersionFile) { (Get-Content -Path $VersionFile -Raw).Trim() } else { "dev" }
+$Version = if (Test-Path -LiteralPath $VersionFile) { ([string](Get-Content -LiteralPath $VersionFile -Raw)).Trim() } else { "dev" }
 if (-not $Version) { $Version = "dev" }
 
 $Command = ""
@@ -299,7 +299,7 @@ function Refresh-SessionPath {
 function Test-DockerInstalled {
     if (Get-Command docker -ErrorAction SilentlyContinue) { return $true }
     $bin = Join-Path $env:ProgramFiles "Docker\Docker\resources\bin\docker.exe"
-    if (Test-Path $bin) {
+    if (Test-Path -LiteralPath $bin) {
         Refresh-SessionPath
         return [bool](Get-Command docker -ErrorAction SilentlyContinue)
     }
@@ -340,21 +340,38 @@ function Install-DockerDesktopWindows {
     Write-Host "${C_TEAL}> $(Msg "Downloading Docker Desktop installer ($arch)..." "Download installer di Docker Desktop ($arch)...")${C_RESET}"
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -UseBasicParsing -Uri $dlUrl -OutFile $tmpExe -ErrorAction Stop
+        $oldProgress = $ProgressPreference
+        $ProgressPreference = "SilentlyContinue"  # the progress bar makes PS 5.1 very slow
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $dlUrl -OutFile $tmpExe -ErrorAction Stop
+        } finally {
+            $ProgressPreference = $oldProgress
+        }
     } catch {
         Write-Host "${C_RED}x $(Msg 'Download failed:' 'Download fallito:') $_${C_RESET}"
         return $false
     }
 
     Write-Host "${C_TEAL}> $(Msg 'Running Docker Desktop installer (approve the Windows UAC prompt)...' 'Avvio installer Docker Desktop (conferma il prompt UAC di Windows)...')${C_RESET}"
-    $p = Start-Process -FilePath $tmpExe -ArgumentList "install", "--accept-license" -Wait -PassThru
-    Remove-Item $tmpExe -Force -ErrorAction SilentlyContinue
+    if ((Get-AuthenticodeSignature -LiteralPath $tmpExe).Status -ne "Valid") {
+        Write-Host "${C_RED}x $(Msg 'The downloaded installer has no valid signature: not started.' 'L''installer scaricato non ha una firma valida: non viene avviato.')${C_RESET}"
+        Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    $p = $null
+    try {
+        $p = Start-Process -FilePath $tmpExe -ArgumentList "install", "--accept-license" -Wait -PassThru -ErrorAction Stop
+    } catch {
+        Write-Host "${C_RED}x $($_.Exception.Message)${C_RESET}"
+    }
+    Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue
+    if ($null -eq $p) { return $false }
     Refresh-SessionPath
     if ($p.ExitCode -eq 3010) {
         Write-Host "${C_YELLOW}! $(Msg 'Windows restart is required to finish WSL 2 / Docker setup. Restart your PC and launch Polymer again.' 'Riavvio di Windows necessario per completare WSL 2 / Docker. Riavvia il PC e riapri Polymer.')${C_RESET}"
         return $false
     }
-    return ($p.ExitCode -eq 0 -and (Test-DockerInstalled -or (Find-DockerDesktopExe)))
+    return ($p.ExitCode -eq 0 -and ((Test-DockerInstalled) -or (Find-DockerDesktopExe)))
 }
 
 function Test-DockerCompose {
@@ -385,7 +402,7 @@ function Find-DockerDesktopExe {
         $candidates += (Join-Path $env:LOCALAPPDATA "Programs\Docker\Docker\Docker Desktop.exe")
     }
     foreach ($p in $candidates) {
-        if ($p -and (Test-Path $p)) { return $p }
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
     }
     return $null
 }
@@ -467,7 +484,7 @@ function Get-ComposeArgs {
     )
     foreach ($d in $dirs) {
         $full = Join-Path $RepoRoot $d
-        if (-not (Test-Path $full)) {
+        if (-not (Test-Path -LiteralPath $full)) {
             New-Item -ItemType Directory -Path $full -Force | Out-Null
         }
     }
@@ -493,7 +510,7 @@ function Get-ComposeArgs {
         $argsList += "--progress=$($env:COMPOSE_PROGRESS)"
     }
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
-    if (Test-Path $dirsEnv) {
+    if (Test-Path -LiteralPath $dirsEnv) {
         $argsList += @("--env-file", "data/config/dirs.env")
     }
     $argsList += @("-f", "docker/docker-compose.yml")
@@ -561,12 +578,11 @@ $Script:WarnRuntimeDataMb = 2048
 
 function Remove-CarriageReturnBytes {
     param([byte[]]$Bytes)
-    if (-not $Bytes -or $Bytes.Length -eq 0) { return [byte[]]@() }
-    $out = New-Object System.Collections.Generic.List[byte] ($Bytes.Length)
-    foreach ($b in $Bytes) {
-        if ($b -ne 13) { $out.Add($b) }
-    }
-    return $out.ToArray()
+    # The leading comma keeps PowerShell from unrolling the array into the pipeline.
+    if (-not $Bytes -or $Bytes.Length -eq 0) { return ,([byte[]]@()) }
+    # Latin-1 maps every byte to one character: a fast way to drop the CR bytes.
+    $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+    return ,($latin1.GetBytes($latin1.GetString($Bytes).Replace("`r", "")))
 }
 
 function Add-FileToHashStream {
@@ -615,7 +631,7 @@ function Get-Sha256Hex16 {
 
 function Get-BuildHashes {
     $dfPath = Join-Path $RepoRoot "docker\Dockerfile"
-    if (-not (Test-Path $dfPath)) {
+    if (-not (Test-Path -LiteralPath $dfPath)) {
         return @{ Deps = "unknown"; Build = "unknown" }
     }
     try {
@@ -708,7 +724,7 @@ function Save-LastBuildHash {
     $hashes = Get-BuildHashes
     if ($hashes.Build -and $hashes.Build -ne "unknown") {
         $cfgDir = Join-Path $RepoRoot "data\config"
-        if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
         $txt = "DEPS_HASH=$($hashes.Deps)`nBUILD_HASH=$($hashes.Build)`nVERSION=$Version`n"
         try {
             [System.IO.File]::WriteAllText($BuildHashCacheFile, $txt, [System.Text.UTF8Encoding]::new($false))
@@ -890,6 +906,8 @@ function Remove-PolymerDockerBuilds {
     }
     & docker image prune -f 2>$null | Out-Null
 
+    # -a is needed to get the space back, but Docker cannot limit it to one project.
+    Write-Host "${C_YELLOW}! $(Msg 'This also empties the Docker build cache of other projects on this computer (they will just rebuild more slowly).' 'Questo svuota anche la cache di compilazione Docker degli altri progetti su questo computer (le loro prossime build saranno solo piu lente).')${C_RESET}"
     $pruneOut = (& docker builder prune -af 2>$null)
     $reclaimed = ""
     if ($LASTEXITCODE -eq 0 -and $pruneOut) {
@@ -900,8 +918,8 @@ function Remove-PolymerDockerBuilds {
         }
     }
 
-    if (Test-Path $BuildHashCacheFile) {
-        Remove-Item -Path $BuildHashCacheFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $BuildHashCacheFile) {
+        Remove-Item -LiteralPath $BuildHashCacheFile -Force -ErrorAction SilentlyContinue
     }
 
     if ($reclaimed -and $reclaimed -notmatch '^0(\.0+)?\s*B$') {
@@ -919,8 +937,8 @@ function Get-AnticipatedRebuildBeforeDocker {
     if ($ForceBuild -in @("nocache", "clean")) { return "forced_nocache" }
     $hashes = Get-BuildHashes
     if ($ForceBuild -eq "always") {
-        if (Test-Path $BuildHashCacheFile) {
-            foreach ($ln in (Get-Content -Path $BuildHashCacheFile -ErrorAction SilentlyContinue)) {
+        if (Test-Path -LiteralPath $BuildHashCacheFile) {
+            foreach ($ln in (Get-Content -LiteralPath $BuildHashCacheFile -ErrorAction SilentlyContinue)) {
                 if ($ln -match '^DEPS_HASH=(.+)$') {
                     $sd = $Matches[1].Trim()
                     if ($sd -and $sd -ne "unknown" -and $sd -eq $hashes.Deps) { return "forced" }
@@ -934,10 +952,10 @@ function Get-AnticipatedRebuildBeforeDocker {
         return (Get-RebuildMode $ForceBuild)
     }
 
-    if (Test-Path $BuildHashCacheFile) {
+    if (Test-Path -LiteralPath $BuildHashCacheFile) {
         $savedDeps = ""
         $savedBuild = ""
-        foreach ($ln in (Get-Content -Path $BuildHashCacheFile -ErrorAction SilentlyContinue)) {
+        foreach ($ln in (Get-Content -LiteralPath $BuildHashCacheFile -ErrorAction SilentlyContinue)) {
             if ($ln -match '^DEPS_HASH=(.+)$') { $savedDeps = $Matches[1].Trim() }
             elseif ($ln -match '^BUILD_HASH=(.+)$') { $savedBuild = $Matches[1].Trim() }
         }
@@ -947,7 +965,7 @@ function Get-AnticipatedRebuildBeforeDocker {
     }
 
     $licFile = Join-Path $RepoRoot "data\config\.polymer_licence_accepted"
-    if (-not (Test-Path $licFile)) { return "missing" }
+    if (-not (Test-Path -LiteralPath $licFile)) { return "missing" }
     return "none"
 }
 
@@ -1019,7 +1037,7 @@ function Get-RebuildMode {
         )
         foreach ($d in @("polymer", "tools")) {
             $dp = Join-Path $RepoRoot $d
-            if (Test-Path $dp) {
+            if (Test-Path -LiteralPath $dp) {
                 Get-ChildItem -LiteralPath $dp -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
                     if ($_.FullName -notmatch '__pycache__|\.(pyc|pyo|so|pyd|o)$') {
                         $depsPaths += $_.FullName
@@ -1041,7 +1059,7 @@ function Get-RebuildMode {
             (Join-Path $RepoRoot "docker\entrypoint.sh")
         )
         $appDp = Join-Path $RepoRoot "docker\app"
-        if (Test-Path $appDp) {
+        if (Test-Path -LiteralPath $appDp) {
             Get-ChildItem -LiteralPath $appDp -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
                 if ($_.FullName -notmatch '__pycache__|\.(pyc|pyo)$') {
                     $appPaths += $_.FullName
@@ -1261,7 +1279,7 @@ function Test-PortBoundOnHost {
 
 function Test-PortAndMounts {
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
-    if (Test-Path $dirsEnv) {
+    if (Test-Path -LiteralPath $dirsEnv) {
         $hostDirs = Resolve-HostDirs
         foreach ($role in @("Input", "Output")) {
             $dirVal = ($hostDirs[$role]).Replace("/", "\")
@@ -1308,9 +1326,9 @@ function Confirm-InterruptActiveJobs {
 # ------------------------------------------------------------------ Actions
 function Do-Start {
     param([string]$ForceBuild = "auto")
-    if (Test-Path $ShutdownReqFile) { Remove-Item -Path $ShutdownReqFile -Force -ErrorAction SilentlyContinue }
-    if (Test-Path $OpenFolderReqFile) { Remove-Item -Path $OpenFolderReqFile -Force -ErrorAction SilentlyContinue }
-    if (Test-Path $OpenFolderAckFile) { Remove-Item -Path $OpenFolderAckFile -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $ShutdownReqFile) { Remove-Item -LiteralPath $ShutdownReqFile -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $OpenFolderReqFile) { Remove-Item -LiteralPath $OpenFolderReqFile -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $OpenFolderAckFile) { Remove-Item -LiteralPath $OpenFolderAckFile -Force -ErrorAction SilentlyContinue }
 
     # Phase 1: verify host RAM and host disk space BEFORE starting Docker Desktop or downloading anything.
     # For "clean" rebuilds when Docker is installed, postpone the build-disk check until after old
@@ -1439,7 +1457,11 @@ function Do-Start {
 
 function Do-Stop {
     param([switch]$Force)
-    if (-not (Ensure-Docker)) { return $false }
+    # Never start Docker Desktop just to say that Polymer is stopped.
+    if (-not (Test-DockerInstalled) -or -not (Test-DockerReady)) {
+        Write-Host "${C_DIM}o $(Msg 'Docker is not running: Polymer is already stopped.' 'Docker non e'' in esecuzione: Polymer e'' gia'' fermo.')${C_RESET}"
+        return $true
+    }
     $cArgs = Get-ComposeArgs
     if (-not $Force) {
         if (-not (Confirm-InterruptActiveJobs "Stop container" "Fermare il container")) { return $false }
@@ -1497,9 +1519,9 @@ function Test-SemverGreater {
 
 function Update-CachedUpdateStatus {
     $Script:TuiUpdateAvail = ""
-    if (-not (Test-Path $UpdateCacheFile)) { return }
+    if (-not (Test-Path -LiteralPath $UpdateCacheFile)) { return }
     try {
-        $raw = Get-Content -Path $UpdateCacheFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        $raw = Get-Content -LiteralPath $UpdateCacheFile -Raw -ErrorAction Stop | ConvertFrom-Json
         $lat = [string]$raw.latest_version
         if ($lat -and (Test-SemverGreater $lat $Version)) {
             $Script:TuiUpdateAvail = $lat
@@ -1534,6 +1556,28 @@ function Test-ActiveJobsRunning {
         }
     } catch {}
     return $false
+}
+
+# Back to the revision in use before an update. "reset --hard" runs only when the
+# checkout worked, so it can never rewrite another branch.
+function Restore-GitRevision {
+    param([string]$Branch, [string]$Head)
+    $target = if ($Branch) { $Branch } else { $Head }
+    & git -C $RepoRoot checkout -q $target 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "${C_RED}x $(Msg "Could not restore the previous revision ($Head)." "Impossibile ripristinare la revisione precedente ($Head).")${C_RESET}"
+        return
+    }
+    if ($Branch) { & git -C $RepoRoot reset --hard $Head 2>$null | Out-Null }
+}
+
+# Start with the launcher just downloaded, not with the old one still in memory.
+function Start-UpdatedLauncher {
+    $psCmd = Get-Command powershell.exe -ErrorAction SilentlyContinue
+    $psExe = if ($psCmd) { $psCmd.Source } else { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
+    $newTui = Join-Path $RepoRoot "docker\launchers\polymer-tui.ps1"
+    & $psExe -NoProfile -ExecutionPolicy Bypass -File $newTui start | Out-Host
+    return ($LASTEXITCODE -eq 0)
 }
 
 function Invoke-GitUpdate {
@@ -1577,36 +1621,61 @@ function Invoke-GitUpdate {
 
     if (-not $switched) {
         Write-Host "${C_RED}x $(Msg "Could not switch repository to $Tag. Restoring previous revision..." "Impossibile portare il repository a $Tag. Ripristino revisione precedente...")${C_RESET}"
-        if ($prevBranch) {
-            & git -C $RepoRoot checkout -q $prevBranch 2>$null | Out-Null
-            & git -C $RepoRoot reset --hard $prevHead 2>$null | Out-Null
-        } else {
-            & git -C $RepoRoot checkout -q $prevHead 2>$null | Out-Null
-        }
+        Restore-GitRevision $prevBranch $prevHead
         return $false
     }
 
-    if (Test-Path $VersionFile) {
-        $newVer = (Get-Content -Path $VersionFile -Raw).Trim()
+    if (Test-Path -LiteralPath $VersionFile) {
+        $newVer = ([string](Get-Content -LiteralPath $VersionFile -Raw)).Trim()
         if ($newVer) { $Script:Version = $newVer; $Version = $newVer }
     }
     $env:POLYMER_GUI_VERSION = $Version
 
     Write-Host "${C_TEAL}> $(Msg "Rebuilding and starting Polymer v$Version (data\ is preserved)..." "Ricostruzione e avvio di Polymer v$Version (data\ rimane intatta)...")${C_RESET}"
-    if (Do-Start "auto") {
+    if (Start-UpdatedLauncher) {
         & docker image prune -f 2>$null | Out-Null
         Write-Host "${C_GREEN}v $(Msg "Updated to Polymer-GUI v$Version." "Aggiornato a Polymer-GUI v$Version.")${C_RESET}"
         return $true
     }
 
     Write-Host "${C_YELLOW}! $(Msg 'Rebuild failed, rolling back to previous revision...' 'Rebuild fallito, ripristino della versione precedente...')${C_RESET}"
-    if ($prevBranch) {
-        & git -C $RepoRoot checkout -q $prevBranch 2>$null | Out-Null
-        & git -C $RepoRoot reset --hard $prevHead 2>$null | Out-Null
-    } else {
-        & git -C $RepoRoot checkout -q $prevHead 2>$null | Out-Null
+    Restore-GitRevision $prevBranch $prevHead
+    if (Test-Path -LiteralPath $VersionFile) {
+        $oldVer = ([string](Get-Content -LiteralPath $VersionFile -Raw)).Trim()
+        if ($oldVer) { $Script:Version = $oldVer; $env:POLYMER_GUI_VERSION = $oldVer }
     }
     return $false
+}
+
+# Copy a file or folder over an existing one. A plain Copy-Item of a folder onto
+# an existing folder would nest it (docker\docker).
+function Copy-TreeOver {
+    param([string]$Source, [string]$Target)
+    if ((Test-Path -LiteralPath $Source -PathType Container) -and (Test-Path -LiteralPath $Target -PathType Container)) {
+        foreach ($child in (Get-ChildItem -LiteralPath $Source -Force)) {
+            Copy-TreeOver $child.FullName (Join-Path $Target $child.Name)
+        }
+    } else {
+        Copy-Item -LiteralPath $Source -Destination $Target -Recurse -Force -ErrorAction Stop
+    }
+}
+
+# Put back the files saved in $BackupDir before a ZIP update.
+function Restore-UpdateBackup {
+    param([string]$BackupDir)
+    try {
+        foreach ($dirName in @("docker", "Install", "polymer", "tools", "tests", ".github", ".claude")) {
+            $curDir = Join-Path $RepoRoot $dirName
+            if (Test-Path -LiteralPath $curDir) { Remove-Item -LiteralPath $curDir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        foreach ($item in (Get-ChildItem -LiteralPath $BackupDir -Force)) {
+            Copy-TreeOver $item.FullName (Join-Path $RepoRoot $item.Name)
+        }
+        return $true
+    } catch {
+        Write-Host "${C_RED}x $(Msg "Could not restore the previous files. A copy is kept in: $BackupDir" "Impossibile ripristinare i file precedenti. Una copia resta in: $BackupDir")${C_RESET}"
+        return $false
+    }
 }
 
 function Invoke-ZipUpdate {
@@ -1618,61 +1687,62 @@ function Invoke-ZipUpdate {
     $tmpExtract = Join-Path $tmpWork "extract"
     $backupDir = Join-Path $tmpWork "backup"
     New-Item -ItemType Directory -Path $tmpExtract, $backupDir -Force | Out-Null
+    $replacing = $false
+    $keepBackup = $false
 
     try {
         Write-Host "${C_TEAL}> $(Msg "Downloading $Tag archive..." "Download archivio $Tag...")${C_RESET}"
         Invoke-WebRequest -UseBasicParsing -Uri $zipUrl -OutFile $tmpZip -ErrorAction Stop
-        Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
-        $srcDir = Get-ChildItem -Path $tmpExtract -Directory | Select-Object -First 1
-        if (-not $srcDir -or -not (Test-Path (Join-Path $srcDir.FullName "docker\docker-compose.yml")) -or -not (Test-Path (Join-Path $srcDir.FullName "VERSION"))) {
+        Expand-Archive -LiteralPath $tmpZip -DestinationPath $tmpExtract -Force
+        $srcDir = Get-ChildItem -LiteralPath $tmpExtract -Directory | Where-Object {
+            (Test-Path -LiteralPath (Join-Path $_.FullName "docker\docker-compose.yml")) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName "VERSION"))
+        } | Select-Object -First 1
+        if (-not $srcDir) {
             throw (Msg "Downloaded archive is incomplete or invalid." "Archivio scaricato incompleto o non valido.")
         }
         $srcData = Join-Path $srcDir.FullName "data"
-        if (Test-Path $srcData) { Remove-Item -Path $srcData -Recurse -Force }
+        if (Test-Path -LiteralPath $srcData) { Remove-Item -LiteralPath $srcData -Recurse -Force }
 
         if (Test-ContainerRunning) {
-            $null = Do-Stop
+            $null = Do-Stop -Force
         }
 
-        Get-ChildItem -Path $RepoRoot -Force | ForEach-Object {
+        Get-ChildItem -LiteralPath $RepoRoot -Force | ForEach-Object {
             if ($_.Name -notin @("data", ".git")) {
-                Copy-Item -Path $_.FullName -Destination (Join-Path $backupDir $_.Name) -Recurse -Force
+                Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $backupDir $_.Name) -Recurse -Force -ErrorAction Stop
             }
         }
 
+        $replacing = $true
         foreach ($dirName in @("docker", "Install", "polymer", "tools", "tests", ".github", ".claude")) {
             $oldDir = Join-Path $RepoRoot $dirName
-            if (Test-Path $oldDir) { Remove-Item -Path $oldDir -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Test-Path -LiteralPath $oldDir) { Remove-Item -LiteralPath $oldDir -Recurse -Force -ErrorAction SilentlyContinue }
         }
-        Get-ChildItem -Path $srcDir.FullName -Force | ForEach-Object {
+        Get-ChildItem -LiteralPath $srcDir.FullName -Force | ForEach-Object {
             if ($_.Name -ne "data") {
-                Copy-Item -Path $_.FullName -Destination (Join-Path $RepoRoot $_.Name) -Recurse -Force
+                Copy-TreeOver $_.FullName (Join-Path $RepoRoot $_.Name)
             }
         }
-        try { Get-ChildItem -Path $RepoRoot -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}
+        try { Get-ChildItem -LiteralPath $RepoRoot -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch {}
 
-        $psCmd = Get-Command powershell.exe -ErrorAction SilentlyContinue
-        $psExe = if ($psCmd) { $psCmd.Source } else { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
-        $newTui = Join-Path $RepoRoot "docker\launchers\polymer-tui.ps1"
-        & $psExe -NoProfile -ExecutionPolicy Bypass -File $newTui start | Out-Host
-        if ($LASTEXITCODE -ne 0) {
+        if (-not (Start-UpdatedLauncher)) {
             Write-Host "${C_YELLOW}! $(Msg 'Rebuild failed, restoring previous files...' 'Rebuild fallito, ripristino file precedenti...')${C_RESET}"
-            foreach ($dirName in @("docker", "Install", "polymer", "tools", "tests", ".github", ".claude")) {
-                $curDir = Join-Path $RepoRoot $dirName
-                if (Test-Path $curDir) { Remove-Item -Path $curDir -Recurse -Force -ErrorAction SilentlyContinue }
-            }
-            Get-ChildItem -Path $backupDir -Force | ForEach-Object {
-                Copy-Item -Path $_.FullName -Destination (Join-Path $RepoRoot $_.Name) -Recurse -Force
-            }
+            $replacing = $false
+            $keepBackup = -not (Restore-UpdateBackup $backupDir)
             return $false
         }
         & docker image prune -f 2>$null | Out-Null
         return $true
     } catch {
         Write-Host "${C_RED}x $($_.Exception.Message)${C_RESET}"
+        if ($replacing) {
+            Write-Host "${C_YELLOW}! $(Msg 'Update interrupted, restoring previous files...' 'Aggiornamento interrotto, ripristino file precedenti...')${C_RESET}"
+            $keepBackup = -not (Restore-UpdateBackup $backupDir)
+        }
         return $false
     } finally {
-        Remove-Item -Path $tmpWork -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not $keepBackup) { Remove-Item -LiteralPath $tmpWork -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -1703,6 +1773,11 @@ function Do-Update {
         Write-Host "${C_RED}x $(Msg 'Could not check GitHub Releases (check internet connection).' 'Impossibile contattare GitHub Releases (controlla la connessione).')${C_RESET}"
         return $false
     }
+    # The tag ends up in a download address and in git commands.
+    if ($tag -notmatch '^[vV]?[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$') {
+        Write-Host "${C_RED}x $(Msg "Unexpected release tag from GitHub: $tag" "Nome di release inatteso da GitHub: $tag")${C_RESET}"
+        return $false
+    }
     $latest = ($tag -replace '^[vV]', '')
 
     if (-not $forceUpdate -and -not (Test-SemverGreater $latest $Version)) {
@@ -1730,14 +1805,17 @@ function Do-Update {
     if (-not (Ensure-Docker)) { return $false }
     if (-not (Test-DockerBuildSpace -Mode "forced" -SkipHostDisk)) { return $false }
 
-    if ((Test-Path (Join-Path $RepoRoot ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    if ((Test-Path -LiteralPath (Join-Path $RepoRoot ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
         return (Invoke-GitUpdate $tag)
     }
     return (Invoke-ZipUpdate $tag)
 }
 
 function Do-Status {
-    if (-not (Ensure-Docker)) { return $false }
+    if (-not (Test-DockerInstalled) -or -not (Test-DockerReady)) {
+        Write-Host "${C_DIM}o $(Msg 'Polymer STOPPED (Docker is not running)' 'Polymer FERMO (Docker non e'' in esecuzione)')${C_RESET}"
+        return $true
+    }
     if (Test-ContainerRunning) {
         Write-Host "${C_GREEN}* $(Msg 'Polymer RUNNING' 'Polymer ATTIVO')${C_RESET} - $Url"
         & docker stats --no-stream --format "  RAM: {{.MemUsage}} ({{.MemPerc}})  |  CPU: {{.CPUPerc}}" $Container 2>$null | Out-Host
@@ -1851,7 +1929,7 @@ function Do-Check {
     }
 
     if ($mode -eq "none") {
-        if (-not $dockerRunning -and -not (Test-Path $BuildHashCacheFile)) {
+        if (-not $dockerRunning -and -not (Test-Path -LiteralPath $BuildHashCacheFile)) {
             if ($effFreeMb -ge 0 -and $effFreeMb -lt $Script:MinBuildFullMb) {
                 $efGb = [math]::Round($effFreeMb / 1024.0, 1)
                 Write-Host "  $(Msg 'Build Status ' 'Stato build  ') : ${C_YELLOW}! $(Msg "Docker stopped (if a full rebuild is needed: $efGb GB free < 8.0 GB)" "Docker fermo (se servisse rebuild completo: $efGb GB liberi < 8.0 GB)")${C_RESET}"
@@ -2055,6 +2133,14 @@ function Test-ValidFolderPath {
         Write-Host "${C_RED}x $(Msg 'System folder is not allowed. Pick your own folder.' 'Cartella di sistema non consentita. Scegli una tua cartella.')${C_RESET}"
         return $false
     }
+    if ($Val -match '^[A-Za-z]:[\\/].*:') {
+        Write-Host "${C_RED}x $(Msg 'Path contains disallowed characters (:).' 'Il percorso contiene caratteri non ammessi (:).')${C_RESET}"
+        return $false
+    }
+    if ($Val.StartsWith("/") -and ($Val.Contains(":") -or $Val -match '^/(/|(bin|boot|dev|etc|lib|lib32|lib64|libx32|proc|root|run|sbin|srv|sys|usr|var|private|system|library|applications|cores)(/|$)|((home|users|volumes|mnt|media|opt|tmp)/?)?$)')) {
+        Write-Host "${C_RED}x $(Msg 'System folder is not allowed. Pick your own folder.' 'Cartella di sistema non consentita. Scegli una tua cartella.')${C_RESET}"
+        return $false
+    }
     if ($Val -notmatch '^[A-Za-z]:[\\/]' -and -not $Val.StartsWith("/")) {
         Write-Host "${C_RED}x $(Msg 'Enter a full absolute path (e.g. D:\satellite).' 'Inserisci un percorso assoluto completo (es. D:\satellite).')${C_RESET}"
         return $false
@@ -2079,14 +2165,33 @@ function Pick-FolderDialog {
     }
 }
 
+# Rewrite the two folder lines of dirs.env, keeping anything else (port, DNS).
+# Empty values go back to the default folders.
+function Write-DirsEnv {
+    param([string]$DirsEnv, [string]$InDir, [string]$OutDir)
+    $keep = @()
+    if (Test-Path -LiteralPath $DirsEnv) {
+        $keep = @(Get-Content -LiteralPath $DirsEnv -Encoding UTF8 | Where-Object { $_.Trim() -and $_ -notmatch '^\s*(#|POLYMER_(INPUT|OUTPUT)_DIR=)' })
+    }
+    if (-not $InDir -and -not $OutDir -and $keep.Count -eq 0) {
+        if (Test-Path -LiteralPath $DirsEnv) { Remove-Item -LiteralPath $DirsEnv -Force }
+        return
+    }
+    $lines = @("# Written by Start-Polymer-Windows.bat. Delete to restore defaults.")
+    if ($InDir) { $lines += "POLYMER_INPUT_DIR=$InDir" }
+    if ($OutDir) { $lines += "POLYMER_OUTPUT_DIR=$OutDir" }
+    $lines += $keep
+    [System.IO.File]::WriteAllText($DirsEnv, ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+}
+
 function Do-PickFolders {
     $inPrompt = Msg "Choose Polymer INPUT folder (Level-1 products)" "Scegli la cartella di INPUT per Polymer (prodotti Level-1)"
     $outPrompt = Msg "Choose Polymer OUTPUT folder (Level-2 results)" "Scegli la cartella di OUTPUT per Polymer (risultati Level-2)"
 
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
-    if (Test-Path $dirsEnv) {
+    if (Test-Path -LiteralPath $dirsEnv) {
         Write-Host "${C_DIM}$(Msg 'Current custom folders (data\config\dirs.env):' 'Cartelle personalizzate attuali (data\config\dirs.env):')${C_RESET}"
-        Get-Content -Path $dirsEnv -Encoding UTF8 | Where-Object { $_ -match '^POLYMER_(INPUT|OUTPUT)_DIR=' } | ForEach-Object { Write-Host "  $_" }
+        Get-Content -LiteralPath $dirsEnv -Encoding UTF8 | Where-Object { $_ -match '^POLYMER_(INPUT|OUTPUT)_DIR=' } | ForEach-Object { Write-Host "  $_" }
         Write-Host ""
     }
 
@@ -2097,7 +2202,8 @@ function Do-PickFolders {
         $inDir = Read-Host (Msg "Input folder (Level-1)" "Cartella Input (Level-1)")
         if (-not $inDir) { return $false }
         if ($inDir -eq "reset" -or $inDir -eq "default") {
-            if (Test-Path $dirsEnv) { Remove-Item $dirsEnv -Force }
+            if ((Test-ContainerRunning) -and -not (Confirm-InterruptActiveJobs "Change folders" "Cambiare le cartelle")) { return $false }
+            Write-DirsEnv $dirsEnv "" ""
             Write-Host "${C_GREEN}v $(Msg 'Restored default folders (.\data\input, .\data\output).' 'Ripristinate le cartelle predefinite (.\data\input, .\data\output).')${C_RESET}"
             if (Test-ContainerRunning) {
                 $cArgs = Get-ComposeArgs
@@ -2128,13 +2234,9 @@ function Do-PickFolders {
     if (-not (Test-ValidFolderPath $outDir)) { return $false }
 
     $cfgDir = Join-Path $RepoRoot "data\config"
-    if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
-    $content = @(
-        "# Written by Start-Polymer-Windows.bat. Delete to restore defaults.",
-        "POLYMER_INPUT_DIR=$inDir",
-        "POLYMER_OUTPUT_DIR=$outDir"
-    ) -join "`n"
-    [System.IO.File]::WriteAllText($dirsEnv, $content + "`n", [System.Text.UTF8Encoding]::new($false))
+    if (-not (Test-Path -LiteralPath $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+    if ((Test-ContainerRunning) -and -not (Confirm-InterruptActiveJobs "Change folders" "Cambiare le cartelle")) { return $false }
+    Write-DirsEnv $dirsEnv $inDir $outDir
     Write-Host "${C_GREEN}v $(Msg 'Folders saved to data\config\dirs.env' 'Cartelle salvate in data\config\dirs.env')${C_RESET}"
 
     if (Test-ContainerRunning) {
@@ -2151,8 +2253,8 @@ function Resolve-HostDirs {
     $inDir = (Join-Path $RepoRoot "data\input").Replace("\", "/").TrimEnd("/")
     $outDir = (Join-Path $RepoRoot "data\output").Replace("\", "/").TrimEnd("/")
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
-    if (Test-Path $dirsEnv) {
-        foreach ($rawLine in (Get-Content -Path $dirsEnv -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+    if (Test-Path -LiteralPath $dirsEnv) {
+        foreach ($rawLine in (Get-Content -LiteralPath $dirsEnv -Encoding UTF8 -ErrorAction SilentlyContinue)) {
             $line = ([string]$rawLine).Trim()
             if (-not $line -or $line.StartsWith("#")) { continue }
             if ($line.StartsWith("POLYMER_INPUT_DIR=")) {
@@ -2503,11 +2605,11 @@ function Invoke-CliPostprocess {
         $hostDirs = Resolve-HostDirs
         $hostOut = $hostDirs.Output.Replace("/", "\")
         if ($outDir -eq "/data/output") {
-            if (-not (Test-Path $hostOut)) { New-Item -ItemType Directory -Path $hostOut -Force | Out-Null }
+            if (-not (Test-Path -LiteralPath $hostOut)) { New-Item -ItemType Directory -Path $hostOut -Force | Out-Null }
         } elseif ($outDir.StartsWith("/data/output/")) {
             $relSub = $outDir.Substring("/data/output/".Length).Replace("/", "\")
             $targetHost = Join-Path $hostOut $relSub
-            if (-not (Test-Path $targetHost)) { New-Item -ItemType Directory -Path $targetHost -Force | Out-Null }
+            if (-not (Test-Path -LiteralPath $targetHost)) { New-Item -ItemType Directory -Path $targetHost -Force | Out-Null }
         }
     }
 
@@ -2747,7 +2849,7 @@ function Draw-Tui {
     $lines.Add("$C_TEAL$vt$C_RESET  $lblImg : $imgCol$(Pad-RightExact $imgTxt 49)$C_RESET$C_TEAL$vt$C_RESET$clr")
 
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
-    $dirsTxt = if (Test-Path $dirsEnv) {
+    $dirsTxt = if (Test-Path -LiteralPath $dirsEnv) {
         Msg "custom (data\config\dirs.env)" "personalizzate (data\config\dirs.env)"
     } else {
         Msg "default (.\data)" "predefinite (.\data)"
@@ -2858,7 +2960,7 @@ function Draw-CliTui {
     }
 
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
-    $dirsTxt = if (Test-Path $dirsEnv) {
+    $dirsTxt = if (Test-Path -LiteralPath $dirsEnv) {
         Msg "custom (data\config\dirs.env)" "personalizzate (data\config\dirs.env)"
     } else {
         Msg "default (.\data\input, .\data\output)" "predefinite (.\data\input, .\data\output)"
@@ -2917,8 +3019,8 @@ function Invoke-CliWizardPolymer {
     Write-Host ""
 
     $products = @()
-    if (Test-Path $hostIn) {
-        Get-ChildItem -Path $hostIn -Force -ErrorAction SilentlyContinue | ForEach-Object {
+    if (Test-Path -LiteralPath $hostIn) {
+        Get-ChildItem -LiteralPath $hostIn -Force -ErrorAction SilentlyContinue | ForEach-Object {
             if (-not $_.Name.StartsWith(".") -and $_.Name -ne "README.md") {
                 $products += $_.Name
             }
@@ -2996,8 +3098,8 @@ function Invoke-CliWizardPolymerV4 {
     Write-Host ""
 
     $products = @()
-    if (Test-Path $hostIn) {
-        Get-ChildItem -Path $hostIn -Force -ErrorAction SilentlyContinue | ForEach-Object {
+    if (Test-Path -LiteralPath $hostIn) {
+        Get-ChildItem -LiteralPath $hostIn -Force -ErrorAction SilentlyContinue | ForEach-Object {
             if (-not $_.Name.StartsWith(".") -and $_.Name -ne "README.md") {
                 $products += $_.Name
             }
@@ -3097,7 +3199,7 @@ function Invoke-CliWizardEra5 {
     Write-Host "${C_BTEAL}polymer.v4.ancillary_era5${C_RESET}"
     Write-Host "${C_DIM}$(Msg 'Downloads Copernicus ERA5 files into /data/ancillary/ERA5.' 'Scarica i file Copernicus ERA5 in /data/ancillary/ERA5.')${C_RESET}"
     $cdsapirc = Join-Path $RepoRoot "data\config\.cdsapirc"
-    if (-not (Test-Path $cdsapirc)) {
+    if (-not (Test-Path -LiteralPath $cdsapirc)) {
         Write-Host "${C_YELLOW}! $(Msg 'Warning: data\config\.cdsapirc not found (configure Copernicus CDS in the Web UI Setup tab).' 'Attenzione: data\config\.cdsapirc non trovato (configura Copernicus CDS nella scheda Setup della Web UI).')${C_RESET}"
     }
     Write-Host ""
@@ -3159,8 +3261,8 @@ function Select-CliOutputNcFile {
     Write-Host ""
 
     $ncFiles = @()
-    if (Test-Path $hostOut) {
-        Get-ChildItem -Path $hostOut -Filter "*.nc" -File -ErrorAction SilentlyContinue | ForEach-Object {
+    if (Test-Path -LiteralPath $hostOut) {
+        Get-ChildItem -LiteralPath $hostOut -Filter "*.nc" -File -ErrorAction SilentlyContinue | ForEach-Object {
             if (-not $_.Name.StartsWith(".")) { $ncFiles += $_.Name }
         }
     }
@@ -3344,11 +3446,11 @@ function Do-CliTui {
             Draw-CliTui $selected
             $needDraw = $false
         }
-        if (Test-Path $ShutdownReqFile) {
+        if (Test-Path -LiteralPath $ShutdownReqFile) {
             Invoke-WebShutdown
             break
         }
-        if (Test-Path $OpenFolderReqFile) {
+        if (Test-Path -LiteralPath $OpenFolderReqFile) {
             Invoke-WebOpenFolder
         }
         if (-not [Console]::KeyAvailable) {
@@ -3515,6 +3617,11 @@ function Stop-DockerDesktop {
             & docker desktop stop --timeout 20 2>$null | Out-Null
         } catch {}
     }
+    # Give Docker Desktop time to close by itself before forcing it.
+    for ($i = 0; $i -lt 15; $i++) {
+        if (-not (Get-Process -Name "Docker Desktop" -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Seconds 1
+    }
     foreach ($pname in @("Docker Desktop", "com.docker.backend", "com.docker.build", "com.docker.proxy", "vpnkit")) {
         try {
             Get-Process -Name $pname -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -3530,20 +3637,21 @@ function Stop-DockerDesktop {
 
 function Invoke-WebShutdown {
     $quitDesktop = $false
-    if (Test-Path $ShutdownReqFile) {
+    if (Test-Path -LiteralPath $ShutdownReqFile) {
         try {
-            $raw = Get-Content -Path $ShutdownReqFile -Raw -ErrorAction SilentlyContinue
+            $raw = Get-Content -LiteralPath $ShutdownReqFile -Raw -ErrorAction SilentlyContinue
             if ($raw) {
                 $obj = $raw | ConvertFrom-Json -ErrorAction SilentlyContinue
                 if ($obj -and $obj.quit_docker_desktop) { $quitDesktop = $true }
             }
         } catch {}
-        Remove-Item -Path $ShutdownReqFile -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $ShutdownReqFile -Force -ErrorAction SilentlyContinue
     }
     $Script:WebShutdownTriggered = $true
     Restore-Cursor
     if ($Script:UseAnsi) { [Console]::Write("$ESC[2J$ESC[H") } else { try { [Console]::Clear() } catch {} }
-    $null = Do-Stop -Force
+    # Do-Stop on a stopped Docker would start Docker Desktop just to close it.
+    if (Test-DockerReady) { $null = Do-Stop -Force }
     if ($quitDesktop) {
         Write-Host "${C_TEAL}> $(Msg 'Quitting Docker Desktop...' 'Chiusura di Docker Desktop...')${C_RESET}"
         Stop-DockerDesktop
@@ -3552,12 +3660,12 @@ function Invoke-WebShutdown {
 }
 
 function Invoke-WebOpenFolder {
-    if (-not (Test-Path $OpenFolderReqFile)) { return }
+    if (-not (Test-Path -LiteralPath $OpenFolderReqFile)) { return }
     $reqId = ""
     $kind = ""
     $sub = ""
     try {
-        $raw = Get-Content -Path $OpenFolderReqFile -Raw -ErrorAction SilentlyContinue
+        $raw = Get-Content -LiteralPath $OpenFolderReqFile -Raw -ErrorAction SilentlyContinue
         if ($raw) {
             $obj = $raw | ConvertFrom-Json -ErrorAction SilentlyContinue
             if ($obj) {
@@ -3567,7 +3675,7 @@ function Invoke-WebOpenFolder {
             }
         }
     } catch {}
-    Remove-Item -Path $OpenFolderReqFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $OpenFolderReqFile -Force -ErrorAction SilentlyContinue
     if (-not $reqId -or $reqId -match '[^A-Za-z0-9_-]') { return }
 
     $dirs = Resolve-HostDirs
@@ -3611,7 +3719,7 @@ function Invoke-WebOpenFolder {
     $err = "not_found"
     if (Test-Path -LiteralPath $target -PathType Container) {
         try {
-            Invoke-Item -LiteralPath $target
+            Invoke-Item -LiteralPath $target -ErrorAction Stop
             $ok = $true
             $err = ""
         } catch {
@@ -3622,7 +3730,7 @@ function Invoke-WebOpenFolder {
     $ackObj = if ($ok) { @{ id = $reqId; ok = $true } } else { @{ id = $reqId; ok = $false; error = $err } }
     $ackJson = $ackObj | ConvertTo-Json -Compress
     [System.IO.File]::WriteAllText($tmpAck, $ackJson + "`n", [System.Text.UTF8Encoding]::new($false))
-    Move-Item -Path $tmpAck -Destination $OpenFolderAckFile -Force -ErrorAction SilentlyContinue
+    Move-Item -LiteralPath $tmpAck -Destination $OpenFolderAckFile -Force -ErrorAction SilentlyContinue
 }
 
 function Do-Tui {
@@ -3676,11 +3784,11 @@ function Do-Tui {
                 Draw-Tui $selected
                 $needDraw = $false
             }
-            if (Test-Path $ShutdownReqFile) {
+            if (Test-Path -LiteralPath $ShutdownReqFile) {
                 Invoke-WebShutdown
                 break
             }
-            if (Test-Path $OpenFolderReqFile) {
+            if (Test-Path -LiteralPath $OpenFolderReqFile) {
                 Invoke-WebOpenFolder
             }
             if (-not [Console]::KeyAvailable) {

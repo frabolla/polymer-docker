@@ -5,6 +5,7 @@ integrity verification.
 from __future__ import annotations
 
 import os
+import json
 import re
 import shutil
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -119,12 +120,15 @@ def auxdata_size_mb() -> float:
     if not AUXDATA_DIR.exists():
         return 0.0
     total = 0
-    for f in AUXDATA_DIR.rglob("*"):
-        try:
-            if f.is_file():
-                total += f.stat().st_size
-        except OSError:
-            continue
+    try:
+        for f in AUXDATA_DIR.rglob("*"):
+            try:
+                if f.is_file() and not f.is_symlink():
+                    total += f.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        pass
     return total / (1024 * 1024)
 
 
@@ -138,16 +142,24 @@ def list_input_products() -> list[str]:
     if not INPUT_DIR.exists():
         return []
     out: list[str] = []
-    for p in sorted(INPUT_DIR.iterdir()):
+    try:
+        entries = sorted(INPUT_DIR.iterdir())
+    except OSError:
+        return []
+    for p in entries:
         if p.name.startswith("."):
             continue
         if p.name.startswith("PRS_L2C_STD_"):
             continue  # PRISMA L2C is a companion of the L1, not a product to pick
         out.append(p.name)
         granule = p / "GRANULE"
-        if granule.is_dir():
-            for g in sorted(granule.iterdir()):
-                if g.is_dir():
+        try:
+            granules = sorted(granule.iterdir()) if granule.is_dir() else []
+        except OSError:
+            granules = []
+        if granules:
+            for g in granules:
+                if g.is_dir() and not g.name.startswith("."):
                     out.append(f"{p.name}/GRANULE/{g.name}")
     return out
 
@@ -300,7 +312,7 @@ def load_workdirs() -> dict:
     dirs = default_workdirs()
     custom = False
     try:
-        for line in WORKDIRS_FILE.read_text().splitlines():
+        for line in WORKDIRS_FILE.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
@@ -381,15 +393,18 @@ def _folder_stats(root: Path, skip_names: set[str] | None = None) -> tuple[float
     total = 0
     count = 0
     skip = skip_names or set()
-    for f in root.rglob("*"):
-        if f.name in skip or f.name.startswith("."):
-            continue
-        try:
-            if f.is_file():
-                total += f.stat().st_size
-                count += 1
-        except OSError:
-            continue
+    try:
+        for f in root.rglob("*"):
+            if f.name in skip or f.name.startswith("."):
+                continue
+            try:
+                if f.is_file() and not f.is_symlink():
+                    total += f.stat().st_size
+                    count += 1
+            except OSError:
+                continue
+    except OSError:
+        pass
     return round(total / (1024 * 1024), 2), count
 
 
@@ -422,6 +437,20 @@ def storage_summary() -> dict:
     }
 
 
+def _aux_download_running(run_dir: Path) -> bool:
+    """True only while the auxiliary-data download process is actually alive."""
+    if (run_dir / "auxdata.result.json").exists():
+        return False
+    try:
+        pid = int(json.loads((run_dir / "auxdata.json").read_text(encoding="utf-8"))["pid"])
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except Exception:
+        return False
+    return True
+
+
 def cleanup_storage(
     targets: list[str],
     protected_run_ids: set[str] | None = None,
@@ -437,9 +466,14 @@ def cleanup_storage(
     protected_batches = {str(b) for b in (protected_batch_ids or set()) if b}
     freed = 0
     deleted = 0
+    skipped: list[str] = []
 
     run_dir = OUTPUT_DIR / "_run"
-    aux_active = (run_dir / "auxdata.json").exists() and not (run_dir / "auxdata.result.json").exists()
+    aux_active = _aux_download_running(run_dir)
+    if protected:
+        # A queued or running job may be reading the downloaded meteo/GSW files.
+        skipped = [t for t in picked if t in ("ancillary", "gsw_cache")]
+        picked = [t for t in picked if t not in skipped]
 
     def _delete_files(base: Path, protect_run: bool = False) -> None:
         nonlocal freed, deleted
@@ -458,7 +492,7 @@ def cleanup_storage(
                 if any(p.name == f"batch_{bid}.json" for bid in protected_batches):
                     continue
             try:
-                if not p.is_file():
+                if p.is_symlink() or not p.is_file():
                     continue
                 sz = p.stat().st_size
                 p.unlink()
@@ -468,19 +502,7 @@ def cleanup_storage(
                 continue
 
     if "ancillary" in picked:
-        for sub in ("METEO", "ERA5"):
-            _delete_files(ANCILLARY_DIR / sub)
-        # Also remove stray top-level cache files directly under ANCILLARY_DIR if any
-        if ANCILLARY_DIR.is_dir():
-            for p in list(ANCILLARY_DIR.iterdir()):
-                if p.is_file() and not p.name.startswith("."):
-                    try:
-                        sz = p.stat().st_size
-                        p.unlink()
-                        freed += sz
-                        deleted += 1
-                    except OSError:
-                        pass
+        _delete_files(ANCILLARY_DIR)  # same scope as storage_summary()
     if "gsw_cache" in picked:
         _delete_files(AUXDATA_DIR.parent / "gsw")
     if "run_logs" in picked:
@@ -488,9 +510,34 @@ def cleanup_storage(
 
     return {
         "deleted_files": deleted,
+        "skipped": skipped,
         "freed_mb": round(freed / (1024 * 1024), 2),
         "summary": storage_summary(),
     }
+
+
+def _other_env_lines() -> list[str]:
+    """Settings in dirs.env that are not ours (POLYMER_PORT, POLYMER_DNS, ...)."""
+    try:
+        text = WORKDIRS_FILE.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return []
+    ours = tuple(_WORKDIR_KEYS.values())
+    return [
+        line
+        for line in text.splitlines()
+        if line.strip()
+        and not line.lstrip().startswith("#")
+        and line.partition("=")[0].strip() not in ours
+    ]
+
+
+def _write_env(lines: list[str]) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = WORKDIRS_FILE.with_name(WORKDIRS_FILE.name + ".tmp")
+    header = "# Written by the Polymer interface. Delete to restore the defaults."
+    tmp.write_text("\n".join([header, *lines]) + "\n", encoding="utf-8")
+    tmp.replace(WORKDIRS_FILE)
 
 
 def save_workdirs(input_dir: str, output_dir: str) -> None:
@@ -502,17 +549,20 @@ def save_workdirs(input_dir: str, output_dir: str) -> None:
         reason = validate_workdir(value)
         if reason:
             raise ValueError(reason)
-    lines = ["# Written by the Polymer interface. Delete to restore the defaults."]
+    lines = _other_env_lines()
     for value, env in ((input_dir, "POLYMER_INPUT_DIR"), (output_dir, "POLYMER_OUTPUT_DIR")):
         value = (value or "").strip()
         if value:
             lines.append(f"{env}={value}")
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    WORKDIRS_FILE.write_text("\n".join(lines) + "\n")
+    _write_env(lines)
 
 
 def clear_workdirs() -> None:
-    WORKDIRS_FILE.unlink(missing_ok=True)
+    others = _other_env_lines()
+    if others:
+        _write_env(others)
+    else:
+        WORKDIRS_FILE.unlink(missing_ok=True)
 
 
 def app_version() -> str:
@@ -522,7 +572,7 @@ def app_version() -> str:
         return v
     try:
         f = Path(__file__).parent / "VERSION"
-        t = f.read_text().strip()
+        t = f.read_text(encoding="utf-8").strip()
         if t:
             return t
     except Exception:

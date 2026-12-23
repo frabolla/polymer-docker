@@ -15,14 +15,19 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import shutil
+import shlex
+import functools
 import hmac
 import json
 import os
 import secrets
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 from pathlib import Path
 
 _DEFAULT_CONFIG_DIR = Path(os.environ.get("HOME", "/data/config"))
@@ -111,6 +116,9 @@ def _secret_key_file() -> Path:
     return fallback
 
 
+_KEY_LOCK = threading.Lock()
+
+
 def _get_or_create_secret_key(create: bool = True) -> str | None:
     env_key = os.environ.get("POLYMER_CRED_KEY", "").strip()
     if env_key:
@@ -131,8 +139,20 @@ def _get_or_create_secret_key(create: bool = True) -> str | None:
     except OSError:
         pass
     val = secrets.token_hex(32)
-    _write_private(key_path, val + "\n")
-    return val
+    # Two concurrent first saves must not overwrite each other's key: only the
+    # server process creates it, so a lock is enough, and O_EXCL guards the rest.
+    with _KEY_LOCK:
+        try:
+            fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            existing = key_path.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
+            _write_private(key_path, val + "\n")
+            return val
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(val + "\n")
+        return val
 
 
 def _xor_keystream(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
@@ -150,6 +170,7 @@ def _xor_keystream(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
     return bytes(out)
 
 
+@functools.lru_cache(maxsize=4)
 def _derive_keys(master: str, salt: bytes) -> tuple[bytes, bytes]:
     km = master.encode("utf-8")
     enc_key = hashlib.pbkdf2_hmac("sha256", km, salt + b":enc", _PBKDF2_ITERS, dklen=32)
@@ -186,9 +207,12 @@ def _decrypt_payload(blob: str) -> dict:
         envelope = json.loads(blob)
         if not isinstance(envelope, dict) or envelope.get("v") != 1:
             return {}
-        salt = base64.b64decode(envelope["salt"])
-        nonce = base64.b64decode(envelope["nonce"])
-        ct = base64.b64decode(envelope["ct"])
+        salt = base64.b64decode(envelope["salt"], validate=True)
+        nonce = base64.b64decode(envelope["nonce"], validate=True)
+        ct = base64.b64decode(envelope["ct"], validate=True)
+        # Fixed lengths, so bytes cannot be moved between fields under the same MAC.
+        if len(salt) != 16 or len(nonce) != 16 or not ct:
+            return {}
         enc_key, mac_key = _derive_keys(key, salt)
         expected = hmac.new(mac_key, b"v1:" + salt + nonce + ct, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(str(envelope.get("mac", "")), expected):
@@ -238,7 +262,12 @@ def _netrc_quote(value: str) -> str:
 
 def invalid_credential_chars(*values: str) -> bool:
     """True if a value holds a line break / control character (cannot go in a file line)."""
-    return any(ord(c) < 32 or ord(c) == 127 for v in values for c in (v or ""))
+    # U+0085 / U+2028 / U+2029 are line breaks for str.splitlines() and YAML too.
+    return any(
+        ord(c) < 32 or ord(c) == 127 or c in "\u0085\u2028\u2029"
+        for v in values
+        for c in (v or "")
+    )
 
 
 def _read_legacy_netrc(netrc_path: Path) -> dict:
@@ -249,11 +278,15 @@ def _read_legacy_netrc(netrc_path: Path) -> dict:
     for i, tok in enumerate(tokens):
         if tok == "machine" and i + 1 < len(tokens) and tokens[i + 1] == EARTHDATA_MACHINE:
             rest = tokens[i + 2 :]
-            for j in range(0, len(rest) - 1, 2):
-                if rest[j] in ("login", "password"):
+            j = 0
+            while j < len(rest) and rest[j] not in ("machine", "default", "macdef"):
+                if rest[j] in ("login", "password") and j + 1 < len(rest):
                     out[rest[j]] = rest[j + 1]
-                if rest[j] == "machine":
-                    break
+                    j += 2
+                elif rest[j] == "account":
+                    j += 2
+                else:
+                    j += 1
     if out.get("login") and out.get("password"):
         return {"mode": "password", "login": out["login"], "password": out["password"]}
     return {}
@@ -388,6 +421,47 @@ def has_earthdata() -> bool:
     return bool(ed.get("login") and ed.get("password"))
 
 
+_TOKEN_WGET = """#!/bin/sh
+# Send the Earthdata token only when every URL is an https://*.nasa.gov one.
+use=0
+for a in "$@"; do
+  case "$a" in
+    *://*)
+      h=${{a#*://}}; h=${{h%%/*}}; h=${{h%%\\?*}}; h=${{h%%#*}}; h=${{h##*@}}; h=${{h%%:*}}
+      case "$a" in https://*) ;; *) use=0; break ;; esac
+      case "$h" in nasa.gov|*.nasa.gov) use=1 ;; *) use=0; break ;; esac
+      ;;
+  esac
+done
+if [ "$use" = 1 ]; then
+  WGETRC={rc}
+  export WGETRC
+fi
+exec {wget} "$@"
+"""
+
+
+def _install_token_wget(tmp: Path, token: str) -> None:
+    """Put a `wget` wrapper first on PATH that adds the Bearer token for NASA hosts only.
+
+    A global `.wgetrc` header would be sent to every host Polymer downloads from.
+    """
+    real = shutil.which("wget")
+    if not real:
+        return
+    rc = tmp / ".wgetrc-token"
+    _write_private(rc, f"header = Authorization: Bearer {token}\n")
+    bindir = tmp / "bin"
+    bindir.mkdir(mode=0o700, exist_ok=True)
+    wrapper = bindir / "wget"
+    wrapper.write_text(
+        _TOKEN_WGET.format(rc=shlex.quote(str(rc)), wget=shlex.quote(real)),
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o700)
+    os.environ["PATH"] = f"{bindir}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
+
+
 @contextlib.contextmanager
 def earthdata_runtime_env():
     """
@@ -403,6 +477,7 @@ def earthdata_runtime_env():
     old_orig_cfg = os.environ.get("POLYMER_ORIG_CONFIG_DIR")
     old_wgetrc = os.environ.get("WGETRC")
     old_cdsrc = os.environ.get("CDSAPI_RC")
+    old_path = os.environ.get("PATH")
     orig_cfg = _effective_config_dir()
     cds_rc = _cdsapirc_path()
     netrc_src = _netrc_path()
@@ -419,9 +494,7 @@ def earthdata_runtime_env():
         os.environ["HOME"] = str(tmp)
 
         if ed.get("mode") == "token":
-            wgetrc = tmp / ".wgetrc"
-            _write_private(wgetrc, f"header = Authorization: Bearer {ed['token']}\n")
-            os.environ["WGETRC"] = str(wgetrc)
+            _install_token_wget(tmp, ed["token"])
         else:
             lines: list[str] = []
             if netrc_src.is_file():
@@ -451,6 +524,10 @@ def earthdata_runtime_env():
                 os.environ.pop("CDSAPI_RC", None)
             else:
                 os.environ["CDSAPI_RC"] = old_cdsrc
+            if old_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = old_path
 
 
 def run_with_earthdata(fn, *args, **kwargs):
@@ -488,6 +565,20 @@ def clear_cds() -> None:
 _TIMEOUT = 12
 
 
+class _SameHostHttpsRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects that leave the host or drop HTTPS: they would carry credentials."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new, old = urlparse(newurl), urlparse(req.full_url)
+        if new.scheme != "https" or (new.hostname or "") != (old.hostname or ""):
+            raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_authenticated(req: urllib.request.Request, timeout: float):
+    return urllib.request.build_opener(_SameHostHttpsRedirect).open(req, timeout=timeout)
+
+
 def test_earthdata(
     login: str = "", password: str = "", token: str = ""
 ) -> tuple[str, str]:
@@ -495,9 +586,10 @@ def test_earthdata(
     url = "https://urs.earthdata.nasa.gov/api/users/tokens"
     tok = (token or "").strip()
     if tok:
-        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {tok}"})
+        req = urllib.request.Request(url)
+        req.add_unredirected_header("Authorization", f"Bearer {tok}")
         try:
-            with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+            with _open_authenticated(req, _TIMEOUT) as resp:
                 return ("ok", "") if resp.status == 200 else ("bad", f"HTTP {resp.status}")
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
@@ -508,7 +600,9 @@ def test_earthdata(
 
     mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
     mgr.add_password(None, "https://urs.earthdata.nasa.gov/", login, password)
-    opener = urllib.request.build_opener(urllib.request.HTTPBasicAuthHandler(mgr))
+    opener = urllib.request.build_opener(
+        _SameHostHttpsRedirect, urllib.request.HTTPBasicAuthHandler(mgr)
+    )
     try:
         with opener.open(url, timeout=_TIMEOUT) as resp:
             return ("ok", "") if resp.status == 200 else ("bad", f"HTTP {resp.status}")
@@ -523,9 +617,12 @@ def test_earthdata(
 def test_cds(key: str, url: str = CDS_URL) -> tuple[str, str]:
     """Check a Copernicus CDS API key against the account profile endpoint."""
     endpoint = url.rstrip("/") + "/profiles/v1/account"
-    req = urllib.request.Request(endpoint, headers={"PRIVATE-TOKEN": key})
+    if urlparse(endpoint).scheme != "https":
+        return ("skip", "the CDS address must start with https://")
+    req = urllib.request.Request(endpoint)
+    req.add_unredirected_header("PRIVATE-TOKEN", key)
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+        with _open_authenticated(req, _TIMEOUT) as resp:
             return ("ok", "") if resp.status == 200 else ("bad", f"HTTP {resp.status}")
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):

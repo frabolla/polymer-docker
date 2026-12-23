@@ -150,6 +150,8 @@ else
 fi
 
 TUI_ALT_SCREEN=0
+ORIG_STTY=""
+[ -t 0 ] && ORIG_STTY="$(stty -g 2>/dev/null || true)"
 cleanup_terminal() {
   if [ "$TUI_ALT_SCREEN" -eq 1 ]; then
     printf '\033[?1049l' 2>/dev/null || true
@@ -158,9 +160,47 @@ cleanup_terminal() {
   if [ -t 1 ]; then
     tput cnorm 2>/dev/null || printf '\033[?25h'
   fi
-  [ -t 0 ] && stty echo 2>/dev/null || true
+  if [ -t 0 ]; then
+    if [ -n "$ORIG_STTY" ]; then
+      stty "$ORIG_STTY" 2>/dev/null || true
+    else
+      stty echo 2>/dev/null || true
+    fi
+  fi
 }
-trap cleanup_terminal EXIT INT TERM
+# Signals must end the script: a handler that only tidies up would let the menu
+# loop carry on drawing on the normal screen.
+_set_exit_traps() {
+  trap cleanup_terminal EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+}
+_set_exit_traps
+
+# macOS ships /usr/bin/git and /usr/bin/python3 as placeholders that only open the
+# "install developer tools" window: a command on PATH is not necessarily usable.
+_is_xcode_stub() {
+  [ "$(uname -s)" = "Darwin" ] || return 1
+  case "$1" in /usr/bin/*) ! xcode-select -p >/dev/null 2>&1 ;; *) return 1 ;; esac
+}
+_PY3_STATE=""
+_has_python3() {
+  if [ -z "$_PY3_STATE" ]; then
+    local bin=""
+    _PY3_STATE=no
+    bin="$(command -v python3 2>/dev/null || true)"
+    if [ -n "$bin" ] && ! _is_xcode_stub "$bin" && python3 -c 'import sys' >/dev/null 2>&1; then
+      _PY3_STATE=yes
+    fi
+  fi
+  [ "$_PY3_STATE" = yes ]
+}
+_has_git() {
+  local bin=""
+  bin="$(command -v git 2>/dev/null || true)"
+  [ -n "$bin" ] && ! _is_xcode_stub "$bin"
+}
 
 _tui_echo_off() {
   [ -t 0 ] && stty -echo 2>/dev/null || true
@@ -416,7 +456,8 @@ install_docker_desktop_macos() {
   fi
   tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/polymer-docker-desktop.XXXXXX")"
   tmp_dmg="$tmp_dir/Docker.dmg"
-  mnt_dir="/Volumes/Docker"
+  mnt_dir="$tmp_dir/mnt"
+  mkdir -p "$mnt_dir"
 
   echo "${C_TEAL}▸ $(msg "Downloading Docker Desktop ($arch)..." "Download di Docker Desktop ($arch)...")${C_RESET}"
   if ! curl -fL --progress-bar "$dmg_url" -o "$tmp_dmg"; then
@@ -425,18 +466,27 @@ install_docker_desktop_macos() {
   fi
 
   echo "${C_TEAL}▸ $(msg "Installing Docker.app into /Applications..." "Installazione di Docker.app in /Applications...")${C_RESET}"
-  if ! hdiutil attach "$tmp_dmg" -nobrowse -quiet; then
+  if ! hdiutil attach "$tmp_dmg" -nobrowse -quiet -mountpoint "$mnt_dir"; then
     rm -rf "$tmp_dir"
     return 1
   fi
-  if [ -d "/Volumes/Docker/Docker.app" ]; then
-    rm -rf "/Applications/Docker.app" 2>/dev/null || true
-    ditto "/Volumes/Docker/Docker.app" "/Applications/Docker.app"
+  local copied=0
+  if [ -d "$mnt_dir/Docker.app" ]; then
+    # Copy next to the final place first: a failed copy leaves no half application.
+    rm -rf "/Applications/Docker.app.polymer-new" 2>/dev/null || true
+    if ditto "$mnt_dir/Docker.app" "/Applications/Docker.app.polymer-new"; then
+      rm -rf "/Applications/Docker.app" 2>/dev/null || true
+      if mv "/Applications/Docker.app.polymer-new" "/Applications/Docker.app"; then
+        copied=1
+      fi
+    else
+      rm -rf "/Applications/Docker.app.polymer-new" 2>/dev/null || true
+    fi
   fi
   hdiutil detach "$mnt_dir" -quiet 2>/dev/null || true
-  rm -rf "$tmp_dir"
+  rm -rf "$tmp_dir" 2>/dev/null || true
 
-  if [ ! -d "/Applications/Docker.app" ]; then
+  if [ "$copied" -ne 1 ] || [ ! -d "/Applications/Docker.app" ]; then
     return 1
   fi
   _ensure_docker_in_path || true
@@ -454,7 +504,7 @@ docker_can_autostart() {
       [ -d "/Applications/Docker.app" ] || { [ -n "${HOME:-}" ] && [ -d "$HOME/Applications/Docker.app" ]; }
       ;;
     linux)
-      command -v systemctl >/dev/null 2>&1 && systemctl --user list-unit-files docker-desktop.service >/dev/null 2>&1
+      command -v systemctl >/dev/null 2>&1 && systemctl --user cat docker-desktop.service >/dev/null 2>&1
       ;;
     windows|wsl)
       [ -x "/c/Program Files/Docker/Docker/Docker Desktop.exe" ] || \
@@ -493,21 +543,37 @@ install_docker_desktop_linux() {
     if [ -f /etc/os-release ]; then
       distro_id="$(. /etc/os-release && printf '%s' "${ID:-}")"
       distro_codename="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
+      # Derivatives (Mint, Pop!_OS, ...) use the repository of their parent.
+      case "$distro_id" in
+        ubuntu|debian) ;;
+        *)
+          local parent_codename=""
+          parent_codename="$(. /etc/os-release && printf '%s' "${UBUNTU_CODENAME:-}")"
+          if [ -n "$parent_codename" ]; then
+            distro_id=ubuntu
+            distro_codename="$parent_codename"
+          elif (. /etc/os-release && case " ${ID_LIKE:-} " in *" debian "*) exit 0 ;; *) exit 1 ;; esac); then
+            distro_id=debian
+          fi
+          ;;
+      esac
     fi
     if [ -n "$distro_id" ] && [ -n "$distro_codename" ]; then
       local tmp_dir tmp_deb
       tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/polymer-docker-desktop.XXXXXX")"
+      chmod 755 "$tmp_dir"  # apt reads the package as its own unprivileged user
       tmp_deb="$tmp_dir/docker-desktop-amd64.deb"
       echo "${C_TEAL}▸ $(msg "Configuring Docker repository and downloading Docker Desktop (amd64)..." "Configurazione repository Docker e download di Docker Desktop (amd64)...")${C_RESET}"
       sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg || { rm -rf "$tmp_dir"; return 1; }
       sudo install -m 0755 -d /etc/apt/keyrings
-      curl -fsSL "https://download.docker.com/linux/${distro_id}/gpg" | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg || { rm -rf "$tmp_dir"; return 1; }
+      curl -fsSL "https://download.docker.com/linux/${distro_id}/gpg" | sudo gpg --batch --yes --dearmor -o /etc/apt/keyrings/docker.gpg || { rm -rf "$tmp_dir"; return 1; }
       sudo chmod a+r /etc/apt/keyrings/docker.gpg
       echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/${distro_id} ${distro_codename} stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
       sudo apt-get update || { rm -rf "$tmp_dir"; return 1; }
       if curl -fL --progress-bar "https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb" -o "$tmp_deb"; then
-        sudo apt-get install -y "$tmp_deb"
-        local rc=$?
+        chmod 644 "$tmp_deb"
+        local rc=0
+        sudo apt-get install -y "$tmp_deb" || rc=$?
         rm -rf "$tmp_dir"
         return "$rc"
       fi
@@ -592,7 +658,7 @@ ensure_docker() {
         wait_for_docker_daemon && return 0 || return 1
       fi
     elif [ "$HOST_OS" = "linux" ]; then
-      if command -v systemctl >/dev/null 2>&1 && systemctl --user list-unit-files docker-desktop.service >/dev/null 2>&1; then
+      if command -v systemctl >/dev/null 2>&1 && systemctl --user cat docker-desktop.service >/dev/null 2>&1; then
         echo "${C_TEAL}▸ $(msg "Starting Docker Desktop for Linux..." "Avvio di Docker Desktop per Linux...")${C_RESET}"
         systemctl --user start docker-desktop >/dev/null 2>&1 || true
         wait_for_docker_daemon && return 0 || return 1
@@ -754,7 +820,7 @@ compute_build_hashes() {
     CURRENT_BUILD_HASH="unknown"
     return 0
   fi
-  if command -v python3 >/dev/null 2>&1; then
+  if _has_python3; then
     local out=""
     out="$(python3 - "$REPO_ROOT" 2>/dev/null <<'PYEOF' || true
 import hashlib, pathlib, sys
@@ -865,7 +931,7 @@ _df_free_mb() {
   done
   [ -e "$target" ] || target="$REPO_ROOT"
   local kb=""
-  kb="$(df -Pk "$target" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  kb="$(df -Pk "$target" 2>/dev/null | awk 'NR==2 {for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+%$/) {print $(i - 1); exit}}' || true)"
   case "$kb" in
     ''|*[!0-9]*) return 1 ;;
     *) printf '%s' "$((kb / 1024))" ;;
@@ -962,7 +1028,7 @@ detect_docker_vm_free_mb() {
     return 1
   fi
   local vm_kb=""
-  vm_kb="$(docker run --rm --entrypoint df "$probe_img" -Pk / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  vm_kb="$(MSYS_NO_PATHCONV=1 docker run --rm --entrypoint df "$probe_img" -Pk / 2>/dev/null | awk 'NR==2 {for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+%$/) {print $(i - 1); exit}}' || true)"
   case "$vm_kb" in
     ''|*[!0-9]*) return 1 ;;
     *) printf '%s' "$((vm_kb / 1024))" ;;
@@ -1084,7 +1150,7 @@ detect_rebuild_mode() {
     return 0
   fi
 
-  if command -v python3 >/dev/null 2>&1; then
+  if _has_python3; then
     local legacy_mode=""
     legacy_mode="$(python3 - "$REPO_ROOT" "$img_created" "$VERSION" \
       "$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' polymer-gui:local 2>/dev/null || true)" 2>/dev/null <<'PYEOF' || true
@@ -1237,6 +1303,9 @@ purge_polymer_docker_builds() {
   docker image prune -f >/dev/null 2>&1 || true
 
   local prune_out="" reclaimed=""
+  # -a is needed to get the space back, but Docker cannot limit it to one project:
+  # say so (the light/retry prune above never uses -a).
+  echo "${C_YELLOW}! $(msg "This also empties Docker's build cache of other projects on this computer (they will just rebuild more slowly)." "Questo svuota anche la cache di compilazione Docker degli altri progetti su questo computer (le loro prossime build saranno solo piu' lente).")${C_RESET}"
   prune_out="$(docker builder prune -af 2>/dev/null || true)"
   reclaimed="$(printf '%s\n' "$prune_out" | awk -F: '/^Total([[:space:]]+reclaimed[[:space:]]+space)?:/{val=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)} END{print val}' || true)"
   rm -f "$REPO_ROOT/$BUILD_HASH_CACHE_FILE" 2>/dev/null || true
@@ -1473,7 +1542,7 @@ check_docker_requirements() {
 
 _is_port_bound_on_host() {
   local p="${1:-$PORT}"
-  if command -v python3 >/dev/null 2>&1; then
+  if _has_python3; then
     python3 - "$p" 2>/dev/null <<'PYEOF'
 import socket, sys
 port = int(sys.argv[1])
@@ -1559,12 +1628,13 @@ prepull_base() {
 }
 
 open_browser() {
+  # A browser that cannot be opened (SSH, no desktop) is not an error.
   case "$HOST_OS" in
     macos)
-      command -v open >/dev/null 2>&1 && open "$URL"
+      command -v open >/dev/null 2>&1 && { open "$URL" 2>/dev/null || true; }
       ;;
     linux)
-      if command -v xdg-open >/dev/null 2>&1; then
+      if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
         xdg-open "$URL" >/dev/null 2>&1 &
       fi
       ;;
@@ -1577,10 +1647,11 @@ open_browser() {
       ;;
     windows)
       if command -v cmd.exe >/dev/null 2>&1; then
-        cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
+        MSYS_NO_PATHCONV=1 cmd.exe /c start "" "$URL" >/dev/null 2>&1 || true
       fi
       ;;
   esac
+  return 0
 }
 
 wait_healthy() {
@@ -1595,7 +1666,7 @@ wait_healthy() {
       printf "\r${C_GREEN}✓ %s %s          ${C_RESET}\n" "$(msg "Web interface ready at" "Interfaccia web pronta su")" "$URL"
       return 0
     fi
-    if command -v curl >/dev/null 2>&1 && curl -sf "$URL/api/health" >/dev/null 2>&1; then
+    if command -v curl >/dev/null 2>&1 && curl -sf --noproxy '*' --max-time 2 "$URL/api/health" >/dev/null 2>&1; then
       printf "\r${C_GREEN}✓ %s %s          ${C_RESET}\n" "$(msg "Web interface ready at" "Interfaccia web pronta su")" "$URL"
       return 0
     fi
@@ -1645,6 +1716,9 @@ do_start() {
     if container_running; then
       _confirm_interrupt_active_jobs "Rebuild image" "Ricostruire l'immagine" || return 1
     fi
+    # Everything that can refuse the rebuild runs before the old image is removed.
+    check_port_and_mounts || return 1
+    prepull_base || return 1
     purge_polymer_docker_builds
     rebuild_mode="forced_nocache"
   else
@@ -1751,7 +1825,10 @@ do_start() {
 do_stop() {
   local skip_confirm=0
   [ "${1:-}" = "--force" ] && skip_confirm=1
-  ensure_docker || return 1
+  if ! docker_installed || ! docker_ready; then
+    echo "${C_DIM}○ $(msg "Docker is not running: Polymer is already stopped." "Docker non e' in esecuzione: Polymer e' gia' fermo.")${C_RESET}"
+    return 0
+  fi
   setup_compose_env
   if [ "$skip_confirm" -eq 0 ]; then
     _confirm_interrupt_active_jobs "Stop container" "Fermare il container" || return 1
@@ -1893,11 +1970,41 @@ handle_web_shutdown() {
   exit 0
 }
 
+_is_macos_bundle() {
+  local low
+  low="$(printf '%s' "${1%/}" | tr '[:upper:]' '[:lower:]')"
+  case "$low" in
+    *.app|*.pkg|*.mpkg|*.workflow|*.action|*.prefpane|*.saver|*.bundle|*.plugin) return 0 ;;
+  esac
+  [ -e "$1/Contents/Info.plist" ]
+}
+
+# True when $1, with symlinks resolved, is $2 or a folder below it.
+_is_within_dir() {
+  local real root
+  real="$(cd -P "$1" 2>/dev/null && pwd -P)" || return 1
+  root="$(cd -P "$2" 2>/dev/null && pwd -P)" || return 1
+  [ "$real" = "$root" ] && return 0
+  case "$real" in "${root%/}"/*) return 0 ;; esac
+  return 1
+}
+
+_write_open_folder_ack() {
+  printf '%s\n' "$1" > "${OPEN_FOLDER_ACK_FILE}.tmp"
+  mv -f "${OPEN_FOLDER_ACK_FILE}.tmp" "$OPEN_FOLDER_ACK_FILE" 2>/dev/null || true
+}
+
 _open_host_folder() {
   local target="$1"
   case "$HOST_OS" in
     macos)
-      command -v open >/dev/null 2>&1 && open "$target" >/dev/null 2>&1 || return 1
+      command -v open >/dev/null 2>&1 || return 1
+      # "open" would start a folder that is an application: only reveal those.
+      if _is_macos_bundle "$target"; then
+        open -R "$target" >/dev/null 2>&1 || return 1
+      else
+        open -a Finder "$target" >/dev/null 2>&1 || return 1
+      fi
       ;;
     linux)
       command -v xdg-open >/dev/null 2>&1 || return 1
@@ -1932,11 +2039,11 @@ _open_host_folder() {
 
 _json_field() {
   local raw="$1" key="$2"
-  if command -v python3 >/dev/null 2>&1; then
+  if _has_python3; then
     python3 -c 'import json,sys; d=json.loads(sys.argv[1]); v=d.get(sys.argv[2],""); print("" if v is None else v)' "$raw" "$key" 2>/dev/null || true
     return
   fi
-  printf '%s' "$raw" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"
+  printf '%s' "$raw" | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n 1
 }
 
 handle_web_open_folder() {
@@ -1961,7 +2068,7 @@ handle_web_open_folder() {
     output) base="$HOST_OUTPUT_DIR" ;;
     config) base="$REPO_ROOT/data/config"; sub="" ;;
     *)
-      printf '{"id":"%s","ok":false,"error":"invalid_kind"}\n' "$req_id" > "$OPEN_FOLDER_ACK_FILE"
+      _write_open_folder_ack "{\"id\":\"$req_id\",\"ok\":false,\"error\":\"invalid_kind\"}"
       return 0
       ;;
   esac
@@ -1969,11 +2076,17 @@ handle_web_open_folder() {
   if [ -n "$sub" ]; then
     case "$sub" in
       /*|*/..|../*|..|*/../*|*\\*|*\$*|*\`*|*\"*|*\'*)
-        printf '{"id":"%s","ok":false,"error":"invalid_sub"}\n' "$req_id" > "$OPEN_FOLDER_ACK_FILE"
+        _write_open_folder_ack "{\"id\":\"$req_id\",\"ok\":false,\"error\":\"invalid_sub\"}"
         return 0
         ;;
     esac
+    local root_dir="$base"
     base="${base%/}/${sub#/}"
+    # A link inside the folder must not lead outside it.
+    if [ -d "$base" ] && ! _is_within_dir "$base" "$root_dir"; then
+      _write_open_folder_ack "{\"id\":\"$req_id\",\"ok\":false,\"error\":\"invalid_sub\"}"
+      return 0
+    fi
   fi
 
   if [ ! -d "$base" ]; then
@@ -2026,18 +2139,9 @@ do_restart() {
 _normalize_semver() {
   local v="${1:-}"
   v="${v#v}"; v="${v#V}"
-  v="${v%%-*}"; v="${v%%+*}"
-  case "$v" in
-    [0-9]*.[0-9]*.[0-9]*)
-      printf '%s' "$v"
-      ;;
-    [0-9]*.[0-9]*)
-      printf '%s.0' "$v"
-      ;;
-    *)
-      return 1
-      ;;
-  esac
+  # Only the leading numbers count: "1.2.3rc1" and "1.2.3.4" compare as 1.2.3.
+  [[ "$v" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))? ]] || return 1
+  printf '%s.%s.%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]:-0}"
 }
 
 _semver_gt() {
@@ -2081,10 +2185,10 @@ _active_jobs_running() {
   container_running || return 1
   local state_json="" status_json=""
   if command -v curl >/dev/null 2>&1; then
-    state_json="$(curl -sf --max-time 2 "$URL/api/jobs/state" 2>/dev/null || true)"
-    status_json="$(curl -sf --max-time 2 "$URL/api/status" 2>/dev/null || true)"
+    state_json="$(curl -sf --noproxy '*' --max-time 2 "$URL/api/jobs/state" 2>/dev/null || true)"
+    status_json="$(curl -sf --noproxy '*' --max-time 2 "$URL/api/status" 2>/dev/null || true)"
   fi
-  if command -v python3 >/dev/null 2>&1 && [ -n "$state_json" ]; then
+  if _has_python3 && [ -n "$state_json" ]; then
     if python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=json.loads(sys.argv[2]) if sys.argv[2] else {}; busy=bool(d.get("active") or d.get("queue") or (s.get("aux_job") or {}).get("running")); sys.exit(0 if busy else 1)' "$state_json" "$status_json" 2>/dev/null; then
       return 0
     fi
@@ -2139,12 +2243,7 @@ _apply_git_update() {
 
   if [ "$updated_ok" -ne 1 ]; then
     echo "${C_RED}× $(msg "Could not switch repository to $tag. Restoring previous revision..." "Impossibile portare il repository a $tag. Ripristino revisione precedente...")${C_RESET}" >&2
-    if [ -n "$prev_branch" ]; then
-      git -C "$REPO_ROOT" checkout -q "$prev_branch" 2>/dev/null || true
-      git -C "$REPO_ROOT" reset --hard "$prev_head" >/dev/null 2>&1 || true
-    else
-      git -C "$REPO_ROOT" checkout -q "$prev_head" 2>/dev/null || true
-    fi
+    _git_restore "$prev_branch" "$prev_head"
     return 1
   fi
 
@@ -2152,19 +2251,33 @@ _apply_git_update() {
   export POLYMER_GUI_VERSION="$VERSION"
 
   echo "${C_TEAL}▸ $(msg "Rebuilding and starting Polymer v$VERSION (data/ is preserved)..." "Ricostruzione e avvio di Polymer v$VERSION (data/ rimane intatta)...")${C_RESET}"
-  if do_start auto; then
+  # Start with the launcher just downloaded, not with the old one still in memory.
+  if POLYMER_TUI_LANG="$UI_LANG" bash "$REPO_ROOT/start-polymer-macOS-Linux.command" start; then
     docker image prune -f >/dev/null 2>&1 || true
     echo "${C_GREEN}✓ $(msg "Updated to Polymer-GUI v$VERSION." "Aggiornato a Polymer-GUI v$VERSION.")${C_RESET}"
     return 0
   fi
 
   echo "${C_YELLOW}! $(msg "Rebuild failed, rolling back to previous revision..." "Rebuild fallito, ripristino della versione precedente...")${C_RESET}" >&2
-  if [ -n "$prev_branch" ]; then
-    git -C "$REPO_ROOT" checkout -q "$prev_branch" 2>/dev/null || true
-    git -C "$REPO_ROOT" reset --hard "$prev_head" >/dev/null 2>&1 || true
-  else
-    git -C "$REPO_ROOT" checkout -q "$prev_head" 2>/dev/null || true
+  _git_restore "$prev_branch" "$prev_head"
+  VERSION="$(cat "$REPO_ROOT/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "dev")"
+  export POLYMER_GUI_VERSION="$VERSION"
+  return 1
+}
+
+# Back to the revision in use before an update. "reset --hard" runs only when the
+# checkout worked, so it can never rewrite another branch.
+_git_restore() {
+  local branch="$1" head="$2"
+  if [ -n "$branch" ]; then
+    if git -C "$REPO_ROOT" checkout -q "$branch" 2>/dev/null; then
+      git -C "$REPO_ROOT" reset --hard "$head" >/dev/null 2>&1 || true
+      return 0
+    fi
+  elif git -C "$REPO_ROOT" checkout -q "$head" 2>/dev/null; then
+    return 0
   fi
+  echo "${C_RED}× $(msg "Could not restore the previous revision ($head)." "Impossibile ripristinare la revisione precedente ($head).")${C_RESET}" >&2
   return 1
 }
 
@@ -2198,7 +2311,7 @@ _apply_zip_update() {
     unzip -q "$tmp_zip" -d "$tmp_extract"
   elif command -v ditto >/dev/null 2>&1; then
     ditto -xk "$tmp_zip" "$tmp_extract"
-  elif command -v python3 >/dev/null 2>&1; then
+  elif _has_python3; then
     python3 -m zipfile -e "$tmp_zip" "$tmp_extract"
   else
     echo "${C_RED}× $(msg "unzip, ditto, or python3 is required." "Sono richiesti unzip, ditto o python3.")${C_RESET}" >&2
@@ -2206,8 +2319,16 @@ _apply_zip_update() {
     return 1
   fi
 
-  src_dir="$(find "$tmp_extract" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-  if [ -z "$src_dir" ] || [ ! -f "$src_dir/docker/docker-compose.yml" ] || [ ! -f "$src_dir/VERSION" ]; then
+  # The archive may hold other top-level folders (__MACOSX): take the right one.
+  src_dir=""
+  local candidate=""
+  for candidate in "$tmp_extract"/*; do
+    if [ -f "$candidate/docker/docker-compose.yml" ] && [ -f "$candidate/VERSION" ]; then
+      src_dir="$candidate"
+      break
+    fi
+  done
+  if [ -z "$src_dir" ]; then
     echo "${C_RED}× $(msg "Downloaded archive is incomplete or invalid." "Archivio scaricato incompleto o non valido.")${C_RESET}" >&2
     rm -rf "$tmp_work"
     return 1
@@ -2237,8 +2358,13 @@ for entry in "$REPO_ROOT"/* "$REPO_ROOT"/.[!.]* "$REPO_ROOT"/..?*; do
   case "$base" in
     .|..|data|.git|.DS_Store) continue ;;
   esac
-  cp -R "$entry" "$BACKUP/" 2>/dev/null || true
+  if ! cp -R "$entry" "$BACKUP/"; then
+    echo "Could not back up $entry: nothing was changed." >&2
+    rm -rf "$TMP_WORK"
+    exit 1
+  fi
 done
+trap 'echo "Update interrupted. A copy of the previous files is in: $BACKUP" >&2; exit 130' INT TERM
 
 for dir_name in docker Install polymer tools tests .github .claude; do
   rm -rf "$REPO_ROOT/$dir_name"
@@ -2278,6 +2404,7 @@ fi
 exit 0
 APPLY_EOF
   chmod +x "$helper"
+  cleanup_terminal  # "exec" skips the exit trap: leave the full-screen menu first
   exec bash "$helper" "$REPO_ROOT" "$src_dir" "$tmp_work" "$HOST_OS" "$from_tui" "$UI_LANG"
 }
 
@@ -2302,6 +2429,11 @@ do_update() {
   local tag latest
   if ! tag="$(_fetch_latest_release_tag)"; then
     echo "${C_RED}× $(msg "Could not check GitHub Releases (check internet connection)." "Impossibile contattare GitHub Releases (controlla la connessione).")${C_RESET}" >&2
+    return 1
+  fi
+  # The tag ends up in a download address and in git commands.
+  if ! [[ "$tag" =~ ^[vV]?[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$ ]]; then
+    echo "${C_RED}× $(msg "Unexpected release tag from GitHub: $tag" "Nome di release inatteso da GitHub: $tag")${C_RESET}" >&2
     return 1
   fi
   latest="${tag#v}"; latest="${latest#V}"
@@ -2337,7 +2469,7 @@ do_update() {
   ensure_docker || return 1
   check_docker_build_space "forced" 1 || return 1
 
-  if [ -d "$REPO_ROOT/.git" ] && command -v git >/dev/null 2>&1; then
+  if [ -d "$REPO_ROOT/.git" ] && _has_git; then
     _apply_git_update "$tag"
   else
     _apply_zip_update "$tag" "$from_tui"
@@ -2345,7 +2477,10 @@ do_update() {
 }
 
 do_status() {
-  ensure_docker || return 1
+  if ! docker_installed || ! docker_ready; then
+    echo "${C_DIM}○ $(msg "Polymer STOPPED (Docker is not running)" "Polymer FERMO (Docker non e' in esecuzione)")${C_RESET}"
+    return 0
+  fi
   if container_running; then
     echo "${C_GREEN}● $(msg "Polymer RUNNING" "Polymer ATTIVO")${C_RESET} — $URL"
     docker stats --no-stream --format "  RAM: {{.MemUsage}} ({{.MemPerc}})  |  CPU: {{.CPUPerc}}" "$CONTAINER" 2>/dev/null || true
@@ -2584,37 +2719,60 @@ do_logs() {
       exec 3<>"$tail_fifo"
       MSYS_NO_PATHCONV=1 docker exec -i "$CONTAINER" python -u -c "$_LIVE_JOB_LOG_PY" <&3 2>/dev/null &
       tail_pid=$!
-      trap '_cleanup_logs_tail; cleanup_terminal' EXIT INT TERM
+      trap '_cleanup_logs_tail' EXIT
+      trap ':' INT  # Ctrl+C only stops the log view
     fi
   fi
   docker compose "${COMPOSE_ARGS[@]}" logs -f --tail=50 || true
   _cleanup_logs_tail
-  trap cleanup_terminal EXIT INT TERM
+  _set_exit_traps
+}
+
+_path_error_chars() {
+  echo "${C_RED}× $(msg "Path contains disallowed characters (\$, quotes, #, backtick, ':')." "Il percorso contiene caratteri non ammessi (\$, virgolette, #, apici, ':').")${C_RESET}"
+}
+_path_error_system() {
+  echo "${C_RED}× $(msg "System or top-level folder is not allowed. Pick your own folder." "Cartella di sistema o di primo livello non consentita. Scegli una tua cartella.")${C_RESET}"
 }
 
 _validate_folder_path() {
-  local val="$1"
+  # Same rules as validate_workdir() in docker/app/setup_status.py.
+  local val="$1" low rest=""
   if [ -z "$val" ]; then
     return 0
   fi
   case "$val" in
-    *\$*|*\"*|*\'*|*\#*|*\`*)
-      echo "${C_RED}× $(msg "Path contains disallowed characters (\$, quotes, #, backtick)." "Il percorso contiene caratteri non ammessi (\$, virgolette, #, apici).")${C_RESET}"
-      return 1 ;;
+    *\$*|*\"*|*\'*|*\#*|*\`*|*[[:cntrl:]]*)
+      _path_error_chars; return 1 ;;
     *..*)
       echo "${C_RED}× $(msg "Path must not contain '..'." "Il percorso non deve contenere '..'.")${C_RESET}"
       return 1 ;;
   esac
-  case "$val" in
-    /|/bin|/bin/*|/boot|/boot/*|/dev|/dev/*|/etc|/etc/*|/lib|/lib/*|/lib64|/lib64/*|\
-    /proc|/proc/*|/root|/root/*|/run|/run/*|/sbin|/sbin/*|/sys|/sys/*|/usr|/usr/*|\
-    /var|/var/*|/System|/System/*|/Library|/Library/*|/Applications|/Applications/*|\
-    /home|/Users|/Volumes|/mnt|/media|/opt|/tmp)
-      echo "${C_RED}× $(msg "System or top-level folder is not allowed. Pick your own folder." "Cartella di sistema o di primo livello non consentita. Scegli una tua cartella.")${C_RESET}"
-      return 1 ;;
-  esac
-  case "$val" in
-    /*|[A-Za-z]:[\\/]*) return 0 ;;
+  low="$(printf '%s' "$val" | tr '\\' '/' | tr '[:upper:]' '[:lower:]')"
+  case "$low" in
+    [a-z]:/*)  # Windows drive (Git Bash, WSL)
+      rest="${low#??}"
+      while [ "${rest#/}" != "$rest" ]; do rest="${rest#/}"; done
+      while [ "${rest%/}" != "$rest" ]; do rest="${rest%/}"; done
+      case "$rest" in
+        *:*) _path_error_chars; return 1 ;;
+        ""|users|windows|windows/*|programdata|programdata/*|"program files"|"program files/"*|"program files (x86)"|"program files (x86)/"*)
+          _path_error_system; return 1 ;;
+      esac
+      return 0 ;;
+    /*)
+      case "$val" in *:*) _path_error_chars; return 1 ;; esac
+      case "$low" in //*) _path_error_system; return 1 ;; esac
+      while [ "${#low}" -gt 1 ] && [ "${low%/}" != "$low" ]; do low="${low%/}"; done
+      case "$low" in
+        /|/bin|/bin/*|/boot|/boot/*|/dev|/dev/*|/etc|/etc/*|/lib|/lib/*|/lib32|/lib32/*|\
+        /lib64|/lib64/*|/libx32|/libx32/*|/proc|/proc/*|/root|/root/*|/run|/run/*|/sbin|/sbin/*|\
+        /srv|/srv/*|/sys|/sys/*|/usr|/usr/*|/var|/var/*|/private|/private/*|/system|/system/*|\
+        /library|/library/*|/applications|/applications/*|/cores|/cores/*|\
+        /home|/users|/volumes|/mnt|/media|/opt|/tmp)
+          _path_error_system; return 1 ;;
+      esac
+      return 0 ;;
     *)
       echo "${C_RED}× $(msg "Enter a full absolute path (starting with / or C:\\)." "Inserisci un percorso assoluto completo (es. /home/nome/dati).")${C_RESET}"
       return 1 ;;
@@ -2644,6 +2802,27 @@ _pick_one_folder_gui() {
     fi
   fi
   return 1
+}
+
+# Rewrite the two folder lines of dirs.env, keeping anything else (port, DNS).
+# Empty arguments go back to the default folders.
+_write_dirs_env() {
+  local in_dir="$1" out_dir="$2" keep=""
+  if [ -f data/config/dirs.env ]; then
+    keep="$(grep -vE '^[[:space:]]*(#|POLYMER_(INPUT|OUTPUT)_DIR=|$)' data/config/dirs.env || true)"
+  fi
+  if [ -z "$in_dir$out_dir$keep" ]; then
+    rm -f data/config/dirs.env
+    return 0
+  fi
+  mkdir -p data/config
+  {
+    echo "# Written by start-polymer-macOS-Linux.command. Delete to restore defaults."
+    if [ -n "$in_dir" ]; then printf 'POLYMER_INPUT_DIR=%s\n' "$in_dir"; fi
+    if [ -n "$out_dir" ]; then printf 'POLYMER_OUTPUT_DIR=%s\n' "$out_dir"; fi
+    if [ -n "$keep" ]; then printf '%s\n' "$keep"; fi
+  } > data/config/dirs.env.tmp
+  mv -f data/config/dirs.env.tmp data/config/dirs.env
 }
 
 do_pick_folders() {
@@ -2692,7 +2871,10 @@ do_pick_folders() {
       return 1
     fi
     if [ "$in_dir" = "reset" ] || [ "$in_dir" = "default" ]; then
-      rm -f data/config/dirs.env
+      if container_running; then
+        _confirm_interrupt_active_jobs "Change folders" "Cambiare le cartelle" || return 1
+      fi
+      _write_dirs_env "" ""
       echo "${C_GREEN}✓ $(msg "Restored default folders (./data/input, ./data/output)." "Ripristinate le cartelle predefinite (./data/input, ./data/output).")${C_RESET}"
       if container_running; then
         setup_compose_env
@@ -2714,12 +2896,12 @@ do_pick_folders() {
     _validate_folder_path "$out_dir" || return 1
   fi
 
-  mkdir -p data/config
-  cat > data/config/dirs.env <<EOF
-# Written by start-polymer-macOS-Linux.command. Delete to restore defaults.
-POLYMER_INPUT_DIR=${in_dir}
-POLYMER_OUTPUT_DIR=${out_dir}
-EOF
+  if container_running; then
+    _confirm_interrupt_active_jobs "Change folders" "Cambiare le cartelle" || return 1
+  fi
+  # Created by the user now, so that Docker does not create them as root.
+  mkdir -p "$in_dir" "$out_dir" 2>/dev/null || true
+  _write_dirs_env "$in_dir" "$out_dir"
   echo "${C_GREEN}✓ $(msg "Folders saved to data/config/dirs.env:" "Cartelle salvate in data/config/dirs.env:")${C_RESET}"
   echo "  Input  : $in_dir"
   echo "  Output : $out_dir"
@@ -2749,7 +2931,7 @@ _resolve_host_dirs() {
           val="${val%\'}"; val="${val#\'}"
           val="$(printf '%s' "$val" | tr '\\' '/')"
           while [ "${#val}" -gt 1 ] && [ "${val%/}" != "$val" ]; do val="${val%/}"; done
-          [ -n "$val" ] && HOST_INPUT_DIR="$val"
+          if [ -n "$val" ]; then HOST_INPUT_DIR="$val"; fi
           ;;
         POLYMER_OUTPUT_DIR=*)
           val="${line#POLYMER_OUTPUT_DIR=}"
@@ -2757,11 +2939,12 @@ _resolve_host_dirs() {
           val="${val%\'}"; val="${val#\'}"
           val="$(printf '%s' "$val" | tr '\\' '/')"
           while [ "${#val}" -gt 1 ] && [ "${val%/}" != "$val" ]; do val="${val%/}"; done
-          [ -n "$val" ] && HOST_OUTPUT_DIR="$val"
+          if [ -n "$val" ]; then HOST_OUTPUT_DIR="$val"; fi
           ;;
       esac
     done < "$REPO_ROOT/data/config/dirs.env"
   fi
+  return 0
 }
 
 _strip_path_prefix() {
@@ -3262,7 +3445,8 @@ _pad_right() {
   local len
   len="$(printf '%s' "$text" | LC_ALL="$UTF8_LOCALE" wc -m | tr -d ' ')"
   if [ "$len" -gt "$width" ]; then
-    text="$(printf '%s' "$text" | LC_ALL="$UTF8_LOCALE" awk -v w="$width" '{printf "%s", substr($0, 1, w)}')"
+    # Bash counts characters; some awk versions cut UTF-8 symbols in half.
+    text="$(LC_ALL="$UTF8_LOCALE"; printf '%s' "${text:0:width}")"
     len="$width"
   fi
   local pad=$(( width - len ))
@@ -4244,8 +4428,8 @@ tui_run_action() {
       ;;
     4)
       trap '' INT
-      (trap - INT; do_logs) || true
-      trap cleanup_terminal EXIT INT TERM
+      (trap - INT; TUI_ALT_SCREEN=0; do_logs) || true
+      trap 'exit 130' INT
       TUI_MSG="$(msg "Returned from logs" "Ritornato dai log")"
       TUI_MSG_KIND="info"
       ;;

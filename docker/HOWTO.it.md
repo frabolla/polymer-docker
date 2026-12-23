@@ -47,7 +47,7 @@ Le Parti 1–3 si fanno una volta sola. Dopo, usare Polymer è un doppio clic.
 
 ### macOS
 
-1. Scopri che Mac hai: menu **Apple ** (in alto a sinistra) → **Informazioni
+1. Scopri che Mac hai: menu **Apple** (in alto a sinistra) → **Informazioni
    su questo Mac**.
    - Dice **"Chip: Apple M1 / M2 / M3 / M4"** → hai un **Apple Silicon**.
    - Dice **"Processore: Intel"** → hai un **Intel**.
@@ -93,7 +93,7 @@ finestra; lascia l'app aperta.
 3. Apri la cartella **Download** ed **estrai** (decomprimi) il file:
    - Windows: tasto destro sullo ZIP → **Estrai tutto… → Estrai**.
    - macOS: doppio clic sullo ZIP.
-4. Ora hai una cartella, ad es. **`polymer-docker-main`**. Trascinala nella tua
+4. Ora hai una cartella, ad es. **`polymer-docker-master`**. Trascinala nella tua
    cartella **Documenti** così la ritrovi facilmente.
 
 ---
@@ -193,7 +193,7 @@ non vuoi un account, clicca **Salta le credenziali meteo per ora**.
 
 1. Metti i tuoi prodotti **Level-1** nella cartella **`data/input`**. Questa
    cartella si trova **dentro la cartella scompattata nella Parte 3**
-   (`…/polymer-docker-main/data/input`) ed è comparsa da sola al primo avvio.
+   (`…/polymer-docker-master/data/input`) ed è comparsa da sola al primo avvio.
    Trascinaci dentro con il mouse le cartelle/i file dei prodotti.
    (**Preparazione → 3 · Cartelle** mostra il percorso esatto e ha il pulsante
    **Copia percorso**.)
@@ -331,9 +331,9 @@ in **Impostazioni** compare un avviso:
 | La finestra del launcher dice **"Docker is not running"** | Apri Docker Desktop, aspetta **"Engine running"** (in basso a sinistra), poi rifai doppio clic sul launcher. |
 | L'icona della balena 🐳 continua a muoversi / **"Docker Desktop starting…"** non finisce mai | Tasto destro sulla balena → **Restart**. Se resta bloccato → riavvia il computer. |
 | Il browser dice che **non riesce a connettersi** a `localhost:8501` | Al primo avvio aspetta qualche minuto in più. Poi controlla Docker Desktop → **Containers**: la riga `polymer-gui` deve dire **Running**. Clicca il suo link **`8501:8501`**. |
-| Messaggio **"port 8501 already in use"** | Un altro programma sta usando quel numero. Chiudilo, oppure apri `docker/docker-compose.yml` con un editor di testo (Blocco note / TextEdit), cambia `127.0.0.1:8501:8501` in `127.0.0.1:8502:8501`, salva, riavvia Polymer e usa <http://localhost:8502>. |
+| Messaggio **"port 8501 already in use"** | Un altro programma sta usando quel numero. Chiudilo, oppure scrivi la riga `POLYMER_PORT=8502` nel file `data/config/dirs.env` (crealo se non c'è), riavvia Polymer e usa <http://localhost:8502>. |
 | La build si ferma con **"load metadata for docker.io/mambaorg/micromamba …"** o un errore di rete / TLS | Docker non è riuscito a raggiungere Docker Hub. Verifica di essere online; se usi una **VPN o un proxy aziendale**, disconnettila (o fai autorizzare `hub.docker.com` / `registry-1.docker.io`); aspetta un minuto e rifai doppio clic sul launcher. Il launcher ora riprova il download da solo. |
-| Il download dei dati ausiliari o la verifica delle credenziali fallisce con **"Name or service not known"** / **"Temporary failure in name resolution"** | Il container non riesce a risolvere gli indirizzi internet. Verifica che il computer sia online; se usi una VPN o una rete Wi-Fi pubblica, Polymer ora usa automaticamente i DNS del computer. Se la tua rete richiede comunque un server DNS specifico, imposta `POLYMER_DNS=<ip>` in `docker/docker-compose.yml` (oppure riavvia Docker Desktop: tasto destro sulla balena → **Restart**). |
+| Il download dei dati ausiliari o la verifica delle credenziali fallisce con **"Name or service not known"** / **"Temporary failure in name resolution"** | Il container non riesce a risolvere gli indirizzi internet. Verifica che il computer sia online; se usi una VPN o una rete Wi-Fi pubblica, Polymer ora usa automaticamente i DNS del computer. Se la tua rete richiede comunque un server DNS specifico, imposta `POLYMER_DNS=<ip>` in `data/config/dirs.env` (oppure riavvia Docker Desktop: tasto destro sulla balena → **Restart**). |
 | L'elaborazione si ferma con **"out of memory"** | In **Impostazioni**, avvia **Avvia test prestazioni** e clicca **Applica impostazioni consigliate** per calibrare automaticamente core CPU e worker paralleli sulla RAM di Docker. Oppure in **Nuova correzione → Regolazioni**, riduci **Numero di core CPU** (`multiprocessing`) a `0` o `1`, e in Docker Desktop → ⚙ **Settings → Resources** → imposta **Memory** ad almeno **8 GB** (**16+ GB** consigliati) → **Apply & restart**. |
 | L'elaborazione è **più lenta del previsto su un Mac Apple Silicon** | Viene costruita in automatico una versione nativa Apple Silicon. Se sembra ancora emulata, controlla che Docker Desktop non stia forzando "Rosetta" / `linux/amd64` per questa immagine. |
 | Non funziona niente, vuoi ripartire pulito | Docker Desktop → 🐞 **Troubleshoot → Clean / Purge data**, poi rifai la Parte 4. |

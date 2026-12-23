@@ -45,12 +45,14 @@ import json
 import math
 import os
 import re
-import shutil
+import signal
+import threading
 import sys
 import traceback
 from pathlib import Path
 
 import credentials as cred
+import procgroup
 import setup_status as _status
 
 DATA_ROOT = Path(os.environ.get("DIR_DATA", "/data"))
@@ -60,6 +62,7 @@ GSW_DIR = DATA_ROOT / "auxdata" / "gsw"
 # Level1 dispatcher do not).
 _LANDMASK_SENSORS = {"olci", "msi", "meris", "prisma", "hico", "landsat8"}
 _ALTITUDE_SENSORS = {"olci", "msi", "meris", "modis", "viirs", "seawifs", "landsat8", "auto", ""}
+_V4_NEEDS_METEO_SENSORS = {"modis", "viirs", "seawifs", "landsat8", "hico", "msi"}
 _ASCII_SENSORS = {
     "olci": "OLCI",
     "meris": "MERIS",
@@ -828,6 +831,14 @@ def apply_cloud_mode(cfg: dict, pk: dict) -> None:
         pk["thres_Rcloud_std"] = -1.0
 
 
+def _mask_band(var_name: str, count: int, name: str) -> int:
+    """1-based band of a GeoTIFF mask chosen with the "variable" field."""
+    bidx = int(var_name) if (var_name and var_name.isdigit()) else 1
+    if not 1 <= bidx <= count:
+        raise ValueError(f"Band {bidx} not found in {name} (it has {count}).")
+    return bidx
+
+
 def load_external_mask(
     path_str: str,
     var_name: str = "",
@@ -849,15 +860,16 @@ def load_external_mask(
             import rasterio
 
             with rasterio.open(str(resolved)) as src:
-                bidx = int(var_name) if (var_name and var_name.isdigit()) else 1
-                arr = src.read(bidx)
+                arr = src.read(_mask_band(var_name, src.count, resolved.name))
         except ImportError:
             from osgeo import gdal
 
             ds = gdal.Open(str(resolved))
             if ds is None:
                 raise RuntimeError(f"Could not open GeoTIFF mask: {resolved.name}")
-            arr = ds.ReadAsArray()
+            bidx = _mask_band(var_name, ds.RasterCount, resolved.name)
+            arr = ds.GetRasterBand(bidx).ReadAsArray()
+            ds = None  # close the file
     elif ext == ".hdf":
         from pyhdf.SD import SD
 
@@ -961,6 +973,7 @@ def build_regions_mask(
     shape: tuple[int, int],
     regions: list[dict],
     mode: str = "exclude",
+    offset: tuple[int, int] = (0, 0),
 ):
     """
     Build a 2D uint8 mask from user-defined rectangular regions.
@@ -972,14 +985,15 @@ def build_regions_mask(
     import numpy as np
 
     h, w = int(shape[0]), int(shape[1])
+    off_r, off_c = int(offset[0]), int(offset[1])
     hit = np.zeros((h, w), dtype=bool)
     for reg in regions or []:
-        r0 = max(0, _opt_int(reg.get("sline"), 0))
-        r1 = _opt_int(reg.get("eline"), h)
-        r1 = h if r1 < 0 else min(h, r1)
-        c0 = max(0, _opt_int(reg.get("scol"), 0))
-        c1 = _opt_int(reg.get("ecol"), w)
-        c1 = w if c1 < 0 else min(w, c1)
+        r0 = max(0, _opt_int(reg.get("sline"), 0) - off_r)
+        r1 = _opt_int(reg.get("eline"), -1)
+        r1 = h if r1 < 0 else max(0, min(h, r1 - off_r))
+        c0 = max(0, _opt_int(reg.get("scol"), 0) - off_c)
+        c1 = _opt_int(reg.get("ecol"), -1)
+        c1 = w if c1 < 0 else max(0, min(w, c1 - off_c))
         if r0 < r1 and c0 < c1:
             hit[r0:r1, c0:c1] = True
     mask_bool = (~hit) if (mode or "exclude").lower() == "include" else hit
@@ -1076,8 +1090,8 @@ def build_level1(cfg: dict):
             l1_kwargs.pop(crop_k, None)
         if sensor in _LANDMASK_SENSORS or _land_mode(cfg) != "mask":
             lm = _resolve_landmask(cfg)
-            if lm is not _KEEP:
-                l1_kwargs["landmask"] = lm
+            # Level1_NETCDF defaults to no land mask at all: ask for the product's one.
+            l1_kwargs["landmask"] = "default" if lm is _KEEP else lm
         from polymer.v4.level1_netcdf import Level1_NETCDF
         return Level1_NETCDF(src, **l1_kwargs)
 
@@ -1665,6 +1679,16 @@ def _preflight(cfg: dict) -> str | None:
             "key is saved. Add it in the Setup tab, or choose NASA."
         )
 
+    preset = str(cfg.get("preset") or "none").strip() or "none"
+    if preset not in ("none", "v3_5", "minabs2_OLCI", "minabs2_MSI"):
+        return f"Unknown preset: {preset!r}"
+    if str(cfg.get("fmt") or "netcdf4") not in ("netcdf4", "hdf4"):
+        return f"Unknown output format: {cfg.get('fmt')!r}"
+    if _land_mode(cfg) not in ("mask", "process", "gsw"):
+        return f"Unknown land handling: {cfg.get('landmask')!r}"
+    if eff_sensor == "msi" and str(cfg.get("resolution") or "60") not in ("10", "20", "60"):
+        return f"Invalid Sentinel-2 resolution: {cfg.get('resolution')!r} (10, 20 or 60)."
+
     if sensor == "prisma":
         if kind == "none":
             return (
@@ -1905,6 +1929,18 @@ def _preflight(cfg: dict) -> str | None:
                     f"{shared_free_mb:.0f} MB available, at least ~{combined_req_mb:.0f} MB required "
                     f"(~{disk_est['estimated_output_mb']:.0f} MB output + ~{disk_est['cache_mb']:.0f} MB cache + {disk_est['safety_margin_mb']:.0f} MB safety margin)."
                 )
+
+    if (
+        api == "v4"
+        and eff_sensor in _V4_NEEDS_METEO_SENSORS
+        and (kind == "none" or (kind == "auto" and _auto_ancillary_kind() is None))
+    ):
+        # These v4 readers turn "no ancillary" into Ancillary_NASA() on their own.
+        other = ", or 'ECMWFT' (embedded ECMWF)" if eff_sensor == "msi" else ""
+        return (
+            f"Sensor '{eff_sensor}' has no built-in climatologies: choose NASA "
+            f"Earthdata or Copernicus ERA5 as the meteorological source{other}."
+        )
 
     return None
 
@@ -2316,33 +2352,6 @@ def _run_v5(cfg: dict, pk: dict) -> Path:
     return run_polymer(level1, **call_kw, **pk)
 
 
-def _process_group_pss_kb(pgid: int) -> int | None:
-    """Best-effort total Proportional Set Size (kB) for all processes in `pgid` on Linux."""
-    proc = Path("/proc")
-    if not proc.is_dir():
-        return None
-    total_kb = 0
-    seen = 0
-    for entry in proc.iterdir():
-        if not entry.name.isdigit():
-            continue
-        pid = int(entry.name)
-        try:
-            if os.getpgid(pid) != pgid:
-                continue
-            smaps = (entry / "smaps_rollup").read_text()
-        except Exception:
-            continue
-        for ln in smaps.splitlines():
-            if ln.startswith("Pss:"):
-                parts = ln.split()
-                if len(parts) >= 2 and parts[1].isdigit():
-                    total_kb += int(parts[1])
-                    seen += 1
-                break
-    return total_kb if seen else None
-
-
 def _start_ram_watchdog(max_ram_gb, result_path: str, run_id: str):
     """Background daemon that aborts the job cleanly if physical PSS exceeds `max_ram_gb`."""
     try:
@@ -2358,10 +2367,12 @@ def _start_ram_watchdog(max_ram_gb, result_path: str, run_id: str):
     limit_kb = int(limit_gb * 1024 * 1024)
     stop_ev = threading.Event()
     pgid = os.getpgrp()
+    # Run by hand from a shell, the group is the shell's: never signal it.
+    own_group = pgid == os.getpid()
 
     def _watch():
         while not stop_ev.wait(1.0):
-            pss_kb = _process_group_pss_kb(pgid)
+            pss_kb = procgroup.group_pss_kb(pgid)
             if pss_kb is not None and pss_kb > limit_kb:
                 used_gb = pss_kb / (1024 * 1024)
                 msg = (
@@ -2371,20 +2382,29 @@ def _start_ram_watchdog(max_ram_gb, result_path: str, run_id: str):
                 )
                 print(f"[polymer_job] ERROR: {msg}", flush=True)
                 _write_result(result_path, run_id, 1, None, msg)
+                if not own_group:
+                    os._exit(1)
+                _ABORTING.set()  # this process ignores its own SIGTERM below
                 try:
                     os.killpg(pgid, signal.SIGTERM)
+                    time.sleep(2.0)
+                    os.killpg(pgid, signal.SIGKILL)  # workers that did not stop
                 except Exception:
-                    os._exit(1)
-                if not stop_ev.wait(2.0):
-                    try:
-                        os.killpg(pgid, signal.SIGKILL)
-                    except Exception:
-                        os._exit(1)
-                return
+                    pass
+                os._exit(1)
 
     t = threading.Thread(target=_watch, daemon=True)
     t.start()
     return stop_ev
+
+
+_ABORTING = threading.Event()
+
+
+def _on_sigterm(_signum, _frame):
+    """Cancel: unwind normally so the temporary credential folder is removed."""
+    if not _ABORTING.is_set():
+        raise SystemExit(143)
 
 
 def run(args) -> int:
@@ -2409,6 +2429,7 @@ def run(args) -> int:
         mp = max_cores
 
     os.environ.setdefault("MALLOC_ARENA_MAX", "2")
+    # Only for runs outside Docker: the image already pins these to 1.
     threads = "1" if mp != 0 else str(max_cores)
     os.environ.setdefault("OMP_NUM_THREADS", threads)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", threads)
@@ -2511,6 +2532,10 @@ def run(args) -> int:
                             shape,
                             regions,
                             mode=str(cfg.get("custom_mask_mode") or "exclude"),
+                            offset=(
+                                _opt_int((cfg.get("l1_kwargs") or {}).get("sline"), 0),
+                                _opt_int((cfg.get("l1_kwargs") or {}).get("scol"), 0),
+                            ),
                         )
                         if "external_mask" in pk and pk["external_mask"] is not None:
                             pk["external_mask"] = np.logical_or(
@@ -2540,6 +2565,7 @@ def run(args) -> int:
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _on_sigterm)
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--run-id", default="", dest="run_id")

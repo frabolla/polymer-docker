@@ -267,7 +267,10 @@ jobs:
             const header = `Report generato automaticamente per @${context.repo.owner} ([workflow run](${runUrl})).\n\n`;
             let body = header + report;
             if (body.length > 62000) {
-              body = body.slice(0, 61000) + `\n\n---\n_Report troncato per limite caratteri GitHub. Scarica l'artifact \`upstream-report\` dal [workflow run](${runUrl})._\n`;
+              body = body.slice(0, 61000);
+              // Close a code block cut in half, or the footer becomes part of it.
+              if ((body.match(/^```/gm) || []).length % 2) body += "\n```";
+              body += `\n\n---\n_Report troncato per limite caratteri GitHub. Scarica l'artifact \`upstream-report\` dal [workflow run](${runUrl})._\n`;
             }
 
             let created;

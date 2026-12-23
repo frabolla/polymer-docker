@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import secrets
 import shutil
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import BinaryIO
@@ -24,16 +25,16 @@ SINGLE_FILE_EXT = {".nc", ".he5", ".h5", ".hdf", ".n1", ".l1c", ".csv"}
 # Free space kept in reserve after a save/extraction (bytes).
 _SPACE_MARGIN = 500 * 1024 * 1024
 _CHUNK_SIZE = 1024 * 1024  # 1 MB streaming chunks
+_MAX_MEMBERS = 50_000
 
 
 def _is_junk(name: str) -> bool:
-    """macOS Finder metadata added to zips ("__MACOSX/", "._file", ".DS_Store")."""
+    """Hidden entries, including the macOS Finder metadata ("__MACOSX/", "._file")."""
     parts = Path(name).parts
     return (
         not parts
         or parts[0] == "__MACOSX"
-        or parts[-1].startswith("._")
-        or parts[-1] == ".DS_Store"
+        or any(p.startswith(".") and p != ".." for p in parts)
     )
 
 
@@ -42,12 +43,16 @@ def _members(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
 
 
 def _safe_extract(zf: zipfile.ZipFile, dest: Path, members: list[zipfile.ZipInfo]) -> None:
+    """Extract `members` into `dest` through a staging folder, so a failure leaves nothing."""
     dest = dest.resolve()
+    if len(members) > _MAX_MEMBERS:
+        raise ValueError(f"too many files in the archive ({len(members)})")
     for m in members:
         target = (dest / m.filename).resolve()
         if target != dest and not target.is_relative_to(dest):
             raise ValueError(f"unsafe path in zip: {m.filename}")
-    # Refuse archives that would not fit (also stops "zip bombs" filling the disk).
+    # Refuse archives that would not fit (also stops "zip bombs" filling the disk;
+    # zipfile never writes more than the declared size of a member).
     need = sum(m.file_size for m in members)
     free = shutil.disk_usage(str(dest if dest.exists() else dest.parent)).free
     if need + _SPACE_MARGIN > free:
@@ -55,7 +60,25 @@ def _safe_extract(zf: zipfile.ZipFile, dest: Path, members: list[zipfile.ZipInfo
             f"not enough free space: needs {need / 1e6:.0f} MB, "
             f"{free / 1e6:.0f} MB available"
         )
-    zf.extractall(dest, members=members)
+    staging = Path(tempfile.mkdtemp(prefix=".unzip-", dir=str(dest.parent if not dest.exists() else dest)))
+    try:
+        zf.extractall(staging, members=members)
+        _merge_tree(staging, dest)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _merge_tree(src: Path, dest: Path) -> None:
+    """Move everything in `src` into `dest`, merging folders that already exist."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        target = dest / item.name
+        if target.is_symlink():
+            raise ValueError(f"refusing to write through a link: {item.name}")
+        if item.is_dir() and target.is_dir():
+            _merge_tree(item, target)
+        else:
+            item.replace(target)
 
 
 def _copy_stream_to_path(stream: BinaryIO, target: Path) -> None:
@@ -92,8 +115,9 @@ def _extract_zip_file(tmp_zip: Path, orig_name: str) -> str:
             if len(tops) == 1:
                 _safe_extract(zf, INPUT_DIR, members)
                 return f"extracted: {next(iter(tops))}"
+            if stem.startswith(".") or not stem.strip():
+                raise ValueError("invalid archive name")
             out = INPUT_DIR / stem
-            out.mkdir(exist_ok=True)
             _safe_extract(zf, out, members)
             return f"extracted: {stem}/"
     except Exception as exc:

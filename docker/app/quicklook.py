@@ -14,9 +14,10 @@ here matches the nearest wavelength within a tolerance rather than requiring an 
 """
 from __future__ import annotations
 
-import os
 import re
 import tempfile
+import uuid
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -34,58 +35,113 @@ _WL_TOLERANCE = 20
 _SPATIAL_DIMS = {"height", "width", "y", "x", "rows", "columns", "line", "column"}
 # Variables that are 2D but not informative as a standalone preview map.
 _UNINTERESTING = {"latitude", "longitude", "lat", "lon"}
-# `<prefix><integer>` where the integer is a 3-4 digit wavelength in nm.
-_BANDNAME_RE = re.compile(r"^(.+?)(\d{3,4})$")
+# `<prefix><wavelength>`: a 3-4 digit wavelength in nm, with decimals only when
+# two band centres round to the same integer.
+_BANDNAME_RE = re.compile(r"^(.+?)(\d{3,4}(?:\.\d+)?)$")
+
+
+# HDF4 number type codes (pyhdf SDC) to numpy.
+_HDF4_TYPES = {
+    3: "uint8", 4: "int8", 5: "float32", 6: "float64", 20: "int8", 21: "uint8",
+    22: "int16", 23: "uint16", 24: "int32", 25: "uint32",
+}
+
+
+def _scalar(value) -> float | None:
+    """HDF4 attributes may come back as one-element lists."""
+    if value is None:
+        return None
+    return float(np.asarray(value).ravel()[0])
 
 
 def _open_hdf4(path: str):
-    """Fallback HDF4 reader via pyhdf.SD, returning an in-memory xarray Dataset."""
+    """
+    HDF4 reader via pyhdf.SD. Only the metadata is read here; each variable is
+    loaded when its values are first used.
+    """
     import xarray as xr
     from pyhdf.SD import SD, SDC
+    from xarray.backends import BackendArray
+    from xarray.core import indexing
+
+    class _SDSArray(BackendArray):
+        def __init__(self, name, shape, dtype, fill, slope, intercept):
+            self.name, self.shape, self.dtype = name, tuple(shape), np.dtype(dtype)
+            self.fill, self.slope, self.intercept = fill, slope, intercept
+
+        def __getitem__(self, key):
+            return indexing.explicit_indexing_adapter(
+                key, self.shape, indexing.IndexingSupport.BASIC, self._read
+            )
+
+        def _read(self, key):
+            sd = SD(path, SDC.READ)
+            try:
+                sds = sd.select(self.name)
+                try:
+                    raw = np.asarray(sds.get())[key]
+                finally:
+                    sds.endaccess()
+            finally:
+                sd.end()
+            arr = np.asarray(raw, dtype=self.dtype)
+            if self.dtype.kind != "f":
+                return arr
+            if self.fill is not None:
+                arr = np.where(raw == self.fill, np.nan, arr)
+            if self.slope != 1.0 or self.intercept != 0.0:
+                arr = arr * self.slope + self.intercept
+            return np.asarray(arr, dtype=self.dtype)
 
     sd = SD(path, SDC.READ)
     try:
-        data_vars = {}
+        found = []
         for name, info in sd.datasets().items():
-            dims_names, shape, _, _ = info
+            _, shape, type_code, _ = info
             if len(shape) != 2:
                 continue
             sds = sd.select(name)
-            raw = sds.get()
-            attrs = sds.attributes()
-            out_dtype = "float64" if name.lower() in _UNINTERESTING else "float32"
-            arr = np.asarray(raw, dtype=out_dtype)
-            fill = attrs.get("_FillValue")
-            if fill is not None:
-                arr = np.where(raw == fill, np.nan, arr)
-            slope = attrs["slope"] if "slope" in attrs else attrs.get("scale_factor")
-            intercept = attrs["intercept"] if "intercept" in attrs else attrs.get("add_offset")
-            slope_f = float(slope) if slope is not None else 1.0
-            intercept_f = float(intercept) if intercept is not None else 0.0
-            if slope_f != 1.0 or intercept_f != 0.0:
-                arr = arr * slope_f + intercept_f
-            d0 = dims_names[0] if dims_names and dims_names[0] else "height"
-            d1 = dims_names[1] if len(dims_names) > 1 and dims_names[1] else "width"
-            if d0 == d1:
-                d0, d1 = "height", "width"
-            data_vars[name] = ((d0, d1), arr)
-        return xr.Dataset(data_vars)
+            try:
+                found.append((name, tuple(shape), type_code, sds.attributes()))
+            finally:
+                sds.endaccess()
     finally:
         sd.end()
+
+    shapes = {name: shape for name, shape, _, _ in found}
+    grid = shapes.get("latitude")
+    if grid is None and found:
+        grid = Counter(shapes.values()).most_common(1)[0][0]
+
+    data_vars = {}
+    for name, shape, type_code, attrs in found:
+        slope = _scalar(attrs.get("slope", attrs.get("scale_factor")))
+        intercept = _scalar(attrs.get("intercept", attrs.get("add_offset")))
+        slope = 1.0 if slope is None else slope
+        intercept = 0.0 if intercept is None else intercept
+        dtype = "float64" if name.lower() in _UNINTERESTING else "float32"
+        if name in ("bitmask", "flags") and slope == 1.0 and intercept == 0.0:
+            dtype = _HDF4_TYPES.get(type_code, dtype)  # flag bits must stay integers
+        backend = _SDSArray(name, shape, dtype, attrs.get("_FillValue"), slope, intercept)
+        # HDF4 names every array's dimensions differently (fakeDim0, fakeDim1...).
+        dims = ("height", "width") if shape == grid else (f"{name}_y", f"{name}_x")
+        data_vars[name] = xr.Variable(dims, indexing.LazilyIndexedArray(backend))
+    return xr.Dataset(data_vars)
 
 
 def _open(path: str):
     import xarray as xr
 
+    if str(path).lower().endswith(".hdf"):
+        # The netCDF4 engine can open HDF4 too, but with unrelated dimension names.
+        try:
+            return _open_hdf4(path)
+        except Exception:
+            pass  # no pyhdf, or not really an HDF4 file
     try:
         return xr.open_dataset(path)
     except Exception:
-        try:
-            return xr.open_dataset(path, engine="netcdf4")
-        except Exception:
-            if str(path).lower().endswith(".hdf"):
-                return _open_hdf4(path)
-            raise
+        return xr.open_dataset(path, engine="netcdf4")
 
 
 def _is_spatial_2d(da, ds) -> bool:
@@ -123,7 +179,7 @@ def _find_band_var(ds, prefixes, wl):
         m = _BANDNAME_RE.match(str(var))
         if not m or m.group(1) not in prefixes:
             continue
-        delta = abs(int(m.group(2)) - wl)
+        delta = abs(float(m.group(2)) - wl)
         if best_delta is None or delta < best_delta:
             best_name, best_delta = str(var), delta
     if best_name is not None and best_delta <= _WL_TOLERANCE:
@@ -312,10 +368,10 @@ def make_flags_png(
             raise RuntimeError(f"Flag variable {vname!r} must be 2D, got shape {raw.shape}.")
         if np.issubdtype(raw.dtype, np.floating):
             finite = np.isfinite(raw)
-            arr = np.where(finite, raw, 0).astype(np.int64)
+            arr = np.where(finite, raw, 0).astype(np.uint32)
             invalid_fill = ~finite
         else:
-            arr = raw.astype(np.int64)
+            arr = raw
             invalid_fill = np.zeros(arr.shape, dtype=bool)
         total = max(1, arr.size)
         flags = params_schema.L2_FLAGS
@@ -386,6 +442,10 @@ def make_flags_png(
                 flags["L1_INVALID"]
                 | flags["EXCEPTION"]
                 | flags["OUT_OF_BOUNDS"]
+                # Polymer's BITMASK_REJECT also drops these pixels.
+                | flags["THICK_AEROSOL"]
+                | flags["HIGH_AIR_MASS"]
+                | flags["POSTFILTER"]
                 | flags.get("STREAK", 0)
             )
             cat[((arr & other_bits) != 0) | invalid_fill] = 4
@@ -399,7 +459,7 @@ def make_flags_png(
                 "LAND",
                 "CLOUD",
                 "EXTERNAL_MASK",
-                "INVALID / EXC",
+                "INVALID / REJECTED",
             ]
             cmap = ListedColormap(palette)
             cmap.set_bad("#ffffff", alpha=0.0)
@@ -436,15 +496,29 @@ def make_flags_png(
 
 
 def _find_lat_lon(ds):
+    """The latitude/longitude arrays, not loaded yet (previews only read a subsample)."""
     lat_name = next((n for n in ("latitude", "lat") if n in ds.variables), None)
     lon_name = next((n for n in ("longitude", "lon") if n in ds.variables), None)
     if not lat_name or not lon_name:
         raise RuntimeError("Latitude/longitude variables are required for GeoTIFF export.")
-    lat = np.asarray(ds[lat_name].values, dtype="float64")
-    lon = np.asarray(ds[lon_name].values, dtype="float64")
+    lat, lon = ds[lat_name], ds[lon_name]
     if lat.ndim != 2 or lon.ndim != 2 or lat.shape != lon.shape:
         raise RuntimeError("2D latitude/longitude arrays are required for GeoTIFF export.")
     return lat, lon
+
+
+def _continuous_lon(lon: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """
+    Longitudes in [-180, 180], or in [0, 360] for a scene across the antimeridian,
+    so that neighbouring pixels stay numerically close.
+    """
+    out = np.where(lon > 180.0, lon - 360.0, lon)
+    if not np.any(valid):
+        return out
+    shifted = np.where(out < 0.0, out + 360.0, out)
+    if np.ptp(shifted[valid]) < np.ptp(out[valid]):
+        return shifted
+    return out
 
 
 _PRIORITY_SCIENCE = (
@@ -463,12 +537,33 @@ def _band_sort_key(name: str) -> tuple[int, str, int, str]:
     """Order bands cleanly: Rw/rho_w by wavelength, then core L2 vars, then others."""
     m = _BANDNAME_RE.match(name)
     if m and m.group(1) in _RW_PREFIXES:
-        return (0, m.group(1), int(m.group(2)), name)
+        return (0, m.group(1), float(m.group(2)), name)
     if name in _PRIORITY_SCIENCE:
         return (1, "", _PRIORITY_SCIENCE.index(name), name)
     if m:
-        return (2, m.group(1), int(m.group(2)), name)
+        return (2, m.group(1), float(m.group(2)), name)
     return (3, name.lower(), 0, name)
+
+
+def _band_labels(values) -> list[str]:
+    """Whole nanometres, with decimals only for centres that would get the same name."""
+    nums: list[float | None] = []
+    for v in values:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            f = float("nan")
+        nums.append(f if np.isfinite(f) else None)
+    rounded = Counter(int(round(f)) for f in nums if f is not None)
+    labels = []
+    for v, f in zip(values, nums):
+        if f is None:
+            labels.append(str(v))
+        elif rounded[int(round(f))] > 1:
+            labels.append(f"{f:.2f}")
+        else:
+            labels.append(str(int(round(f))))
+    return labels
 
 
 def _collect_all_2d_bands(ds, shape_2d: tuple[int, int]) -> list[tuple[str, object]]:
@@ -492,12 +587,7 @@ def _collect_all_2d_bands(ds, shape_2d: tuple[int, int]) -> list[tuple[str, obje
                     if cand in ds.variables and ds[cand].dims == ("bands",):
                         vals = ds[cand].values
                         if len(vals) == da.sizes["bands"]:
-                            for v in vals:
-                                try:
-                                    f = float(v)
-                                    labels.append(str(int(round(f))) if np.isfinite(f) else str(v))
-                                except (TypeError, ValueError):
-                                    labels.append(str(v))
+                            labels = _band_labels(vals)
                             break
                 if len(labels) != da.sizes["bands"]:
                     labels = [str(i) for i in range(da.sizes["bands"])]
@@ -518,6 +608,8 @@ def _warp_multiband_gdal(
     from osgeo import gdal
 
     gdal.UseExceptions()
+    lat_full = np.asarray(lat_full, dtype="float64")
+    lon_full = np.asarray(lon_full, dtype="float64")
     h_src, w_src = lat_full.shape
     valid_geo = (
         np.isfinite(lat_full)
@@ -531,15 +623,15 @@ def _warp_multiband_gdal(
         raise RuntimeError("No valid latitude/longitude coordinates found.")
 
     lat_clean = np.where(valid_geo, lat_full, np.nan).astype("float64", copy=False)
-    lon_norm = np.where(lon_full > 180.0, lon_full - 360.0, lon_full)
-    lon_clean = np.where(valid_geo, lon_norm, np.nan).astype("float64", copy=False)
+    lon_clean = np.where(valid_geo, _continuous_lon(lon_full, valid_geo), np.nan)
 
     names = [name for name, _ in bands]
     out_tif.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = out_tif.with_name(f".{out_tif.name}.{os.getpid()}.tmp.tif")
+    tmp_out = out_tif.with_name(f".{out_tif.name}.{uuid.uuid4().hex[:8]}.tmp.tif")
 
     try:
-        with tempfile.TemporaryDirectory(prefix="polymer_geotiff_") as td:
+        # Next to the output: the container's /tmp is too small for large scenes.
+        with tempfile.TemporaryDirectory(prefix=".polymer_geotiff_", dir=out_tif.parent) as td:
             td_path = Path(td)
             lat_path = td_path / "lat.tif"
             lon_path = td_path / "lon.tif"
@@ -579,6 +671,8 @@ def _warp_multiband_gdal(
                     "PIXEL_STEP": "1",
                     "LINE_STEP": "1",
                     "SRS": "EPSG:4326",
+                    # Latitude/longitude are given at pixel centres.
+                    "GEOREFERENCING_CONVENTION": "PIXEL_CENTER",
                 },
                 "GEOLOCATION",
             )
@@ -683,8 +777,8 @@ def _build_north_up_resampler(
     h_src, w_src = lat_full.shape
     sy = max(1, h_src // max_source_dim)
     sx = max(1, w_src // max_source_dim)
-    lat = lat_full[::sy, ::sx] if (sy > 1 or sx > 1) else lat_full
-    lon = lon_full[::sy, ::sx] if (sy > 1 or sx > 1) else lon_full
+    lat = np.asarray(lat_full[::sy, ::sx], dtype="float64")
+    lon = np.asarray(lon_full[::sy, ::sx], dtype="float64")
 
     valid_geo = (
         np.isfinite(lat)
@@ -697,68 +791,51 @@ def _build_north_up_resampler(
     if not np.any(valid_geo):
         raise RuntimeError("No valid latitude/longitude coordinates found.")
 
-    lon_norm = np.where(valid_geo & (lon > 180.0), lon - 360.0, lon)
-    lat_v = lat[valid_geo]
-    lon_v = lon_norm[valid_geo]
-    lon_min, lon_max = float(np.min(lon_v)), float(np.max(lon_v))
-    lon_360 = np.where(lon_v < 0.0, lon_v + 360.0, lon_v)
-    lon360_min, lon360_max = float(np.min(lon_360)), float(np.max(lon_360))
-    if (lon360_max - lon360_min) < (lon_max - lon_min):
-        lon_v = lon_360
-        lon_min, lon_max = lon360_min, lon360_max
-        lon_unwrapped = np.where(valid_geo, np.where(lon_norm < 0.0, lon_norm + 360.0, lon_norm), np.nan)
-    else:
-        lon_unwrapped = np.where(valid_geo, lon_norm, np.nan)
+    lon_cont = np.where(valid_geo, _continuous_lon(lon, valid_geo), np.nan)
     lat_clean = np.where(valid_geo, lat, np.nan)
-
+    lat_v = lat[valid_geo]
+    lon_v = lon_cont[valid_geo]
+    lon_min, lon_max = float(np.min(lon_v)), float(np.max(lon_v))
     lat_min, lat_max = float(np.min(lat_v)), float(np.max(lat_v))
     if lon_max <= lon_min or lat_max <= lat_min:
         raise RuntimeError("Degenerate geographic bounding box.")
 
     cos_lat = max(0.05, float(np.cos(np.deg2rad(0.5 * (lat_min + lat_max)))))
 
+    # Ground distance between neighbours along both image axes: on a rotated swath
+    # neither axis follows a parallel or a meridian.
+    axis_steps: list[float] = []
+    for axis in (0, 1):
+        dlat = np.diff(lat_clean, axis=axis)
+        dlon = np.diff(lon_cont, axis=axis)
+        dlon = np.where(dlon > 180.0, dlon - 360.0, np.where(dlon < -180.0, dlon + 360.0, dlon))
+        dist = np.hypot(dlat, dlon * cos_lat)
+        pos = dist[np.isfinite(dist) & (dist > 0) & (dist <= 90.0)]
+        if pos.size:
+            axis_steps.append(float(np.median(pos)))
+    res = min(axis_steps) if axis_steps else min(
+        (lat_max - lat_min) / max(1, lat.shape[0]),
+        ((lon_max - lon_min) * cos_lat) / max(1, lat.shape[1]),
+    )
+    res = max(res, 1e-5)
+
     if metric_aspect:
-        axis_steps: list[float] = []
-        for axis in (0, 1):
-            dlat = np.diff(lat_clean, axis=axis)
-            dlon = np.diff(lon_unwrapped, axis=axis)
-            dlon = np.where(dlon > 180.0, dlon - 360.0, np.where(dlon < -180.0, dlon + 360.0, dlon))
-            dist_m = np.hypot(dlat, dlon * cos_lat)
-            pos = dist_m[np.isfinite(dist_m) & (dist_m > 0) & (dist_m <= 90.0)]
-            if pos.size:
-                axis_steps.append(float(np.nanmedian(pos)))
-        res_m = min(axis_steps) if axis_steps else min(
-            (lat_max - lat_min) / max(1, lat.shape[0]),
-            ((lon_max - lon_min) * cos_lat) / max(1, lat.shape[1]),
-        )
-        res_m = max(res_m, 1e-5)
-        raw_w = ((lon_max - lon_min) * cos_lat) / res_m
-        raw_h = (lat_max - lat_min) / res_m
+        # Preview: keep the ground proportions of the scene.
+        raw_w = ((lon_max - lon_min) * cos_lat) / res
+        raw_h = (lat_max - lat_min) / res
         peak = max(raw_w, raw_h)
         if peak > max_out_dim:
-            scale = max_out_dim / peak
-            raw_w *= scale
-            raw_h *= scale
-        out_w = int(np.clip(round(raw_w), 16, max_out_dim))
-        out_h = int(np.clip(round(raw_h), 16, max_out_dim))
-        dx = (lon_max - lon_min) / out_w
-        dy = (lat_max - lat_min) / out_h
-        max_src_step = max(axis_steps) if axis_steps else res_m
-        max_dist = 2.0 * max(dy, dx * cos_lat, max_src_step)
+            raw_w *= max_out_dim / peak
+            raw_h *= max_out_dim / peak
     else:
-        dlat = np.abs(np.diff(lat_full, axis=0))
-        pos_lat = dlat[np.isfinite(dlat) & (dlat > 0) & (dlat <= 90.0)]
-        dlon_raw = np.abs(np.diff(lon_full, axis=1))
-        dlon_raw = np.where(dlon_raw > 180.0, np.abs(360.0 - dlon_raw), dlon_raw)
-        pos_lon = dlon_raw[np.isfinite(dlon_raw) & (dlon_raw > 0) & (dlon_raw <= 180.0)]
-        step_lat = float(np.nanmedian(pos_lat)) if pos_lat.size else (lat_max - lat_min) / max(1, h_src)
-        step_lon = float(np.nanmedian(pos_lon)) if pos_lon.size else (lon_max - lon_min) / max(1, w_src)
-        res = max(min(step_lat, step_lon), 1e-5)
-        out_w = int(np.clip(round((lon_max - lon_min) / res), 16, max_out_dim))
-        out_h = int(np.clip(round((lat_max - lat_min) / res), 16, max_out_dim))
-        dx = (lon_max - lon_min) / out_w
-        dy = (lat_max - lat_min) / out_h
-        max_dist = 2.0 * max(dy, dx * cos_lat, step_lat * sy, step_lon * sx * cos_lat)
+        # Export: square pixels in degrees.
+        raw_w = (lon_max - lon_min) / res
+        raw_h = (lat_max - lat_min) / res
+    out_w = int(np.clip(round(raw_w), 16, max_out_dim))
+    out_h = int(np.clip(round(raw_h), 16, max_out_dim))
+    dx = (lon_max - lon_min) / out_w
+    dy = (lat_max - lat_min) / out_h
+    max_dist = 2.0 * max(dy, dx * cos_lat, max(axis_steps) if axis_steps else res)
 
     # Align sample points with pixel centres of from_bounds(lon_min, lat_min, lon_max, lat_max, ...).
     grid_lon = lon_min + (np.arange(out_w, dtype="float64") + 0.5) * dx
@@ -815,7 +892,7 @@ def _resample_bands_rasterio(
         resampler.out_h,
     )
     out_tif.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = out_tif.with_name(f".{out_tif.name}.{os.getpid()}.tmp.tif")
+    tmp_out = out_tif.with_name(f".{out_tif.name}.{uuid.uuid4().hex[:8]}.tmp.tif")
     names: list[str] = []
     try:
         with rasterio.open(
@@ -955,12 +1032,12 @@ def _envi_band_wavelength(name: str, ds) -> tuple[float, int]:
                 for coord_name in ("cwav", "wavelength", "wav"):
                     if coord_name in ds.variables and ds[coord_name].dims == ("bands",):
                         vals = np.asarray(ds[coord_name].values, dtype="float64")
-                        if vals.size:
+                        if np.any(np.isfinite(vals)):
                             diffs = np.abs(vals - float(wl_str))
                             idx = int(np.nanargmin(diffs))
                             if np.isfinite(vals[idx]) and diffs[idx] <= 1.5:
                                 return (round(float(vals[idx]), 4), 1)
-        return (float(int(wl_str)), 1)
+        return (float(wl_str), 1)
     return (0.0, 0)
 
 
@@ -1077,7 +1154,7 @@ def _write_gdal_pam_aux_xml(aux_path: Path, lat: np.ndarray, lon: np.ndarray) ->
     valid = _valid_geo_mask(lat, lon)
     if not np.any(valid):
         return False
-    lon_n = _norm_lon(lon)
+    lon_n = _continuous_lon(lon, valid)
     r_idx = np.unique(np.linspace(0, h - 1, min(5, h), dtype=int))
     c_idx = np.unique(np.linspace(0, w - 1, min(5, w), dtype=int))
     gcps: list[str] = []
@@ -1139,9 +1216,10 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
         out_hdr = out_bin.with_suffix(".hdr")
         out_aux = Path(f"{out_bin}.aux.xml")
         out_bin.parent.mkdir(parents=True, exist_ok=True)
-        tmp_bin = out_bin.with_name(f".{out_bin.name}.{os.getpid()}.tmp")
-        tmp_hdr = out_hdr.with_name(f".{out_hdr.name}.{os.getpid()}.tmp")
-        tmp_aux = out_bin.with_name(f".{out_bin.name}.{os.getpid()}.aux.xml.tmp")
+        token = uuid.uuid4().hex[:8]
+        tmp_bin = out_bin.with_name(f".{out_bin.name}.{token}.tmp")
+        tmp_hdr = out_hdr.with_name(f".{out_hdr.name}.{token}.tmp")
+        tmp_aux = out_bin.with_name(f".{out_bin.name}.{token}.aux.xml.tmp")
 
         names: list[str] = []
         wavelengths: list[str] = []

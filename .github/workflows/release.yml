@@ -19,6 +19,11 @@ on:
 permissions:
   contents: write
 
+# Two releases must not be created at the same time.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -33,12 +38,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.version }}
           TITLE: ${{ inputs.title }}
+        shell: bash
         run: |
-          set -eu
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::version must look like v1.2.3, got '$TAG'"; exit 1 ;;
-          esac
+          set -euo pipefail
+          # Releases are cut from master only.
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::run this workflow on master, not on ${GITHUB_REF#refs/heads/}"; exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like v1.2.3, got '$TAG'"; exit 1
+          fi
           VER="$(tr -d '[:space:]' < VERSION)"
           if [ "v${VER}" != "$TAG" ]; then
             echo "::error::VERSION file says ${VER}, not ${TAG#v}"; exit 1
@@ -46,10 +55,12 @@ jobs:
           notes=".github/release-notes/$TAG.md"
           [ -f "$notes" ] || { echo "::error::missing $notes"; exit 1; }
 
-          prev_tag="$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)"
+          # Upstream Polymer tags (v4.x, v5.x) are not releases of this fork.
+          prev_tag="$(git describe --tags --abbrev=0 --first-parent --match 'v[0-9]*' \
+            --exclude 'v4.*' --exclude 'v5.*' "${GITHUB_SHA}^" 2>/dev/null || true)"
           rebuild_tier="full"
           if [ -n "$prev_tag" ]; then
-            if ! git diff --name-only "$prev_tag" "$GITHUB_SHA" | grep -qE '^(docker/Dockerfile|docker/environment\.amd64\.yml|docker/environment\.arm64\.yml|polymer/|meson\.build|makefile|pyproject\.toml|tools/)'; then
+            if ! git diff --name-only "$prev_tag" "$GITHUB_SHA" | grep -qE '^(docker/Dockerfile|docker/environment\.amd64\.yml|docker/environment\.arm64\.yml|docker/conda-lock/|polymer/|meson\.build|makefile|pyproject\.toml|tools/)'; then
               rebuild_tier="fast"
             fi
           fi

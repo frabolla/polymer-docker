@@ -430,3 +430,57 @@ def test_prisma_v5_geotiff_multiband(tmp_path):
     with rasterio.open(str(tif)) as src:
         assert src.crs.to_epsg() == 4326
         assert src.count == len(names)
+
+
+def _write_hdf4(path, arrays):
+    pyhdf = pytest.importorskip("pyhdf.SD")
+    types = {"float32": pyhdf.SDC.FLOAT32, "uint16": pyhdf.SDC.UINT16}
+    sd = pyhdf.SD(str(path), pyhdf.SDC.WRITE | pyhdf.SDC.CREATE | pyhdf.SDC.TRUNC)
+    for name, arr in arrays.items():
+        sds = sd.create(name, types[arr.dtype.name], arr.shape)
+        sds[:] = arr
+        sds.endaccess()
+    sd.end()
+
+
+def test_hdf4_output_lists_maps_and_keeps_flag_bits(tmp_path):
+    path = tmp_path / "out.hdf"
+    ramp = np.linspace(0.0, 1.0, 20, dtype="float32").reshape(4, 5)
+    _write_hdf4(path, {
+        "latitude": ramp + 40.0, "longitude": ramp + 10.0, "Rw443": ramp, "Rw560": ramp,
+        "Rw665": ramp, "bitmask": np.full((4, 5), 2, dtype="uint16"),
+    })
+    names = quicklook.list_2d_vars(str(path))
+    assert {"Rw443", "Rw560", "Rw665", "bitmask"} <= set(names)
+    ds = quicklook._open(str(path))
+    try:
+        assert ds["bitmask"].dtype == np.uint16
+        np.testing.assert_allclose(ds["Rw443"].values, ramp)
+    finally:
+        ds.close()
+    quicklook.make_png(str(path), str(tmp_path / "rgb.png"))
+    quicklook.make_flags_png(str(path), str(tmp_path / "flags.png"))
+
+
+def test_resampler_keeps_resolution_on_a_rotated_swath():
+    pytest.importorskip("scipy")
+    rows, cols = np.mgrid[0:100, 0:100].astype("float64")
+    angle = np.deg2rad(45.0)
+    lat = 0.01 * (rows * np.cos(angle) - cols * np.sin(angle))
+    lon = 0.01 * (rows * np.sin(angle) + cols * np.cos(angle))
+    res = quicklook._build_north_up_resampler(lat, lon, metric_aspect=False)
+    pixel = (res.lon_max - res.lon_min) / res.out_w
+    assert pixel == pytest.approx(0.01, rel=0.05)
+    out = res.resample(np.ones_like(lat, dtype="float32"))
+    assert np.isfinite(out[res.out_h // 2, res.out_w // 2])
+
+
+def test_continuous_longitude_across_the_antimeridian():
+    lon = np.array([[179.5, 179.9, -179.7, -179.3]])
+    out = quicklook._continuous_lon(lon, np.ones_like(lon, dtype=bool))
+    assert np.all(np.diff(out) > 0) and np.ptp(out) < 2.0
+
+
+def test_close_band_centres_get_distinct_names():
+    assert quicklook._band_labels([442.6, 443.4, 560.0]) == ["442.60", "443.40", "560"]
+    assert quicklook._BANDNAME_RE.match("Rw442.60").group(2) == "442.60"

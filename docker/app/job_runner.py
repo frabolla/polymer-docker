@@ -31,13 +31,14 @@ import fcntl
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+
+import procgroup
 
 APP_DIR = Path(__file__).parent
 OUTPUT_DIR = Path("/data/output")
@@ -57,6 +58,7 @@ MAX_WORKERS_HARD_CAP = 32
 _PROC_RE = re.compile(r"Processing block:")
 _TOTAL_RE = re.compile(r"BLOCKS_TOTAL (\d+)")
 _RUN_ID_RE = re.compile(r"^[a-fA-F0-9_-]{4,64}$")
+STALE_ANCILLARY_LOCK_S = 3600
 
 
 def configure(output_dir) -> None:
@@ -106,6 +108,9 @@ def _pid_alive(pid: int) -> bool:
             return False
         cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
         return b"polymer_job" in cmd  # guard against PID reuse
+    except (FileNotFoundError, ProcessLookupError):
+        # With /proc available the process has just gone; without it we cannot tell.
+        return not Path("/proc/self/stat").exists()
     except Exception:
         return True
 
@@ -329,14 +334,25 @@ def get_max_workers() -> int:
 
 
 def set_max_workers(n: int) -> int:
-    max_cores = get_resource_settings()["max_cores"]
-    val = max(1, min(int(n), MAX_WORKERS_HARD_CAP, max_cores))
     with _Lock():
+        max_cores = get_resource_settings()["max_cores"]
+        val = max(1, min(int(n), MAX_WORKERS_HARD_CAP, max_cores))
         s = _read_settings_unlocked()
         s["max_workers"] = val
         _write_json(SETTINGS, s)
     poll()
     return val
+
+
+def _valid_entries(data, keys: set[str]) -> list[dict]:
+    """Drop anything in a state file that is not a complete job entry."""
+    if not isinstance(data, list):
+        return []
+    return [x for x in data if isinstance(x, dict) and keys <= x.keys() and isinstance(x.get("cfg"), dict)]
+
+
+def _read_queue_unlocked() -> list[dict]:
+    return _valid_entries(_read_json(QUEUE, []), {"run_id", "cfg"})
 
 
 def _read_active_unlocked() -> list[dict]:
@@ -347,8 +363,7 @@ def _read_active_unlocked() -> list[dict]:
         if isinstance(legacy, dict):
             _write_json(ACTIVE, [legacy])
             return [legacy]
-    data = _read_json(ACTIVE, [])
-    return data if isinstance(data, list) else []
+    return _valid_entries(_read_json(ACTIVE, []), {"run_id", "cfg", "pid", "log", "result"})
 
 
 # ------------------------------------------------------------------- job history
@@ -400,7 +415,8 @@ def _prepare_cfg_for_slot(cfg: dict, max_workers: int) -> dict:
         # dramatically. If the user asked for -1 (all cores) or more than per_job,
         # clamp to the balanced share.
         balanced = 0 if per_job <= 1 else per_job
-        if req_mp < 0 or req_mp > max(1, per_job):
+        # multiprocessing=1 is one extra worker process: twice the RAM of 0, no speed-up.
+        if req_mp < 0 or req_mp > max(1, per_job) or (per_job <= 1 and req_mp == 1):
             pk["multiprocessing"] = balanced
             out["_balanced_from_mp"] = req_mp
     elif "multiprocessing" in pk:
@@ -410,6 +426,8 @@ def _prepare_cfg_for_slot(cfg: dict, max_workers: int) -> dict:
             req_mp = rset["default_multiprocessing"]
         if req_mp > cpus:
             pk["multiprocessing"] = cpus
+        elif req_mp < -1:
+            pk["multiprocessing"] = 0
     out["polymer_kwargs"] = pk
     return out
 
@@ -441,25 +459,23 @@ def enqueue(
         )
     with _Lock():
         RUN_DIR.mkdir(parents=True, exist_ok=True)
+        s = _read_settings_unlocked()
+        val: int | None = None
         if mode == "serial":
-            s = _read_settings_unlocked()
-            s["max_workers"] = 1
-            _write_json(SETTINGS, s)
+            val = 1
         elif max_workers is not None:
-            s = _read_settings_unlocked()
             val = max(1, min(int(max_workers), MAX_WORKERS_HARD_CAP))
             if mode == "parallel":
                 val = max(2, val)
-            s["max_workers"] = val
-            _write_json(SETTINGS, s)
         elif mode == "parallel":
-            s = _read_settings_unlocked()
-            if s["max_workers"] < 2:
-                s["max_workers"] = 2
-                _write_json(SETTINGS, s)
+            val = max(2, s["max_workers"])
+        if val is not None:
+            # Never more parallel jobs than the CPU cores allowed in Settings.
+            s["max_workers"] = min(val, _normalize_resource_settings(s)["max_cores"])
+            _write_json(SETTINGS, s)
 
         _write_json(RUN_DIR / f"batch_{batch_id}.json", items)  # for "re-run failed"
-        q = _read_json(QUEUE, [])
+        q = _read_queue_unlocked()
         q.extend(items)
         _write_json(QUEUE, q)
     poll()
@@ -507,6 +523,7 @@ def _start(item: dict, max_workers: int) -> dict:
     return {
         **item,
         "cfg": effective_cfg,
+        "orig_cfg": item["cfg"],
         "pid": proc.pid,
         "log": str(log_path),
         "result": str(res_path),
@@ -590,16 +607,86 @@ def _prune(
 
 
 def _kill_process_group(pid: int) -> None:
-    if not _pid_alive(pid):
-        return
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    """Stop the job's whole process group, also when its first process already exited."""
+    procgroup.kill_group(pid, b"polymer_job")
+
+
+def _clear_stale_ancillary_locks() -> None:
+    """A killed job can leave a meteo `.lock` behind that blocks the next download."""
+    try:
+        import setup_status as _st
+
+        limit = time.time() - STALE_ANCILLARY_LOCK_S
+        for p in Path(_st.ANCILLARY_DIR).rglob("*.lock"):
+            if p.stat().st_mtime < limit:
+                p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _record_start_failure(item: dict, exc: Exception) -> None:
+    res = RUN_DIR / f"{item['run_id']}.result.json"
+    try:
+        _write_json(res, {"run_id": item["run_id"], "rc": 1, "output": None,
+                          "error": f"Could not start the job: {exc}"})
+        _finalize({**item, "result": str(res)})
+    except OSError:
+        pass
+
+
+def _fill_slots(running: list[dict], q: list[dict]) -> bool:
+    """
+    Start queued jobs while slots are free, moving them from `q` to `running`.
+    Returns True when `q` or `running` changed.
+    """
+    if not q:
+        return False
+    # Never exceed the CPU cores allowed in Settings, whatever settings.json says.
+    max_workers = min(_read_settings_unlocked()["max_workers"], get_resource_settings()["max_cores"])
+    if not running:
+        _clear_stale_ancillary_locks()
+    changed = False
+    while q and len(running) < max_workers:
+        nxt = q[0]
+        # A job stopped for using too much RAM next to others runs again on its own.
+        if running and (nxt.get("solo") or any(c.get("solo") for c in running)):
+            break
         try:
-            os.killpg(os.getpgid(pid), sig)
-        except (OSError, ProcessLookupError):
-            break
-        time.sleep(0.5)
-        if not _pid_alive(pid):
-            break
+            started = _start(nxt, 1 if nxt.get("solo") else max_workers)
+        except Exception as exc:  # one broken job must not block the queue for good
+            q.pop(0)
+            _record_start_failure(nxt, exc)
+            changed = True
+            continue
+        q.pop(0)
+        running.append(started)
+        changed = True
+    return changed
+
+
+def _over_ram_budget(running: list[dict]) -> dict | None:
+    """
+    The per-job watchdog only sees its own job. When parallel jobs together use
+    more than the RAM limit, return the most recently started one.
+    """
+    if len(running) < 2:
+        return None
+    limit_gb = get_resource_settings()["max_ram_gb"]
+    if not limit_gb:
+        return None
+    total_kb = sum(procgroup.group_pss_kb(int(c["pid"])) or 0 for c in running)
+    if total_kb <= limit_gb * 1024 * 1024:
+        return None
+    return max(running, key=lambda c: c.get("started_ts", 0))
+
+
+def _requeue_solo(cur: dict, running: list[dict], q: list[dict]) -> None:
+    print(f"[job_runner] RAM limit exceeded by parallel jobs: {cur['run_id']} will run again on its own", flush=True)
+    _kill_process_group(int(cur["pid"]))
+    Path(cur["result"]).unlink(missing_ok=True)
+    running.remove(cur)
+    item = {k: cur[k] for k in ("run_id", "batch_id", "index", "total", "version") if k in cur}
+    q.insert(0, {**item, "cfg": cur.get("orig_cfg", cur["cfg"]), "solo": True})
 
 
 def poll() -> None:
@@ -612,36 +699,33 @@ def poll() -> None:
         for cur in active:
             pid = int(cur["pid"])
             has_res = Path(cur["result"]).exists()
-            alive = _pid_alive(pid)
+            alive = _pid_alive(pid) and not procgroup.pid_reused(pid, str(cur["run_id"]).encode())
             if has_res and alive:
-                # Allow a process that just wrote its result file a brief window to exit,
-                # then terminate any lingering worker process group (e.g. RAM watchdog abort)
-                # before freeing the slot for the next queued job.
+                # Allow a process that just wrote its result file a brief window to exit.
                 for _ in range(4):
                     time.sleep(0.05)
                     if not _pid_alive(pid):
                         alive = False
                         break
-                if alive:
-                    _kill_process_group(pid)
             if has_res or not alive:
+                # Stop lingering workers (RAM watchdog abort, crash, OOM kill) before
+                # freeing the slot for the next queued job.
+                procgroup.wait_group(pid, 0.5)
+                _kill_process_group(pid)
                 _finalize(cur)
                 finalized_any = True
             else:
                 still_running.append(cur)
 
-        max_workers = _read_settings_unlocked()["max_workers"]
-        q = _read_json(QUEUE, [])
-        started_any = False
+        q = _read_queue_unlocked()
+        requeued = _over_ram_budget(still_running)
+        if requeued is not None:
+            _requeue_solo(requeued, still_running, q)
+        changed = finalized_any or requeued is not None
         try:
-            while len(still_running) < max_workers and q:
-                nxt = q[0]
-                started = _start(nxt, max_workers)
-                q.pop(0)
-                still_running.append(started)
-                started_any = True
+            changed = _fill_slots(still_running, q) or changed
         finally:
-            if finalized_any or started_any or len(still_running) != len(active):
+            if changed or len(still_running) != len(active):
                 _write_json(ACTIVE, still_running)
                 _write_json(QUEUE, q)
         if finalized_any:
@@ -659,7 +743,7 @@ def cancel(run_id: str | None = None) -> bool:
     cancelled = False
     with _Lock():
         active = _read_active_unlocked()
-        q = _read_json(QUEUE, [])
+        q = _read_queue_unlocked()
 
         if run_id is None:
             _write_json(QUEUE, [])
@@ -714,13 +798,8 @@ def cancel(run_id: str | None = None) -> bool:
 
         if cancelled:
             # Fill freed slot immediately from queue if anything is waiting.
-            max_workers = _read_settings_unlocked()["max_workers"]
             try:
-                while len(remaining) < max_workers and q:
-                    nxt = q[0]
-                    started = _start(nxt, max_workers)
-                    q.pop(0)
-                    remaining.append(started)
+                _fill_slots(remaining, q)
             finally:
                 _write_json(ACTIVE, remaining)
                 _write_json(QUEUE, q)
@@ -744,10 +823,11 @@ def _progress(log_path: str) -> tuple[int, int | None, str]:
         phase = "processing"
     else:
         low = text.lower()
-        if "download" in low and ("era5" in low or "meteo" in low or "ancillary" in low):
-            phase = "meteo"
-        elif "initializing output" in low or "starting processing" in low:
+        # Later phases win: the download lines stay in the log after it has ended.
+        if "initializing output" in low or "starting processing" in low:
             phase = "starting"
+        elif "download" in low and ("era5" in low or "meteo" in low or "ancillary" in low):
+            phase = "meteo"
         else:
             phase = "reading"
     return done, total, phase
@@ -809,6 +889,11 @@ def protected_batch_ids() -> set[str]:
 
 def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
     done, total, phase = _progress(cur["log"])
+    mp = (cur["cfg"].get("polymer_kwargs") or {}).get("multiprocessing", 0)
+    if mp and done:
+        # With worker processes Polymer v4 prints every block as it is queued, not
+        # as it completes, so the count says nothing about progress.
+        done, total = 0, None
     elapsed = max(0, round(time.time() - cur.get("started_ts", time.time())))
     eta_s: int | None = None
     eta_estimated = False
@@ -843,7 +928,7 @@ def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
         "blocks_total": total,
         "phase": phase,
         "log": cur["log"],
-        "mp": (cur["cfg"].get("polymer_kwargs") or {}).get("multiprocessing", 0),
+        "mp": mp,
     }
 
 
@@ -956,6 +1041,8 @@ def _compute_batch_progress(
 
     if can_estimate:
         w = max(1, int(max_workers))
+        if len(slots) > w:  # the limit was lowered: queued jobs wait for the longest ones
+            slots = sorted(slots)[-w:]
         while len(slots) < w and queued_tasks > 0:
             slots.append(0.0)
         if queued_tasks > 0:
@@ -1002,7 +1089,7 @@ def has_active_jobs() -> bool:
     poll()
     with _Lock():
         active = _read_active_unlocked()
-        q = _read_json(QUEUE, [])
+        q = _read_queue_unlocked()
     return bool(active or q)
 
 
@@ -1010,7 +1097,7 @@ def state() -> dict:
     """Snapshot for the UI. Call poll() first."""
     with _Lock():
         active = _read_active_unlocked()
-        q = _read_json(QUEUE, [])
+        q = _read_queue_unlocked()
         max_workers = _read_settings_unlocked()["max_workers"]
     history_rows = read_history() if (active or q) else []
 

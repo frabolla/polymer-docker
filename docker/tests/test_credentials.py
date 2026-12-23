@@ -1,6 +1,7 @@
 import netrc
 import os
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -39,7 +40,7 @@ def test_earthdata_roundtrip_encrypted_and_perms(cfgdir):
     assert cred.read_earthdata() == {}
 
 
-def test_earthdata_token_roundtrip_and_runtime_env(cfgdir):
+def test_earthdata_token_roundtrip_and_runtime_env(cfgdir, monkeypatch):
     tok = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.mock-token-value"
     cred.write_earthdata_token(tok)
     assert cred.read_earthdata() == {"mode": "token", "token": tok}
@@ -51,13 +52,32 @@ def test_earthdata_token_roundtrip_and_runtime_env(cfgdir):
 
     cred.write_cds("CDS123")
     old_home = os.environ.get("HOME")
+    old_path = os.environ.get("PATH")
+    fake = cfgdir / "fake-wget"
+    fake.write_text('#!/bin/sh\nprintf %s "${WGETRC:-none}"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(cred.shutil, "which", lambda _name: str(fake))
     with cred.earthdata_runtime_env():
-        wgetrc = Path(os.environ["WGETRC"])
-        assert wgetrc.is_file()
+        wrapper = Path(os.environ["PATH"].split(os.pathsep)[0]) / "wget"
+        wgetrc = wrapper.parent.parent / ".wgetrc-token"
         assert stat.S_IMODE(wgetrc.stat().st_mode) == 0o600
         assert f"header = Authorization: Bearer {tok}" in wgetrc.read_text(encoding="utf-8")
         assert os.environ["CDSAPI_RC"] == str(cfgdir / ".cdsapirc")
+
+        def seen(*urls):
+            return subprocess.check_output([str(wrapper), "-q", *urls], text=True)
+
+        assert seen("https://oceandata.sci.gsfc.nasa.gov/ob/getfile/x") == str(wgetrc)
+        for url in (
+            "http://oceandata.sci.gsfc.nasa.gov/x",
+            "https://example.com/x",
+            "https://evil.example/?u=.nasa.gov",
+            "https://nasa.gov.evil.example/x",
+            "https://urs.earthdata.nasa.gov@evil.example/x",
+        ):
+            assert seen(url) == "none", url
     assert os.environ.get("HOME") == old_home
+    assert os.environ.get("PATH") == old_path
     assert not wgetrc.exists()
 
 
@@ -140,7 +160,7 @@ def test_test_earthdata_bearer_token(monkeypatch):
         seen["auth"] = req.get_header("Authorization")
         return _Resp()
 
-    monkeypatch.setattr(cred.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cred, "_open_authenticated", fake_urlopen)
     assert cred.test_earthdata(token="my-jwt-token") == ("ok", "")
     assert seen["url"] == "https://urs.earthdata.nasa.gov/api/users/tokens"
     assert seen["auth"] == "Bearer my-jwt-token"
@@ -181,16 +201,17 @@ def test_token_credentials_still_detected_inside_runtime_env(tmp_path, monkeypat
     monkeypatch.setattr(cred, "EARTHDATA_ENC", cred._DEFAULT_CONFIG_DIR / ".earthdata.enc")
     monkeypatch.setattr(cred, "SECRET_KEY_PATH", tmp_path / "sec" / "cred.key")
 
+    monkeypatch.setattr(cred.shutil, "which", lambda _name: "/usr/bin/wget")
     cred.write_earthdata_token("tok-abc-123")
     inside = {}
 
     def probe():
         inside["has"] = cred.has_earthdata()
         inside["ed"] = cred.read_earthdata(migrate=False)
-        inside["wgetrc_exists"] = Path(os.environ["WGETRC"]).is_file()
+        inside["token_file"] = (Path(os.environ["HOME"]) / ".wgetrc-token").is_file()
         return "done"
 
     assert cred.run_with_earthdata(probe) == "done"
     assert inside["has"] is True
     assert inside["ed"] == {"mode": "token", "token": "tok-abc-123"}
-    assert inside["wgetrc_exists"] is True
+    assert inside["token_file"] is True

@@ -190,7 +190,7 @@ def test_update_api_endpoints(tmp_path, monkeypatch):
         },
     )
 
-    with TestClient(server.app) as c:
+    with TestClient(server.app, base_url="http://localhost:8501") as c:
         boot = c.get("/api/bootstrap").json()
         assert "update" in boot
         assert boot["update"]["current_version"] == "0.2.0"
@@ -203,3 +203,31 @@ def test_update_api_endpoints(tmp_path, monkeypatch):
         prefs = c.post("/api/update/prefs", json={"auto_check": False})
         assert prefs.status_code == 200
         assert prefs.json()["auto_check"] is False
+
+
+def test_asset_urls_are_limited_to_github_over_https():
+    assert updater._allowed_asset_url("https://github.com/frabolla/polymer-docker/releases/download/v1/x.json")
+    for bad in ("http://github.com/x", "https://github.com.evil.test/x", "file:///etc/passwd", "https://127.0.0.1/x"):
+        assert not updater._allowed_asset_url(bad)
+
+
+def test_latest_release_reads_the_manifest_and_rejects_foreign_links(monkeypatch):
+    manifest = "https://github.com/frabolla/polymer-docker/releases/download/v0.6.0/update-manifest.json"
+    asked = []
+
+    def fake_get(url, **kw):
+        asked.append(url)
+        if url == manifest:
+            return {"rebuild_tier": "FAST"}
+        return {
+            "tag_name": "v0.6.0",
+            "html_url": "https://evil.test/release",
+            "assets": [{"name": "update-manifest.json", "browser_download_url": manifest}],
+        }
+
+    monkeypatch.setattr(updater, "_http_get_json", fake_get)
+    release = updater._fetch_latest_release("0.5.0")
+    assert release["latest_version"] == "0.6.0"
+    assert release["release_url"] == updater.RELEASES_HTML_URL
+    assert release["rebuild_tier"] == "fast"
+    assert asked[-1] == manifest

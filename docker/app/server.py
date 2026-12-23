@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import math
 import os
 import re
 import signal
@@ -63,8 +64,8 @@ INPUT_DIR = Path("/data/input")
 MASKS_DIR = Path("/data/auxdata/masks")
 _MASK_EXTS = {".nc", ".hdf", ".h5", ".tif", ".tiff", ".npy"}
 
-_ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "testserver"}
-_ALLOWED_ORIGIN_HOSTS = {"localhost", "127.0.0.1", "::1", "testserver"}
+_HOST_RE = re.compile(r"(localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?")
+_PROFILE_MAX_BYTES = 64 * 1024
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -84,6 +85,8 @@ async def _poll_loop() -> None:
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    global _shutting_down
+    _shutting_down = False
     _shutdown_flag_path().unlink(missing_ok=True)
     _open_folder_req_path().unlink(missing_ok=True)
     _open_folder_ack_path().unlink(missing_ok=True)
@@ -106,7 +109,8 @@ async def _lifespan(_app: FastAPI):
 app = FastAPI(title="Polymer Web GUI", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
 
-def _origin_host_allowed(url_value: str) -> bool:
+def _origin_allowed(url_value: str, host_hdr: str) -> bool:
+    """True if an Origin/Referer is this same app: local host name *and* same port."""
     raw = (url_value or "").strip()
     if not raw or raw.lower() == "null":
         return False
@@ -116,38 +120,44 @@ def _origin_host_allowed(url_value: str) -> bool:
         return False
     if parsed.scheme not in ("http", "https"):
         return False
-    host = (parsed.hostname or "").lower()
-    return host in _ALLOWED_ORIGIN_HOSTS
+    return parsed.netloc.lower() == host_hdr
 
 
 @app.middleware("http")
 async def _localhost_guard(request: Request, call_next):
     """Block DNS-rebinding (Host check) and cross-site mutating requests (CSRF)."""
     host_hdr = (request.headers.get("host") or "").strip().lower()
-    if not host_hdr:
-        return JSONResponse({"detail": "Forbidden host"}, status_code=403)
-    # Strip port (handling IPv6 [::1]:8501)
-    if host_hdr.startswith("["):
-        host = host_hdr.split("]")[0] + "]"
-    else:
-        host = host_hdr.split(":")[0]
-    if host not in _ALLOWED_HOSTS:
+    match = _HOST_RE.fullmatch(host_hdr)
+    if not match or not 1 <= int(match.group(2) or 80) <= 65535:
         return JSONResponse({"detail": "Forbidden host"}, status_code=403)
 
-    if request.method.upper() in _MUTATING_METHODS:
-        sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
-        if sec_fetch_site == "cross-site":
-            return JSONResponse({"detail": "Forbidden cross-site request"}, status_code=403)
+    path = request.url.path
+    if "\x00" in path or "%00" in (request.url.query or ""):
+        return JSONResponse({"detail": "Invalid request"}, status_code=400)
+
+    mutating = request.method.upper() in _MUTATING_METHODS
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    # Another web page (even one on another localhost port) must not drive the API.
+    if (mutating or path.startswith("/api/")) and sec_fetch_site not in ("", "same-origin", "none"):
+        return JSONResponse({"detail": "Forbidden cross-site request"}, status_code=403)
+    if mutating:
         origin = request.headers.get("origin")
         if origin is not None:
-            if not _origin_host_allowed(origin):
+            if not _origin_allowed(origin, host_hdr):
                 return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
         else:
             referer = request.headers.get("referer")
-            if referer is not None and not _origin_host_allowed(referer):
+            if referer is not None and not _origin_allowed(referer, host_hdr):
                 return JSONResponse({"detail": "Forbidden referer"}, status_code=403)
 
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+    )
+    return response
 
 
 if STATIC_DIR.is_dir():
@@ -248,6 +258,17 @@ def _output_files() -> list[dict]:
                 )
             )
     return [row for _, row in sorted(out, key=lambda x: x[0], reverse=True)]
+
+
+def _safe_companion(path: Path) -> Path | None:
+    """A sibling of an output (.tif, .envi, ...) that is a real file inside OUTPUT_DIR."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        resolved = path.resolve()
+        return resolved if resolved.is_relative_to(OUTPUT_DIR.resolve()) else None
+    except OSError:
+        return None
 
 
 def _list_masks() -> list[dict]:
@@ -354,15 +375,18 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
         pk.update({k: v for k, v in ov_kwargs.items() if v != ""})
 
     validate_weights(pk)
+    for key, value in pk.items():
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"Invalid number for {key}: {value!r}")
 
     if "multiprocessing" in pk:
         try:
+            if isinstance(pk["multiprocessing"], bool):
+                raise ValueError
             mp_val = int(pk["multiprocessing"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             mp_val = rset["default_multiprocessing"]
-        if mp_val > rset["max_cores"]:
-            mp_val = rset["max_cores"]
-        pk["multiprocessing"] = mp_val
+        pk["multiprocessing"] = max(-1, min(mp_val, rset["max_cores"]))
 
     raw_v5 = item.get("v5_kwargs") or {}
     if not isinstance(raw_v5, dict):
@@ -378,6 +402,8 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
         gsw_thr = float(50.0 if raw_thr in (None, "") else raw_thr)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Invalid gsw_threshold: {raw_thr!r}") from exc
+    if not math.isfinite(gsw_thr):
+        raise ValueError(f"Invalid gsw_threshold: {raw_thr!r}")
 
     raw_agg = item.get("gsw_agg")
     if isinstance(raw_agg, bool):
@@ -537,8 +563,8 @@ def _safe_profile_path(name: str) -> Path:
     if not _PROFILE_NAME_RE.match(cleaned) or ".." in cleaned or "/" in cleaned or "\\" in cleaned:
         raise HTTPException(status_code=400, detail="Invalid profile name")
     root = _profiles_dir().resolve()
-    target = (root / f"{cleaned}.json").resolve()
-    if target == root or not target.is_relative_to(root):
+    target = root / f"{cleaned}.json"
+    if target.is_symlink() or not target.resolve().is_relative_to(root):
         raise HTTPException(status_code=400, detail="Invalid profile name")
     return target
 
@@ -611,8 +637,22 @@ async def _delayed_self_shutdown(delay: float = 2.5) -> None:
     os.kill(os.getpid(), signal.SIGTERM)
 
 
+_shutting_down = False
+_shutdown_task: asyncio.Task | None = None
+
+
 def _schedule_self_shutdown() -> None:
-    asyncio.create_task(_delayed_self_shutdown())
+    global _shutdown_task, _shutting_down
+    _shutting_down = True  # ends the SSE streams so uvicorn can stop
+    # Keep a reference: the event loop only holds tasks weakly.
+    _shutdown_task = asyncio.create_task(_delayed_self_shutdown())
+
+
+def _write_shutdown_flag(payload: dict) -> None:
+    flag = _shutdown_flag_path()
+    tmp = flag.with_name(flag.name + ".tmp")
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    tmp.replace(flag)
 
 
 # -------------------------------------------------------------------- endpoints
@@ -669,7 +709,7 @@ def bootstrap():
 
 @app.get("/api/licence")
 def get_licence():
-    text = LICENCE_FILE.read_text() if LICENCE_FILE.is_file() else ""
+    text = LICENCE_FILE.read_text(encoding="utf-8", errors="replace") if LICENCE_FILE.is_file() else ""
     return {"accepted": LICENCE_FLAG.exists(), "text": text}
 
 
@@ -691,7 +731,8 @@ def skip_creds():
 def set_language(req: LangReq):
     if req.lang not in i18n.LANGUAGES:
         raise HTTPException(status_code=400, detail="Unsupported language")
-    i18n.save_lang(req.lang)
+    if not i18n.save_lang(req.lang):
+        raise HTTPException(status_code=500, detail="Could not save the language setting")
     i18n.set_lang(req.lang)
     return {"lang": req.lang, "strings": i18n.get_bundle(req.lang)}
 
@@ -854,8 +895,10 @@ def remove_nasa():
 async def test_nasa(req: NasaCredReq):
     if req.mode == "token":
         tok = req.token.strip()
+        if cred.invalid_credential_chars(tok):
+            raise HTTPException(status_code=400, detail="config.cred_invalid_chars")
         if not tok:
-            saved = cred.read_earthdata(migrate=False)
+            saved = await asyncio.to_thread(cred.read_earthdata, migrate=False)
             if saved.get("mode") == "token":
                 tok = saved.get("token", "")
         if not tok:
@@ -865,8 +908,10 @@ async def test_nasa(req: NasaCredReq):
 
     login = req.login.strip()
     pw = req.password
+    if cred.invalid_credential_chars(req.login, pw):
+        raise HTTPException(status_code=400, detail="config.cred_invalid_chars")
     if not pw:
-        saved = cred.read_earthdata(migrate=False)
+        saved = await asyncio.to_thread(cred.read_earthdata, migrate=False)
         if saved.get("mode") == "password" and (not login or login == saved.get("login")):
             login = saved.get("login", "")
             pw = saved.get("password", "")
@@ -895,6 +940,8 @@ def remove_cds():
 
 @app.post("/api/credentials/cds/test")
 async def test_cds(req: CdsCredReq):
+    if cred.invalid_credential_chars(req.key.strip()):
+        raise HTTPException(status_code=400, detail="config.cred_invalid_chars")
     key = req.key.strip() or cred.read_cds().get("key", "")
     if not key:
         raise HTTPException(status_code=400, detail="config.cds_need_key")
@@ -923,6 +970,8 @@ def _resolve_browse_dir(root_kind: str, sub: str) -> tuple[Path, Path, str]:
     base = (INPUT_DIR if root_kind == "input" else OUTPUT_DIR).resolve()
     base.mkdir(parents=True, exist_ok=True)
     rel = (sub or "").strip().strip("/")
+    if "\x00" in rel or any(part.startswith((".", "_")) for part in Path(rel).parts):
+        raise HTTPException(status_code=400, detail="Invalid folder path")
     target = (base / rel).resolve() if rel else base
     if target != base and not target.is_relative_to(base):
         raise HTTPException(status_code=400, detail="Invalid folder path")
@@ -937,11 +986,11 @@ def browse_folders(
     root: str = Query(default="input", pattern="^(input|output)$"),
     sub: str = Query(default=""),
 ):
-    _, target, rel_clean = _resolve_browse_dir(root, sub)
+    base, target, rel_clean = _resolve_browse_dir(root, sub)
     subdirs: list[str] = []
     try:
         for p in sorted(target.iterdir()):
-            if p.is_dir() and not p.name.startswith((".", "_")):
+            if p.is_dir() and not p.name.startswith((".", "_")) and p.resolve().is_relative_to(base):
                 subdirs.append(p.name)
     except OSError:
         pass
@@ -959,12 +1008,17 @@ def browse_folders(
 def create_folder(req: CreateFolderReq):
     _, target, _ = _resolve_browse_dir(req.root, req.sub)
     clean_name = Path(req.name.strip()).name
-    if not clean_name or clean_name != req.name.strip() or clean_name in (".", "..") or clean_name.startswith((".", "_")):
+    if not clean_name or clean_name != req.name.strip() or clean_name in (".", "..") or clean_name.startswith((".", "_")) or any(
+        ord(c) < 32 or ord(c) == 127 or c == "\\" for c in clean_name
+    ):
         raise HTTPException(status_code=400, detail="Invalid folder name")
     new_dir = (target / clean_name).resolve()
     if not new_dir.is_relative_to(target):
         raise HTTPException(status_code=400, detail="Invalid folder name")
-    new_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        new_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise HTTPException(status_code=400, detail="Invalid folder name")
     return browse_folders(root=req.root, sub=req.sub)
 
 
@@ -976,7 +1030,8 @@ def _format_host_folder_path(kind: str, rel_clean: str) -> str:
     if rel_clean:
         sep = "\\" if "\\" in host_base and "/" not in host_base else "/"
         rel_host = rel_clean.replace("/", sep)
-        return f"{host_base.rstrip('/\\')}{sep}{rel_host}"
+        trimmed = host_base.rstrip("/\\")
+        return f"{trimmed}{sep}{rel_host}"
     return host_base
 
 
@@ -1074,8 +1129,8 @@ def delete_mask(filename: str):
     if base != filename or base.startswith(".") or Path(base).suffix.lower() not in _MASK_EXTS:
         raise HTTPException(status_code=400, detail="Invalid mask filename")
     root = MASKS_DIR.resolve()
-    target = (root / base).resolve()
-    if not target.is_relative_to(root) or not target.is_file():
+    target = root / base
+    if target.is_symlink() or not target.is_file():
         raise HTTPException(status_code=404, detail="Mask file not found")
     target.unlink()
     return {"ok": True, "masks": _list_masks()}
@@ -1118,18 +1173,25 @@ async def upload_inputs(files: list[UploadFile] = File(...)):
             messages.append(msg)
         finally:
             await uf.close()
-    return {"messages": messages, "inputs": list_inputs()}
+    return {"messages": messages, "inputs": await asyncio.to_thread(list_inputs)}
 
 
 # -- jobs (serial + parallel)
 @app.get("/api/jobs/state")
 def jobs_state(batch_id: str | None = Query(default=None)):
+    batch_id = _clean_batch_id(batch_id)
     job_runner.poll()
     snap = job_runner.state()
     if batch_id:
         snap["batch_rows"] = job_runner.batch_rows(batch_id)
         snap["batch_failed_count"] = len(job_runner.failed_cfgs(batch_id))
     return snap
+
+
+def _clean_batch_id(batch_id: str | None) -> str | None:
+    if batch_id and not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", batch_id):
+        raise HTTPException(status_code=400, detail="Invalid batch id")
+    return batch_id
 
 
 def _collect_stream_snapshot(batch_id: str | None) -> dict[str, Any]:
@@ -1147,12 +1209,17 @@ def _collect_stream_snapshot(batch_id: str | None) -> dict[str, Any]:
 @app.get("/api/jobs/stream")
 async def jobs_stream(request: Request, batch_id: str | None = Query(default=None)):
     """Server-Sent Events feed for live job & auxdata progress."""
+    batch_id = _clean_batch_id(batch_id)
+
     async def event_gen():
-        while True:
+        while not _shutting_down:
             if await request.is_disconnected():
                 break
-            payload = await asyncio.to_thread(_collect_stream_snapshot, batch_id)
-            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            try:
+                payload = await asyncio.to_thread(_collect_stream_snapshot, batch_id)
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            except Exception:  # a half-written state file must not end the stream
+                yield ": retry\n\n"
             await asyncio.sleep(1.5)
 
     return StreamingResponse(
@@ -1242,6 +1309,7 @@ def cancel_jobs(req: CancelReq | None = None):
 
 @app.post("/api/jobs/rerun-failed/{batch_id}")
 def rerun_failed(batch_id: str):
+    _clean_batch_id(batch_id)
     if benchmark.is_running():
         raise HTTPException(
             status_code=409,
@@ -1319,7 +1387,7 @@ def preflight_jobs(req: PreflightReq):
 
     res = job_runner.system_resources()
     rset = job_runner.get_resource_settings()
-    mw = 1 if req.mode == "serial" else max(2, req.max_workers)
+    mw = 1 if req.mode == "serial" else min(max(2, req.max_workers), rset["max_cores"])
     ram_batch = estimate_batch_ram_mb(
         valid_cfgs,
         max_workers=mw,
@@ -1362,9 +1430,15 @@ def save_profile(req: ProfileReq):
         "updated_at": datetime.now().isoformat(timespec="seconds"),
         "data": req.data,
     }
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(target)
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    if len(text.encode("utf-8")) > _PROFILE_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Profile is too large")
+    tmp = target.with_name(f".{target.stem}.{_uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
     return {"ok": True, "name": target.stem, "profiles": _list_profiles()}
 
 
@@ -1408,27 +1482,40 @@ def run_storage_cleanup(req: CleanupReq):
     )
 
 
-_SECRET_PATTERNS = (
-    re.compile(
-        r'(?im)(machine\s+\S+[^\r\n]*?\blogin\s+)(?:"[^"\r\n]*"|\S+)(\s+password\s+)(?:"[^"\r\n]*"|\S+)'
-    ),
-    re.compile(
-        r'(?im)\b(password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*("[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s,;]+)'
-    ),
-    re.compile(r"(?im)^(key\s*:\s*)\S+", re.MULTILINE),
-    re.compile(r"(?im)((?:Authorization|PRIVATE-TOKEN)\s*:\s*)\S+(?:\s+\S+)?"),
-    re.compile(r"(https?://)[^/\s:@]+:[^/\s@]+@"),
+_SECRET_KEYS = (
+    r"(?:[\w-]*(?:password|passwd|pwd|secret|token|api[_-]?key)|authorization|private-token|cookie|set-cookie)"
 )
+_SECRET_PATTERNS = (
+    # .netrc, on one line ("machine x login u password p") or one token per line.
+    (re.compile(r"(?im)(machine\s+\S+[^\r\n]*?\blogin\s+)(?:\"[^\"\r\n]*\"|\S+)(\s+password\s+)(?:\"[^\"\r\n]*\"|\S+)"), r"\1<redacted>\2<redacted>"),
+    (re.compile(r"(?im)^(\s*(?:login|password)[ \t]+)(?:\"[^\"\r\n]*\"|[^\s:=]+)[ \t]*$"), r"\1<redacted>"),
+    # JSON: "password": "..."
+    (re.compile(r"(?i)(\"" + _SECRET_KEYS + r"\"\s*:\s*)\"(?:\\.|[^\"\\\r\n])*\""), r'\1"<redacted>"'),
+    # Headers carry several words: drop the rest of the line.
+    (re.compile(r"(?im)\b((?:authorization|private-token|cookie|set-cookie)\s*[:=]\s*)[^\r\n\"']+"), r"\1<redacted>"),
+    (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1<redacted>"),
+    (re.compile(r"(?i)\b([\w-]*(?:password|passwd|pwd|secret|token|api[_-]?key))(\s*[:=]\s*)(\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s,;&\"]+)"), r"\1\2<redacted>"),
+    (re.compile(r"(?im)^(\s*key\s*:\s*)\S+"), r"\1<redacted>"),
+    (re.compile(r"(https?://)[^/\s:@]+:[^/\s@]+@"), r"\1<redacted>:<redacted>@"),
+)
+_HOME_PATH_RE = re.compile(r"(?i)((?:/Users/|/home/|[A-Z]:\\{1,2}Users\\{1,2}))[^/\\\"\r\n]+")
+_LOG_TAIL_BYTES = 256 * 1024
 
 
 def _redact_secrets(text: str) -> str:
-    """Scrub accidental credential lines/tokens before writing into diagnostics.zip."""
-    out = _SECRET_PATTERNS[0].sub(r"\1<redacted>\2<redacted>", text)
-    out = _SECRET_PATTERNS[1].sub(r"\1=<redacted>", out)
-    out = _SECRET_PATTERNS[2].sub(r"\1<redacted>", out)
-    out = _SECRET_PATTERNS[3].sub(r"\1<redacted>", out)
-    out = _SECRET_PATTERNS[4].sub(r"\1<redacted>:<redacted>@", out)
-    return out
+    """Scrub credential lines/tokens and host user names before they go into diagnostics.zip."""
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return _HOME_PATH_RE.sub(r"\1<user>", text)
+
+
+def _tail_text(path: Path, lines: int = 500) -> str:
+    """Last `lines` lines of a log, without loading a multi-GB file into memory."""
+    with path.open("rb") as fh:
+        size = fh.seek(0, os.SEEK_END)
+        fh.seek(max(0, size - _LOG_TAIL_BYTES))
+        data = fh.read()
+    return "\n".join(data.decode("utf-8", errors="replace").splitlines()[-lines:]) + "\n"
 
 
 @app.get("/api/diagnostics/bundle")
@@ -1446,17 +1533,15 @@ def download_diagnostics_bundle():
             "jobs": job_runner.state(),
             "storage": status.storage_summary(),
         }
-        zf.writestr("diagnostics.json", json.dumps(snap, ensure_ascii=False, indent=2))
+        zf.writestr("diagnostics.json", _redact_secrets(json.dumps(snap, ensure_ascii=False, indent=2)))
         if job_runner.JOBS_LOG.is_file():
             try:
-                lines = job_runner.JOBS_LOG.read_text(errors="replace").splitlines()[-500:]
-                zf.writestr("jobs_log.jsonl", _redact_secrets("\n".join(lines) + "\n"))
+                zf.writestr("jobs_log.jsonl", _redact_secrets(_tail_text(job_runner.JOBS_LOG)))
             except OSError:
                 pass
         if aux_job.LOG.is_file():
             try:
-                lines = aux_job.LOG.read_text(errors="replace").splitlines()[-500:]
-                zf.writestr("auxdata.log", _redact_secrets("\n".join(lines) + "\n"))
+                zf.writestr("auxdata.log", _redact_secrets(_tail_text(aux_job.LOG)))
             except OSError:
                 pass
         if job_runner.RUN_DIR.is_dir():
@@ -1473,9 +1558,10 @@ def download_diagnostics_bundle():
                     fp = job_runner.RUN_DIR / f"{rid}{suffix}"
                     if fp.is_file():
                         try:
-                            text = fp.read_text(errors="replace")
                             if suffix == ".log":
-                                text = "\n".join(text.splitlines()[-500:])
+                                text = _tail_text(fp)
+                            else:
+                                text = fp.read_text(encoding="utf-8", errors="replace")
                             zf.writestr(f"runs/{fp.name}", _redact_secrets(text))
                         except OSError:
                             pass
@@ -1531,8 +1617,8 @@ async def output_envi(filename: str):
         use_companion = False
         try:
             if (
-                comp_bin.is_file()
-                and comp_hdr.is_file()
+                _safe_companion(comp_bin)
+                and _safe_companion(comp_hdr)
                 and comp_bin.stat().st_mtime >= target.stat().st_mtime
             ):
                 use_companion = True
@@ -1552,13 +1638,16 @@ async def output_envi(filename: str):
             with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
                 zf.write(bin_path, arcname=bin_path.name)
                 zf.write(hdr_path, arcname=hdr_path.name)
-                if aux_path.is_file():
+                if _safe_companion(aux_path) or (not use_companion and aux_path.is_file()):
                     zf.write(aux_path, arcname=aux_path.name)
 
         await asyncio.to_thread(_pack)
     except Exception as exc:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise HTTPException(status_code=500, detail=str(exc))
+    except BaseException:  # client went away (CancelledError)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
 
     return FileResponse(
         str(zip_path),
@@ -1636,7 +1725,7 @@ async def output_geotiff(
     if all_bands and not var:
         companion = target.with_suffix(".tif")
         try:
-            if companion.is_file() and companion.stat().st_mtime >= target.stat().st_mtime:
+            if _safe_companion(companion) and companion.stat().st_mtime >= target.stat().st_mtime:
                 return FileResponse(str(companion), filename=companion.name, media_type="image/tiff")
         except OSError:
             pass
@@ -1650,6 +1739,9 @@ async def output_geotiff(
     except Exception as exc:
         tif.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=str(exc))
+    except BaseException:  # client went away (CancelledError)
+        tif.unlink(missing_ok=True)
+        raise
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", target.stem).strip("._") or "export"
     safe_var = re.sub(r"[^A-Za-z0-9._-]+", "_", var or "").strip("._")
     suffix = "_all_bands" if (all_bands and not var) else (f"_{safe_var}" if safe_var else "")
@@ -1679,10 +1771,15 @@ async def shutdown_app(req: ShutdownReq | None = None):
         "close_browser_tab": close_tab,
         "requested_at": datetime.now().isoformat(),
     }
-    _shutdown_flag_path().write_text(json.dumps(payload), encoding="utf-8")
-    try:
-        await asyncio.to_thread(job_runner.cancel, None)
-    except Exception:
-        pass
+    for cancel, args in ((job_runner.cancel, (None,)), (aux_job.cancel, ())):
+        try:
+            await asyncio.to_thread(cancel, *args)
+        except Exception:
+            pass
     _schedule_self_shutdown()
-    return {"ok": True, "quit_docker_desktop": quit_desktop, "close_browser_tab": close_tab}
+    # The launcher stops the container as soon as it sees the flag: write it only
+    # after the jobs are cancelled and this answer has been sent.
+    return JSONResponse(
+        {"ok": True, "quit_docker_desktop": quit_desktop, "close_browser_tab": close_tab},
+        background=BackgroundTask(_write_shutdown_flag, payload),
+    )

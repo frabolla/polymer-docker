@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 import setup_status as status
@@ -222,8 +224,14 @@ def test_storage_summary_and_cleanup_preserves_protected_runs(tmp_path, monkeypa
     assert s["gsw_cache"]["files"] == 1
     assert s["run_logs"]["files"] == 2  # settings.json skipped
 
-    res = status.cleanup_storage(["ancillary", "run_logs"], protected_run_ids={"active99"})
-    assert res["deleted_files"] == 2
+    # A job is queued or running: meteo and GSW files are left alone.
+    busy = status.cleanup_storage(["ancillary"], protected_run_ids={"active99"})
+    assert busy["deleted_files"] == 0 and busy["skipped"] == ["ancillary"]
+    assert (anc / "METEO" / "a.hdf").is_file()
+
+    idle = status.cleanup_storage(["ancillary"])
+    res = status.cleanup_storage(["run_logs"], protected_run_ids={"active99"})
+    assert idle["deleted_files"] + res["deleted_files"] == 2
     assert not (anc / "METEO" / "a.hdf").exists()
     assert (anc / "METEO").is_dir()
     assert not (run_dir / "old123.log").exists()
@@ -240,7 +248,7 @@ def test_cleanup_preserves_active_auxdata_and_protected_batches(tmp_path, monkey
     for d in (aux, anc, run_dir):
         d.mkdir(parents=True)
 
-    (run_dir / "auxdata.json").write_text('{"pid": 123}')
+    (run_dir / "auxdata.json").write_text(f'{{"pid": {os.getpid()}}}')
     (run_dir / "auxdata.log").write_text("downloading...")
     (run_dir / "auxdata.lock").write_text("")
     (run_dir / "batch_live1.json").write_text("[]")
@@ -305,3 +313,17 @@ def test_product_size_bytes_and_disk_spaces(tmp_path, monkeypatch):
     assert ds["input_free_mb"] > 0
     assert ds["output_free_mb"] > 0
     assert ds["shared_output_data"] is True
+
+
+def test_save_and_clear_workdirs_keep_other_settings(tmp_path, monkeypatch):
+    env = tmp_path / "dirs.env"
+    env.write_text("POLYMER_PORT=8600\nPOLYMER_DNS=9.9.9.9\nPOLYMER_INPUT_DIR=/old\n", encoding="utf-8")
+    monkeypatch.setattr(status, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(status, "WORKDIRS_FILE", env)
+    status.save_workdirs("/data/scenes", "")
+    text = env.read_text(encoding="utf-8")
+    assert "POLYMER_PORT=8600" in text and "POLYMER_DNS=9.9.9.9" in text
+    assert "POLYMER_INPUT_DIR=/data/scenes" in text and "/old" not in text
+    status.clear_workdirs()
+    text = env.read_text(encoding="utf-8")
+    assert "POLYMER_PORT=8600" in text and "POLYMER_INPUT_DIR" not in text

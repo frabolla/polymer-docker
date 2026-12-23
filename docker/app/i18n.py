@@ -32,14 +32,18 @@ def load_saved_lang() -> str:
     return DEFAULT_LANG
 
 
-def save_lang(lang: str) -> None:
+def save_lang(lang: str) -> bool:
+    """Persist the chosen language; False if it could not be written."""
     if lang not in LANGUAGES:
-        return
+        return False
+    tmp = _LANG_FILE.with_name(_LANG_FILE.name + ".tmp")
     try:
         _LANG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _LANG_FILE.write_text(lang)
-    except Exception:
-        pass
+        tmp.write_text(lang, encoding="utf-8")
+        tmp.replace(_LANG_FILE)
+    except OSError:
+        return False
+    return True
 
 
 def set_lang(lang: str) -> None:
@@ -145,7 +149,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "done.title": {
         "en": "Atmospheric correction completed — {n} file(s) ready.",
-        "it": "Correzione atmosferica completata — {n} file pronti.",
+        "it": "Correzione atmosferica completata. File pronti: {n}.",
     },
     "done.partial": {
         "en": "Finished: {ok} ok, {fail} failed.",
@@ -160,7 +164,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     # -- batch summary
     "batch.title": {"en": "Last run", "it": "Ultima elaborazione"},
     "batch.dismiss": {"en": "Clear", "it": "Nascondi"},
-    "batch.rerun_failed": {"en": "Re-run the {n} failed", "it": "Ripeti i {n} falliti"},
+    "batch.rerun_failed": {"en": "Re-run the {n} failed", "it": "Ripeti quelli falliti ({n})"},
 
     # -- upload
     "upload.header": {"en": "Upload a product", "it": "Carica un prodotto"},
@@ -925,7 +929,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "process.refresh": {"en": "Refresh", "it": "Aggiorna"},
     "process.selected_count": {
         "en": "{n} product(s) selected",
-        "it": "{n} prodotti selezionati",
+        "it": "Prodotti selezionati: {n}",
     },
     "process.prisma_api_note": {
         "en": "PRISMA: Polymer v5 recommended (default with Auto); v4 still available.",
@@ -1449,8 +1453,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Definisci regioni di maschera rettangolari (facoltativo)",
     },
     "mask.regions_hint": {
-        "en": "Define pixel coordinate boxes [row start..end, col start..end] to mask out or keep exclusively.",
-        "it": "Definisci rettangoli in coordinate pixel [riga inizio..fine, col inizio..fine] da escludere o mantenere.",
+        "en": "Define pixel coordinate boxes [row start..end, col start..end] to mask out or keep exclusively. Coordinates refer to the full scene, also when cropping.",
+        "it": "Definisci rettangoli in coordinate pixel [riga inizio..fine, col inizio..fine] da escludere o mantenere. Le coordinate si riferiscono alla scena intera, anche con il ritaglio.",
     },
     "mask.region_mode": {"en": "Region rule", "it": "Regola regioni"},
     "mask.mode_exclude": {
@@ -1465,7 +1469,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "mask.region_remove": {"en": "Remove", "it": "Rimuovi"},
     "mask.bitmask_title": {
         "en": "Pixel quality bitmask flags",
-        "it": "Flag bitmask qualita' pixel",
+        "it": "Flag bitmask qualità pixel",
     },
     "mask.preset_default": {"en": "Default (551)", "it": "Predefinito (551)"},
     "mask.preset_no_land": {"en": "Include land (550)", "it": "Includi terra (550)"},
@@ -1600,7 +1604,13 @@ _STRINGS: dict[str, dict[str, str]] = {
     "results.flag_summary": {"en": "Summary (water / land / cloud / external)", "it": "Riepilogo (acqua / terra / nuvole / esterna)"},
     "results.download_png": {"en": "Save preview PNG", "it": "Salva anteprima PNG"},
     "results.export_envi": {"en": "Export ENVI (.envi + .hdr)", "it": "Esporta ENVI (.envi + .hdr)"},
+    "results.exporting": {"en": "Preparing the file…", "it": "Preparazione del file…"},
+    "results.export_streaming": {
+        "en": "Large file: it can take a few minutes, then the browser saves it by itself.",
+        "it": "File grande: può richiedere qualche minuto, poi il browser lo salva da solo.",
+    },
     "results.download_envi": {"en": "Download ENVI (.zip)", "it": "Scarica ENVI (.zip)"},
+    "results.export_geotiff": {"en": "Export GeoTIFF (all bands)", "it": "Esporta GeoTIFF (tutte le bande)"},
     "results.open_folder": {"en": "Open output folder", "it": "Apri cartella output"},
     "results.north_up": {"en": "North up", "it": "Nord in alto"},
     "results.north_up_help": {
@@ -1663,6 +1673,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "maint.run_logs": {"en": "Finished job logs & configs (_run)", "it": "Log e config job terminati (_run)"},
     "maint.files_mb": {"en": "{mb:.2f} MB ({n} files)", "it": "{mb:.2f} MB ({n} file)"},
     "maint.cleanup_btn": {"en": "Clean selected caches", "it": "Pulisci cache selezionate"},
+    "maint.skipped_busy": {
+        "en": "Meteo and water-mask files were kept because jobs are queued or running.",
+        "it": "I file meteo e le maschere d'acqua sono stati conservati perché ci sono lavori in coda o in corso.",
+    },
     "maint.cleaned": {
         "en": "Removed {n} file(s), freed {mb:.2f} MB.",
         "it": "Rimossi {n} file, liberati {mb:.2f} MB.",
@@ -1777,7 +1791,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "preflight.dismiss": {"en": "Dismiss", "it": "Chiudi"},
 
-    # -- Beta web interface (static/beta/app.js, served at /beta)
+    # -- Web interface (static/app.js)
     "ui.nav.label": {"en": "Main navigation", "it": "Navigazione principale"},
     "ui.nav.overview": {"en": "Overview", "it": "Panoramica"},
     "ui.nav.setup": {"en": "Setup", "it": "Preparazione"},
@@ -1810,6 +1824,9 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.settings.max_ram_help": {"en": "Maximum {hw} GB available in Docker / on this machine.", "it": "Massimo {hw} GB disponibili in Docker / su questa macchina."},
     "ui.settings.default_mp": {"en": "Default multiprocessing", "it": "Valore predefinito multiprocessing"},
     "ui.settings.default_mp_help": {"en": "Base default is 2. 0 = single process (lowest RAM), -1 = up to usable cores, N = up to {max} (cannot exceed usable CPU cores).", "it": "Valore base 2. 0 = processo singolo (RAM minima), -1 = fino ai core utilizzabili, N = fino a {max} (non può superare i core utilizzabili)."},
+    "ui.err.connection_lost": {"en": "Connection to Polymer lost. Retrying…", "it": "Connessione con Polymer persa. Nuovo tentativo in corso…"},
+    "ui.err.reconnected": {"en": "Connection to Polymer restored.", "it": "Connessione con Polymer ripristinata."},
+    "ui.issue.param_syntax": {"en": "Custom parameter without '=': {text}", "it": "Parametro personalizzato senza '=': {text}"},
     "ui.settings.save_res": {"en": "Save resource settings", "it": "Salva impostazioni risorse"},
     "ui.settings.res_saved": {"en": "Resource settings saved.", "it": "Impostazioni risorse salvate."},
     "ui.settings.theme_title": {"en": "Interface theme", "it": "Tema della GUI"},
@@ -1831,7 +1848,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Prepare once, configure a correction in five guided steps, then review and export the results. Everything runs locally in Docker.",
         "it": "Prepara una volta, configura una correzione in cinque passi guidati, poi controlla ed esporta i risultati. Tutto gira in locale in Docker.",
     },
-    "ui.ov.inputs_found": {"en": "{n} scene(s) available", "it": "{n} scene disponibili"},
+    "ui.ov.inputs_found": {"en": "{n} scene(s) available", "it": "Scene disponibili: {n}"},
     "ui.ov.outputs_found": {"en": "{n} file(s)", "it": "{n} file"},
     "ui.ov.readiness": {"en": "Readiness", "it": "Stato di preparazione"},
     "ui.ov.readiness_sub": {"en": "What Polymer needs before it can process", "it": "Cosa serve a Polymer prima di poter elaborare"},

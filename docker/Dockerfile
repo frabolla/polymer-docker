@@ -38,7 +38,7 @@ COPY docker/environment.amd64.yml /tmp/environment.amd64.yml
 COPY docker/environment.arm64.yml /tmp/environment.arm64.yml
 COPY docker/conda-lock/ /tmp/conda-lock/
 RUN set -eux; \
-    case "${TARGETARCH:-amd64}" in \
+    case "${TARGETARCH:-$(uname -m)}" in \
       arm64|aarch64) arch=linux-aarch64; spec=/tmp/environment.arm64.yml ;; \
       *)             arch=linux-64;      spec=/tmp/environment.amd64.yml ;; \
     esac; \
@@ -59,7 +59,7 @@ RUN set -eux; \
 # transitive PyPI dependency. Keep pint<0.26.2 so pip never upgrades
 # conda-forge's pint past 0.26.1. Keep hygeos-core in step with the CI test job.
 RUN set -eux; \
-    case "${TARGETARCH:-amd64}" in \
+    case "${TARGETARCH:-$(uname -m)}" in \
       arm64|aarch64) arch=linux-aarch64; extra="pyepr==1.2.0" ;; \
       *)             arch=linux-64;      extra="" ;; \
     esac; \
@@ -90,7 +90,9 @@ WORKDIR /opt/polymer
 COPY polymer/     ./polymer/
 COPY meson.build makefile pyproject.toml ./
 COPY tools/       ./tools/
+# The meson build folder is only needed while compiling; do not ship it.
 RUN micromamba run -n polymer make \
+    && rm -rf /opt/polymer/build \
     && micromamba run -n polymer python -c "import polymer.polymer_main, polymer.water, polymer.clut, polymer.neldermead, polymer.polymer_minimizer, polymer.kmeans1d; print('Cython modules OK')"
 
 # =========================================================================
@@ -163,4 +165,5 @@ LABEL org.polymer.deps_hash=$POLYMER_DEPS_HASH \
       org.polymer.build_hash=$POLYMER_BUILD_HASH
 
 EXPOSE 8501
-ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]
+# -g: "docker stop" signals the whole group, not only the micromamba wrapper.
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/entrypoint.sh"]
