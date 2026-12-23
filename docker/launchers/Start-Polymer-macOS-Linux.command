@@ -8,5 +8,11 @@
 # Then double-click. If still blocked: right-click > Open > Open, or
 # System Settings > Privacy & Security > Open Anyway. Not needed with `git clone`.
 set -euo pipefail
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+_self="$0"
+while [ -L "$_self" ]; do
+  _self_dir="$(cd -P "$(dirname "$_self")" && pwd)"
+  _self="$(readlink "$_self")"
+  case "$_self" in /*) ;; *) _self="$_self_dir/$_self" ;; esac
+done
+REPO_ROOT="$(cd "$(dirname "$_self")/../.." && pwd)"
 exec "$REPO_ROOT/start-polymer-macOS-Linux.command" "$@"

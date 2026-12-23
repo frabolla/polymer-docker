@@ -408,3 +408,27 @@ def test_python_diff_sees_default_tables_and_class_settings():
     new = "default_datasets = ['a', 'b']\nclass P:\n    bands = [2]\n"
     diff = cu.diff_file_symbols("polymer/x.py", old, new)
     assert diff.constants_changed == ["~ P.bands", "~ default_datasets"]
+
+
+def test_yaml_pins_and_any_hygeos_repo_are_recognised():
+    env = "  - pip:\n      - eoread==2.0.1\n      - numpy\n"
+    assert cu.extract_hygeos_pypi_specs(env) == {"eoread": "==2.0.1"}
+    lock = "git+https://github.com/hygeos/newtool#" + "a" * 40 + "\n"
+    assert cu.extract_hygeos_pins(lock) == {"newtool": "a" * 40}
+
+
+def test_report_code_block_survives_backticks_in_test_output():
+    fence = "````"
+    body = f"{fence}text\n```\nstill code\n{fence}\nafter\n"
+    page = cu.markdown_to_basic_html(body)
+    assert page.index("still code") < page.index("</code></pre>") < page.index("after")
+
+
+def test_impact_rules_reach_the_files_of_this_polymer_tree():
+    """A rule pointing at a path that does not exist would never fire."""
+    root = Path(__file__).resolve().parents[2]
+    files = [p.relative_to(root).as_posix() for p in (root / "polymer").rglob("*") if p.suffix in (".py", ".pyx")]
+    for name in ("gsw", "copernicus_dem", "neldermead", "polymer_main", "polymer_solver", "hico", "level1_prisma"):
+        matching = [f for f in files if Path(f).stem == name]
+        assert matching, name
+        assert any(rule.search(f) for f in matching for rule, _, _ in cu.IMPACT_RULES), name

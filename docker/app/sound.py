@@ -1,12 +1,11 @@
 """
 A short success chime, built in memory (no audio asset shipped).
 
-`chime_wav_bytes()` returns a small WAV to hand to `st.audio(..., autoplay=True)`
-when a job finishes. `chime_data_uri()` wraps the same bytes as a data: URI.
+`chime_wav_bytes()` returns a small WAV that the server serves at /api/chime.wav
+and the page plays when a job finishes.
 """
 from __future__ import annotations
 
-import base64
 import math
 import struct
 from functools import lru_cache
@@ -32,7 +31,3 @@ def chime_wav_bytes() -> bytes:
             b"data", struct.pack("<I", len(pcm)), pcm,
         ]
     )
-
-
-def chime_data_uri() -> str:
-    return "data:audio/wav;base64," + base64.b64encode(chime_wav_bytes()).decode("ascii")

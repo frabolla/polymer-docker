@@ -4,19 +4,7 @@ import time
 
 import pytest
 
-fastapi = pytest.importorskip("fastapi")
-pytest.importorskip("httpx")
-from fastapi.testclient import TestClient  # noqa: E402
-
-import aux_job  # noqa: E402
-import credentials as cred  # noqa: E402
-import i18n  # noqa: E402
-import job_runner  # noqa: E402
-import server  # noqa: E402
-import setup_status as status  # noqa: E402
-import updater  # noqa: E402
-import uploads  # noqa: E402
-
+import updater
 
 def test_semver_parsing_and_comparison():
     assert updater.parse_semver("0.2.0") == (0, 2, 0)
@@ -146,6 +134,19 @@ def test_dev_version_never_reports_update_available(tmp_path, monkeypatch):
 
 
 def test_update_api_endpoints(tmp_path, monkeypatch):
+    # Only this test needs the web framework; the others run without it.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    import aux_job
+    import credentials as cred
+    import i18n
+    import job_runner
+    import server
+    import setup_status as status
+    import uploads
+
     cfg_dir = tmp_path / "config"
     inp_dir = tmp_path / "input"
     out_dir = tmp_path / "output"
@@ -231,3 +232,67 @@ def test_latest_release_reads_the_manifest_and_rejects_foreign_links(monkeypatch
     assert release["release_url"] == updater.RELEASES_HTML_URL
     assert release["rebuild_tier"] == "fast"
     assert asked[-1] == manifest
+
+
+def test_no_update_notice_when_checks_are_off(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater, "CONFIG_DIR", tmp_path)
+    monkeypatch.delenv(updater.DISABLE_ENV_VAR, raising=False)
+    monkeypatch.setattr(updater, "_fetch_latest_release", lambda cur: {"tag": "v9.0.0", "latest_version": "9.0.0"})
+    assert updater.check_for_updates("0.5.0")["update_available"] is True
+    updater.save_prefs(False)
+    silent = updater.check_for_updates("0.5.0")
+    assert silent["update_available"] is False and silent["status"] == "disabled"
+    assert updater.check_for_updates("0.5.0", force=True)["update_available"] is True
+
+
+def test_skipping_a_release_that_needed_a_full_rebuild_is_reported():
+    cache = {"latest_version": "0.7.0", "rebuild_tier": "fast", "last_full_rebuild_version": "0.6.0"}
+    prefs = {"auto_check": True}
+    assert updater._build_response("0.5.0", cache, prefs=prefs)["rebuild_tier"] == "full"
+    assert updater._build_response("0.6.0", cache, prefs=prefs)["rebuild_tier"] == "fast"
+
+
+def test_redirects_are_followed_only_to_github(monkeypatch):
+    handler = updater._CheckedRedirect()
+    request = updater.urllib.request.Request("https://github.com/a")
+    ok = handler.redirect_request(request, None, 302, "Found", {}, "https://objects.githubusercontent.com/x")
+    assert ok.full_url == "https://objects.githubusercontent.com/x"
+    for bad in ("http://github.com/x", "https://evil.test/x", "file:///etc/passwd"):
+        with pytest.raises(updater.urllib.error.HTTPError):
+            handler.redirect_request(request, None, 302, "Found", {}, bad)
+
+
+def test_http_get_json_accepts_only_a_json_object(monkeypatch):
+    class Response:
+        status = 200
+
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, limit=None):
+            return self.body
+
+    seen = {}
+
+    class Opener:
+        def __init__(self, body):
+            self.body = body
+
+        def open(self, request, timeout=None):
+            seen["agent"] = request.get_header("User-agent")
+            return Response(self.body)
+
+    for body, ok in ((b'{"a": 1}', True), (b"[1, 2]", False), (b"not json", False)):
+        monkeypatch.setattr(updater.urllib.request, "build_opener", lambda *h, _b=body: Opener(_b))
+        if ok:
+            assert updater._http_get_json("https://api.github.com/x", user_agent="t") == {"a": 1}
+            assert seen["agent"] == "t"
+        else:
+            with pytest.raises(ValueError):
+                updater._http_get_json("https://api.github.com/x", user_agent="t")

@@ -161,8 +161,8 @@ accetto i Termini d'uso di Polymer"**, poi clicca **Continua**.
 
 L'interfaccia si apre sulla pagina **Panoramica**. A sinistra c'è il menu —
 **Panoramica**, **Preparazione**, **Nuova correzione**, **Attività**,
-**Risultati**, **Guida** — e in fondo **Impostazioni** (dove puoi cambiare lingua,
-tema, limiti CPU/RAM ed eseguire il **Test prestazioni di sistema** di ~3 secondi
+**Risultati**, **Guida** — e in fondo i pulsanti della lingua **ENG** / **ITA**,
+**Impostazioni** (tema, limiti CPU/RAM ed eseguire il **Test prestazioni di sistema** di ~3 secondi
 per sapere quanti core CPU usare) e **Chiudi Polymer**. Il pulsante
 rotondo in alto a destra cambia anche il tema (automatico / chiaro / scuro). La
 scheda **Stato di preparazione** della Panoramica dice cosa manca ancora (inclusi i controlli sulla RAM).

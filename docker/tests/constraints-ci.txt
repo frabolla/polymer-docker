@@ -1,0 +1,11 @@
+# Constraints (pip -c) for the versions used by the CI "test" and "e2e" jobs, so that a new release of one of
+# them cannot break (or change) a run by itself. Keep fastapi, uvicorn and
+# python-multipart in step with docker/Dockerfile.
+pytest==9.2.0
+numpy==2.5.5
+fastapi==0.141.1
+httpx==0.29.0
+python-multipart==0.0.32
+uvicorn==0.52.4
+playwright==1.66.1
+h5py==3.16.0

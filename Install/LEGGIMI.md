@@ -51,7 +51,8 @@ Script: [`install-macOS-Linux.sh`](install-macOS-Linux.sh)
 2. **Scaricano o aggiornano il repository**
    - Installano il progetto nella cartella `~/polymer-docker` (su Windows `%USERPROFILE%\polymer-docker`; personalizzabile con la variabile `POLYMER_INSTALL_DIR`).
    - Se `git` è installato usano `git clone`; altrimenti scaricano automaticamente lo `.zip` da GitHub e lo estraggono senza bisogno di altri programmi.
-   - Se `polymer-docker` esiste già, lo aggiornano con `git pull --ff-only` conservando intatta la cartella `data/`.
+   - Se `polymer-docker` esiste già ed è stato scaricato con `git`, lo aggiornano con `git pull --ff-only` conservando intatta la cartella `data/`. Una copia installata dallo `.zip` resta com'è: si aggiorna con il comando `update` del launcher.
+   - Prima di scaricare controllano lo spazio libero su disco (circa 8,5 GB per la prima installazione, 2 GB se c'è già; `POLYMER_IGNORE_REQS=1` salta il blocco).
 3. **Sbloccano i permessi di sicurezza del sistema**
    - Su Windows: eseguono `Unblock-File` sui file scaricati per evitare blocchi SmartScreen.
    - Su macOS: rimuovono la quarantena di Gatekeeper (`xattr`) e rendono eseguibili i launcher (`chmod +x`).

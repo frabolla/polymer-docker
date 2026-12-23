@@ -12,7 +12,9 @@ Usage:
 """
 from __future__ import annotations
 
+import functools
 import os
+from contextvars import ContextVar
 from pathlib import Path
 
 LANGUAGES = {"en": "English", "it": "Italiano"}
@@ -20,6 +22,7 @@ DEFAULT_LANG = "en"
 
 _LANG_FILE = Path(os.environ.get("HOME", "/data/config")) / ".polymer_lang"
 _current = DEFAULT_LANG
+_pinned: ContextVar[str | None] = ContextVar("polymer_lang", default=None)
 
 
 def load_saved_lang() -> str:
@@ -46,18 +49,32 @@ def save_lang(lang: str) -> bool:
     return True
 
 
+def one_language(fn):
+    """Run `fn` in the language current at its start, even if it is changed meanwhile."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        token = _pinned.set(get_lang())
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _pinned.reset(token)
+
+    return wrapper
+
+
 def set_lang(lang: str) -> None:
     global _current
     _current = lang if lang in LANGUAGES else DEFAULT_LANG
 
 
 def get_lang() -> str:
-    return _current
+    return _pinned.get() or _current
 
 
 def get_bundle(lang: str | None = None) -> dict[str, str]:
     """Return the full translation dictionary for `lang` (or the current language)."""
-    lg = lang if lang in LANGUAGES else _current
+    lg = lang if lang in LANGUAGES else get_lang()
     return {k: v.get(lg) or v["en"] for k, v in _STRINGS.items()}
 
 
@@ -66,7 +83,7 @@ def t(key: str, **fmt) -> str:
     entry = _STRINGS.get(key)
     if entry is None:
         return key
-    text = entry.get(_current) or entry.get("en") or key
+    text = entry.get(get_lang()) or entry.get("en") or key
     if fmt:
         try:
             return text.format(**fmt)
@@ -1610,6 +1627,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "File grande: può richiedere qualche minuto, poi il browser lo salva da solo.",
     },
     "results.download_envi": {"en": "Download ENVI (.zip)", "it": "Scarica ENVI (.zip)"},
+    "err.export_no_space": {
+        "en": "Not enough free space for this export: about {need} MB needed, {free} MB available.",
+        "it": "Spazio libero insufficiente per questa esportazione: servono circa {need} MB, disponibili {free} MB.",
+    },
     "results.export_geotiff": {"en": "Export GeoTIFF (all bands)", "it": "Esporta GeoTIFF (tutte le bande)"},
     "results.open_folder": {"en": "Open output folder", "it": "Apri cartella output"},
     "results.north_up": {"en": "North up", "it": "Nord in alto"},

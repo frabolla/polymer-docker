@@ -1,4 +1,5 @@
 """API and security tests for the FastAPI server."""
+import json
 from pathlib import Path
 import pytest
 
@@ -978,3 +979,85 @@ def test_output_companion_symlink_is_never_served(client, tmp_path):
     assert server._safe_companion(out / "scene.tif") is None
     resp = client.get("/api/outputs/scene.nc/geotiff?all_bands=true")
     assert b"TOPSECRET" not in resp.content
+
+
+def test_export_is_refused_when_it_cannot_fit(client, monkeypatch):
+    server.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    (server.OUTPUT_DIR / "big.nc").write_bytes(b"x")
+    monkeypatch.setattr(server.quicklook, "estimate_export_bytes", lambda *a: 10**12)
+    monkeypatch.setattr(server.status, "free_space_mb", lambda *a: 100.0)
+    for url in ("/api/outputs/big.nc/geotiff", "/api/outputs/big.nc/envi"):
+        resp = client.get(url)
+        assert resp.status_code == 507 and "MB" in resp.json()["detail"], url
+
+
+def test_open_tabs_share_one_status_reading(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(server.job_runner, "poll", lambda: calls.append(1))
+    server._invalidate_stream_snapshot()
+    server._collect_stream_snapshot(None)
+    server._collect_stream_snapshot(None)
+    assert len(calls) == 1
+    client.post("/api/jobs/cancel", json={})  # any change drops the shared copy
+    server._collect_stream_snapshot(None)
+    assert len(calls) == 2
+
+
+def test_upload_inputs_saves_the_file_and_lists_it(client):
+    resp = client.post("/api/inputs/upload", files=[("files", ("scene.nc", b"data"))])
+    assert resp.status_code == 200
+    assert (server.INPUT_DIR / "scene.nc").read_bytes() == b"data"
+    assert any("saved" in m for m in resp.json()["messages"])
+
+
+def test_job_stream_sends_the_queue_state(client, monkeypatch):
+    real = server._collect_stream_snapshot
+
+    def once(batch_id):
+        monkeypatch.setattr(server, "_shutting_down", True)  # ends the stream
+        return real(batch_id)
+
+    monkeypatch.setattr(server, "_collect_stream_snapshot", once)
+    resp = client.get("/api/jobs/stream")
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    event = json.loads(resp.text.split("data: ", 1)[1].split("\n", 1)[0])
+    assert "jobs" in event and "aux_job" in event
+    assert client.get("/api/jobs/stream?batch_id=../x").status_code == 400
+
+
+def test_job_log_route_returns_the_tail(client, monkeypatch):
+    monkeypatch.setattr(server.job_runner, "get_log", lambda run_id, tail: f"{run_id}:{tail}")
+    assert client.get("/api/jobs/abc/log?tail=20").json() == {"run_id": "abc", "log": "abc:20"}
+    assert client.get("/api/jobs/abc/log?tail=1").status_code == 422
+
+
+def test_credential_test_routes_report_the_verdict(client, monkeypatch):
+    monkeypatch.setattr(server.cred, "test_earthdata", lambda *a, **k: ("ok", "fine"))
+    monkeypatch.setattr(server.cred, "test_cds", lambda *a, **k: ("bad", "wrong key"))
+    nasa = client.post("/api/credentials/nasa/test", json={"mode": "password", "login": "u", "password": "p"})
+    assert nasa.json() == {"verdict": "ok", "message": "fine"}
+    cds = client.post("/api/credentials/cds/test", json={"key": "abc"})
+    assert cds.json()["verdict"] == "bad"
+    assert client.post("/api/credentials/nasa/test", json={"mode": "password"}).status_code == 400
+
+
+def test_auxdata_routes_drive_the_download(client, monkeypatch):
+    calls = []
+    for name in ("start", "cancel", "clear"):
+        monkeypatch.setattr(server.aux_job, name, lambda n=name: calls.append(n) or True)
+    for name in ("start", "cancel", "clear"):
+        assert client.post(f"/api/auxdata/{name}").status_code == 200
+    assert calls == ["start", "cancel", "clear"]
+
+
+def test_small_setting_routes(client, monkeypatch):
+    assert client.post("/api/setup/skip-creds").json()["ok"] is True
+    assert server.SKIP_CREDS_FLAG.exists()
+    assert client.post("/api/lang", json={"lang": "it"}).status_code == 200
+    assert client.post("/api/lang", json={"lang": "xx"}).status_code == 400
+    assert client.post("/api/jobs/settings", json={"max_workers": 2}).json()["max_workers"] == 2
+    assert client.get("/api/jobs/state").status_code == 200
+    assert "problems" in client.get("/api/auxdata/status").json()
+    chime = client.get("/api/chime.wav")
+    assert chime.status_code == 200 and chime.content[:4] == b"RIFF"
+    assert client.post("/api/jobs/rerun-failed/no-such-batch").status_code == 404

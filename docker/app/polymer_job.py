@@ -1070,6 +1070,16 @@ def build_level1(cfg: dict):
         if ascii_sensor == "MERIS":
             # level1_ascii defaults to dir_static / '/meris/smile/v2/' (absolute path bug)
             ascii_kw["dir_smile"] = str(dir_static / "meris" / "smile" / "v2")
+        if ascii_sensor not in ("MERIS", "OLCI"):
+            # Two upstream defects (hygeos/polymer issue 31, polymer/ stays as
+            # upstream): the default headers ask for F0/LAMBDA0 columns that these
+            # sensors never define, and DETECTOR is read but not loaded.
+            # Without F0, radiances cannot be converted: TOAR_xx are reflectances.
+            ascii_kw["TOAR"] = "reflectance"
+            from polymer.v4.level1_ascii import headers_default
+
+            ascii_kw["headers"] = {k: v for k, v in headers_default.items() if k not in ("F0", "LAMBDA0")}
+            ascii_kw["additional_headers"] = ["DETECTOR"]
         return Level1_ASCII(src, **ascii_kw)
 
     anc = build_ancillary(cfg.get("ancillary", "auto"))
@@ -1656,6 +1666,16 @@ def _preflight(cfg: dict) -> str | None:
                 "ASCII CSV input requires choosing sensor OLCI, MERIS, MODIS, "
                 "VIIRS, or SeaWiFS."
             )
+        try:
+            with src.open(encoding="utf-8-sig", errors="replace") as fh:
+                columns = {c.strip().strip('"') for c in fh.readline().split(";")}
+        except OSError:
+            columns = set()
+        if columns and "DETECTOR" not in columns:
+            return (
+                "The ASCII CSV file needs a DETECTOR column (';' separated; use 0 if unknown): "
+                "Polymer's CSV reader requires it."
+            )
 
     if kind == "ecmwft":
         if api == "v5":
@@ -1772,6 +1792,18 @@ def _preflight(cfg: dict) -> str | None:
         return f"Crop end line 'eline' ({eline}) must be greater than 'sline' ({sline}), or negative."
     if ecol >= 0 and ecol <= scol:
         return f"Crop end column 'ecol' ({ecol}) must be greater than 'scol' ({scol}), or negative."
+    res = str(cfg.get("resolution") or "60")
+    factor = {"20": 3, "10": 6}.get(res)
+    if api == "v4" and eff_sensor == "msi" and factor:
+        # The full grid is a multiple of the factor, so for an open end only
+        # the start (and a negative end) matters.
+        for start, end, names in ((sline, eline, "sline/eline"), (scol, ecol, "scol/ecol")):
+            size = (end if end >= 0 else end + 1) - start
+            if size % factor:
+                return (
+                    f"Sentinel-2 at {res} m: the cropped size ({names}) must be a "
+                    f"multiple of {factor} with Polymer API v4."
+                )
     if api == "v4" and _is_crop_active(l1_kw) and (
         src.suffix.lower() == ".csv" or _is_snap_netcdf_v4(src, eff_sensor, api)
     ):
@@ -1782,6 +1814,16 @@ def _preflight(cfg: dict) -> str | None:
 
     ext_mask = (cfg.get("external_mask_path") or "").strip()
     regions = cfg.get("custom_mask_regions") or []
+    if api == "v5" and eff_sensor == "pace_oci":
+        given = [
+            k for k in ("bands_corr", "bands_oc", "bands_rw")
+            if (cfg.get("polymer_kwargs") or {}).get(k) not in (None, "", [])
+        ]
+        if given and len(given) != 3:
+            return (
+                "For PACE OCI with Polymer v5, set the three band lists (bands_corr, "
+                "bands_oc, bands_rw) together, or none of them."
+            )
     if api == "v5" and (ext_mask or regions):
         return (
             "External mask files and rectangular mask regions are supported with "
@@ -1987,6 +2029,12 @@ def inspect_job_preflight(cfg: dict) -> dict:
         )
     if api == "v4" and src.suffix.lower() == ".csv":
         info.append("Input format: ASCII CSV (Level1_ASCII)")
+        if sensor in ("modis", "viirs", "seawifs"):
+            warnings.append(
+                "CSV columns TOAR_xx are read as top-of-atmosphere reflectances, "
+                "pi*L/(F0*cos(sun zenith)), already corrected for polarisation: "
+                "radiances would give wrong or empty results."
+            )
     elif _is_snap_netcdf_v4(src, sensor, api):
         info.append("Input format: SNAP NetCDF (Level1_NETCDF)")
 
@@ -2012,6 +2060,14 @@ def inspect_job_preflight(cfg: dict) -> dict:
             warnings.append("Polymer API v5 uses the DEM option rather than scalar 'altitude'.")
         elif sensor in ("prisma", "hico") or src.suffix.lower() == ".csv":
             warnings.append(f"The '{sensor}'/CSV reader ignores scalar 'altitude'.")
+
+    if api == "v5":
+        glint = str(pk_in.get("glint_precorrection", "")).strip().lower()
+        if glint in ("false", "0", "no"):
+            warnings.append("Polymer API v5 ignores 'glint_precorrection' (used by v4 only).")
+        reject = pk_in.get("BITMASK_REJECT")
+        if reject not in (None, "") and str(reject) != "1023":
+            warnings.append("Polymer API v5 ignores 'BITMASK_REJECT' (used by v4 only).")
 
     try:
         if int(pk_in.get("partial") or 0) > 0:
@@ -2408,6 +2464,16 @@ def _on_sigterm(_signum, _frame):
 
 
 def run(args) -> int:
+    watchdogs: list = []
+    try:
+        return _run(args, watchdogs)
+    finally:  # also on the early error returns
+        for stop in watchdogs:
+            if stop is not None:
+                stop.set()
+
+
+def _run(args, watchdogs: list) -> int:
     cfg = json.loads(Path(args.config).read_text())
 
     pk = dict(cfg.get("polymer_kwargs") or {})
@@ -2434,7 +2500,7 @@ def run(args) -> int:
     os.environ.setdefault("OMP_NUM_THREADS", threads)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", threads)
     os.environ.setdefault("MKL_NUM_THREADS", threads)
-    ram_stop_ev = _start_ram_watchdog(cfg.get("max_ram_gb"), args.result, args.run_id)
+    watchdogs.append(_start_ram_watchdog(cfg.get("max_ram_gb"), args.result, args.run_id))
 
     api = resolve_api(cfg)
     resolved = effective_v4_sensor(cfg)
@@ -2557,8 +2623,6 @@ def run(args) -> int:
 
     olci_pp = _maybe_postprocess_olci(cfg, out)
     envi_out = _maybe_export_envi(cfg, out)
-    if ram_stop_ev is not None:
-        ram_stop_ev.set()
     print(f"[polymer_job] COMPLETED -> {out}", flush=True)
     _write_result(args.result, args.run_id, 0, out, "", envi=envi_out, postprocess_olci=olci_pp)
     return 0

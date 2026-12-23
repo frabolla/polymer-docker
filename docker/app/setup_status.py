@@ -32,7 +32,6 @@ AUXDATA_REQUIRED: list[tuple[str, int]] = [
     ("common/k_oz.csv", 200),
 ]
 
-AUXDATA_SENTINEL = AUXDATA_DIR / "generic" / "LUT.hdf"
 
 # System requirement thresholds (MB = MiB). Using 7400 MiB for the "8 GB" tier
 # accounts for hypervisor/kernel reservations on 8 GB hosts & Docker VMs (~7.6-8.0 GiB).
@@ -105,10 +104,6 @@ def verify_auxdata() -> tuple[bool, list[str]]:
     return (not problems), problems
 
 
-def auxdata_present() -> bool:
-    return verify_auxdata()[0]
-
-
 def auxdata_size_mb() -> float:
     """
     Total size of the auxdata folder, in MB.
@@ -162,10 +157,6 @@ def list_input_products() -> list[str]:
                 if g.is_dir() and not g.name.startswith("."):
                     out.append(f"{p.name}/GRANULE/{g.name}")
     return out
-
-
-def overall_ready() -> bool:
-    return cython_modules_ok() and auxdata_present()
 
 
 def free_space_mb(path: str | Path = "/data") -> float:

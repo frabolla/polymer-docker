@@ -277,27 +277,33 @@ def test_v4_synthetic_ascii_all_sensors(tmp_path: Path, sensor: str):
         "90.0",
     ] + [f"{float(v):.6f}" for v in rtoa_vals]
 
-    if sensor in ("OLCI", "MERIS"):
+    if sensor not in ("OLCI", "MERIS"):
+        # Polymer's CSV reader needs a detector column for every sensor.
+        cols += ["DETECTOR"]
+        row += ["0"]
+    else:
         cols += ["DETECTOR"] + [f"F0_{i+1:02d}" for i in range(len(bands))] + [f"LAMBDA0_{i+1:02d}" for i in range(len(bands))]
         row += ["0"] + ["1800.0" for _ in bands] + [f"{float(b):.1f}" for b in bands]
 
     csv_path = tmp_path / f"synthetic_{sensor}.csv"
     csv_path.write_text(";".join(cols) + "\n" + ";".join(row) + "\n", encoding="utf-8")
 
-    exclude = {"LAMBDA0", "DETECTOR_INDEX"} if sensor not in ("OLCI", "MERIS") else set()
-    if sensor not in ("OLCI", "MERIS"):
-        exclude.add("F0")
-    headers = {k: v for k, v in headers_default.items() if k not in exclude}
+    headers = dict(headers_default)
     headers["TOA"] = lambda i, b: f"Rtoa_{b}"
 
     try:
-        l1 = Level1_ASCII(
-            str(csv_path),
-            sensor=sensor,
-            TOAR="reflectance",
-            headers=headers,
-            verbose=False,
-        )
+        if sensor in ("OLCI", "MERIS"):
+            l1 = Level1_ASCII(str(csv_path), sensor=sensor, TOAR="reflectance", headers=headers, verbose=False)
+        else:
+            # Through the app, which works around the upstream reader's defects.
+            # The app expects the default column names.
+            default_names = [f"TOAR_{i+1:02d}" for i in range(len(bands))]
+            cols = cols[:10] + default_names + ["DETECTOR"]
+            row = row[:10] + row[10:10 + len(bands)] + ["0"]
+            csv_path.write_text(";".join(cols) + "\n" + ";".join(row) + "\n", encoding="utf-8")
+            import polymer_job
+
+            l1 = polymer_job.build_level1({"input": str(csv_path), "sensor": sensor})
         l2 = Level2_NETCDF(outdir=str(tmp_path), overwrite=True)
         res = run_atm_corr(l1, l2, multiprocessing=0, verbose=False)
     except NameError as exc:

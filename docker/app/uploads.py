@@ -9,7 +9,6 @@ never reside in RAM.
 """
 from __future__ import annotations
 
-import io
 import secrets
 import shutil
 import tempfile
@@ -160,18 +159,3 @@ def save_upload_stream(filename: str, stream: BinaryIO) -> str:
         f"ignored {name}: use a .zip for folder products, or one of "
         + ", ".join(sorted(SINGLE_FILE_EXT))
     )
-
-
-def save_uploads(uploaded_files) -> list[str]:
-    """Persist uploaded file objects (supporting `.file` stream or `.getbuffer()`)."""
-    INPUT_DIR.mkdir(parents=True, exist_ok=True)
-    messages: list[str] = []
-
-    for uf in uploaded_files or []:
-        raw_name = getattr(uf, "filename", None) or getattr(uf, "name", "")
-        if hasattr(uf, "file") and uf.file is not None:
-            messages.append(save_upload_stream(raw_name, uf.file))
-            continue
-        messages.append(save_upload_stream(raw_name, io.BytesIO(uf.getbuffer())))
-
-    return messages

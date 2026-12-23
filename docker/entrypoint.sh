@@ -3,6 +3,20 @@
 # the lightweight Polymer web interface (FastAPI + Uvicorn).
 set -euo pipefail
 
+# "--exec <command...>": prepare folders, DNS and user exactly as for the web
+# interface, then run one command (used by the launcher's "cli"). The setup
+# messages go to stderr so that the command's own output stays clean.
+EXEC_MODE=0
+if [ "${1:-}" = "--exec" ]; then
+    shift
+    EXEC_MODE=1
+    exec 3>&1 1>&2
+fi
+
+# Plain Python of the environment, for the small start-up helpers: activating the
+# environment each time (micromamba run) would slow the start down.
+PY="${MAMBA_ROOT_PREFIX:-/opt/conda}/envs/polymer/bin/python"
+
 echo "==> Preparing data folders in /data ..."
 # METEO holds NASA GEOS-5 files (Ancillary_NASA); ERA5 holds Copernicus files
 # (Ancillary_ERA5); gsw holds Global Surface Water tiles.
@@ -33,7 +47,7 @@ export HOME=/data/config
 mkdir -p /etc/polymer-secrets || true
 chmod 700 /etc/polymer-secrets 2>/dev/null || true
 if [ ! -f /etc/polymer-secrets/cred.key ]; then
-    micromamba run -n polymer python -c "import os, secrets; fd=os.open('/etc/polymer-secrets/cred.key', os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600); os.write(fd, secrets.token_hex(32).encode()); os.close(fd)" 2>/dev/null || true
+    "$PY" -c "import os, secrets; fd=os.open('/etc/polymer-secrets/cred.key', os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600); os.write(fd, secrets.token_hex(32).encode()); os.close(fd)" 2>/dev/null || true
 fi
 chmod 600 /etc/polymer-secrets/cred.key 2>/dev/null || true
 
@@ -48,7 +62,7 @@ for f in .earthdata.enc .netrc .cdsapirc; do
 done
 
 # Make sure the Cython modules were compiled into the image.
-if ! micromamba run -n polymer python -c "import polymer.polymer_main" 2>/dev/null; then
+if [ "$EXEC_MODE" = "0" ] && ! "$PY" -c "import polymer.polymer_main" 2>/dev/null; then
     echo "ERROR: Polymer's compiled modules are not available." >&2
     echo "       Rebuild the image with:  docker compose build --no-cache" >&2
     exit 1
@@ -92,7 +106,7 @@ configure_dns() {
     if [ -n "${POLYMER_DNS:-}" ]; then
         dns_list="$(printf '%s' "$POLYMER_DNS" | tr ',' ' ')"
     else
-        dns_list="$(micromamba run -n polymer python -c '
+        dns_list="$("$PY" -c '
 import socket, threading
 ok = []
 def probe():
@@ -175,6 +189,11 @@ if [ "$(id -u)" = "0" ] && [ -n "${POLYMER_UID:-}" ] && [ "${POLYMER_UID}" != "0
             echo "==> Running as host user $uid:$gid"
             ;;
     esac
+fi
+
+if [ "$EXEC_MODE" = "1" ]; then
+    exec 1>&3 3>&-
+    exec "${RUN_AS[@]}" "$@"
 fi
 
 cd /app

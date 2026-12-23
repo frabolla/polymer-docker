@@ -20,6 +20,7 @@ import os
 import platform
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,7 @@ MIN_MARGINAL_GAIN = 0.15
 DEFAULT_IO_SIZE_MB = 16
 
 _BENCH_LOCK = threading.Lock()
+_JOB_GATE = threading.Lock()  # queuing a job and starting a benchmark exclude each other
 # A worker killed by the kernel would otherwise leave the pool waiting forever.
 _POOL_TIMEOUT_S = 120.0
 _BLAS_THREAD_VARS = (
@@ -489,6 +491,15 @@ def get_cached() -> dict | None:
     return _with_staleness(data)
 
 
+@contextmanager
+def blocking_benchmark():
+    """Hold back the benchmark while a job is queued; refuse if it is running."""
+    with _JOB_GATE:
+        if is_running():
+            raise BenchmarkBusyError("Benchmark already in progress")
+        yield
+
+
 def run_benchmark(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, Any]:
     """
     Execute the full 4-phase performance benchmark inside the container, compute
@@ -499,7 +510,9 @@ def run_benchmark(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, Any]:
     if not _BENCH_LOCK.acquire(blocking=False):
         raise BenchmarkBusyError("Benchmark already in progress")
     try:
-        if job_runner.has_active_jobs():
+        with _JOB_GATE:  # wait for a job that is being queued right now
+            active = job_runner.has_active_jobs()
+        if active:
             raise BenchmarkBusyError(
                 "Cannot run performance benchmark while Polymer jobs are active or queued"
             )

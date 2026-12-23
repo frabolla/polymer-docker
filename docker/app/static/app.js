@@ -999,7 +999,7 @@
     if (slots > 1 && f.balanceCores) {
       const perJob = Math.floor(capCores / slots);
       const balanced = perJob <= 1 ? 0 : perJob;
-      if (reqMp < 0 || reqMp > Math.max(1, perJob)) effMp = balanced;
+      if (reqMp < 0 || reqMp > Math.max(1, perJob) || (perJob <= 1 && reqMp === 1)) effMp = balanced;
     }
 
     const targets = selected.length ? selected : ["__preview__"];

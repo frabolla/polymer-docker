@@ -57,11 +57,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - run: pip install pytest numpy fastapi httpx python-multipart
+      - run: pip install -c docker/tests/constraints-ci.txt pytest numpy fastapi httpx python-multipart
       - run: node --check docker/app/static/app.js
       # test_ui_e2e.py skips itself here (no Playwright): it runs in the e2e job.
       - run: pytest docker/tests -q
@@ -69,7 +69,7 @@ jobs:
       # polymer.main.read_level1 can dispatch (hygeos-core product-name
       # patterns) and the PRISMA crop orientation read from HDF5 (h5py).
       # Keep the hygeos-core version in step with the Dockerfile.
-      - run: pip install "hygeos-core==2.0.2" h5py
+      - run: pip install -c docker/tests/constraints-ci.txt "hygeos-core==2.0.2" h5py
       - run: pytest docker/tests/test_prisma_v5.py -q
 
   # Drives the real web UI in headless Chromium against the FastAPI app with
@@ -78,11 +78,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - run: pip install pytest numpy fastapi httpx python-multipart uvicorn playwright
+      - run: pip install -c docker/tests/constraints-ci.txt pytest numpy fastapi httpx python-multipart uvicorn playwright
       - run: python -m playwright install --with-deps chromium
       - run: pytest docker/tests/test_ui_e2e.py -v
 
@@ -99,13 +99,13 @@ jobs:
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build image (${{ matrix.platform }}, no push)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: docker/Dockerfile
@@ -131,7 +131,8 @@ jobs:
 
       # Quicklook, export and reader tests need numpy/xarray/netCDF4/GDAL: they
       # skip themselves in the "test" job, so they run here inside the image.
-      # The synthetic-scene processing tests still skip: they need the Polymer
+      # The synthetic-scene processing tests still skip: /src holds the sources
+      # of polymer/, not the compiled modules, and those tests also need the
       # auxiliary tables (LUT.hdf), which are downloaded by the user only.
       - name: Scientific tests inside the image
         timeout-minutes: 15

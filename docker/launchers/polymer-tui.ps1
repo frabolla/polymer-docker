@@ -18,7 +18,8 @@ Usage:
   start-polymer-Windows.bat / .\start-polymer-Windows.ps1 about      Show fork notice, credits & licence info
   start-polymer-Windows.bat / .\start-polymer-Windows.ps1 help       Show help
 #>
-$CliArgs = @($args | ForEach-Object { [string]$_ })
+# PowerShell turns "1,2,3" into an array: put the commas back.
+$CliArgs = @($args | ForEach-Object { if ($_ -is [System.Array]) { $_ -join "," } else { [string]$_ } })
 
 $ErrorActionPreference = "Continue"
 
@@ -39,7 +40,7 @@ function Get-ConfiguredPort {
             }
         }
     }
-    if ($p -match '^\d+$') {
+    if ($p -match '^\d{1,5}$') {
         $num = [int]$p
         if ($num -ge 1024 -and $num -le 65535) { return $num }
     }
@@ -68,6 +69,7 @@ $Script:RebuildModeArg = "always"
 $Script:SubCliArgs = @()
 $Script:LastCliExitCode = 0
 $Script:WebShutdownTriggered = $false
+$Script:UnknownOption = ""
 for ($i = 0; $i -lt $CliArgs.Count; $i++) {
     $tok = [string]$CliArgs[$i]
     $low = $tok.ToLower()
@@ -83,6 +85,8 @@ for ($i = 0; $i -lt $CliArgs.Count; $i++) {
         }
     } elseif ($low -eq "--no-cache" -and ($Command.ToLower() -eq "rebuild" -or $Command.ToLower() -eq "--rebuild")) {
         $Script:RebuildModeArg = "nocache"
+    } elseif (-not $Script:UnknownOption) {
+        $Script:UnknownOption = $tok
     }
 }
 
@@ -173,8 +177,14 @@ function Hide-Cursor {
     }
 }
 
+# False in PowerShell ISE and similar hosts, where reading single keys fails.
+function Test-InteractiveConsole {
+    if ($Host.Name -eq "Windows PowerShell ISE Host") { return $false }
+    try { $null = [Console]::KeyAvailable; return $true } catch { return $false }
+}
+
 function Pause-Prompt {
-    if (-not [Console]::IsInputRedirected) {
+    if ((Test-InteractiveConsole) -and -not [Console]::IsInputRedirected) {
         Write-Host ""
         Write-Host "$C_DIM$(Msg 'Press any key to continue...' 'Premi un tasto per continuare...')$C_RESET" -NoNewline
         $null = [Console]::ReadKey($true)
@@ -1078,6 +1088,9 @@ function Get-RebuildMode {
 }
 
 function Get-HostRamMb {
+    if ("$($env:POLYMER_HOST_RAM_MB)" -match '^[1-9]\d{0,8}$') {
+        return [int]$env:POLYMER_HOST_RAM_MB
+    }
     try {
         $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
         if ($cs -and $cs.TotalPhysicalMemory -gt 0) {
@@ -1583,6 +1596,10 @@ function Start-UpdatedLauncher {
 function Invoke-GitUpdate {
     param([string]$Tag)
     $dirty = (& git -C $RepoRoot status --porcelain --untracked-files=no 2>$null)
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "${C_RED}x $(Msg "git cannot read $RepoRoot; update not started." "git non riesce a leggere $RepoRoot; aggiornamento non avviato.")${C_RESET}"
+        return $false
+    }
     if ($dirty) {
         Write-Host "${C_RED}x $(Msg "Local tracked changes found in $RepoRoot. Commit or stash them before updating." "Trovate modifiche locali ai file tracciati in $RepoRoot. Esegui commit o stash prima di aggiornare.")${C_RESET}"
         return $false
@@ -2150,18 +2167,30 @@ function Test-ValidFolderPath {
 
 function Pick-FolderDialog {
     param([string]$Description)
+    # The folder window needs a single-threaded apartment; without it, type the path.
+    if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {
+        return $null
+    }
+    $owner = $null
+    $dlg = $null
     try {
         Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        # An always-on-top owner keeps the window from opening behind the others.
+        $owner = New-Object System.Windows.Forms.Form
+        $owner.TopMost = $true
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
         $dlg.Description = $Description
         $dlg.ShowNewFolderButton = $true
-        $res = $dlg.ShowDialog()
+        $res = $dlg.ShowDialog($owner)
         if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
             return $dlg.SelectedPath.TrimEnd("\")
         }
         return ""
     } catch {
         return $null
+    } finally {
+        if ($dlg) { $dlg.Dispose() }
+        if ($owner) { $owner.Dispose() }
     }
 }
 
@@ -2295,6 +2324,11 @@ function Resolve-ContainerPath {
         return $null
     }
 
+    if ($norm -match '^[A-Za-z]:[^/]') {
+        [Console]::Error.WriteLine((Msg "Give the full path (C:\folder\file), not '$RawPath'." "Indica il percorso completo (C:\cartella\file), non '$RawPath'."))
+        return $null
+    }
+
     while ($norm.Length -gt 1 -and $norm.EndsWith("/")) {
         $norm = $norm.Substring(0, $norm.Length - 1)
     }
@@ -2313,39 +2347,31 @@ function Resolve-ContainerPath {
     $hostDirs = Resolve-HostDirs
     $repoNorm = $RepoRoot.Replace("\", "/").TrimEnd("/")
 
-    $rel = Strip-PathPrefix $norm $hostDirs.Input
-    if ($null -ne $rel) {
-        if ($rel) { return "/data/input/$rel" }
-        return "/data/input"
+    # Folders can be nested (output inside input): the most specific one wins.
+    $candidates = @(
+        @{ Role = "input"; Prefix = $hostDirs.Input },
+        @{ Role = "output"; Prefix = $hostDirs.Output }
+    )
+    foreach ($sub in @("input", "output", "auxdata", "ancillary", "config")) {
+        $candidates += @{ Role = $sub; Prefix = "$repoNorm/data/$sub" }
+        $candidates += @{ Role = $sub; Prefix = "data/$sub" }
     }
-    $rel = Strip-PathPrefix $norm $hostDirs.Output
-    if ($null -ne $rel) {
-        if ($rel) { return "/data/output/$rel" }
-        return "/data/output"
-    }
-
-    foreach ($p in @("$repoNorm/data/input", "data/input")) {
-        $rel = Strip-PathPrefix $norm $p
-        if ($null -ne $rel) {
-            if ($rel) { return "/data/input/$rel" }
-            return "/data/input"
+    $bestRole = ""
+    $bestRel = ""
+    $bestLen = 0
+    foreach ($c in $candidates) {
+        $rel = Strip-PathPrefix $norm $c.Prefix
+        if ($null -eq $rel) { continue }
+        $len = $c.Prefix.Length
+        if ($len -gt $bestLen -or ($len -eq $bestLen -and $c.Role -eq $Role)) {
+            $bestRole = $c.Role
+            $bestRel = $rel
+            $bestLen = $len
         }
     }
-    foreach ($p in @("$repoNorm/data/output", "data/output")) {
-        $rel = Strip-PathPrefix $norm $p
-        if ($null -ne $rel) {
-            if ($rel) { return "/data/output/$rel" }
-            return "/data/output"
-        }
-    }
-    foreach ($sub in @("auxdata", "ancillary", "config")) {
-        foreach ($p in @("$repoNorm/data/$sub", "data/$sub")) {
-            $rel = Strip-PathPrefix $norm $p
-            if ($null -ne $rel) {
-                if ($rel) { return "/data/$sub/$rel" }
-                return "/data/$sub"
-            }
-        }
+    if ($bestRole) {
+        if ($bestRel) { return "/data/$bestRole/$bestRel" }
+        return "/data/$bestRole"
     }
 
     if ($norm.StartsWith("/") -or $norm -match '^[A-Za-z]:($|/)') {
@@ -3044,7 +3070,7 @@ function Invoke-CliWizardPolymer {
         $Script:TuiCliMsgKind = "info"
         return
     }
-    if ($products.Count -gt 0 -and $rawIn -match '^\d+$') {
+    if ($products.Count -gt 0 -and $rawIn -match '^\d{1,9}$') {
         $num = [int]$rawIn
         if ($num -ge 1 -and $num -le $products.Count) {
             $rawIn = $products[$num - 1]
@@ -3120,7 +3146,7 @@ function Invoke-CliWizardPolymerV4 {
         $Script:TuiCliMsgKind = "info"
         return
     }
-    if ($products.Count -gt 0 -and $rawIn -match '^\d+$') {
+    if ($products.Count -gt 0 -and $rawIn -match '^\d{1,9}$') {
         $num = [int]$rawIn
         if ($num -ge 1 -and $num -le $products.Count) {
             $rawIn = $products[$num - 1]
@@ -3284,7 +3310,7 @@ function Select-CliOutputNcFile {
         $Script:TuiCliMsgKind = "info"
         return $null
     }
-    if ($ncFiles.Count -gt 0 -and $rawFile -match '^\d+$') {
+    if ($ncFiles.Count -gt 0 -and $rawFile -match '^\d{1,9}$') {
         $num = [int]$rawFile
         if ($num -ge 1 -and $num -le $ncFiles.Count) {
             $rawFile = $ncFiles[$num - 1]
@@ -3432,6 +3458,10 @@ function Invoke-CliTuiAction {
 }
 
 function Do-CliTui {
+    if (-not (Test-InteractiveConsole)) {
+        Write-Host (Msg "The CLI menu needs a normal PowerShell or Command Prompt window." "Il menu CLI richiede una normale finestra di PowerShell o del Prompt dei comandi.")
+        return
+    }
     $selected = 0
     $count = 9
     $needDraw = $true
@@ -3734,7 +3764,8 @@ function Invoke-WebOpenFolder {
 }
 
 function Do-Tui {
-    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+    if (-not (Test-InteractiveConsole) -or [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+        Write-Host (Msg "No interactive console: starting Polymer directly. For the menu, use a normal PowerShell or Command Prompt window." "Nessuna console interattiva: avvio direttamente Polymer. Per il menu usa una normale finestra di PowerShell o del Prompt dei comandi.")
         $null = Do-Start "auto"
         return
     }
@@ -3854,6 +3885,12 @@ function Do-Tui {
 }
 
 # ------------------------------------------------------------------ Dispatch
+if ($Script:UnknownOption) {
+    Write-Host "${C_RED}$(Msg 'Unknown option:' 'Opzione sconosciuta:')${C_RESET} $($Script:UnknownOption)"
+    Write-Host ""
+    Show-Help
+    exit 1
+}
 switch ($Command.ToLower()) {
     ""        { Do-Tui }
     "tui"     { Do-Tui }

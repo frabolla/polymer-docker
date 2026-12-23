@@ -17,8 +17,15 @@ if not defined PS_EXE (
   exit /b 1
 )
 
+REM The launcher switches the console to UTF-8: remember the code page to restore it.
+set "OLDCP="
+for /f "tokens=2 delims=:" %%C in ('%SystemRoot%\System32\chcp.com 2^>nul') do set "OLDCP=%%C"
+if defined OLDCP set "OLDCP=%OLDCP: =%"
+if defined OLDCP set "OLDCP=%OLDCP:.=%"
+
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0polymer-tui.ps1" %*
 set "RC=%ERRORLEVEL%"
+if defined OLDCP "%SystemRoot%\System32\chcp.com" %OLDCP% >nul 2>&1
 if %RC% neq 0 (
   if defined NOARGS (
     echo.

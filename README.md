@@ -91,9 +91,10 @@ the first time), and opens the interface at **<http://localhost:8501>**
 4. The browser opens at **<http://localhost:8501>**. Accept the **Terms of
    use** once; the interface then opens on the **Overview** page, which shows
    the three-step flow (*Prepare → Correct → Review*) and what is still missing.
-   Language (**English** / **Italiano**, with flags), theme (auto / light / dark),
-   CPU/RAM limits, and the built-in **System performance test & core advisor** can be used at any time from **Settings** (bottom-left;
-   the top-bar icon also cycles the theme).
+   The language is switched with the **ENG** / **ITA** buttons at the bottom of the
+   left menu, just above **Settings**. Theme (auto / light / dark), CPU/RAM limits,
+   and the built-in **System performance test & core advisor** are in **Settings**
+   (the top-bar icon also cycles the theme).
 5. **Setup** page (once): **Download auxiliary data** (~1 GB) and save a
    **NASA Earthdata** or **Copernicus CDS** account so Polymer can fetch weather
    data (built-in climatologies cover most sensors, but **not PRISMA**). The

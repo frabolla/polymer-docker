@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -55,16 +55,47 @@ jobs:
           notes=".github/release-notes/$TAG.md"
           [ -f "$notes" ] || { echo "::error::missing $notes"; exit 1; }
 
-          # Upstream Polymer tags (v4.x, v5.x) are not releases of this fork.
-          prev_tag="$(git describe --tags --abbrev=0 --first-parent --match 'v[0-9]*' \
-            --exclude 'v4.*' --exclude 'v5.*' "${GITHUB_SHA}^" 2>/dev/null || true)"
-          rebuild_tier="full"
-          if [ -n "$prev_tag" ]; then
-            if ! git diff --name-only "$prev_tag" "$GITHUB_SHA" | grep -qE '^(docker/Dockerfile|docker/environment\.amd64\.yml|docker/environment\.arm64\.yml|docker/conda-lock/|polymer/|meson\.build|makefile|pyproject\.toml|tools/)'; then
-              rebuild_tier="fast"
-            fi
-          fi
-          printf '{"version":"%s","tag":"%s","rebuild_tier":"%s"}\n' "$VER" "$TAG" "$rebuild_tier" > update-manifest.json
+          # rebuild_tier: compared with the previous release of this fork.
+          # last_full_rebuild_version: the newest release that needs a full image
+          # rebuild, for people who skip some. Upstream Polymer tags (v4.x, v5.x)
+          # are not releases of this fork.
+          python3 - "$TAG" "$GITHUB_SHA" > update-manifest.json <<'PY'
+          import json, re, subprocess, sys
+
+          tag, sha = sys.argv[1], sys.argv[2]
+          full = re.compile(
+              r"^(docker/Dockerfile$|docker/environment\.(amd64|arm64)\.yml$|docker/conda-lock/"
+              r"|polymer/|meson\.build$|makefile$|pyproject\.toml$|tools/)"
+          )
+
+          def git(*args):
+              out = subprocess.run(["git", *args], capture_output=True, text=True, check=True)
+              return out.stdout.splitlines()
+
+          def key(name):
+              return tuple(int(x) for x in name[1:].split("."))
+
+          older = sorted(
+              (
+                  t for t in git("tag", "--list", "v*", "--merged", sha)
+                  if re.fullmatch(r"v\d+\.\d+\.\d+", t) and key(t)[0] not in (4, 5) and key(t) < key(tag)
+              ),
+              key=key,
+          )
+          names, refs = older + [tag], older + [sha]
+
+          def needs_full(i):
+              return any(full.match(f) for f in git("diff", "--name-only", refs[i - 1], refs[i]))
+
+          last = len(refs) - 1
+          tier = "full" if last == 0 or needs_full(last) else "fast"
+          last_full = next((names[i] for i in range(last, 0, -1) if needs_full(i)), names[0])
+          print(json.dumps({
+              "version": tag[1:], "tag": tag, "rebuild_tier": tier,
+              "last_full_rebuild_version": last_full[1:],
+          }))
+          PY
+          cat update-manifest.json
 
           gh release create "$TAG" \
             --target "$GITHUB_SHA" \

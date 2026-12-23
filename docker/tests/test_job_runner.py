@@ -487,3 +487,19 @@ def test_job_that_cannot_start_does_not_block_the_queue(runner, monkeypatch):
     runner.enqueue([_cfg("A"), _cfg("B")], mode="serial")
     assert runner.state()["active"][0]["input"] == "/data/input/B"
     assert "no space left" in runner.read_history()[0]["error"]
+
+
+def test_v5_progress_comes_from_the_write_stage(tmp_path):
+    log = tmp_path / "job.log"
+    log.write_text(
+        "[polymer_job] BLOCKS_TOTAL unknown\nDownloading ERA5 meteo data\n", encoding="utf-8"
+    )
+    cur = {"run_id": "r1", "log": str(log), "cfg": {"input": "x", "sensor": "auto", "sensor_detected": "olci"},
+           "started_ts": 0}
+    view = job_runner._format_active(cur)
+    assert view["phase"] == "meteo" and view["sensor"] == "olci"
+
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write("(i) 15:51:58 Writing:/data/output/x.nc\n\r[####      ] | 10% Completed | 1.0s\r[########  ] | 42% Completed | 2.0s")
+    view = job_runner._format_active(cur)
+    assert view["phase"] == "processing" and view["progress_pct"] == 42.0

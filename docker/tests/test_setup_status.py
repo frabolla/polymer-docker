@@ -8,7 +8,6 @@ import setup_status as status
 @pytest.fixture
 def aux(tmp_path, monkeypatch):
     monkeypatch.setattr(status, "AUXDATA_DIR", tmp_path)
-    monkeypatch.setattr(status, "AUXDATA_SENTINEL", tmp_path / "generic" / "LUT.hdf")
     for rel, min_size in status.AUXDATA_REQUIRED:
         p = tmp_path / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -19,7 +18,7 @@ def aux(tmp_path, monkeypatch):
 def test_verify_ok_when_all_present(aux):
     ok, problems = status.verify_auxdata()
     assert ok and problems == []
-    assert status.auxdata_present()
+    assert status.verify_auxdata()[0]
 
 
 def test_verify_reports_missing(aux):

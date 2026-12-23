@@ -100,3 +100,39 @@ def test_translate_formats_and_falls_back():
     i18n.set_lang("en")
     assert i18n.t("sidebar.version", v="9") == "Version 9"
     assert i18n.t("does.not.exist") == "does.not.exist"
+
+
+def test_one_language_is_kept_for_a_whole_rendering():
+    import i18n
+
+    before = i18n.get_lang()
+    try:
+        i18n.set_lang("en")
+
+        @i18n.one_language
+        def render():
+            i18n.set_lang("it")  # changed by another request meanwhile
+            return i18n.get_lang()
+
+        assert render() == "en"
+        assert i18n.get_lang() == "it"
+    finally:
+        i18n.set_lang(before)
+
+
+def test_keys_built_from_lists_in_the_code_are_defined():
+    """history.col.*, the v4 fallback reasons and the benchmark notes are built at run time."""
+    keys = set(i18n._STRINGS)
+    src = (APP / "static" / "app.js").read_text()
+    cols = re.findall(r'"(\w+)"', re.search(r"const cols = \[(.*?)\];", src).group(1))
+    body = src[src.index("function v4OnlyReason"):src.index("function hasV4OnlyOption")]
+    reasons = set(re.findall(r'return "(\w+)";', body))
+    notes = re.findall(r'"code": "(\w+)"', (APP / "benchmark.py").read_text())
+    assert cols and reasons and notes
+    wanted = (
+        [f"history.col.{c}" for c in cols]
+        + [f"process.v4_reason.{r}" for r in reasons]
+        + [f"ui.bench.note_{n}" for n in notes]
+    )
+    missing = [k for k in wanted if k not in keys]
+    assert not missing, f"missing dynamic keys: {missing}"

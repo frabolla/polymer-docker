@@ -17,8 +17,10 @@ import os
 import re
 import signal
 import stat as _stat
+import threading
+import time
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,7 @@ import updater
 import uploads
 from polymer_job import (
     detect_sensor_label,
+    effective_v4_sensor,
     estimate_batch_disk_mb,
     estimate_batch_ram_mb,
     inspect_job_preflight,
@@ -66,6 +69,8 @@ _MASK_EXTS = {".nc", ".hdf", ".h5", ".tif", ".tiff", ".npy"}
 
 _HOST_RE = re.compile(r"(localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?")
 _PROFILE_MAX_BYTES = 64 * 1024
+_EXPORT_MARGIN_MB = 64
+_SNAPSHOT_TTL_S = 1.2
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -151,6 +156,8 @@ async def _localhost_guard(request: Request, call_next):
                 return JSONResponse({"detail": "Forbidden referer"}, status_code=403)
 
     response = await call_next(request)
+    if mutating:  # the open tabs must see the effect of this request at once
+        _invalidate_stream_snapshot()
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "same-origin")
@@ -439,9 +446,12 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     )
     fmt_val = "netcdf4" if eff_api == "v5" else raw_fmt
 
+    detected = effective_v4_sensor({"input": input_path, "sensor": sensor_val})
+
     return {
         "input": input_path,
         "sensor": sensor_val,
+        "sensor_detected": detected,
         "api": api_val,
         "output_dir": str(OUTPUT_DIR),
         "output_name": clean_output_name,
@@ -942,7 +952,7 @@ def remove_cds():
 async def test_cds(req: CdsCredReq):
     if cred.invalid_credential_chars(req.key.strip()):
         raise HTTPException(status_code=400, detail="config.cred_invalid_chars")
-    key = req.key.strip() or cred.read_cds().get("key", "")
+    key = req.key.strip() or (await asyncio.to_thread(cred.read_cds)).get("key", "")
     if not key:
         raise HTTPException(status_code=400, detail="config.cds_need_key")
     verdict, msg = await asyncio.to_thread(cred.test_cds, key)
@@ -1042,9 +1052,9 @@ async def open_host_folder(req: OpenFolderReq):
     if req.sub.strip():
         if req.kind == "config":
             raise HTTPException(status_code=400, detail="Invalid folder path")
-        _, _, rel_clean = _resolve_browse_dir(req.kind, req.sub)
+        _, _, rel_clean = await asyncio.to_thread(_resolve_browse_dir, req.kind, req.sub)
 
-    host_path = _format_host_folder_path(req.kind, rel_clean)
+    host_path = await asyncio.to_thread(_format_host_folder_path, req.kind, rel_clean)
     req_id = _uuid.uuid4().hex[:12]
     req_path = _open_folder_req_path()
     ack_path = _open_folder_ack_path()
@@ -1057,12 +1067,15 @@ async def open_host_folder(req: OpenFolderReq):
         }
     )
 
-    async with _get_open_folder_lock():
+    def _write_request() -> None:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         ack_path.unlink(missing_ok=True)
         tmp_path = req_path.with_name(req_path.name + ".tmp")
         tmp_path.write_text(payload, encoding="utf-8")
         tmp_path.replace(req_path)
+
+    async with _get_open_folder_lock():
+        await asyncio.to_thread(_write_request)
 
         deadline = asyncio.get_running_loop().time() + _open_folder_wait_seconds()
         poll_s = _open_folder_poll_interval()
@@ -1120,7 +1133,7 @@ async def upload_masks(files: list[UploadFile] = File(...)):
             messages.append(f"failed {uf.filename}: {exc}")
         finally:
             await uf.close()
-    return {"messages": messages, "masks": _list_masks()}
+    return {"messages": messages, "masks": await asyncio.to_thread(_list_masks)}
 
 
 @app.delete("/api/masks/{filename}")
@@ -1194,12 +1207,30 @@ def _clean_batch_id(batch_id: str | None) -> str | None:
     return batch_id
 
 
+_snapshot_lock = threading.Lock()
+_snapshot: tuple[str, float, dict[str, Any]] | None = None
+
+
+def _invalidate_stream_snapshot() -> None:
+    global _snapshot
+    _snapshot = None
+
+
+def _shared_stream_base() -> dict[str, Any]:
+    """Queue and download state, read once for all the open tabs."""
+    global _snapshot
+    with _snapshot_lock:
+        key, now = str(job_runner.RUN_DIR), time.monotonic()
+        cached = _snapshot
+        if cached is None or cached[0] != key or now - cached[1] > _SNAPSHOT_TTL_S:
+            job_runner.poll()
+            cached = (key, now, {"jobs": job_runner.state(), "aux_job": aux_job.status()})
+            _snapshot = cached
+        return dict(cached[2])
+
+
 def _collect_stream_snapshot(batch_id: str | None) -> dict[str, Any]:
-    job_runner.poll()
-    payload: dict[str, Any] = {
-        "jobs": job_runner.state(),
-        "aux_job": aux_job.status(),
-    }
+    payload = _shared_stream_base()
     if batch_id:
         payload["batch_rows"] = job_runner.batch_rows(batch_id)
         payload["batch_failed_count"] = len(job_runner.failed_cfgs(batch_id))
@@ -1272,11 +1303,24 @@ def _check_batch_disk_or_raise(cfgs: list[dict[str, Any]]) -> None:
 
 @app.post("/api/jobs/enqueue")
 def enqueue_jobs(req: EnqueueReq):
-    if benchmark.is_running():
+    with _jobs_allowed():
+        return _enqueue_jobs(req)
+
+
+@contextmanager
+def _jobs_allowed():
+    """HTTP 409 while the benchmark runs; it cannot start until the block ends."""
+    try:
+        with benchmark.blocking_benchmark():
+            yield
+    except benchmark.BenchmarkBusyError:
         raise HTTPException(
             status_code=409,
             detail="Cannot enqueue Polymer jobs while the performance benchmark is running",
         )
+
+
+def _enqueue_jobs(req: EnqueueReq):
     try:
         cfgs = [_build_job_cfg(item) for item in req.jobs]
     except (ValueError, TypeError) as exc:
@@ -1310,16 +1354,12 @@ def cancel_jobs(req: CancelReq | None = None):
 @app.post("/api/jobs/rerun-failed/{batch_id}")
 def rerun_failed(batch_id: str):
     _clean_batch_id(batch_id)
-    if benchmark.is_running():
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot enqueue Polymer jobs while the performance benchmark is running",
-        )
-    failed = job_runner.failed_cfgs(batch_id)
-    if not failed:
-        raise HTTPException(status_code=404, detail="No failed jobs in this batch")
-    _check_batch_disk_or_raise(failed)
-    new_bid = job_runner.enqueue(failed, version=status.app_version())
+    with _jobs_allowed():
+        failed = job_runner.failed_cfgs(batch_id)
+        if not failed:
+            raise HTTPException(status_code=404, detail="No failed jobs in this batch")
+        _check_batch_disk_or_raise(failed)
+        new_bid = job_runner.enqueue(failed, version=status.app_version())
     return {"batch_id": new_bid, "count": len(failed), "state": job_runner.state()}
 
 
@@ -1599,6 +1639,20 @@ def download_output(filename: str):
     return FileResponse(str(target), filename=target.name, media_type=media)
 
 
+async def _require_export_space(target: Path, *, var: str | None, copies: int) -> None:
+    """Refuse an export that would fill the disk (skipped when the size is unknown)."""
+    size = await asyncio.to_thread(quicklook.estimate_export_bytes, str(target), var)
+    if not size:
+        return
+    free_mb = await asyncio.to_thread(status.free_space_mb, job_runner.RUN_DIR)
+    need_mb = size * copies / (1024 * 1024) + _EXPORT_MARGIN_MB
+    if free_mb is not None and free_mb < need_mb:
+        raise HTTPException(
+            status_code=507,
+            detail=i18n.t("err.export_no_space", need=f"{need_mb:.0f}", free=f"{free_mb:.0f}"),
+        )
+
+
 @app.get("/api/outputs/{filename}/envi")
 async def output_envi(filename: str):
     import shutil
@@ -1610,6 +1664,8 @@ async def output_envi(filename: str):
 
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", target.stem).strip("._") or "export"
     job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    # Binary cube plus the zip that holds a copy of it.
+    await _require_export_space(target, var=None, copies=2)
     tmp_dir = Path(tempfile.mkdtemp(prefix="_envi_", dir=str(job_runner.RUN_DIR)))
     zip_path = tmp_dir / f"{safe_stem}_envi.zip"
 
@@ -1643,7 +1699,7 @@ async def output_envi(filename: str):
 
         await asyncio.to_thread(_pack)
     except Exception as exc:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
         raise HTTPException(status_code=500, detail=str(exc))
     except BaseException:  # client went away (CancelledError)
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -1679,7 +1735,7 @@ async def output_preview(
     try:
         kwargs = {"north_up": True} if north_up else {}
         desc = await asyncio.to_thread(quicklook.make_png, str(target), str(png), var or None, **kwargs)
-        png_bytes = png.read_bytes()
+        png_bytes = await asyncio.to_thread(png.read_bytes)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
     finally:
@@ -1703,7 +1759,7 @@ async def output_flags_preview(
     try:
         kwargs = {"north_up": True} if north_up else {}
         desc = await asyncio.to_thread(quicklook.make_flags_png, str(target), str(png), flag or None, **kwargs)
-        png_bytes = png.read_bytes()
+        png_bytes = await asyncio.to_thread(png.read_bytes)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
     finally:
@@ -1730,6 +1786,8 @@ async def output_geotiff(
         except OSError:
             pass
     job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    # A north-up grid can be about twice as large as the native one.
+    await _require_export_space(target, var=var, copies=2)
     tif = job_runner.RUN_DIR / f"_export_{_uuid.uuid4().hex[:10]}.tif"
     try:
         if all_bands and not var:

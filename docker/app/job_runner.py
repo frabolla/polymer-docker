@@ -56,9 +56,12 @@ JOBS_LOG_MAX_LINES = 500
 MAX_WORKERS_HARD_CAP = 32
 
 _PROC_RE = re.compile(r"Processing block:")
+# Polymer v5 logs "Writing: <file>" and then a dask progress bar while it computes.
+_WRITING_RE = re.compile(r"Writing:")
+_DASK_PCT_RE = re.compile(r"\]\s*\|\s*(\d{1,3})% Completed")
 _TOTAL_RE = re.compile(r"BLOCKS_TOTAL (\d+)")
 _RUN_ID_RE = re.compile(r"^[a-fA-F0-9_-]{4,64}$")
-STALE_ANCILLARY_LOCK_S = 3600
+STALE_ANCILLARY_LOCK_S = 600
 
 
 def configure(output_dir) -> None:
@@ -547,7 +550,7 @@ def _finalize(cur: dict) -> None:
     row = {
         "when": cur.get("started", datetime.now().isoformat(timespec="seconds")),
         "input": cur["cfg"].get("input", ""),
-        "sensor": cur["cfg"].get("sensor", "auto"),
+        "sensor": _sensor_of(cur["cfg"]),
         "api": cur["cfg"].get("api", "auto"),
         "format": cur["cfg"].get("fmt", ""),
         "duration_s": round(time.time() - cur.get("started_ts", time.time()), 1),
@@ -700,15 +703,9 @@ def poll() -> None:
             pid = int(cur["pid"])
             has_res = Path(cur["result"]).exists()
             alive = _pid_alive(pid) and not procgroup.pid_reused(pid, str(cur["run_id"]).encode())
-            if has_res and alive:
-                # Allow a process that just wrote its result file a brief window to exit.
-                for _ in range(4):
-                    time.sleep(0.05)
-                    if not _pid_alive(pid):
-                        alive = False
-                        break
             if has_res or not alive:
-                # Stop lingering workers (RAM watchdog abort, crash, OOM kill) before
+                # Give a process that just wrote its result a moment to exit, then
+                # stop lingering workers (RAM watchdog abort, crash, OOM kill) before
                 # freeing the slot for the next queued job.
                 procgroup.wait_group(pid, 0.5)
                 _kill_process_group(pid)
@@ -887,6 +884,25 @@ def protected_batch_ids() -> set[str]:
     return bids
 
 
+def _sensor_of(cfg: dict) -> str:
+    return cfg.get("sensor_detected") or cfg.get("sensor", "auto")
+
+
+def _write_stage_pct(log_path: str) -> float | None:
+    """Percentage of the v5 computation, once Polymer has started writing the output."""
+    try:
+        text = Path(log_path).read_text(errors="replace")
+    except OSError:
+        return None
+    writing = None
+    for writing in _WRITING_RE.finditer(text):
+        pass
+    if writing is None:
+        return None
+    found = _DASK_PCT_RE.findall(text, writing.end())
+    return float(min(100, int(found[-1]))) if found else None
+
+
 def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
     done, total, phase = _progress(cur["log"])
     mp = (cur["cfg"].get("polymer_kwargs") or {}).get("multiprocessing", 0)
@@ -899,7 +915,16 @@ def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
     eta_estimated = False
     progress_pct: float | None = None
 
-    if total and total > 0:
+    write_pct = None if done else _write_stage_pct(cur["log"])
+    if write_pct is not None:
+        phase = "processing"  # the meteo download lines above are history by now
+
+    if write_pct:
+        # Finishing touches still follow 100%.
+        progress_pct = min(99.0, write_pct)
+        eta_s = max(1, int(elapsed / write_pct * (100.0 - write_pct)))
+        eta_estimated = True
+    elif total and total > 0:
         progress_pct = round(min(100.0, (done / total) * 100.0), 1)
         if done > 0 and done < total:
             eta_s = max(1, int(elapsed / done * (total - done)))
@@ -914,7 +939,7 @@ def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
         "run_id": cur["run_id"],
         "input": cur["cfg"].get("input", ""),
         "input_name": Path(cur["cfg"].get("input", "")).name,
-        "sensor": cur["cfg"].get("sensor", "auto"),
+        "sensor": _sensor_of(cur["cfg"]),
         "api": cur["cfg"].get("api", "auto"),
         "batch_id": cur.get("batch_id", ""),
         "index": cur.get("index", 1),
@@ -1115,7 +1140,7 @@ def state() -> dict:
             "run_id": it.get("run_id", ""),
             "input": it.get("cfg", {}).get("input", ""),
             "input_name": Path(it.get("cfg", {}).get("input", "")).name,
-            "sensor": it.get("cfg", {}).get("sensor", "auto"),
+            "sensor": _sensor_of(it.get("cfg", {})),
             "api": it.get("cfg", {}).get("api", "auto"),
             "batch_id": it.get("batch_id", ""),
             "index": it.get("index", 1),

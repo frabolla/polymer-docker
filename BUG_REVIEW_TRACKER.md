@@ -9,77 +9,65 @@
 
 ## Dashboard di avanzamento
 
-Stato al 2026-12-23 (giro di correzioni prima della 0.5.0, **revisionato**). Le voci non risolte sono elencate sotto; tutte le altre sono risolte.
+Stato al 2026-12-23 (secondo giro di correzioni, **revisionato**). Le voci non risolte sono elencate sotto; tutte le altre sono risolte.
 
-| Area | Risolte | Parziali | Aperte | Non si fa |
-|---|---:|---:|---:|---:|
-| `SRV` | 26 | 7 | 0 | 0 |
-| `PIP` | 16 | 6 | 4 | 0 |
-| `WEB` | 15 | 1 | 1 | 0 |
-| `DKR` | 3 | 2 | 1 | 0 |
-| `UNX` | 14 | 2 | 2 | 0 |
-| `WIN` | 12 | 3 | 1 | 0 |
-| `CIC` | 8 | 5 | 1 | 1 |
-| `TST` | 1 | 4 | 1 | 0 |
-| `DOC` | 1 | 2 | 0 | 0 |
-| **Totale (140)** | 96 | 32 | 11 | 1 |
+| Area | Risolte | Parziali | Aperte | Chiuse così | Non si fa |
+|---|---:|---:|---:|---:|---:|
+| `SRV` | 31 | 0 | 0 | 2 | 0 |
+| `PIP` | 23 | 1 | 1 | 0 | 1 |
+| `WEB` | 16 | 0 | 0 | 1 | 0 |
+| `DKR` | 6 | 0 | 0 | 0 | 0 |
+| `UNX` | 18 | 0 | 0 | 0 | 0 |
+| `WIN` | 12 | 4 | 0 | 0 | 0 |
+| `CIC` | 13 | 1 | 0 | 0 | 1 |
+| `TST` | 5 | 0 | 0 | 1 | 0 |
+| `DOC` | 3 | 0 | 0 | 0 | 0 |
+| **Totale (140)** | 127 | 6 | 1 | 4 | 2 |
 
-Non provato: launcher e installer Windows (nessun PC Windows; PowerShell non disponibile), immagine
-Docker ricostruita da zero con il nuovo `Dockerfile`, installazione automatica di Docker Desktop,
-workflow GitHub, scene satellitari reali.
+"Chiuse così" = Francesco ha deciso il 2026-12-23 di non fare altre modifiche: ciò che resta è descritto sotto.
 
-- **SRV-09** (parziale): parte corretta, resto aperto
-- **SRV-12** (parziale): parte corretta, resto aperto
-- **SRV-18** (parziale): pulizia dei file temporanei fatta; manca il controllo dello spazio libero prima dell'export
-- **SRV-19** (parziale): file temporanei e limite dei profili fatti; con il controllo disattivato resta visibile l'ultimo aggiornamento già trovato, manca il lock
-- **SRV-20** (parziale): parte corretta, resto aperto
-- **SRV-22** (parziale): scrittura atomica fatta; lingua globale fra thread invariata
-- **SRV-33** (parziale): resta codice inutilizzato (`overall_ready`, `save_uploads`, `chime_data_uri`)
-- **PIP-08** (aperto): è in polymer/, che resta identica all'upstream
-- **PIP-13** (parziale): manca il controllo dei multipli di 3/6 nel ritaglio Sentinel-2 a 20 e 10 m
-- **PIP-17** (parziale): timeout e cache disco fatti; restano concorrenza con l'avvio job e os.environ
-- **PIP-19** (parziale): fase meteo v5 solo in parte
-- **PIP-20** (parziale): i `.lock` rimasti in `/data/ancillary/METEO/` non vengono rimossi
-- **PIP-21** (aperto)
-- **PIP-22** (parziale): `DIR_STATIC` impostato nel Dockerfile; il Client Dask è in polymer/, che resta identica all'upstream
-- **PIP-23** (aperto)
-- **PIP-24** (parziale): solo commento
-- **PIP-26** (aperto)
-- **WEB-13** (parziale): resta il bilanciamento con 1 processo nella stima risorse
-- **WEB-17** (aperto): riorganizzazione del codice, non un bug
-- **DKR-04** (aperto): cambierebbe il modo di lanciare i comandi su Linux, non provabile qui
-- **DKR-05** (parziale): tini -g e cartella build; restano le attivazioni conda multiple
-- **DKR-06** (parziale): versioni Python allineate dall'aggiornamento v5; resto aperto
-- **UNX-11** (parziale): installer corretto; resta la mappatura dei percorsi annidati
-- **UNX-13** (parziale): manca la pulizia se interrotto a metà
-- **UNX-17** (aperto)
-- **UNX-18** (aperto)
-- **WIN-10** (parziale): manca la finestra di scelta in primo piano
-- **WIN-14** (parziale): manca il caso PowerShell ISE
-- **WIN-15** (parziale): solo VERSION vuoto e nome release
-- **WIN-16** (aperto)
-- **CIC-03** (parziale): girano 49 test; 18 richiedono le tabelle ausiliarie
-- **CIC-05** (aperto)
-- **CIC-07** (parziale): manifest senza storico fra più versioni
-- **CIC-12** (parziale): commenti e regole di impatto; resto aperto
-- **CIC-13** (non si fa): la proposta farebbe scaricare i .bat con fine riga LF dal link diretto; i test controllano già CRLF
-- **CIC-14** (parziale): solo timeout
-- **CIC-15** (parziale): solo escape ed email
-- **TST-01** (parziale): nessun segnale a processi reali; mancano il ripristino dei global e i test sui tentativi di `_download_once`
-- **TST-02** (parziale): fallisce in CI senza Chromium; restano attese fisse
-- **TST-03** (parziale): aggiunti alcuni test
-- **TST-05** (parziale): provati indirizzi ammessi e lettura della release; mancano `_http_get_json` e i redirect
-- **TST-06** (aperto)
-- **DOC-01** (parziale): porta e DNS corretti; README e HOWTO non citano i pulsanti ENG / ITA
-- **DOC-03** (parziale): manca la nota negli README di Install
+### Da provare su un PC Windows (codice corretto, mai eseguito)
 
-Difetti trovati e corretti durante la revisione:
+- **WIN-10** (parziale): dal menu, la scelta delle cartelle deve aprire la finestra davanti al terminale.
+- **WIN-14** (parziale): l'avvio da PowerShell ISE non deve andare in errore.
+- **WIN-15** (parziale): un comando inesistente deve dare errore; un file `VERSION` vuoto non deve bloccare il launcher.
+- **WIN-16** (parziale): codepage della console e limite RAM corretti. Il codice di uscita di `start-polymer-Windows.ps1` su un errore imprevisto è invariato: cambiarlo altera la gestione degli errori e va provato su Windows.
 
+### Decise da Francesco il 2026-12-23
+
+- **SRV-12** (chiuso così): l'iniezione di righe è corretta. La chiave Copernicus resta leggibile in `data/config/.cdsapirc`; cifrarla è possibile come per NASA, ma i comandi lanciati senza il programma `polymer` (per esempio `ancillary_era5`) andrebbero adattati.
+- **SRV-33** (chiuso così): codice inutilizzato rimosso. Un caricamento di più GB passa ancora da una copia temporanea; toglierla significa riscrivere il caricamento dei file.
+- **WEB-17** (chiuso così): riorganizzazione del codice, non è un bug.
+- **CIC-03** (parziale, rimandato a dopo la 0.5.0, da eseguire solo prima di ogni versione): in CI mancano le tabelle ausiliarie (circa 190 MB da scaricare a ogni esecuzione). Inoltre il passo della CI usa `-w /src`, dove `polymer/` non è compilata: le 18 prove di calcolo saltano comunque, anche con le tabelle. In locale, con le tabelle e la copia compilata di `/opt/polymer`, passano 43 prove sintetiche su 47; le altre 4 (tutte v5) devono scaricare la tabella `solar_irradiance`.
+- **TST-02** (chiuso così): attese fisse e porta corrette, aggiunte prove. Le prove nel browser restano legate in sequenza: separarle significa riscrivere il file.
+
+### Dipendono da HYGEOS (`polymer/` resta identica all'upstream)
+
+- **PIP-08** (aperto): segnalato a HYGEOS (issue 31 di `hygeos/polymer`). Il caso dei file CSV è aggirato nell'interfaccia; restano i lettori GLOBE e SRTM, che l'interfaccia non usa.
+- **PIP-20** (parziale): i blocchi rimasti in `ancillary/METEO` ora scadono dopo 10 minuti; la corsa tra due processi sulla stessa data meteo è in `polymer/`.
+
+### Non si fanno
+
+- **PIP-24**: Docker fissa di proposito `*_NUM_THREADS=1`, quindi il valore predefinito dell'app non deve sovrascriverlo.
+- **CIC-13**: la proposta farebbe scaricare i `.bat` con fine riga LF dal link diretto; le prove controllano già CRLF.
+
+Non provato: launcher e installer Windows (nessun PC Windows; PowerShell non disponibile, la sintassi
+sarà controllata dalla CI al primo push), immagine Docker ricostruita da zero con il nuovo `Dockerfile`,
+installazione automatica di Docker Desktop, workflow GitHub nella nuova forma, scene satellitari reali con la v5 dopo queste correzioni.
+
+Scene reali provate il 2026-12-23: Sentinel-3B OLCI intera con la v5 (codice precedente alle correzioni di
+oggi, valori plausibili ma senza misura di riferimento); ritaglio PRISMA con la v4 e il codice corretto
+(5 bande confrontate, identiche al risultato del 2026-12-04).
+
+Difetti trovati e corretti durante le revisioni:
+
+- `PIP-08` (parte CSV): i file CSV di MODIS, VIIRS e SeaWiFS fallivano sempre. Le colonne `TOAR_xx` di questi sensori sono lette come riflettanze: è l'unica lettura possibile, perché il lettore non ha l'irradianza solare F0 per convertire le radianze (verificato: con radianze il risultato è vuoto). Un avviso lo dice prima dell'avvio.
 - `WEB-05`: l'export ENVI/GeoTIFF caricava tutto il file nella memoria della pagina; sopra 200 MB ora il browser lo scarica direttamente su disco.
 - `SRV-16`: due primi salvataggi contemporanei potevano ancora sovrascrivere `cred.key`.
 - `WIN-07`: se la copia dei file falliva a metà aggiornamento, il backup veniva cancellato senza ripristino.
 - `UNX-03` (parte Windows): `git reset --hard` partiva anche se il ritorno al ramo precedente era fallito, e dopo l'aggiornamento continuava il vecchio launcher.
 - `UNX-14` (parte Windows): `stop` e `status` avviavano Docker Desktop.
+- `CIC-12`: due regole di impatto puntavano a percorsi inesistenti (`gsw.py`, `copernicus_dem.py` sono in `polymer/v4/`).
 
 ---
 
@@ -140,20 +128,20 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **SRV-06** | `H6` | Alta | risolto | Redirect SSRF / downgrade HTTPS in `updater.py` |
 | **SRV-07** | `H19` | Alta | risolto | Schema URL non validato su `upd.release_url` prima dell'inserimento in `<a href>` (rischio `javascript:` XSS) |
 | **SRV-08** | `H7` | Alta | risolto | Race condition in `shutdown_app()`: flag scritto non atomicamente prima di cancellare i job + `aux_job` non cancellato |
-| **SRV-09** | `H8` | Alta | parziale | Event-loop starvation in `async def upload_inputs()` e altri endpoint async |
+| **SRV-09** | `H8` | Alta | risolto | Event-loop starvation in `async def upload_inputs()` e altri endpoint async |
 | **SRV-10** | `M1` | Media | risolto | Canonicalizzazione MAC in `credentials.py` |
 | **SRV-11** | `M2` | Media | risolto | Credenziali plaintext orfane in `/tmp/polymer_edl_*` su cancel/kill & mutazione globale `os.environ` |
-| **SRV-12** | `M12` | Media | parziale | `.cdsapirc` plaintext & Unicode line-break / YAML injection |
+| **SRV-12** | `M12` | Media | chiuso così | `.cdsapirc` plaintext & Unicode line-break / YAML injection |
 | **SRV-13** | `M5` | Media | risolto | 7 bypass di `_redact_secrets()` + `diagnostics.json` non redatto + log caricati interamente in RAM |
 | **SRV-14** | `M7` | Media | risolto | `output_name` permette di sovrascrivere `/data/output/_jobs.log` (prefissi `_` / `.`) |
 | **SRV-15** | `M8` | Media | risolto | ZIP upload accetta dotfile nascosti / estensioni arbitrarie e lascia estrazioni parziali corrotte |
 | **SRV-16** | `M3` | Media | risolto | Race non atomica nella creazione di `cred.key` |
 | **SRV-17** | `M9` | Media | risolto | `save_workdirs()` / `clear_workdirs()` cancellano `POLYMER_PORT` / `POLYMER_DNS` da `dirs.env` (scrittura non atomica) |
-| **SRV-18** | `M6` | Media | parziale | Leak multi-GB in `/data/output/_run/` su `asyncio.CancelledError` + manca pre-check spazio disco in `output_envi`/… |
-| **SRV-19** | `M10` | Media | parziale | Race su temp file fisso in `updater.py` e `save_profile()` + dimensione profilo illimitata + cache stantia con… |
-| **SRV-20** | `M11` | Media | parziale | SSE `jobs_stream`: nessun `try/except`, blocco su shutdown e contesa `flock` per tab |
+| **SRV-18** | `M6` | Media | risolto | Leak multi-GB in `/data/output/_run/` su `asyncio.CancelledError` + manca pre-check spazio disco in `output_envi`/… |
+| **SRV-19** | `M10` | Media | risolto | Race su temp file fisso in `updater.py` e `save_profile()` + dimensione profilo illimitata + cache stantia con… |
+| **SRV-20** | `M11` | Media | risolto | SSE `jobs_stream`: nessun `try/except`, blocco su shutdown e contesa `flock` per tab |
 | **SRV-21** | `M4` | Media | risolto | Doppio PBKDF2 (200.000 iterazioni) a ogni `/api/status` e `/api/bootstrap` |
-| **SRV-22** | `M29` | Media | parziale | `i18n.py`: scrittura non atomica di `.polymer_lang`, errori silenziati e `_current` globale non thread-safe |
+| **SRV-22** | `M29` | Media | risolto | `i18n.py`: scrittura non atomica di `.polymer_lang`, errori silenziati e `_current` globale non thread-safe |
 | **SRV-23** | `L4` | Bassa | risolto | Byte nullo nei path dà 500; symlink e `batch_id` non validati |
 | **SRV-24** | `L2` | Bassa | risolto | Browsing cartelle dentro `_run`/nascoste e symlink fuori radice |
 | **SRV-25** | `L3` | Bassa | risolto | `create_folder` accetta caratteri non validi e dà 500 se esiste un file |
@@ -164,7 +152,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **SRV-30** | `L6` | Bassa | risolto | `list_input_products` senza gestione di `OSError` |
 | **SRV-31** | `L7` | Bassa | risolto | `auxdata_size_mb`/`_folder_stats` fuori da try/except e seguono i symlink |
 | **SRV-32** | `L8` | Bassa | risolto | Manca `encoding="utf-8"` in letture/scritture di file |
-| **SRV-33** | `L29` | Bassa | parziale | Codice morto e pulizia backend |
+| **SRV-33** | `L29` | Bassa | chiuso così | Codice morto e pulizia backend |
 
 ### SRV · priorità Alta
 
@@ -222,7 +210,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
   - **Causa radice:** `.polymer_shutdown_request` viene scritto con `write_text()` (non atomico) **prima** di `await asyncio.to_thread(job_runner.cancel, None)`. Il launcher host (che fa polling ogni 0.2–0.3s) può leggere un JSON tronco o lanciare `docker compose down` prima che i job vengano cancellati e prima che la risposta HTTP 200 arrivi al browser. `aux_job.cancel()` non è mai invocato; `_schedule_self_shutdown()` non conserva un strong reference al `Task` di `asyncio.create_task`.
   - **Piano di fix:** Cancellare prima `job_runner.cancel(None)` e `aux_job.cancel()` via `asyncio.to_thread`; scrivere `.polymer_shutdown_request` atomicamente (`.tmp` + `.replace()`) in `BackgroundTask` (dopo invio HTTP 200) o al termine del cancel; conservare il riferimento al self-shutdown `Task` e segnalare un `asyncio.Event` di shutdown agli stream SSE.
 
-- [ ] **SRV-09** · Alta · ex `H8` — **Event-loop starvation in `async def upload_inputs()` e altri endpoint async**
+- [x] **SRV-09** · Alta · ex `H8` — **Event-loop starvation in `async def upload_inputs()` e altri endpoint async**
   - **File e righe:** `docker/app/server.py:1087-1096` (`upload_inputs`), `833,844` (`test_nasa`), `873` (`test_cds`), `965-1009` (`open_host_folder`), `1022-1043` (`upload_masks`), `1502-1596` (`output_envi`/`preview`)
   - **Causa radice:** Con Uvicorn `--workers 1`, `upload_inputs()` chiama `list_inputs()` direttamente sull'event loop (camminando ricorsivamente tutte le cartelle `.SAFE`/`.SEN3` su bind-mount virtiofs/9P), congelando `/api/health`, SSE e tutte le richieste. `test_nasa` esegue 200k iterazioni PBKDF2 (~70–200 ms CPU) sull'event loop; gli altri handler fanno I/O disco / `rmtree` / `read_bytes` sincroni sull'event loop.
   - **Piano di fix:** Wrappare `list_inputs()`, `cred.read_earthdata()`, `cred.read_cds()`, `_list_masks()`, `read_bytes()`, `rmtree()` e le operazioni file di `open_host_folder` in `await asyncio.to_thread(...)`.
@@ -245,15 +233,15 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [x] **SRV-17** · Media · ex `M9` — **`save_workdirs()` / `clear_workdirs()` cancellano `POLYMER_PORT` / `POLYMER_DNS` da `dirs.env` (scrittura non atomica)** (`docker/app/setup_status.py:483-503`): sovrascrivono/eliminano l'intero `dirs.env`. *Fix:* preservare righe non-`POLYMER_{INPUT,OUTPUT}_DIR` e scrivere atomicamente (`.tmp` + `replace()`) con `encoding="utf-8"`.
 
-- [ ] **SRV-18** · Media · ex `M6` — **Leak multi-GB in `/data/output/_run/` su `asyncio.CancelledError` + manca pre-check spazio disco in `output_envi`/`output_geotiff`** (`docker/app/server.py:1491-1543,1604-1638`): `except Exception:` non cattura `CancelledError` (`BaseException`), lasciando `_envi_*` e `_export_*.tif` orfani su disconnect client. *Fix:* cleanup sicuro anche su `CancelledError`/thread exit + controllo spazio libero preventivo.
+- [x] **SRV-18** · Media · ex `M6` — **Leak multi-GB in `/data/output/_run/` su `asyncio.CancelledError` + manca pre-check spazio disco in `output_envi`/`output_geotiff`** (`docker/app/server.py:1491-1543,1604-1638`): `except Exception:` non cattura `CancelledError` (`BaseException`), lasciando `_envi_*` e `_export_*.tif` orfani su disconnect client. *Fix:* cleanup sicuro anche su `CancelledError`/thread exit + controllo spazio libero preventivo.
 
-- [ ] **SRV-19** · Media · ex `M10` — **Race su temp file fisso in `updater.py` e `save_profile()` + dimensione profilo illimitata + cache stantia con `auto_check=False`** (`docker/app/updater.py:94-101,200-212,238-276`, `docker/app/server.py:1331-1343`): temp file `.tmp` fisso senza lock e payload `ProfileReq.data` illimitato; `_build_response()` espone stato vecchio anche a update check disabilitato. *Fix:* nomi `.tmp` con token random + lock TTL in `updater.py` + cap 64 KiB sui profili + rispetto `auto_check=False` / `POLYMER_DISABLE_UPDATE_CHECK=1`.
+- [x] **SRV-19** · Media · ex `M10` — **Race su temp file fisso in `updater.py` e `save_profile()` + dimensione profilo illimitata + cache stantia con `auto_check=False`** (`docker/app/updater.py:94-101,200-212,238-276`, `docker/app/server.py:1331-1343`): temp file `.tmp` fisso senza lock e payload `ProfileReq.data` illimitato; `_build_response()` espone stato vecchio anche a update check disabilitato. *Fix:* nomi `.tmp` con token random + lock TTL in `updater.py` + cap 64 KiB sui profili + rispetto `auto_check=False` / `POLYMER_DISABLE_UPDATE_CHECK=1`.
 
-- [ ] **SRV-20** · Media · ex `M11` — **SSE `jobs_stream`: nessun `try/except`, blocco su shutdown e contesa `flock` per tab** (`docker/app/server.py:1110-1137`): ogni tab fa `poll()`+`state()`+`aux_job.status()` ogni 1.5s e blocca shutdown Uvicorn. *Fix:* solo `_poll_loop()` aggiorna uno snapshot condiviso; gestire errori in `event_gen()` e chiudere su `asyncio.Event` di shutdown.
+- [x] **SRV-20** · Media · ex `M11` — **SSE `jobs_stream`: nessun `try/except`, blocco su shutdown e contesa `flock` per tab** (`docker/app/server.py:1110-1137`): ogni tab fa `poll()`+`state()`+`aux_job.status()` ogni 1.5s e blocca shutdown Uvicorn. *Fix:* solo `_poll_loop()` aggiorna uno snapshot condiviso; gestire errori in `event_gen()` e chiudere su `asyncio.Event` di shutdown.
 
 - [x] **SRV-21** · Media · ex `M4` — **Doppio PBKDF2 (200.000 iterazioni) a ogni `/api/status` e `/api/bootstrap`** (`docker/app/credentials.py:153-157`, `docker/app/server.py:287-290`): brucia ~70–200 ms CPU su una chiave già 256-bit random. *Fix:* cache metadata `(has_earthdata, mode, login)` keyed su `(enc_mtime_ns, enc_size, key_mtime_ns)` e derivazione singola in eventuale v2.
 
-- [ ] **SRV-22** · Media · ex `M29` — **`i18n.py`: scrittura non atomica di `.polymer_lang`, errori silenziati e `_current` globale non thread-safe** (`docker/app/i18n.py:21-48,60-71`, `docker/app/server.py:629-630,669-670,1567,1591`): `save_lang()` scrive non atomicamente e ingoia eccezioni; `_current` condiviso tra thread FastAPI/quicklook. *Fix:* `.tmp` + `replace()` sotto `threading.Lock`, gestire errori in `/api/lang` e passare `lang` esplicito a `quicklook`.
+- [x] **SRV-22** · Media · ex `M29` — **`i18n.py`: scrittura non atomica di `.polymer_lang`, errori silenziati e `_current` globale non thread-safe** (`docker/app/i18n.py:21-48,60-71`, `docker/app/server.py:629-630,669-670,1567,1591`): `save_lang()` scrive non atomicamente e ingoia eccezioni; `_current` condiviso tra thread FastAPI/quicklook. *Fix:* `.tmp` + `replace()` sotto `threading.Lock`, gestire errori in `/api/lang` e passare `lang` esplicito a `quicklook`.
 
 ### SRV · priorità Bassa
 
@@ -299,20 +287,20 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **PIP-10** | `H11` | Alta | risolto | Bug di georeferenziazione e resampling in `quicklook.py`: swath ruotati (PRISMA), antimeridiano ±180° e shift di 0.5… |
 | **PIP-11** | `H15` | Alta | risolto | `job_runner.enqueue()` e `server.enqueue_jobs()` ignorano il limite `max_cores` |
 | **PIP-12** | `M13` | Media | risolto | `Level1_NETCDF` (SNAP NetCDF) disattiva il landmask con `landmask="mask"` e `_is_snap_netcdf_v4` classifica ogni… |
-| **PIP-13** | `M18` | Media | parziale | Incoerenze crop/regioni/preflight in `polymer_job.py` |
+| **PIP-13** | `M18` | Media | risolto | Incoerenze crop/regioni/preflight in `polymer_job.py` |
 | **PIP-14** | `M16` | Media | risolto | Scritture non atomiche, `clear()` senza lock e stato corrotto in `aux_job.py` / `job_runner.py` |
 | **PIP-15** | `M15` | Media | risolto | `_pid_alive()` falso positivo su race `/proc` e riutilizzo PID tra job |
 | **PIP-16** | `M17` | Media | risolto | `multiprocessing = 1` non ridotto a `0` nel bilanciamento (2× RAM, più lento di `0`) + incoerenza `slots` vs… |
-| **PIP-17** | `M19` | Media | parziale | `benchmark.py`: nessun timeout su `pool.map()` (rischio blocco permanente `_BENCH_LOCK`), TOCTOU con… |
+| **PIP-17** | `M19` | Media | risolto | `benchmark.py`: nessun timeout su `pool.map()` (rischio blocco permanente `_BENCH_LOCK`), TOCTOU con… |
 | **PIP-18** | `M20` | Media | risolto | `quicklook.py`: picchi RAM multi-GB, `/tmp` overlayfs esauribile in `_warp_multiband_gdal`, collisioni temp-file tra… |
-| **PIP-19** | `M14` | Media | parziale | Progresso blocchi v4 salta a 100% con `mp > 0` e fase `"meteo"` blocca ETA/progresso in v5 e post-download v4 |
+| **PIP-19** | `M14` | Media | risolto | Progresso blocchi v4 salta a 100% con `mp > 0` e fase `"meteo"` blocca ETA/progresso in v5 e post-download v4 |
 | **PIP-20** | `L17` | Bassa | parziale | Race su batch paralleli con stessa data meteo e lock orfani |
-| **PIP-21** | `L13` | Bassa | aperto | `ram_stop_ev` non fermato sui return di errore di `run()` |
-| **PIP-22** | `L16` | Bassa | parziale | PACE_OCI + incertezze senza `DIR_STATIC`; Dask Client non chiuso |
-| **PIP-23** | `L14` | Bassa | aperto | `flock` tenuto durante `sleep`; storia salva il sensore "auto" |
-| **PIP-24** | `L12` | Bassa | parziale | `setdefault` dei `*_NUM_THREADS` è inefficace in Docker |
+| **PIP-21** | `L13` | Bassa | risolto | `ram_stop_ev` non fermato sui return di errore di `run()` |
+| **PIP-22** | `L16` | Bassa | risolto | PACE_OCI + incertezze senza `DIR_STATIC`; Dask Client non chiuso |
+| **PIP-23** | `L14` | Bassa | risolto | `flock` tenuto durante `sleep`; storia salva il sensore "auto" |
+| **PIP-24** | `L12` | Bassa | non si fa | `setdefault` dei `*_NUM_THREADS` è inefficace in Docker |
 | **PIP-25** | `L15` | Bassa | risolto | `benchmark._with_staleness` non gestisce `benchmark.json` corrotto |
-| **PIP-26** | `L11` | Bassa | aperto | Parametri v4-only marcati "both" e override bande su PACE_OCI |
+| **PIP-26** | `L11` | Bassa | risolto | Parametri v4-only marcati "both" e override bande su PACE_OCI |
 
 ### PIP · priorità Critica
 
@@ -395,7 +383,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [x] **PIP-12** · Media · ex `M13` — **`Level1_NETCDF` (SNAP NetCDF) disattiva il landmask con `landmask="mask"` e `_is_snap_netcdf_v4` classifica ogni `.nc` sconosciuto come SNAP** (`docker/app/polymer_job.py:394-400,548-562,904-912,1421-1428`, `polymer/level1_netcdf.py:49`): default upstream è `landmask=None`, non `'default'`. *Fix:* passare `landmask="default"` a `Level1_NETCDF` quando `_land_mode == "mask"`; restringere `_is_snap_netcdf_v4` (o ispezionare attributi globali NetCDF) evitando falsi positivi su `.nc` generici.
 
-- [ ] **PIP-13** · Media · ex `M18` — **Incoerenze crop/regioni/preflight in `polymer_job.py`** (`docker/app/polymer_job.py:790-817,1016-1052,1175-1338,1864-1879`, `polymer/level1_msi.py:90-93,342-360`): `custom_mask_regions` non traslate per `sline`/`scol` né validate; `build_v5_roi()` crasha su `""` e ignora `eline < -1`; manca check multipli di 3/6 per crop MSI 20m/10m e validazione `resolution`; v5 preflight non autodetecta sensori su `sensor="auto"`; `preset`/`fmt`/`landmask` non validati in preflight. *Fix:* aggiungere validazioni in `_preflight()`, sistemare `build_v5_roi()` e gestire/avvisare offset `sline`/`scol` sulle regioni.
+- [x] **PIP-13** · Media · ex `M18` — **Incoerenze crop/regioni/preflight in `polymer_job.py`** (`docker/app/polymer_job.py:790-817,1016-1052,1175-1338,1864-1879`, `polymer/level1_msi.py:90-93,342-360`): `custom_mask_regions` non traslate per `sline`/`scol` né validate; `build_v5_roi()` crasha su `""` e ignora `eline < -1`; manca check multipli di 3/6 per crop MSI 20m/10m e validazione `resolution`; v5 preflight non autodetecta sensori su `sensor="auto"`; `preset`/`fmt`/`landmask` non validati in preflight. *Fix:* aggiungere validazioni in `_preflight()`, sistemare `build_v5_roi()` e gestire/avvisare offset `sline`/`scol` sulle regioni.
 
 - [x] **PIP-14** · Media · ex `M16` — **Scritture non atomiche, `clear()` senza lock e stato corrotto in `aux_job.py` / `job_runner.py`** (`docker/app/aux_job.py:102-155,176,231,242`, `docker/app/job_runner.py:612-642`): `aux_job` scrive non atomicamente, `clear()` non prende `auxdata.lock` né blocca download attivi, `elapsed_s` cresce anche dopo la fine; in `job_runner.poll()` un'eccezione in `_start(q[0])` non rimuove `q[0]` bloccando la coda in loop infinito. *Fix:* scritture atomiche, lock e guard in `clear()`, salvataggio `elapsed_s` in `RESULT`, validazione schema JSON e pop+record errore se `_start()` fallisce.
 
@@ -403,27 +391,27 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [x] **PIP-16** · Media · ex `M17` — **`multiprocessing = 1` non ridotto a `0` nel bilanciamento (2× RAM, più lento di `0`) + incoerenza `slots` vs `max_workers` + `mp < -1`** (`docker/app/job_runner.py:249,397-413`, `docker/app/polymer_job.py:328,339-344`, `docker/app/benchmark.py:358-359`): `mp=1` spawna un worker separato peggiorando RAM e tempi; `mp < -1` crasha v5 `Client`. *Fix:* ridurre `mp == 1` a `0` quando `per_job <= 1`, raccomandare `0` invece di `1` su 1-core, clampare `mp < -1` e allineare il divisore tra stima e runtime.
 
-- [ ] **PIP-17** · Media · ex `M19` — **`benchmark.py`: nessun timeout su `pool.map()` (rischio blocco permanente `_BENCH_LOCK`), TOCTOU con `enqueue_jobs()`, mutazione `os.environ` e lettura disco falsata dalla page cache** (`docker/app/benchmark.py:245-266,485-597`, `docker/app/server.py:1182-1220`): senza `posix_fadvise(POSIX_FADV_DONTNEED)` misura la RAM invece del disco. *Fix:* `pool.map_async(...).get(timeout=...)` + `pool.terminate()`, mutua esclusione coordinata con `job_runner._Lock()`, e `os.posix_fadvise` dopo `fsync()`.
+- [x] **PIP-17** · Media · ex `M19` — **`benchmark.py`: nessun timeout su `pool.map()` (rischio blocco permanente `_BENCH_LOCK`), TOCTOU con `enqueue_jobs()`, mutazione `os.environ` e lettura disco falsata dalla page cache** (`docker/app/benchmark.py:245-266,485-597`, `docker/app/server.py:1182-1220`): senza `posix_fadvise(POSIX_FADV_DONTNEED)` misura la RAM invece del disco. *Fix:* `pool.map_async(...).get(timeout=...)` + `pool.terminate()`, mutua esclusione coordinata con `job_runner._Lock()`, e `os.posix_fadvise` dopo `fsync()`.
 
 - [x] **PIP-18** · Media · ex `M20` — **`quicklook.py`: picchi RAM multi-GB, `/tmp` overlayfs esauribile in `_warp_multiband_gdal`, collisioni temp-file tra thread, crash su `cwav` tutto-NaN e flag summary fuorviante** (`docker/app/quicklook.py:179-198,309-391,481-501,535-538,680-681,814,953-958,1138-1140`): `_find_lat_lon()` carica tutto `float64` prima dello stride; `make_flags_png()` alloca `int64` e conta `THICK_AEROSOL`/`HIGH_AIR_MASS`/`POSTFILTER` come `"Valid water"`; `TemporaryDirectory()` usa `/tmp` (multi-GB); temp name usa solo `os.getpid()`; `np.nanargmin` crasha su `cwav` all-NaN; arrotondamento `int(round(f))` collide su iperspettrali densi. *Fix:* slicing lazy con ceiling stride, `int32` + bucket/categoria per flag rigettati, `dir=out_tif.parent`, UUID nei temp file, guard `np.any(np.isfinite(vals))` e conservazione lunghezze d'onda esatte.
 
-- [ ] **PIP-19** · Media · ex `M14` — **Progresso blocchi v4 salta a 100% con `mp > 0` e fase `"meteo"` blocca ETA/progresso in v5 e post-download v4** (`docker/app/job_runner.py:57,735-754,817-826,944-970`, `polymer/main.py:440-445`): `Processing block:` viene stampato al queueing nel Pool e non al completamento; inoltre `"download"` + `"meteo"` viene controllato prima delle fasi successive, tenendo v5 bloccato su `"meteo"` fino alla fine; `_compute_batch_progress()` non limita gli slot se `max_workers` scende sotto `len(active_views)`. *Fix:* priorità alle fasi post-download (o analisi coda log), capping/logging completamento blocchi reali, e scheduler batch coerente con `w`.
+- [x] **PIP-19** · Media · ex `M14` — **Progresso blocchi v4 salta a 100% con `mp > 0` e fase `"meteo"` blocca ETA/progresso in v5 e post-download v4** (`docker/app/job_runner.py:57,735-754,817-826,944-970`, `polymer/main.py:440-445`): `Processing block:` viene stampato al queueing nel Pool e non al completamento; inoltre `"download"` + `"meteo"` viene controllato prima delle fasi successive, tenendo v5 bloccato su `"meteo"` fino alla fine; `_compute_batch_progress()` non limita gli slot se `max_workers` scende sotto `len(active_views)`. *Fix:* priorità alle fasi post-download (o analisi coda log), capping/logging completamento blocchi reali, e scheduler batch coerente con `w`.
 
 ### PIP · priorità Bassa
 
 - [ ] **PIP-20** · Bassa · ex `L17` — **Race su batch paralleli con stessa data meteo e lock orfani.** Race upstream su batch paralleli con stessa data meteo (`polymer/ancillary.py:371-373` `.lock`, `polymer/ancillary_era5.py:146-175` `.tmp` condiviso) + `clear_stale_locks()` non pulisce `.lock` orfani in `/data/ancillary/METEO/`; chiarire quantizzazione `float32` di lat/lon nei cubi ENVI (`quicklook.py:1148`).
 
-- [ ] **PIP-21** · Bassa · ex `L13` — **`ram_stop_ev` non fermato sui return di errore di `run()`.** `ram_stop_ev.set()` non chiamato sui return di errore in `polymer_job.run()` (`docker/app/polymer_job.py:1777,1798-1894`): wrappare in `try/finally`.
+- [x] **PIP-21** · Bassa · ex `L13` — **`ram_stop_ev` non fermato sui return di errore di `run()`.** `ram_stop_ev.set()` non chiamato sui return di errore in `polymer_job.run()` (`docker/app/polymer_job.py:1777,1798-1894`): wrappare in `try/finally`.
 
-- [ ] **PIP-22** · Bassa · ex `L16` — **PACE_OCI + incertezze senza `DIR_STATIC`; Dask Client non chiuso.** `PACE_OCI` con `uncertainties=1` richiede `DIR_STATIC` non impostato in `docker/Dockerfile` (`polymer/uncertainties.py:110`); `Dask Client` non chiuso con `with`/`.close()` in `polymer/main_v5.py:135-143`.
+- [x] **PIP-22** · Bassa · ex `L16` — **PACE_OCI + incertezze senza `DIR_STATIC`; Dask Client non chiuso.** `PACE_OCI` con `uncertainties=1` richiede `DIR_STATIC` non impostato in `docker/Dockerfile` (`polymer/uncertainties.py:110`); `Dask Client` non chiuso con `with`/`.close()` in `polymer/main_v5.py:135-143`.
 
-- [ ] **PIP-23** · Bassa · ex `L14` — **`flock` tenuto durante `sleep`; storia salva il sensore "auto".** `flock` globale tenuto durante `time.sleep()` in `job_runner.py:607,620-626,667`, e storia/ETA salva `"sensor": "auto"` grezzo (`job_runner.py:533,874`).
+- [x] **PIP-23** · Bassa · ex `L14` — **`flock` tenuto durante `sleep`; storia salva il sensore "auto".** `flock` globale tenuto durante `time.sleep()` in `job_runner.py:607,620-626,667`, e storia/ETA salva `"sensor": "auto"` grezzo (`job_runner.py:533,874`).
 
 - [ ] **PIP-24** · Bassa · ex `L12` — **`setdefault` dei `*_NUM_THREADS` è inefficace in Docker.** `os.environ.setdefault("*_NUM_THREADS", threads)` è no-op in Docker perché `Dockerfile:85-88` pre-imposta `=1` (`docker/app/polymer_job.py:1772-1776`).
 
 - [x] **PIP-25** · Bassa · ex `L15` — **`benchmark._with_staleness` non gestisce `benchmark.json` corrotto.** `benchmark._with_staleness()` non cattura tipi corrotti in `benchmark.json` (`docker/app/benchmark.py:459-462`).
 
-- [ ] **PIP-26** · Bassa · ex `L11` — **Parametri v4-only marcati "both" e override bande su PACE_OCI.** Parametri v4-only (`glint_precorrection`, `thres_Rcloud`, `thres_Rcloud_std`, `altitude`, `partial`, `BITMASK_REJECT`) marcati `"api": "both"` in `docker/app/params_schema.py:178-220`; in `polymer/main_v5.py:179-189` override parziale di `bands_corr`/`bands_oc`/`bands_rw` su PACE_OCI può causare `AssertionError`.
+- [x] **PIP-26** · Bassa · ex `L11` — **Parametri v4-only marcati "both" e override bande su PACE_OCI.** Parametri v4-only (`glint_precorrection`, `thres_Rcloud`, `thres_Rcloud_std`, `altitude`, `partial`, `BITMASK_REJECT`) marcati `"api": "both"` in `docker/app/params_schema.py:178-220`; in `polymer/main_v5.py:179-189` override parziale di `bands_corr`/`bands_oc`/`bands_rw` su PACE_OCI può causare `AssertionError`.
 
 ---
 
@@ -445,11 +433,11 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **WEB-10** | `M25` | Media | risolto | Telemetria spazio disco obsoleta dopo Cleanup e Upload + `uploadFiles` error/abort |
 | **WEB-11** | `M26` | Media | risolto | SSE client senza backoff/banner offline, rimpiazzi `innerHTML` distruttivi ogni 1.5s, `fetchJobLog` out-of-order e… |
 | **WEB-12** | `M28` | Media | risolto | Difetti di accessibilità WCAG/ARIA/tastiera |
-| **WEB-13** | `L19` | Bassa | parziale | Edge case di form e stato in `app.js` |
+| **WEB-13** | `L19` | Bassa | risolto | Edge case di form e stato in `app.js` |
 | **WEB-14** | `L18` | Bassa | risolto | Edge case di `inlineMd`/modali/escape e header di sicurezza HTTP mancanti |
 | **WEB-15** | `L21` | Bassa | risolto | Localizzazione: refusi, plurali e chiavi inutilizzate |
 | **WEB-16** | `L20` | Bassa | risolto | CSS: contrasto `--muted`, overflow benchmark, regole morte |
-| **WEB-17** | `I1` | Bassa | aperto | Modularizzazione di `docker/app/static/app.js` (5.623 righe) + linting/test JS in CI |
+| **WEB-17** | `I1` | Bassa | chiuso così | Modularizzazione di `docker/app/static/app.js` (5.623 righe) + linting/test JS in CI |
 
 ### WEB · priorità Alta
 
@@ -495,7 +483,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 ### WEB · priorità Bassa
 
-- [ ] **WEB-13** · Bassa · ex `L19` — **Edge case di form e stato in `app.js`.** Edge case form/stato in `app.js`: `pngName` usa `state.previewVar` corrente invece di quello renderizzato (`3558,4506-4509`); `estimateRunResources()` su 1 core parallelo calcola 2 slot (`774`); check globale `f.ancillary` ignora override completi per prodotto (`1246`); "Check again" silenzioso su errore JSON (`3225-3230`); collisione timer `copy-path` (`5072-5089`); exit code negativi (`-9`) mostrati come `(1)` (`3521`); drop silenzioso di override senza `=` (`1228,1236`); `<details data-ui="uploader">` non tracciato in `onToggle()` (`2623,4590-4614`); testo help `default_mp` non aggiornato live (`3941,4553-4566`); `res-save` su `hw_ram_gb < 1.0` e reset `max_ram_gb` vuoto (`4825`).
+- [x] **WEB-13** · Bassa · ex `L19` — **Edge case di form e stato in `app.js`.** Edge case form/stato in `app.js`: `pngName` usa `state.previewVar` corrente invece di quello renderizzato (`3558,4506-4509`); `estimateRunResources()` su 1 core parallelo calcola 2 slot (`774`); check globale `f.ancillary` ignora override completi per prodotto (`1246`); "Check again" silenzioso su errore JSON (`3225-3230`); collisione timer `copy-path` (`5072-5089`); exit code negativi (`-9`) mostrati come `(1)` (`3521`); drop silenzioso di override senza `=` (`1228,1236`); `<details data-ui="uploader">` non tracciato in `onToggle()` (`2623,4590-4614`); testo help `default_mp` non aggiornato live (`3941,4553-4566`); `res-save` su `hw_ram_gb < 1.0` e reset `max_ram_gb` vuoto (`4825`).
 
 - [x] **WEB-14** · Bassa · ex `L18` — **Edge case di `inlineMd`/modali/escape e header di sicurezza HTTP mancanti.** `inlineMd()` edge case (entità HTML finali negli URL, `*...*` dentro `<code>`, sentinella `\u0000`), `renderConfirmModal()` HTML grezzo in `body`, attributi non escapati in `paramField()`, header HTTP di sicurezza mancanti (`CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`) (`app.js:262-281,3008-3082,4057`, `index.html:8`, `server.py:122-150`).
 
@@ -516,9 +504,9 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **DKR-01** | `H30` | Alta | risolto | `docker/Dockerfile`: `${TARGETARCH:-amd64}` rompe arm64 senza BuildKit + amd64 clona HYGEOS `HEAD` non pinnato |
 | **DKR-02** | `H29` | Alta | risolto | `docker/entrypoint.sh` (`configure_dns`): accetta pacchetti `REFUSED`/`SERVFAIL`, tronca `/etc/resolv.conf` a 0 byte… |
 | **DKR-03** | `H31` | Alta | risolto | `docker/Dockerfile.dockerignore`: pattern non ricorsivi copiano `.pyc`/`__pycache__`/`.so` + manca `.dockerignore`… |
-| **DKR-04** | `M31` | Media | aperto | Container `root` di default e `cli` effimero Linux (`--entrypoint "" -u uid:gid`) che rompe `/etc/polymer-secrets` e… |
-| **DKR-05** | `M30` | Media | parziale | `tini` senza `-g` con `micromamba run` wrapper + 4 attivazioni conda al boot + `/opt/polymer/build/` copiato in Stage 2 |
-| **DKR-06** | `L30` | Bassa | parziale | Dockerfile multi-arch: cache, versioni Python, pin transitivi |
+| **DKR-04** | `M31` | Media | risolto | Container `root` di default e `cli` effimero Linux (`--entrypoint "" -u uid:gid`) che rompe `/etc/polymer-secrets` e… |
+| **DKR-05** | `M30` | Media | risolto | `tini` senza `-g` con `micromamba run` wrapper + 4 attivazioni conda al boot + `/opt/polymer/build/` copiato in Stage 2 |
+| **DKR-06** | `L30` | Bassa | risolto | Dockerfile multi-arch: cache, versioni Python, pin transitivi |
 
 ### DKR · priorità Alta
 
@@ -545,13 +533,13 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 ### DKR · priorità Media
 
-- [ ] **DKR-04** · Media · ex `M31` — **Container `root` di default e `cli` effimero Linux (`--entrypoint "" -u uid:gid`) che rompe `/etc/polymer-secrets` e salta `configure_dns`** (`docker/Dockerfile:79`, `docker/docker-compose.yml:34-38`, `start-polymer-macOS-Linux.command:2875-2928`): bypassare `/entrypoint.sh` impedisce l'accesso a `/etc/polymer-secrets/cred.key`, salta `configure_dns` e non pre-crea le cartelle host. *Fix:* aggiungere una modalità leggera `--exec` in `/entrypoint.sh` usata da `_run_in_container` così permessi, segreti e DNS vengono preparati coerentemente.
+- [x] **DKR-04** · Media · ex `M31` — **Container `root` di default e `cli` effimero Linux (`--entrypoint "" -u uid:gid`) che rompe `/etc/polymer-secrets` e salta `configure_dns`** (`docker/Dockerfile:79`, `docker/docker-compose.yml:34-38`, `start-polymer-macOS-Linux.command:2875-2928`): bypassare `/entrypoint.sh` impedisce l'accesso a `/etc/polymer-secrets/cred.key`, salta `configure_dns` e non pre-crea le cartelle host. *Fix:* aggiungere una modalità leggera `--exec` in `/entrypoint.sh` usata da `_run_in_container` così permessi, segreti e DNS vengono preparati coerentemente.
 
-- [ ] **DKR-05** · Media · ex `M30` — **`tini` senza `-g` con `micromamba run` wrapper + 4 attivazioni conda al boot + `/opt/polymer/build/` copiato in Stage 2** (`docker/Dockerfile:69,85-86,134`, `docker/entrypoint.sh:21,33,76,150`): rischio timeout `SIGTERM`/`SIGKILL` su `docker stop`, boot più lento e artefatti build copiati nell'immagine finale. *Fix:* `ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/entrypoint.sh"]`, attivare l'env conda una sola volta in `entrypoint.sh` prima di `exec "${RUN_AS[@]}" uvicorn ...`, e `rm -rf /opt/polymer/build` in Stage 1.
+- [x] **DKR-05** · Media · ex `M30` — **`tini` senza `-g` con `micromamba run` wrapper + 4 attivazioni conda al boot + `/opt/polymer/build/` copiato in Stage 2** (`docker/Dockerfile:69,85-86,134`, `docker/entrypoint.sh:21,33,76,150`): rischio timeout `SIGTERM`/`SIGKILL` su `docker stop`, boot più lento e artefatti build copiati nell'immagine finale. *Fix:* `ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/entrypoint.sh"]`, attivare l'env conda una sola volta in `entrypoint.sh` prima di `exec "${RUN_AS[@]}" uvicorn ...`, e `rm -rf /opt/polymer/build` in Stage 1.
 
 ### DKR · priorità Bassa
 
-- [ ] **DKR-06** · Bassa · ex `L30` — **Dockerfile multi-arch: cache, versioni Python, pin transitivi.** Multi-arch `Dockerfile` / `environment.arm64.yml`: accoppiamento cache tra `environment.yml` e `conda-linux-aarch64.lock` (`Dockerfile:31-32`), Python 3.12 (arm64) vs 3.13.0 (amd64), pacchetti `apt`/pip transitivi non pinnati.
+- [x] **DKR-06** · Bassa · ex `L30` — **Dockerfile multi-arch: cache, versioni Python, pin transitivi.** Multi-arch `Dockerfile` / `environment.arm64.yml`: accoppiamento cache tra `environment.yml` e `conda-linux-aarch64.lock` (`Dockerfile:31-32`), Python 3.12 (arm64) vs 3.13.0 (amd64), pacchetti `apt`/pip transitivi non pinnati.
 
 ---
 
@@ -571,14 +559,14 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **UNX-08** | `H24` | Alta | risolto | `Install/install-macOS-Linux.sh`: `[ -r /dev/tty ]` è sempre vero senza terminale di controllo → crash su `</dev/tty` |
 | **UNX-09** | `H28` | Alta | risolto | Linux `systemctl --user list-unit-files docker-desktop.service` esce `0` anche se il servizio non esiste (blocco 90s… |
 | **UNX-10** | `M35` | Media | risolto | `do_pick_folders` (Unix) cancella `POLYMER_PORT`/`POLYMER_DNS`, ricrea container senza conferma job attivi, omette… |
-| **UNX-11** | `M38` | Media | parziale | `Install/install-macOS-Linux.sh` (leak `$TMP_WORK`, glob `mv`, `$DEST` non-dir, partial install) + mapping path… |
+| **UNX-11** | `M38` | Media | risolto | `Install/install-macOS-Linux.sh` (leak `$TMP_WORK`, glob `mv`, `$DEST` non-dir, partial install) + mapping path… |
 | **UNX-12** | `M37` | Media | risolto | `_semver_gt` crasha su suffissi (`v1.2.3rc1`/`v1.2.3.4`), `_json_field` `sed` multi-riga, `$tag` non validato, `df`… |
-| **UNX-13** | `M36` | Media | parziale | Auto-installer Docker Desktop (macOS & Linux) fragili |
+| **UNX-13** | `M36` | Media | risolto | Auto-installer Docker Desktop (macOS & Linux) fragili |
 | **UNX-14** | `M33` | Media | risolto | `do_stop` e `do_status` chiamano `ensure_docker`, avviando Docker Desktop quando è già fermo |
 | **UNX-15** | `M34` | Media | risolto | Chiamate `curl` su `localhost` senza `--noproxy '*'` (e senza `--max-time`) + compose healthcheck su `localhost` |
 | **UNX-16** | `M32` | Media | risolto | `_pad_right`: BSD `awk` / `mawk` `substr()` taglia a byte rompendo UTF-8 e bordi TUI |
-| **UNX-17** | `L22` | Bassa | aperto | `_close_browser_tabs` per prefisso, `pkill` troppo ampio, `dirname` e symlink |
-| **UNX-18** | `L23` | Bassa | aperto | Launcher Unix: spazio disco, timestamp, AppleScript, architetture, UX update |
+| **UNX-17** | `L22` | Bassa | risolto | `_close_browser_tabs` per prefisso, `pkill` troppo ampio, `dirname` e symlink |
+| **UNX-18** | `L23` | Bassa | risolto | Launcher Unix: spazio disco, timestamp, AppleScript, architetture, UX update |
 
 ### UNX · priorità Alta
 
@@ -641,11 +629,11 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [x] **UNX-10** · Media · ex `M35` — **`do_pick_folders` (Unix) cancella `POLYMER_PORT`/`POLYMER_DNS`, ricrea container senza conferma job attivi, omette `mkdir -p` e short-syntax volume compose** (`start-polymer-macOS-Linux.command:2693-2731`, `docker/docker-compose.yml:55-56`): *Fix:* preservare chiavi extra in `dirs.env`, chiamare `_confirm_interrupt_active_jobs`, `mkdir -p` prima di compose, valutare long-syntax `type: bind` in `docker-compose.yml`.
 
-- [ ] **UNX-11** · Media · ex `M38` — **`Install/install-macOS-Linux.sh` (leak `$TMP_WORK`, glob `mv`, `$DEST` non-dir, partial install) + mapping path nested/Git Bash/WSL in `start-polymer-macOS-Linux.command`** (`Install/install-macOS-Linux.sh:13,81-132`, `start-polymer-macOS-Linux.command:1495-1512,2765-2784,2831-2838`): *Fix:* trap su `$TMP_WORK`, strip trailing `/`, controllo `[ -e "$DEST" ] && [ ! -d "$DEST" ]`, staging atomico `"${DEST}.tmp.$$"`, niente glob cieco su `mv`; in `_map_container_path` usare longest-prefix match, normalizzare `/c/`↔`c:/` su Git Bash e `wslpath -u` su WSL.
+- [x] **UNX-11** · Media · ex `M38` — **`Install/install-macOS-Linux.sh` (leak `$TMP_WORK`, glob `mv`, `$DEST` non-dir, partial install) + mapping path nested/Git Bash/WSL in `start-polymer-macOS-Linux.command`** (`Install/install-macOS-Linux.sh:13,81-132`, `start-polymer-macOS-Linux.command:1495-1512,2765-2784,2831-2838`): *Fix:* trap su `$TMP_WORK`, strip trailing `/`, controllo `[ -e "$DEST" ] && [ ! -d "$DEST" ]`, staging atomico `"${DEST}.tmp.$$"`, niente glob cieco su `mv`; in `_map_container_path` usare longest-prefix match, normalizzare `/c/`↔`c:/` su Git Bash e `wslpath -u` su WSL.
 
 - [x] **UNX-12** · Media · ex `M37` — **`_semver_gt` crasha su suffissi (`v1.2.3rc1`/`v1.2.3.4`), `_json_field` `sed` multi-riga, `$tag` non validato, `df` con spazi nel Filesystem e `detect_docker_vm_free_mb` Git Bash** (`start-polymer-macOS-Linux.command:868,965,1937,2024-2051,2301-2342`, `docker/entrypoint.sh:57`, `Install/install-macOS-Linux.sh:49`): *Fix:* validare componenti numerici in `_semver_gt`, `head -n 1` in `_json_field`, regex strict su `$tag`, `awk` che cerca `%` da destra a sinistra per `df`, e `MSYS_NO_PATHCONV=1` in `detect_docker_vm_free_mb`.
 
-- [ ] **UNX-13** · Media · ex `M36` — **Auto-installer Docker Desktop (macOS & Linux) fragili** (`start-polymer-macOS-Linux.command:406-446,486-518`): macOS hardcoda `/Volumes/Docker`, non controlla l'esito di `ditto` dopo `rm -rf /Applications/Docker.app` e lascia DMG montato su interrupt; Linux fallisce su Mint/Pop!_OS (`ID` vs `ID_LIKE`/`UBUNTU_CODENAME`), blocca su `gpg --dearmor` senza `--batch --yes`, e `$tmp_dir` `0700` blocca `_apt`. *Fix:* `-mountpoint "$tmp_dir/mnt"`, verifica esito `ditto`, trap cleanup; mapping `ID_LIKE`/`UBUNTU_CODENAME`, `--batch --yes`, `chmod 755`/`644`, check `sudo`.
+- [x] **UNX-13** · Media · ex `M36` — **Auto-installer Docker Desktop (macOS & Linux) fragili** (`start-polymer-macOS-Linux.command:406-446,486-518`): macOS hardcoda `/Volumes/Docker`, non controlla l'esito di `ditto` dopo `rm -rf /Applications/Docker.app` e lascia DMG montato su interrupt; Linux fallisce su Mint/Pop!_OS (`ID` vs `ID_LIKE`/`UBUNTU_CODENAME`), blocca su `gpg --dearmor` senza `--batch --yes`, e `$tmp_dir` `0700` blocca `_apt`. *Fix:* `-mountpoint "$tmp_dir/mnt"`, verifica esito `ditto`, trap cleanup; mapping `ID_LIKE`/`UBUNTU_CODENAME`, `--batch --yes`, `chmod 755`/`644`, check `sudo`.
 
 - [x] **UNX-14** · Media · ex `M33` — **`do_stop` e `do_status` chiamano `ensure_docker`, avviando Docker Desktop quando è già fermo** (`start-polymer-macOS-Linux.command:1749-1760,2345-2372`): avvia Docker Desktop e attende 90s solo per dire che Polymer è fermo. *Fix:* verificare `docker_installed` e `docker_ready` direttamente senza lanciare Docker Desktop.
 
@@ -655,9 +643,9 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 ### UNX · priorità Bassa
 
-- [ ] **UNX-17** · Bassa · ex `L22` — **`_close_browser_tabs` per prefisso, `pkill` troppo ampio, `dirname` e symlink.** `_close_browser_tabs` prefix match (`8501` chiude `85010`, `start-polymer-macOS-Linux.command:1839,1854`); `pkill -f docker-desktop` su Linux troppo ampio (`L1809`); `dirname "$0"` non segue symlink (`L26`, `Start-Polymer-macOS-Linux.command:11`).
+- [x] **UNX-17** · Bassa · ex `L22` — **`_close_browser_tabs` per prefisso, `pkill` troppo ampio, `dirname` e symlink.** `_close_browser_tabs` prefix match (`8501` chiude `85010`, `start-polymer-macOS-Linux.command:1839,1854`); `pkill -f docker-desktop` su Linux troppo ampio (`L1809`); `dirname "$0"` non segue symlink (`L26`, `Start-Polymer-macOS-Linux.command:11`).
 
-- [ ] **UNX-18** · Bassa · ex `L23` — **Launcher Unix: spazio disco, timestamp, AppleScript, architetture, UX update.** `detect_data_free_mb` ignora `POLYMER_OUTPUT_DIR` custom (`start-polymer-macOS-Linux.command:938-940`); parser timestamp legacy forza UTC su offset non-UTC (`L1103-1112`); `_pick_one_folder_gui` interpola `${prompt}` in AppleScript (`L2626`); architetture sconosciute defaultano silenziosamente a `amd64` (`L399-402`, `install-macOS-Linux.sh:28-31`); UX `do_update` prompt e reset GUI in `do_pick_folders` (`L2325-2330,2666-2682`).
+- [x] **UNX-18** · Bassa · ex `L23` — **Launcher Unix: spazio disco, timestamp, AppleScript, architetture, UX update.** `detect_data_free_mb` ignora `POLYMER_OUTPUT_DIR` custom (`start-polymer-macOS-Linux.command:938-940`); parser timestamp legacy forza UTC su offset non-UTC (`L1103-1112`); `_pick_one_folder_gui` interpola `${prompt}` in AppleScript (`L2626`); architetture sconosciute defaultano silenziosamente a `amd64` (`L399-402`, `install-macOS-Linux.sh:28-31`); UX `do_update` prompt e reset GUI in `do_pick_folders` (`L2325-2330,2666-2682`).
 
 ---
 
@@ -682,7 +670,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **WIN-13** | `M43` | Media | risolto | `Invoke-WebShutdown` può riavviare Docker Desktop prima di chiuderlo, `Stop-DockerDesktop` fa hard-kill immediato e… |
 | **WIN-14** | `M41` | Media | parziale | `start-polymer-Windows.bat` usa `call ... %*` corrompendo `%` e `^` + crash `[Console]::ReadKey` in PowerShell ISE |
 | **WIN-15** | `L24` | Bassa | parziale | `polymer-tui.ps1`: flag CLI, `$args`, overflow, null-deref, quoting |
-| **WIN-16** | `L25` | Bassa | aperto | `start-polymer-Windows.ps1`: exit code, codepage `cmd.exe`, piccole differenze di parità |
+| **WIN-16** | `L25` | Bassa | parziale | `start-polymer-Windows.ps1`: exit code, codepage `cmd.exe`, piccole differenze di parità |
 
 ### WIN · priorità Critica
 
@@ -766,17 +754,17 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **CIC-02** | `H39` | Alta | risolto | `upstream-check.yml`: `set +e` prima di `git worktree add` poteva fare merge in `$GITHUB_WORKSPACE` |
 | **CIC-03** | `H40` | Alta | parziale | 30 test scientifici (`test_quicklook.py` + `test_synthetic_sensors.py` Tier 2/3) non vengono mai eseguiti in CI |
 | **CIC-04** | `H41` | Alta | risolto | Parser Cython in `check_upstream.py` estrae simboli fasulli, perde funzioni multi-riga e può andare in `IndexError` |
-| **CIC-05** | `M45` | Media | aperto | Tag mutabili delle GitHub Actions e `pip install` CI non pinnati |
+| **CIC-05** | `M45` | Media | risolto | Tag mutabili delle GitHub Actions e `pip install` CI non pinnati |
 | **CIC-06** | `M44` | Media | risolto | `docker-build.yml`: manca `permissions: { contents: read }` e `paths:` incompleto |
-| **CIC-07** | `M46` | Media | parziale | `release.yml`: manca branch guard `master`, `concurrency`, `pipefail`, `prev_tag` e `rebuild_tier` multi-hop fragili… |
+| **CIC-07** | `M46` | Media | risolto | `release.yml`: manca branch guard `master`, `concurrency`, `pipefail`, `prev_tag` e `rebuild_tier` multi-hop fragili… |
 | **CIC-08** | `M47` | Media | risolto | `upstream-check.yml`: troncamento body Issue a 61.000 char può tagliare dentro un code fence ```` ``` ```` |
 | **CIC-09** | `M49` | Media | risolto | `check_upstream.py`: `run_git` encoding crash su Windows, `core.quotePath` su nomi non-ASCII e rename gap in… |
 | **CIC-10** | `M50` | Media | risolto | `check_upstream.py`: `check_dry_run_merge` parsa `modify/delete` come file `tree.` |
 | **CIC-11** | `M48` | Media | risolto | `check_upstream.py`: Python AST diff ignora dict/liste lowercase (`params_v3_5`, `default_datasets`), attributi di… |
-| **CIC-12** | `M51` | Media | parziale | `check_upstream.py`: pin HYGEOS ignora `environment.arm64.yml`, commenti `#`, pin rimossi e nuovi repo `hygeos/*`… |
+| **CIC-12** | `M51` | Media | risolto | `check_upstream.py`: pin HYGEOS ignora `environment.arm64.yml`, commenti `#`, pin rimossi e nuovi repo `hygeos/*`… |
 | **CIC-13** | `M56` | Media | non si fa | `.gitattributes` usa `*.bat -text` invece di `*.bat text eol=crlf` |
-| **CIC-14** | `L26` | Bassa | parziale | `docker-build.yml`: cache GHA e timeout del job `test` |
-| **CIC-15** | `L27` | Bassa | parziale | `check_upstream.py`: escape, fence, riferimenti hardcoded, email nei log |
+| **CIC-14** | `L26` | Bassa | risolto | `docker-build.yml`: cache GHA e timeout del job `test` |
+| **CIC-15** | `L27` | Bassa | risolto | `check_upstream.py`: escape, fence, riferimenti hardcoded, email nei log |
 
 ### CIC · priorità Critica
 
@@ -803,11 +791,11 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 ### CIC · priorità Media
 
-- [ ] **CIC-05** · Media · ex `M45` — **Tag mutabili delle GitHub Actions e `pip install` CI non pinnati** (`.github/workflows/{docker-build,release,upstream-check}.yml`): *Fix:* valutare pinning a commit SHA completi per le Actions (specialmente su `release.yml` e `upstream-check.yml`) e centralizzare le dipendenze CI in `docker/tests/requirements-ci.txt` allineato a `Dockerfile:46`.
+- [x] **CIC-05** · Media · ex `M45` — **Tag mutabili delle GitHub Actions e `pip install` CI non pinnati** (`.github/workflows/{docker-build,release,upstream-check}.yml`): *Fix:* valutare pinning a commit SHA completi per le Actions (specialmente su `release.yml` e `upstream-check.yml`) e centralizzare le dipendenze CI in `docker/tests/requirements-ci.txt` allineato a `Dockerfile:46`.
 
 - [x] **CIC-06** · Media · ex `M44` — **`docker-build.yml`: manca `permissions: { contents: read }` e `paths:` incompleto** (`.github/workflows/docker-build.yml:1-45`): mancano `.github/workflows/docker-build.yml` in `pull_request.paths`, `.github/scripts/check_upstream.py`, `tools/**` e `LICENCE.TXT` in entrambi i trigger. *Fix:* aggiungere top-level `permissions: { contents: read }` e allineare `push.paths` e `pull_request.paths`.
 
-- [ ] **CIC-07** · Media · ex `M46` — **`release.yml`: manca branch guard `master`, `concurrency`, `pipefail`, `prev_tag` e `rebuild_tier` multi-hop fragili + `printf` JSON** (`.github/workflows/release.yml:19-62`): `prev_tag` può matchare tag upstream (`v4.*`), `rebuild_tier` a singolo hop inganna chi salta versioni (es. `v0.3.1 → v0.4.1`), e `case` usa glob non strict. *Fix:* `concurrency`, check `refs/heads/master`, `bash` con `set -euo pipefail`, regex strict `VER`, JSON via `python3`, `git describe --first-parent --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude 'v4.*'`, e includere `deps_hash` / `last_full_rebuild_version` in `update-manifest.json`.
+- [x] **CIC-07** · Media · ex `M46` — **`release.yml`: manca branch guard `master`, `concurrency`, `pipefail`, `prev_tag` e `rebuild_tier` multi-hop fragili + `printf` JSON** (`.github/workflows/release.yml:19-62`): `prev_tag` può matchare tag upstream (`v4.*`), `rebuild_tier` a singolo hop inganna chi salta versioni (es. `v0.3.1 → v0.4.1`), e `case` usa glob non strict. *Fix:* `concurrency`, check `refs/heads/master`, `bash` con `set -euo pipefail`, regex strict `VER`, JSON via `python3`, `git describe --first-parent --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude 'v4.*'`, e includere `deps_hash` / `last_full_rebuild_version` in `update-manifest.json`.
 
 - [x] **CIC-08** · Media · ex `M47` — **`upstream-check.yml`: troncamento body Issue a 61.000 char può tagliare dentro un code fence ```` ``` ````** (`.github/workflows/upstream-check.yml:236-238`): *(Nota: gli altri 3 sub-item originali — `UPSTREAM_REF` leading `-`, `errors="replace"` e `$GITHUB_WORKSPACE` — sono già stati risolti insieme a C4!)* *Fix:* chiudere eventuali fence ```` ``` ```` dispari prima di appendere il footer di troncamento.
 
@@ -817,15 +805,15 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [x] **CIC-11** · Media · ex `M48` — **`check_upstream.py`: Python AST diff ignora dict/liste lowercase (`params_v3_5`, `default_datasets`), attributi di classe, decoratori e `@x.setter`** (`.github/scripts/check_upstream.py:320-366,446-466`): *Fix:* tracciare assegnamenti modulo-level di container/scalari (non solo `.isupper()`), includere decoratori nella signature, disambiguare `.setter`/`.deleter`, e tracciare attributi di classe.
 
-- [ ] **CIC-12** · Media · ex `M51` — **`check_upstream.py`: pin HYGEOS ignora `environment.arm64.yml`, commenti `#`, pin rimossi e nuovi repo `hygeos/*`; `IMPACT_RULES` incompleto** (`.github/scripts/check_upstream.py:56-98,103-105,487-494,680-703`): *Fix:* ignorare commenti `#`, controllare sia `Dockerfile` sia `environment.arm64.yml`, rilevare dinamicamente qualsiasi `hygeos/<repo>` e segnalare pin scomparsi; aggiungere `gsw.py`, `neldermead.pyx` (→ `benchmark.py`), `polymer_main.pyx`, `polymer_solver.py`, `prisma.py`, `hico.py`, `copernicus_dem.py` e `polymer_job.py` per `ancillary*.py` in `IMPACT_RULES`.
+- [x] **CIC-12** · Media · ex `M51` — **`check_upstream.py`: pin HYGEOS ignora `environment.arm64.yml`, commenti `#`, pin rimossi e nuovi repo `hygeos/*`; `IMPACT_RULES` incompleto** (`.github/scripts/check_upstream.py:56-98,103-105,487-494,680-703`): *Fix:* ignorare commenti `#`, controllare sia `Dockerfile` sia `environment.arm64.yml`, rilevare dinamicamente qualsiasi `hygeos/<repo>` e segnalare pin scomparsi; aggiungere `gsw.py`, `neldermead.pyx` (→ `benchmark.py`), `polymer_main.pyx`, `polymer_solver.py`, `prisma.py`, `hico.py`, `copernicus_dem.py` e `polymer_job.py` per `ancillary*.py` in `IMPACT_RULES`.
 
 - [ ] **CIC-13** · Media · ex `M56` — **`.gitattributes` usa `*.bat -text` invece di `*.bat text eol=crlf`** (`.gitattributes:8`): *Fix:* cambiare a `*.bat text eol=crlf`.
 
 ### CIC · priorità Bassa
 
-- [ ] **CIC-14** · Bassa · ex `L26` — **`docker-build.yml`: cache GHA e timeout del job `test`.** `docker-build.yml:44-55,99-100`: `cache-to: type=gha,mode=max` su 2 architetture rischia cache eviction (>10 GB); manca `timeout-minutes` sul job `test`.
+- [x] **CIC-14** · Bassa · ex `L26` — **`docker-build.yml`: cache GHA e timeout del job `test`.** `docker-build.yml:44-55,99-100`: `cache-to: type=gha,mode=max` su 2 architetture rischia cache eviction (>10 GB); manca `timeout-minutes` sul job `test`.
 
-- [ ] **CIC-15** · Bassa · ex `L27` — **`check_upstream.py`: escape, fence, riferimenti hardcoded, email nei log.** `check_upstream.py:527,773-901,1109`: escape `|` in `author`, dynamic fence `~~~~` per details con ```` ``` ````, cap `symbol_diffs`, sostituire `master`/`upstream/master` hardcoded con `target_ref`/`upstream_ref`, non stampare indirizzo email/SMTP host nei log CI pubblici.
+- [x] **CIC-15** · Bassa · ex `L27` — **`check_upstream.py`: escape, fence, riferimenti hardcoded, email nei log.** `check_upstream.py:527,773-901,1109`: escape `|` in `author`, dynamic fence `~~~~` per details con ```` ``` ````, cap `symbol_diffs`, sostituire `master`/`upstream/master` hardcoded con `target_ref`/`upstream_ref`, non stampare indirizzo email/SMTP host nei log CI pubblici.
 
 ---
 
@@ -835,16 +823,16 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 | Codice | Ex | Priorità | Stato | Titolo |
 |---|---|---|---|---|
-| **TST-01** | `H42` | Alta | parziale | `test_aux_job.py` invia `os.killpg` reale al PID `515151` dell'host e non ripristina i global |
-| **TST-02** | `M52` | Media | parziale | `test_ui_e2e.py`: `pytest.skip` su qualsiasi errore Chromium rende verde il job CI `e2e`, port race TOCTOU, sleep… |
-| **TST-03** | `M55` | Media | parziale | Gap di copertura su 15 rotte `server.py`, RAM watchdog, `apply_preset()`, `test_earthdata`/`test_cds`, chiavi i18n… |
+| **TST-01** | `H42` | Alta | risolto | `test_aux_job.py` invia `os.killpg` reale al PID `515151` dell'host e non ripristina i global |
+| **TST-02** | `M52` | Media | chiuso così | `test_ui_e2e.py`: `pytest.skip` su qualsiasi errore Chromium rende verde il job CI `e2e`, port race TOCTOU, sleep… |
+| **TST-03** | `M55` | Media | risolto | Gap di copertura su 15 rotte `server.py`, RAM watchdog, `apply_preset()`, `test_earthdata`/`test_cds`, chiavi i18n… |
 | **TST-04** | `M53` | Media | risolto | `test_job_runner.py:test_parallel_balances_cpu_cores` non isola `RUN_DIR` e fallisce in container con `< 8` CPU |
-| **TST-05** | `M54` | Media | parziale | `test_updater.py` over-mocka `_fetch_latest_release` (0% coverage su SSRF allowlist e HTTP/JSON) |
-| **TST-06** | `I2` | Bassa | aperto | Semplificazione sincronizzazione `start-polymer-macOS-Linux.command` ↔ `polymer-tui.ps1` |
+| **TST-05** | `M54` | Media | risolto | `test_updater.py` over-mocka `_fetch_latest_release` (0% coverage su SSRF allowlist e HTTP/JSON) |
+| **TST-06** | `I2` | Bassa | risolto | Semplificazione sincronizzazione `start-polymer-macOS-Linux.command` ↔ `polymer-tui.ps1` |
 
 ### TST · priorità Alta
 
-- [ ] **TST-01** · Alta · ex `H42` — **`test_aux_job.py` invia `os.killpg` reale al PID `515151` dell'host e non ripristina i global**
+- [x] **TST-01** · Alta · ex `H42` — **`test_aux_job.py` invia `os.killpg` reale al PID `515151` dell'host e non ripristina i global**
   - **File e righe:** `docker/tests/test_aux_job.py:10-25,70-76,102-107`
   - **Causa radice:** La fixture `aux` mocka `Popen` (PID `515151`) e `_pid_alive`, ma non `os.getpgid`/`os.killpg`: su Linux (`pid_max=4M`) può uccidere un processo reale e non verifica la sequenza `SIGTERM`→`SIGKILL`; inoltre muta global di `aux_job` senza teardown e non testa il retry di `_download_once`.
   - **Piano di fix:** Fare monkeypatch di `os.getpgid`, `os.killpg` e `time.sleep`, usare `monkeypatch.setattr` per i global di `aux_job`, e aggiungere asserzioni su `SIGTERM`→`SIGKILL` e sui retry/recovery di `_download_once`.
@@ -853,15 +841,15 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [ ] **TST-02** · Media · ex `M52` — **`test_ui_e2e.py`: `pytest.skip` su qualsiasi errore Chromium rende verde il job CI `e2e`, port race TOCTOU, sleep fissi e ordine test accoppiato** (`docker/tests/test_ui_e2e.py:63-66,135-136,154-160,182-460`): *Fix:* fallire hard se `os.environ.get("CI")`, sostituire `wait_for_timeout` con `expect(...)`/`wait_for_selector`, pre-bind socket per uvicorn, disaccoppiare stato fra test e aggiungere test per benchmark UI / `VALIDATED_SENSORS` / upload.
 
-- [ ] **TST-03** · Media · ex `M55` — **Gap di copertura su 15 rotte `server.py`, RAM watchdog, `apply_preset()`, `test_earthdata`/`test_cds`, chiavi i18n dinamiche e AST `pwsh` in CI** (`docker/tests/test_{server,polymer_job,credentials,i18n,launchers}.py`): *Fix:* aggiungere test mirati sulle rotte non coperte (`/api/inputs/upload`, `/api/jobs/stream`, `/api/jobs/{run_id}/log`, `/api/jobs/rerun-failed/{batch_id}`, `/api/credentials/*/test`, `/api/auxdata/*`), su `_start_ram_watchdog()`/`apply_preset()`, sulle chiavi i18n dinamiche, e aggiungere validazione AST `pwsh` in `test_launchers.py` quando `pwsh` è disponibile (obbligatoria in CI).
+- [x] **TST-03** · Media · ex `M55` — **Gap di copertura su 15 rotte `server.py`, RAM watchdog, `apply_preset()`, `test_earthdata`/`test_cds`, chiavi i18n dinamiche e AST `pwsh` in CI** (`docker/tests/test_{server,polymer_job,credentials,i18n,launchers}.py`): *Fix:* aggiungere test mirati sulle rotte non coperte (`/api/inputs/upload`, `/api/jobs/stream`, `/api/jobs/{run_id}/log`, `/api/jobs/rerun-failed/{batch_id}`, `/api/credentials/*/test`, `/api/auxdata/*`), su `_start_ram_watchdog()`/`apply_preset()`, sulle chiavi i18n dinamiche, e aggiungere validazione AST `pwsh` in `test_launchers.py` quando `pwsh` è disponibile (obbligatoria in CI).
 
 - [x] **TST-04** · Media · ex `M53` — **`test_job_runner.py:test_parallel_balances_cpu_cores` non isola `RUN_DIR` e fallisce in container con `< 8` CPU** (`docker/tests/test_job_runner.py:153-164`, `docker/tests/test_benchmark.py:104`): *Fix:* aggiungere fixture `runner`, mockare `job_runner.system_resources` e ripristinare i global di `job_runner` in teardown.
 
-- [ ] **TST-05** · Media · ex `M54` — **`test_updater.py` over-mocka `_fetch_latest_release` (0% coverage su SSRF allowlist e HTTP/JSON)** (`docker/tests/test_updater.py:7-9,52,89,130,180`): *Fix:* testare direttamente `_allowed_asset_url()`, `_http_get_json()` e `_fetch_latest_release()` mockando `urlopen`, e spostare `pytest.importorskip("fastapi")` dentro il solo test API.
+- [x] **TST-05** · Media · ex `M54` — **`test_updater.py` over-mocka `_fetch_latest_release` (0% coverage su SSRF allowlist e HTTP/JSON)** (`docker/tests/test_updater.py:7-9,52,89,130,180`): *Fix:* testare direttamente `_allowed_asset_url()`, `_http_get_json()` e `_fetch_latest_release()` mockando `urlopen`, e spostare `pytest.importorskip("fastapi")` dentro il solo test API.
 
 ### TST · priorità Bassa
 
-- [ ] **TST-06** · Bassa · ex `I2` — **Semplificazione sincronizzazione `start-polymer-macOS-Linux.command` ↔ `polymer-tui.ps1`:** considerare di condividere regole di validazione/hash/configurazione o estendere `docker/tests/test_launchers.py` per verificare la parità di comportamento tra Unix e Windows su tutti i flussi critici.
+- [x] **TST-06** · Bassa · ex `I2` — **Semplificazione sincronizzazione `start-polymer-macOS-Linux.command` ↔ `polymer-tui.ps1`:** considerare di condividere regole di validazione/hash/configurazione o estendere `docker/tests/test_launchers.py` per verificare la parità di comportamento tra Unix e Windows su tutti i flussi critici.
 
 ---
 
@@ -871,19 +859,19 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 | Codice | Ex | Priorità | Stato | Titolo |
 |---|---|---|---|---|
-| **DOC-01** | `M57` | Media | parziale | Documentazione disallineata su selettore lingua (6 file) e troubleshooting `8501`/`POLYMER_DNS` (4 file) |
+| **DOC-01** | `M57` | Media | risolto | Documentazione disallineata su selettore lingua (6 file) e troubleshooting `8501`/`POLYMER_DNS` (4 file) |
 | **DOC-02** | `M58` | Media | risolto | `CLAUDE.md` obsoleto (`v0.2.0` vs `v0.4.1`, falsa affermazione "`polymer/` is NOT modified", mappa file incompleta) |
-| **DOC-03** | `L28` | Bassa | parziale | Imprecisioni minori nella documentazione |
+| **DOC-03** | `L28` | Bassa | risolto | Imprecisioni minori nella documentazione |
 
 ### DOC · priorità Media
 
-- [ ] **DOC-01** · Media · ex `M57` — **Documentazione disallineata su selettore lingua (6 file) e troubleshooting `8501`/`POLYMER_DNS` (4 file)** (`README.md:92-93`, `docker/README_DOCKER.md:10-11,103-105,199`, `docker/README_DOCKER.it.md:10-11,104-106,202`, `docker/HOWTO.md:160,318-320`, `docker/HOWTO.it.md:164-165,334-336`, `CLAUDE.md:45,151-152,248`): *Fix:* indicare la posizione reale del selettore `ENG`/`ITA` (footer sidebar in basso a sinistra sopra Impostazioni), aggiornare il pattern `127.0.0.1:${POLYMER_PORT:-8501}:8501` / `POLYMER_PORT=8502` e usare sintassi YAML valida `POLYMER_DNS: "8.8.8.8"`.
+- [x] **DOC-01** · Media · ex `M57` — **Documentazione disallineata su selettore lingua (6 file) e troubleshooting `8501`/`POLYMER_DNS` (4 file)** (`README.md:92-93`, `docker/README_DOCKER.md:10-11,103-105,199`, `docker/README_DOCKER.it.md:10-11,104-106,202`, `docker/HOWTO.md:160,318-320`, `docker/HOWTO.it.md:164-165,334-336`, `CLAUDE.md:45,151-152,248`): *Fix:* indicare la posizione reale del selettore `ENG`/`ITA` (footer sidebar in basso a sinistra sopra Impostazioni), aggiornare il pattern `127.0.0.1:${POLYMER_PORT:-8501}:8501` / `POLYMER_PORT=8502` e usare sintassi YAML valida `POLYMER_DNS: "8.8.8.8"`.
 
 - [x] **DOC-02** · Media · ex `M58` — **`CLAUDE.md` obsoleto (`v0.2.0` vs `v0.4.1`, falsa affermazione "`polymer/` is NOT modified", mappa file incompleta)** (`CLAUDE.md:13-200`): *Fix:* aggiornare versione, patch locali in `polymer/` (NumPy 2.x + fix C1/C2 + eventuali H16), moduli mancanti (`benchmark.py`, `upstream-check.yml`, `check_upstream.py`, `.gitattributes`, `VALIDATED_SENSORS`, `postprocess_viirs`).
 
 ### DOC · priorità Bassa
 
-- [ ] **DOC-03** · Bassa · ex `L28` — **Imprecisioni minori nella documentazione.** Inaccuratezze docs minori: `polymer-docker-main` → `polymer-docker-master` (`HOWTO.md:94,192`, `HOWTO.it.md:96,196`); `**Apple menu **` / `**Apple **` malformati (`HOWTO.md:48`, `HOWTO.it.md:50`); URL Docker Desktop Linux vecchio (`README_DOCKER*.md:35`); `README.md:209-216` omette `cli postprocess_viirs`/`cli exec` e disallineamento label cartelle (`L192`); `Install/README.md` & `LEGGIMI.md` omettono nota su ZIP-install e disk check; `.github/release-notes/v0.4.0.md:9` cita `/api/schema` inesistente (è `/api/bootstrap`).
+- [x] **DOC-03** · Bassa · ex `L28` — **Imprecisioni minori nella documentazione.** Inaccuratezze docs minori: `polymer-docker-main` → `polymer-docker-master` (`HOWTO.md:94,192`, `HOWTO.it.md:96,196`); `**Apple menu **` / `**Apple **` malformati (`HOWTO.md:48`, `HOWTO.it.md:50`); URL Docker Desktop Linux vecchio (`README_DOCKER*.md:35`); `README.md:209-216` omette `cli postprocess_viirs`/`cli exec` e disallineamento label cartelle (`L192`); `Install/README.md` & `LEGGIMI.md` omettono nota su ZIP-install e disk check; `.github/release-notes/v0.4.0.md:9` cita `/api/schema` inesistente (è `/api/bootstrap`).
 
 ---
 

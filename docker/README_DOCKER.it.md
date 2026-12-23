@@ -229,7 +229,10 @@ cartella viene montata in lettura e scrittura nel container.
   SGLI, VENµS e HawkEye; output NetCDF4, dati meteo NASA ed ERA5, soglie nuvole
   personalizzate, post-processing OLCI `STREAK`/`CLOUD_EDGE` opzionale) sia
   l'**API legacy v4** (`polymer.v4.main.run_atm_corr`, fallback automatico per
-  CSV ASCII, SNAP NetCDF, HDF4, `ECMWFT` integrato Sentinel-2 e maschere esterne).
+  CSV ASCII (il file deve avere una colonna `DETECTOR`, 0 se ignota; le colonne
+  `TOAR_xx` sono riflettanze, `pi*L/(F0*cos(SZA))` già corrette per la
+  polarizzazione, per MODIS, VIIRS e SeaWiFS, e radianze per MERIS e OLCI),
+  SNAP NetCDF, HDF4, `ECMWFT` integrato Sentinel-2 e maschere esterne).
 - **Ritaglio con Polymer v5:** righe e colonne del ritaglio si riferiscono
   sempre alla griglia originale del prodotto (come in v4). La v5 riorienta
   l'immagine (sud in alto) e l'interfaccia converte il ritaglio per PRISMA,

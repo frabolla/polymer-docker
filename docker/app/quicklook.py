@@ -129,6 +129,19 @@ def _open_hdf4(path: str):
     return xr.Dataset(data_vars)
 
 
+def estimate_export_bytes(path: str, var: str | None = None) -> int | None:
+    """Uncompressed float32 size of what an export would write; None if unknown."""
+    try:
+        ds = _open(path)
+        try:
+            names = [var] if var and var in ds.data_vars else list(ds.data_vars)
+            return sum(int(ds[n].size) * 4 for n in names if ds[n].ndim >= 2) or None
+        finally:
+            ds.close()
+    except Exception:
+        return None
+
+
 def _open(path: str):
     import xarray as xr
 
@@ -236,6 +249,7 @@ def _stride_2d(da, max_dim: int = 2500):
     return da[::sy, ::sx] if (sy > 1 or sx > 1) else da
 
 
+@i18n.one_language
 def make_png(
     level2_path: str,
     out_png: str,
@@ -343,6 +357,7 @@ def _find_flag_var(ds):
     return None, None
 
 
+@i18n.one_language
 def make_flags_png(
     level2_path: str,
     out_png: str,
@@ -1196,6 +1211,9 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
     in native sensor geometry (no resampling / warping), preserving georeferencing
     (`map info` / `geo points`, `coordinate system string`, `.envi.aux.xml` GCPs,
     plus native `latitude`/`longitude` bands).
+
+    All bands are float32, as in the Polymer output: a latitude/longitude value
+    stored this way is precise to about 1-2 m.
     """
     ds = _open(level2_path)
     try:

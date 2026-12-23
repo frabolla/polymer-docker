@@ -1,4 +1,11 @@
 """Pure-Python helpers in polymer_job (no Polymer import needed)."""
+import sys
+import threading
+import types
+from pathlib import Path
+
+import pytest
+
 import polymer_job as pj
 
 
@@ -1069,7 +1076,7 @@ def test_csv_and_snap_netcdf_dispatch_and_preflight(tmp_path, monkeypatch):
     import types
 
     csv_file = tmp_path / "extract.csv"
-    csv_file.write_text("col1;col2\n1;2\n")
+    csv_file.write_text("col1;col2;DETECTOR\n1;2;0\n")
     nc_file = tmp_path / "subset_olci.nc"
     nc_file.write_text("nc")
 
@@ -1656,7 +1663,7 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
     assert err_snap and "SNAP NetCDF" in err_snap
 
     csv_in = tmp_path / "points.csv"
-    csv_in.write_text("x")
+    csv_in.write_text("LAT;LON;DETECTOR\n")
     err_csv = pj._preflight({
         "input": str(csv_in),
         "sensor": "OLCI",
@@ -1706,3 +1713,109 @@ def test_v4_dataset_preset_all_and_uncertainties_and_partial_preflight(tmp_path,
         "ancillary": "none",
         "polymer_kwargs": {"partial": 1, "datasets": ["latitude", "longitude", "bitmask", "Rtoa"]},
     }) is None
+
+
+def test_preflight_msi_crop_must_cover_whole_pixels_with_v4(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")
+    safe = tmp_path / "S2A_MSIL1C_2024.SAFE"
+    safe.mkdir()
+    base = {"input": str(safe), "sensor": "MSI", "api": "v4", "ancillary": "nasa"}
+
+    def check(res, **crop):
+        return pj._preflight({**base, "resolution": res, "l1_kwargs": crop}) or ""
+
+    assert "multiple of 6" in check("10", sline=0, eline=100)
+    assert "multiple of 3" in check("20", scol=1)
+    assert "multiple of" not in check("10", sline=6, eline=606, scol=0, ecol=-1)
+    assert "multiple of" not in check("20", sline=3, eline=-4)
+    assert "multiple of" not in check("60", sline=1, eline=8)
+
+
+def test_preflight_pace_v5_band_lists_go_together(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    monkeypatch.setattr(pj, "_auto_ancillary_kind", lambda: "nasa")
+    src = tmp_path / "PACE_OCI_test.nc"
+    src.write_bytes(b"x")
+    cfg = {"input": str(src), "sensor": "PACE_OCI", "api": "v5", "ancillary": "nasa",
+           "polymer_kwargs": {"bands_corr": [443, 555]}}
+    assert "three band lists" in (pj._preflight(cfg) or "")
+    cfg["polymer_kwargs"] = {}
+    assert "three band lists" not in (pj._preflight(cfg) or "")
+
+
+def test_csv_without_detector_column_is_refused_with_a_clear_message(tmp_path, monkeypatch):
+    monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)
+    src = tmp_path / "points.csv"
+    src.write_text("LAT;LON\n1;2\n")
+    err = pj._preflight({"input": str(src), "sensor": "MODIS", "api": "v4", "ancillary": "nasa"})
+    assert err and "DETECTOR" in err
+
+
+@pytest.mark.parametrize("sensor, warned", [("MODIS", True), ("VIIRS", True), ("SeaWiFS", True), ("OLCI", False)])
+def test_csv_preflight_says_which_unit_the_toa_columns_need(tmp_path, sensor, warned):
+    src = tmp_path / "points.csv"
+    src.write_text("LAT;LON;DETECTOR\n1;2;0\n")
+    res = pj.inspect_job_preflight({"input": str(src), "sensor": sensor, "api": "auto"})
+    assert any("reflectances" in w for w in res["warnings"]) is warned
+
+
+def test_apply_preset_fills_only_missing_parameters(monkeypatch):
+    fake = types.ModuleType("polymer.params")
+    fake.params_v3_5 = {"a": 1, "b": 2}
+    package = types.ModuleType("polymer")
+    package.params = fake
+    monkeypatch.setitem(sys.modules, "polymer", package)
+    monkeypatch.setitem(sys.modules, "polymer.params", fake)
+
+    chosen = {"b": 9}
+    pj.apply_preset({"preset": "v3_5"}, chosen)
+    assert chosen == {"a": 1, "b": 9}
+    pj.apply_preset({"preset": "none"}, chosen)
+    with pytest.raises(ValueError, match="Unknown preset"):
+        pj.apply_preset({"preset": "nope"}, {})
+
+
+def test_ram_watchdog_is_off_without_a_limit():
+    for limit in (None, "", 0, "abc"):
+        assert pj._start_ram_watchdog(limit, "unused", "run") is None
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="the watchdog reads /proc (Linux)")
+def test_ram_watchdog_stops_a_job_over_the_limit(tmp_path, monkeypatch):
+    stopped = threading.Event()
+    monkeypatch.setattr(pj.procgroup, "group_pss_kb", lambda pgid: 10**9)
+    monkeypatch.setattr(pj.os, "getpgrp", lambda: pj.os.getpid() + 1)  # never signal a real group
+    monkeypatch.setattr(pj.os, "_exit", lambda code: stopped.set() or sys.exit(code))
+    result = tmp_path / "result.json"
+    stop = pj._start_ram_watchdog(1, str(result), "run")
+    try:
+        assert stopped.wait(5)
+    finally:
+        stop.set()
+    assert "RAM" in result.read_text()
+
+
+@pytest.mark.parametrize("sensor", ["modis", "viirs", "seawifs", "olci", "meris"])
+def test_csv_reader_arguments_work_around_the_upstream_defects(monkeypatch, sensor):
+    seen = {}
+
+    def fake_reader(src, **kwargs):
+        seen.update(kwargs)
+
+    package, v4, ascii_mod, params = (types.ModuleType(n) for n in (
+        "polymer", "polymer.v4", "polymer.v4.level1_ascii", "polymer.params"))
+    level1 = types.ModuleType("polymer.v4.level1")
+    level1.Level1 = None
+    ascii_mod.Level1_ASCII = fake_reader
+    ascii_mod.headers_default = {"F0": 1, "LAMBDA0": 2, "LAT": "LAT"}
+    params.dir_static = Path("/data/auxdata/static")
+    for module in (package, v4, ascii_mod, params, level1):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    pj.build_level1({"input": "/data/input/points.csv", "sensor": sensor})
+    if sensor in ("olci", "meris"):
+        assert "headers" not in seen and "TOAR" not in seen
+    else:
+        assert seen["headers"] == {"LAT": "LAT"} and seen["TOAR"] == "reflectance"
+        assert seen["additional_headers"] == ["DETECTOR"]

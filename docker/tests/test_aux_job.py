@@ -10,6 +10,9 @@ import aux_job
 
 @pytest.fixture
 def aux(tmp_path, monkeypatch):
+    # configure() rewrites module globals: put them back after each test.
+    for name in ("RUN_DIR", "STATE", "LOG", "RESULT", "AUXDATA_DIR"):
+        monkeypatch.setattr(aux_job, name, getattr(aux_job, name))
     aux_job.configure(tmp_path, auxdata_dir=tmp_path / "auxdata")
     alive = {"v": True}
     started = []
@@ -24,8 +27,8 @@ def aux(tmp_path, monkeypatch):
     # The fake pid must never reach a real process group.
     monkeypatch.setattr(aux_job.procgroup, "kill_group", lambda pid, *markers, **kw: None)
 
-    aux_job._alive = alive
-    aux_job._started = started
+    monkeypatch.setattr(aux_job, "_alive", alive, raising=False)
+    monkeypatch.setattr(aux_job, "_started", started, raising=False)
     return aux_job
 
 
@@ -158,3 +161,19 @@ def test_start_after_finish_runs_again(aux):
     # finished: a new download is allowed
     assert aux.start() is True
     assert len(aux._started) == 2
+
+
+@pytest.mark.parametrize("codes, expected, calls", [([0], 0, 1), ([1, 0], 0, 2), ([1, 1], 1, 2)])
+def test_download_is_retried_once(aux, monkeypatch, codes, expected, calls):
+    done = []
+    remaining = list(codes)
+
+    def fake_run(argv, **kw):
+        done.append(argv)
+        return type("Result", (), {"returncode": remaining.pop(0)})()
+
+    monkeypatch.setattr(aux.subprocess, "run", fake_run)
+    monkeypatch.setattr(aux, "_dns_ok", lambda: True)
+    aux.RUN_DIR.mkdir(parents=True, exist_ok=True)
+    assert aux._run() == expected
+    assert len(done) == calls and done[0][-1] == "polymer.get_auxdata"

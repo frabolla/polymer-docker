@@ -23,7 +23,14 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
+# Follow symbolic links, so that a shortcut to this file still finds the project.
+_self="$0"
+while [ -L "$_self" ]; do
+  _self_dir="$(cd -P "$(dirname "$_self")" && pwd)"
+  _self="$(readlink "$_self")"
+  case "$_self" in /*) ;; *) _self="$_self_dir/$_self" ;; esac
+done
+REPO_ROOT="$(cd "$(dirname "$_self")" && pwd)"
 cd "$REPO_ROOT"
 
 _resolve_configured_port() {
@@ -170,8 +177,19 @@ cleanup_terminal() {
 }
 # Signals must end the script: a handler that only tidies up would let the menu
 # loop carry on drawing on the normal screen.
+# Temporary folder of a Docker Desktop installation in progress.
+_DD_TMP_DIR=""
+_cleanup_docker_download() {
+  [ -n "$_DD_TMP_DIR" ] || return 0
+  if [ -d "$_DD_TMP_DIR/mnt" ]; then
+    hdiutil detach "$_DD_TMP_DIR/mnt" -quiet >/dev/null 2>&1 || true
+    rm -rf "/Applications/Docker.app.polymer-new" 2>/dev/null || true
+  fi
+  rm -rf "$_DD_TMP_DIR" 2>/dev/null || true
+  _DD_TMP_DIR=""
+}
 _set_exit_traps() {
-  trap cleanup_terminal EXIT
+  trap 'cleanup_terminal; _cleanup_docker_download' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
@@ -438,7 +456,11 @@ detect_arch() {
   fi
   case "$m" in
     arm64|aarch64) echo "arm64" ;;
-    *) echo "amd64" ;;
+    x86_64|amd64) echo "amd64" ;;
+    *)
+      echo "! Unrecognised processor type '$m': assuming amd64 (x86_64)." >&2
+      echo "amd64"
+      ;;
   esac
 }
 HOST_ARCH="$(detect_arch)"
@@ -455,6 +477,7 @@ install_docker_desktop_macos() {
     dmg_url="https://desktop.docker.com/mac/main/amd64/Docker.dmg"
   fi
   tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/polymer-docker-desktop.XXXXXX")"
+  _DD_TMP_DIR="$tmp_dir"
   tmp_dmg="$tmp_dir/Docker.dmg"
   mnt_dir="$tmp_dir/mnt"
   mkdir -p "$mnt_dir"
@@ -562,6 +585,7 @@ install_docker_desktop_linux() {
       local tmp_dir tmp_deb
       tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/polymer-docker-desktop.XXXXXX")"
       chmod 755 "$tmp_dir"  # apt reads the package as its own unprivileged user
+      _DD_TMP_DIR="$tmp_dir"
       tmp_deb="$tmp_dir/docker-desktop-amd64.deb"
       echo "${C_TEAL}▸ $(msg "Configuring Docker repository and downloading Docker Desktop (amd64)..." "Configurazione repository Docker e download di Docker Desktop (amd64)...")${C_RESET}"
       sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg || { rm -rf "$tmp_dir"; return 1; }
@@ -1001,8 +1025,22 @@ detect_docker_host_free_mb() {
   _df_free_mb "$(detect_docker_host_path)"
 }
 
+# The data folder, or a custom output folder when that disk has less free space.
+_data_disk_dir() {
+  local dir="$REPO_ROOT/data" mb="" out_mb=""
+  _resolve_host_dirs
+  if [ -d "$HOST_OUTPUT_DIR" ]; then
+    mb="$(_df_free_mb "$dir" || true)"
+    out_mb="$(_df_free_mb "$HOST_OUTPUT_DIR" || true)"
+    if [ -n "$mb" ] && [ -n "$out_mb" ] && [ "$out_mb" -lt "$mb" ]; then
+      dir="$HOST_OUTPUT_DIR"
+    fi
+  fi
+  printf '%s' "$dir"
+}
+
 detect_data_free_mb() {
-  _df_free_mb "$REPO_ROOT/data"
+  _df_free_mb "$(_data_disk_dir)"
 }
 
 detect_docker_vm_free_mb() {
@@ -1166,15 +1204,15 @@ for ln in env_lines:
         img_ver = ln.split("=", 1)[1].strip()
         break
 
-ts = raw_ts.rstrip("Z")
-if "." in ts:
-    base, frac = ts.split(".", 1)
-    for sep in ("+", "-"):
-        if sep in frac:
-            frac = frac.split(sep, 1)[0]
-    ts = f"{base}.{(frac + '000000')[:6]}"
+import re
+# Date and time, optional fraction, optional zone ("Z" or +02:00 / +0200).
+m = re.match(r"^(.*?)(?:\.(\d+))?(Z|[+-]\d\d:?\d\d)?$", raw_ts)
+ts, frac, zone = m.group(1), m.group(2), m.group(3) or "Z"
+if frac:
+    ts += "." + (frac + "000000")[:6]
+ts += "+00:00" if zone == "Z" else zone[:3] + ":" + zone[-2:]
 try:
-    dt = datetime.datetime.fromisoformat(ts).replace(tzinfo=datetime.timezone.utc)
+    dt = datetime.datetime.fromisoformat(ts)
     img_epoch = dt.timestamp()
 except Exception:
     print("none")
@@ -1396,10 +1434,10 @@ check_host_disk_space() {
       local data_free_gb=""
       data_free_gb="$(_fmt_gb_from_mb "$data_free_mb")"
       if [ "$data_free_mb" -lt "$MIN_RUNTIME_DATA_MB" ]; then
-        echo "${C_RED}× $(msg "Critically low disk space in $REPO_ROOT/data: only ${data_free_gb} GB free (>= 0.5 GB required)." "Spazio disco critico in $REPO_ROOT/data: solo ${data_free_gb} GB liberi (richiesti >= 0.5 GB).")${C_RESET}"
+        echo "${C_RED}× $(msg "Critically low disk space in $(_data_disk_dir): only ${data_free_gb} GB free (>= 0.5 GB required)." "Spazio disco critico in $(_data_disk_dir): solo ${data_free_gb} GB liberi (richiesti >= 0.5 GB).")${C_RESET}"
         _confirm_low_requirement "Continue with critically low data disk space?" "Continuare con spazio disco dati insufficiente?" || return 1
       elif [ "$data_free_mb" -lt "$WARN_RUNTIME_DATA_MB" ]; then
-        echo "${C_YELLOW}! $(msg "Low free disk space on host (${data_free_gb} GB in $REPO_ROOT/data)." "Poco spazio libero su disco host (${data_free_gb} GB in $REPO_ROOT/data).")${C_RESET}"
+        echo "${C_YELLOW}! $(msg "Low free disk space on host (${data_free_gb} GB in $(_data_disk_dir))." "Poco spazio libero su disco host (${data_free_gb} GB in $(_data_disk_dir)).")${C_RESET}"
       fi
       ;;
   esac
@@ -1885,7 +1923,7 @@ quit_docker_desktop() {
       if command -v systemctl >/dev/null 2>&1; then
         systemctl --user stop docker-desktop >/dev/null 2>&1 || true
       fi
-      pkill -f docker-desktop >/dev/null 2>&1 || true
+      pkill -f '^/opt/docker-desktop/' >/dev/null 2>&1 || true
       ;;
     wsl|windows)
       if command -v docker.exe >/dev/null 2>&1; then
@@ -1904,12 +1942,14 @@ quit_docker_desktop() {
 }
 
 _close_browser_tabs() {
-  local alt_url="${URL/localhost/127.0.0.1}"
+  # With the final slash, port 8501 does not also match 85010.
+  local tab_url="${URL%/}/"
+  local alt_url="${tab_url/localhost/127.0.0.1}"
   case "$HOST_OS" in
     macos)
       command -v osascript >/dev/null 2>&1 || return 0
       if pgrep -x "Safari" >/dev/null 2>&1; then
-        osascript - "$URL" "$alt_url" >/dev/null 2>&1 <<'EOF' || true
+        osascript - "$tab_url" "$alt_url" >/dev/null 2>&1 <<'EOF' || true
 on run argv
   set u1 to item 1 of argv
   set u2 to item 2 of argv
@@ -1924,7 +1964,7 @@ EOF
       local app
       for app in "Google Chrome" "Microsoft Edge" "Brave Browser" "Arc" "Vivaldi" "Chromium" "Opera"; do
         if pgrep -x "$app" >/dev/null 2>&1; then
-          osascript - "$URL" "$alt_url" >/dev/null 2>&1 <<EOF || true
+          osascript - "$tab_url" "$alt_url" >/dev/null 2>&1 <<EOF || true
 on run argv
   set u1 to item 1 of argv
   set u2 to item 2 of argv
@@ -2452,12 +2492,17 @@ do_update() {
     return 0
   fi
 
-  if [ "$auto_yes" -eq 0 ] && [ -t 0 ]; then
+  if [ "$auto_yes" -eq 0 ]; then
+    if [ ! -t 0 ]; then
+      echo "$(msg "Not an interactive terminal: run 'update --yes' to install it." "Terminale non interattivo: esegui 'update --yes' per installarlo.")"
+      return 0
+    fi
     local ans=""
     printf "%s" "$(msg "Proceed with update? Your data/ folder will be preserved [Y/n]: " "Procedere con l'aggiornamento? La cartella data/ restera' intatta [S/n]: ")"
-    IFS= read -r ans || true
+    IFS= read -r ans || ans=n
     case "$ans" in
-      n|N|no|NO)
+      ""|y|Y|yes|YES|s|S|si|SI) ;;
+      *)
         echo "$(msg "Update cancelled." "Aggiornamento annullato.")"
         return 0
         ;;
@@ -2545,10 +2590,10 @@ do_check() {
     local dd_gb=""
     dd_gb="$(_fmt_gb_from_mb "$data_disk_mb")"
     if [ "$data_disk_mb" -lt "$MIN_RUNTIME_DATA_MB" ]; then
-      echo "  $(msg "Data Folder  " "Disco dati   ") : ${C_RED}× ${dd_gb} GB $(msg "free in" "liberi in") $REPO_ROOT/data${C_RESET}"
+      echo "  $(msg "Data Folder  " "Disco dati   ") : ${C_RED}× ${dd_gb} GB $(msg "free in" "liberi in") $(_data_disk_dir)${C_RESET}"
       ok_all=0
     else
-      echo "  $(msg "Data Folder  " "Disco dati   ") : ${C_GREEN}✓ ${dd_gb} GB $(msg "free in" "liberi in") $REPO_ROOT/data${C_RESET}"
+      echo "  $(msg "Data Folder  " "Disco dati   ") : ${C_GREEN}✓ ${dd_gb} GB $(msg "free in" "liberi in") $(_data_disk_dir)${C_RESET}"
     fi
   fi
 
@@ -2783,7 +2828,10 @@ _pick_one_folder_gui() {
   local prompt="$1"
   local picked=""
   if [ "$HOST_OS" = "macos" ] && command -v osascript >/dev/null 2>&1; then
-    picked="$(osascript -e "POSIX path of (choose folder with prompt \"${prompt}\")" 2>/dev/null || true)"
+    # The prompt is passed as an argument, never pasted into the script text.
+    picked="$(osascript -e 'on run argv' \
+      -e 'POSIX path of (choose folder with prompt (item 1 of argv))' \
+      -e 'end run' "$prompt" 2>/dev/null || true)"
     picked="${picked%/}"
     printf '%s' "$picked"
     return 0
@@ -2825,6 +2873,20 @@ _write_dirs_env() {
   mv -f data/config/dirs.env.tmp data/config/dirs.env
 }
 
+_restore_default_folders() {
+  if container_running; then
+    _confirm_interrupt_active_jobs "Change folders" "Cambiare le cartelle" || return 1
+  fi
+  _write_dirs_env "" ""
+  echo "${C_GREEN}✓ $(msg "Restored default folders (./data/input, ./data/output)." "Ripristinate le cartelle predefinite (./data/input, ./data/output).")${C_RESET}"
+  if container_running; then
+    setup_compose_env
+    docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate
+    wait_healthy || true
+  fi
+  return 0
+}
+
 do_pick_folders() {
   local in_prompt out_prompt
   in_prompt="$(msg "Choose Polymer INPUT folder (Level-1 products)" "Scegli la cartella di INPUT per Polymer (prodotti Level-1)")"
@@ -2845,6 +2907,15 @@ do_pick_folders() {
   fi
 
   if [ "$gui_ok" -eq 1 ]; then
+    if [ -t 0 ] && grep -qE '^POLYMER_(INPUT|OUTPUT)_DIR=.' data/config/dirs.env 2>/dev/null; then
+      local ans=""
+      printf "%s" "$(msg "Press Enter to choose new folders, or type 'reset' to restore ./data: " "Premi Invio per scegliere nuove cartelle, oppure scrivi 'reset' per tornare a ./data: ")"
+      IFS= read -r ans || true
+      if [ "$ans" = "reset" ] || [ "$ans" = "default" ]; then
+        _restore_default_folders
+        return $?
+      fi
+    fi
     echo "${C_TEAL}▸ ${in_prompt}...${C_RESET}"
     in_dir="$(_pick_one_folder_gui "$in_prompt" || true)"
     if [ -z "$in_dir" ]; then
@@ -2871,17 +2942,8 @@ do_pick_folders() {
       return 1
     fi
     if [ "$in_dir" = "reset" ] || [ "$in_dir" = "default" ]; then
-      if container_running; then
-        _confirm_interrupt_active_jobs "Change folders" "Cambiare le cartelle" || return 1
-      fi
-      _write_dirs_env "" ""
-      echo "${C_GREEN}✓ $(msg "Restored default folders (./data/input, ./data/output)." "Ripristinate le cartelle predefinite (./data/input, ./data/output).")${C_RESET}"
-      if container_running; then
-        setup_compose_env
-        docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate
-        wait_healthy || true
-      fi
-      return 0
+      _restore_default_folders
+      return $?
     fi
     in_dir="${in_dir%/}"
     _validate_folder_path "$in_dir" || return 1
@@ -2968,6 +3030,31 @@ _strip_path_prefix() {
   return 1
 }
 
+# One spelling per Windows drive path: "C:/x" in Git Bash, "/mnt/c/x" in WSL.
+_canon_host_path() {
+  local p="$1" drive="" linux=""
+  case "$HOST_OS" in
+    windows)
+      case "$p" in
+        /[A-Za-z]|/[A-Za-z]/*) p="${p:1:1}:${p:2}" ;;
+      esac
+      ;;
+    wsl)
+      case "$p" in
+        [A-Za-z]:|[A-Za-z]:/*)
+          if command -v wslpath >/dev/null 2>&1 && linux="$(wslpath -u "$p" 2>/dev/null)" && [ -n "$linux" ]; then
+            p="${linux%/}"
+          else
+            drive="$(printf '%s' "${p:0:1}" | tr '[:upper:]' '[:lower:]')"
+            p="/mnt/$drive${p:2}"
+          fi
+          ;;
+      esac
+      ;;
+  esac
+  printf '%s' "$p"
+}
+
 _map_container_path() {
   local role="$1" raw="${2:-}"
   if [ -z "$raw" ]; then
@@ -3012,31 +3099,28 @@ _map_container_path() {
   while [ "${#repo_norm}" -gt 1 ] && [ "${repo_norm%/}" != "$repo_norm" ]; do
     repo_norm="${repo_norm%/}"
   done
+  norm="$(_canon_host_path "$norm")"
 
-  if rel="$(_strip_path_prefix "$norm" "$HOST_INPUT_DIR")"; then
-    [ -n "$rel" ] && printf '/data/input/%s' "$rel" || printf '/data/input'
-    return 0
-  fi
-  if rel="$(_strip_path_prefix "$norm" "$HOST_OUTPUT_DIR")"; then
-    [ -n "$rel" ] && printf '/data/output/%s' "$rel" || printf '/data/output'
-    return 0
-  fi
-  if rel="$(_strip_path_prefix "$norm" "$repo_norm/data/input")" || rel="$(_strip_path_prefix "$norm" "data/input")"; then
-    [ -n "$rel" ] && printf '/data/input/%s' "$rel" || printf '/data/input'
-    return 0
-  fi
-  if rel="$(_strip_path_prefix "$norm" "$repo_norm/data/output")" || rel="$(_strip_path_prefix "$norm" "data/output")"; then
-    [ -n "$rel" ] && printf '/data/output/%s' "$rel" || printf '/data/output'
-    return 0
-  fi
-
-  local sub
-  for sub in auxdata ancillary config; do
-    if rel="$(_strip_path_prefix "$norm" "$repo_norm/data/$sub")" || rel="$(_strip_path_prefix "$norm" "data/$sub")"; then
-      [ -n "$rel" ] && printf '/data/%s/%s' "$sub" "$rel" || printf '/data/%s' "$sub"
-      return 0
+  # Folders can be nested (output inside input): the most specific one wins.
+  local pair dest prefix best_dest="" best_rel="" best_len=0
+  for pair in \
+    "input|$HOST_INPUT_DIR" "output|$HOST_OUTPUT_DIR" \
+    "input|$repo_norm/data/input" "input|data/input" \
+    "output|$repo_norm/data/output" "output|data/output" \
+    "auxdata|$repo_norm/data/auxdata" "auxdata|data/auxdata" \
+    "ancillary|$repo_norm/data/ancillary" "ancillary|data/ancillary" \
+    "config|$repo_norm/data/config" "config|data/config"; do
+    dest="${pair%%|*}"
+    prefix="$(_canon_host_path "${pair#*|}")"
+    rel="$(_strip_path_prefix "$norm" "$prefix")" || continue
+    if [ "${#prefix}" -gt "$best_len" ] || { [ "${#prefix}" -eq "$best_len" ] && [ "$dest" = "$role" ]; }; then
+      best_dest="$dest"; best_rel="$rel"; best_len="${#prefix}"
     fi
   done
+  if [ -n "$best_dest" ]; then
+    [ -n "$best_rel" ] && printf '/data/%s/%s' "$best_dest" "$best_rel" || printf '/data/%s' "$best_dest"
+    return 0
+  fi
 
   case "$norm" in
     /*|[A-Za-z]:|[A-Za-z]:/*)
@@ -3103,13 +3187,16 @@ _run_in_container() {
   if [ ! -t 0 ] || [ ! -t 1 ]; then
     run_flags+=(-T)
   fi
-  if [ "$HOST_OS" = "linux" ]; then
-    run_flags+=(-u "$(id -u):$(id -g)")
-  fi
+  # The container's start-up script prepares folders, DNS and the host user, then
+  # runs the command. An image built before it had "--exec" runs it directly.
+  local wrapper='if grep -q -e --exec /entrypoint.sh; then exec /entrypoint.sh --exec "$@"; fi; '
+  wrapper+='if [ -n "${POLYMER_UID:-}" ] && [ "$POLYMER_UID" != 0 ]; then '
+  wrapper+='exec setpriv --reuid="$POLYMER_UID" --regid="${POLYMER_GID:-$POLYMER_UID}" --clear-groups -- "$@"; fi; '
+  wrapper+='exec "$@"'
   MSYS_NO_PATHCONV=1 docker compose "${COMPOSE_ARGS[@]}" run \
     "${run_flags[@]}" \
     polymer \
-    "$@"
+    sh -c "$wrapper" polymer-cli "$@"
 }
 
 print_cli_help() {

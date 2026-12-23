@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -165,6 +166,7 @@ def _fetch_latest_release(current_version: str) -> dict[str, Any]:
     published_at = str(rel.get("published_at") or "").strip()
     title = str(rel.get("name") or tag).strip()
     rebuild_tier = "unknown"
+    last_full = ""
 
     assets = rel.get("assets") or []
     if isinstance(assets, list):
@@ -179,6 +181,9 @@ def _fetch_latest_release(current_version: str) -> dict[str, Any]:
                         tier = str(manifest.get("rebuild_tier") or "").strip().lower()
                         if tier in ("fast", "full"):
                             rebuild_tier = tier
+                        last = normalize_version(str(manifest.get("last_full_rebuild_version") or ""))
+                        if parse_semver(last) is not None:
+                            last_full = last
                     except Exception:
                         pass
                 break
@@ -190,10 +195,17 @@ def _fetch_latest_release(current_version: str) -> dict[str, Any]:
         "release_title": title[:160],
         "published_at": published_at,
         "rebuild_tier": rebuild_tier,
+        "last_full_rebuild_version": last_full,
     }
 
 
-def _build_response(current_version: str, cache: dict[str, Any], *, prefs: dict[str, Any] | None = None) -> dict[str, Any]:
+def _build_response(
+    current_version: str,
+    cache: dict[str, Any],
+    *,
+    prefs: dict[str, Any] | None = None,
+    asked: bool = False,
+) -> dict[str, Any]:
     p = prefs if prefs is not None else load_prefs()
     env_off = env_disabled()
     cur = normalize_version(current_version) or "dev"
@@ -208,13 +220,19 @@ def _build_response(current_version: str, cache: dict[str, Any], *, prefs: dict[
     rebuild_tier = str(cache.get("rebuild_tier") or "unknown")
     checked_at = cache.get("checked_at")
     err = str(cache.get("error") or "")
+    # Skipping releases: the latest may be light while one in between was not.
+    last_full = normalize_version(str(cache.get("last_full_rebuild_version") or ""))
+    if not is_dev and parse_semver(last_full) is not None and is_newer_version(last_full, cur):
+        rebuild_tier = "full"
 
     avail = False if is_dev else is_newer_version(latest, cur)
+    if (env_off or not p["auto_check"]) and not asked:
+        avail = False  # checks are off: no notice unless the user asks
     if avail:
         st = "update_available"
     elif is_dev:
         st = "dev"
-    elif latest and not err:
+    elif latest and not err and not is_newer_version(latest, cur):
         st = "up_to_date"
     elif env_off or not p["auto_check"]:
         st = "disabled"
@@ -247,8 +265,16 @@ def get_cached_status(current_version: str) -> dict[str, Any]:
     return _build_response(current_version, cache)
 
 
+_fetch_lock = threading.Lock()
+
+
 def check_for_updates(current_version: str, *, force: bool = False) -> dict[str, Any]:
     """Return update status, refreshing from GitHub Releases when cache is stale or force=True."""
+    with _fetch_lock:  # tabs opened together share one request
+        return _check_for_updates(current_version, force=force)
+
+
+def _check_for_updates(current_version: str, *, force: bool) -> dict[str, Any]:
     prefs = load_prefs()
     cache = _read_json(_cache_path())
     now = time.time()
@@ -270,7 +296,7 @@ def check_for_updates(current_version: str, *, force: bool = False) -> dict[str,
             "error": "",
         }
         _write_json(_cache_path(), new_cache)
-        return _build_response(current_version, new_cache, prefs=prefs)
+        return _build_response(current_version, new_cache, prefs=prefs, asked=force)
     except Exception as exc:
         err_msg = str(exc).strip()[:200] or exc.__class__.__name__
         # Keep any previously known latest_version so UI doesn't lose context on transient offline.
@@ -281,8 +307,9 @@ def check_for_updates(current_version: str, *, force: bool = False) -> dict[str,
             "release_title": cache.get("release_title", ""),
             "published_at": cache.get("published_at", ""),
             "rebuild_tier": cache.get("rebuild_tier", "unknown"),
+            "last_full_rebuild_version": cache.get("last_full_rebuild_version", ""),
             "checked_at": now,
             "error": err_msg,
         }
         _write_json(_cache_path(), fallback_cache)
-        return _build_response(current_version, fallback_cache, prefs=prefs)
+        return _build_response(current_version, fallback_cache, prefs=prefs, asked=force)

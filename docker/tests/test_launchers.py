@@ -1,7 +1,11 @@
 """Cross-platform launcher, TUI alignment, and fork-attribution checks."""
 import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 UNIX_TUI = ROOT / "start-polymer-macOS-Linux.command"
@@ -240,7 +244,8 @@ exit 0
     lines = log_file.read_text(encoding="utf-8").splitlines()
     run_line = [ln for ln in lines if "compose " in ln and " run " in ln][-1]
     assert "--rm --no-deps --entrypoint  -e HOME=/data/config -T" in run_line
-    assert "polymer micromamba run -n polymer python -c import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:]) /data/input/scene.SEN3 /data/output/out.nc -j -1" in run_line
+    assert " polymer sh -c " in run_line and "/entrypoint.sh --exec" in run_line
+    assert " polymer-cli micromamba run -n polymer python -c import sys; sys.path.insert(0, '/app'); import credentials as _c; from polymer.cli import main; _c.run_with_earthdata(main, sys.argv[1:]) /data/input/scene.SEN3 /data/output/out.nc -j -1" in run_line
 
     # 2) Running container -> docker exec ... polymer-gui ...
     log_file.unlink()
@@ -1365,3 +1370,78 @@ _normalize_semver v1.2.3rc1; echo; _normalize_semver 1.2.3.4; echo
         "POLYMER_INPUT_DIR=/new/in", "POLYMER_OUTPUT_DIR=/new/out", "POLYMER_PORT=8502",
         "POLYMER_PORT=8502", "1.2.3", "1.2.3",
     ]
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt", reason="needs a POSIX bash")
+def test_unix_cli_path_mapping_prefers_the_most_specific_folder(tmp_path):
+    """An output folder inside the input folder maps to /data/output, not /data/input/..."""
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "data" / "config").mkdir(parents=True)
+    outer = tmp_path / "scenes"
+    (outer / "results").mkdir(parents=True)
+    (fake_repo / "data" / "config" / "dirs.env").write_text(
+        f"POLYMER_INPUT_DIR={outer}\nPOLYMER_OUTPUT_DIR={outer / 'results'}\n", encoding="utf-8"
+    )
+    script = f"""
+eval "$(sed -n '1,/^# ---* Dispatch/p' "{UNIX_TUI}")"
+REPO_ROOT="{fake_repo}"
+echo "OUT=$(_map_container_path output "{outer}/results/a.nc")"
+echo "IN=$(_map_container_path input "{outer}/scene.SEN3")"
+HOST_OS=windows
+echo "WIN=$(_canon_host_path /c/data/x)"
+HOST_OS=wsl
+wslpath() {{ return 1; }}
+echo "WSL=$(_canon_host_path D:/data/x)"
+"""
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert "OUT=/data/output/a.nc\n" in res.stdout
+    assert "IN=/data/input/scene.SEN3\n" in res.stdout
+    assert "WIN=c:/data/x\n" in res.stdout
+    assert "WSL=/mnt/d/data/x\n" in res.stdout
+
+
+# In CI a missing pwsh is a failure, not a skip: nothing else checks these files there.
+@pytest.mark.skipif(shutil.which("pwsh") is None and not os.environ.get("CI"), reason="PowerShell is not installed")
+def test_powershell_scripts_parse():
+    """Syntax check of every PowerShell script (GitHub's runners ship with pwsh)."""
+    scripts = sorted(ROOT.glob("*.ps1")) + sorted(ROOT.glob("Install/*.ps1")) + sorted(ROOT.glob("docker/**/*.ps1"))
+    assert scripts
+    for script in scripts:
+        check = (
+            "$errors = $null; "
+            f"$null = [System.Management.Automation.Language.Parser]::ParseFile('{script}', [ref]$null, [ref]$errors); "
+            "if ($errors) { $errors | ForEach-Object { Write-Output \"$($_.Extent.StartLineNumber): $($_.Message)\" }; exit 1 }"
+        )
+        res = subprocess.run(["pwsh", "-NoProfile", "-Command", check], capture_output=True, text=True)
+        assert res.returncode == 0, f"{script.name}: {res.stdout}{res.stderr}"
+
+
+def test_both_launchers_agree_on_thresholds_commands_and_build_inputs():
+    """The same numbers, command words and build files in the bash and PowerShell launchers."""
+    unix = UNIX_TUI.read_text(encoding="utf-8")
+    win = WIN_TUI.read_text(encoding="utf-8")
+
+    def ps_name(shell_name):
+        return "".join(part.capitalize() for part in shell_name.split("_"))
+
+    for name in (
+        "MIN_REQ_RAM_MB", "MIN_BUILD_NOCACHE_MB", "MIN_BUILD_FULL_MB", "MIN_BUILD_CACHED_MB",
+        "MIN_BUILD_LIGHT_MB", "MIN_RUNTIME_DATA_MB", "WARN_RUNTIME_DATA_MB",
+    ):
+        value = re.search(rf"^{name}=(\d+)", unix, re.M).group(1)
+        assert re.search(rf"^\$Script:{ps_name(name)} = {value}\b", win, re.M), name
+
+    dockerfile = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    base = re.search(r'^BASE_IMAGE="([^"]+)"', unix, re.M).group(1)
+    assert f'$BaseImage = "{base}"' in win and base in dockerfile
+
+    dispatch = unix.split("Dispatch\n", 1)[1].split('case "$CMD" in', 1)[1]
+    unix_words = {w for line in re.findall(r"^  ([^\s)]+)\)", dispatch, re.M) for w in line.split("|")}
+    win_dispatch = win.split("switch ($Command.ToLower())", 1)[1]
+    win_words = set(re.findall(r'^    "([^"]*)"\s+\{', win_dispatch, re.M))
+    unix_words = {w.strip('"') for w in unix_words if w != "*"}
+    assert unix_words == win_words, unix_words ^ win_words
+
+    deps = '"docker/environment.amd64.yml", "docker/environment.arm64.yml", "meson.build", "makefile", "pyproject.toml"'
+    assert deps in unix and deps in win

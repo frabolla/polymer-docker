@@ -49,8 +49,8 @@ the `release` workflow.
   cancel, re-run failed, history with "load into form") → Results (quicklook with
   optional North-up orientation, flags, GeoTIFF, lossless georeferenced ENVI
   export, open output folder) → Settings (CPU core & physical RAM limits with
-  PSS watchdog, default `multiprocessing=2`, light/dark/auto theme, EN/IT flag
-  switch). Streaming uploads/downloads, serial/parallel batches with CPU
+  PSS watchdog, default `multiprocessing=2`, light/dark/auto theme), ENG / ITA
+  language buttons at the bottom of the left menu. Streaming uploads/downloads, serial/parallel batches with CPU
   balancing and batch ETA, **Quit Polymer** shutdown modal (with optional
   Docker Desktop & browser-tab close).
 - **Polymer API v4 + v5 support** on upstream Polymer v5.0.0 (branch
@@ -105,9 +105,11 @@ the `release` workflow.
   `pytest docker/tests`, the headless-browser UI suite (`e2e` job), native
   `linux/amd64` + `linux/arm64` image builds, and smoke tests importing Polymer
   v4+v5, `epr`, `netCDF4`, `osgeo.gdal`, `fastapi`, `uvicorn`.
-- Local test suite (2026-12-23): `374 passed, 36 skipped` with Playwright
-  (`359 passed` without it); skips are tests needing
+- Local test suite (2026-12-23): `412 passed, 38 skipped` with Playwright
+  (`395 passed` without it); skips are tests needing
   `xarray`/`netCDF4`/Cython modules outside the Docker image.
+- Real PRISMA scene, v4, 60x60 crop with cached ERA5 data (2026-12-23, job runner
+  only, no UI): the 5 bands compared match the 2026-12-04 output exactly.
 - Full end-to-end PRISMA + Copernicus CDS/ERA5 run + Results preview verified
   earlier (`v0.2.0` era, arm64 and Windows/amd64).
 
@@ -116,8 +118,11 @@ the `release` workflow.
   scripts** on real **macOS (arm64)** and **Windows 11 + WSL2 (amd64)** hosts
   (including Quit Polymer shutdown, saved profiles, preflight, flag quicklook,
   GeoTIFF export, and diagnostic bundle).
-- **Polymer v5.0.0 API** real processing (PRISMA, `PACE_OCI`, `HYPSO`, `OLCI`,
-  VENUS) with the new eoread 2.0.x readers; CI has no real v5 run on a (small)
+- **Polymer v5.0.0 API** real processing of PRISMA, `PACE_OCI`, `HYPSO` and
+  VENUS with the new eoread 2.0.x readers. Done once for OLCI: a full
+  Sentinel-3B scene (2025-06-02) on 2026-12-23, plausible water values, no
+  reference comparison, with the code before that day's fixes mounted on the
+  2026-12-21 image; to be repeated. CI has no real v5 run on a (small)
   product (ALL-02), and the VENUS fix (UPG-06) lacks a test on a real image.
   Same for **parallel batch / `multiprocessing > 1`** on large cubes under
   ~8 GB Docker VM.
@@ -187,7 +192,7 @@ docker/
                              Delegated events (data-action / data-bind / data-ui),
                              live SSE view patched in place, form draft + theme +
                              last batch in localStorage, Settings page for
-                             resources, theme, and EN/IT flag language switch.
+                             resources and theme (language: ENG / ITA in the left menu).
       style.css              Light/dark "ocean" theme (auto via prefers-color-
                              scheme or forced with html[data-theme]).
     i18n.py                  t() + EN/IT string table (_STRINGS); saved in
@@ -345,7 +350,8 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
 
 ## 5. Localization rules
 
-- English is primary; Italian selectable on the first-run Terms screen and in **Settings**.
+- English is primary; Italian selectable on the first-run Terms screen and with the
+  ENG / ITA buttons at the bottom of the left menu.
 - **Every user-facing string goes through `i18n.t("key")`.** Add keys to
   `_STRINGS` with BOTH `en` and `it`, identical `{placeholder}` names.
   `docker/tests/test_i18n.py` enforces this + that `docker/app/static/app.js`

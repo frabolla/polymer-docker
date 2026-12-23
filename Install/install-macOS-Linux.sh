@@ -37,7 +37,11 @@ if [ "$OS_NAME" = "Darwin" ] && [ "$ARCH_RAW" = "x86_64" ]; then
 fi
 case "$ARCH_RAW" in
   arm64|aarch64) ARCH="arm64" ;;
-  *) ARCH="amd64" ;;
+  x86_64|amd64) ARCH="amd64" ;;
+  *)
+    echo "! Unrecognised processor type '$ARCH_RAW': assuming amd64 (x86_64)." >&2
+    ARCH="amd64"
+    ;;
 esac
 
 echo "======================================================"

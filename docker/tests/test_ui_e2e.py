@@ -62,10 +62,11 @@ FAILING = "S3B_OL_1_EFR____FAIL_TEST.SEN3"
 PRISMA = "PRS_L1_STD_OFFL_20210721102700_20210721102705_0001.he5"
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def _listening_socket() -> socket.socket:
+    """Bound here and handed to uvicorn, so no other program can take the port."""
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    return sock
 
 
 @pytest.fixture(scope="module")
@@ -134,9 +135,10 @@ def app(tmp_path_factory):
         job_runner.configure(out)
         aux_job.configure(out / "_run", aux)
 
-        port = _free_port()
+        sock = _listening_socket()
+        port = sock.getsockname()[1]
         srv = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning"))
-        thread = threading.Thread(target=srv.run, daemon=True)
+        thread = threading.Thread(target=srv.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()
         deadline = time.time() + 15
         while not srv.started and time.time() < deadline:
@@ -183,14 +185,27 @@ def _api(page, path, method="GET", body=None):
     )
 
 
+def _settled(page):
+    """Two animation frames: queued events (hashchange) and their re-render are done."""
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+
+def _expect(locator):
+    from playwright.sync_api import expect  # only when the browser tests run
+
+    return expect(locator)
+
+
 def _go(page, route):
     page.evaluate("(h) => { location.hash = h; }", route)
-    page.wait_for_timeout(400)
+    _settled(page)
 
 
 def _confirm(page):
-    page.locator('[data-action="confirm-ok"]').click()
-    page.wait_for_timeout(300)
+    button = page.locator('[data-action="confirm-ok"]')
+    button.click()
+    button.wait_for(state="hidden")
+    _settled(page)
 
 
 # Tests run in file order and share one browser page and one server.
@@ -355,7 +370,7 @@ def test_wizard_masks_preflight_launch_and_outcome(page, app):
     page.wait_for_selector(".job-log-modal-pre")
     page.wait_for_function("document.querySelector('.job-log-modal-pre').textContent.includes('Processing block')")
     page.keyboard.press("Escape")
-    page.wait_for_timeout(200)
+    page.locator(".job-log-modal-pre").wait_for(state="hidden")
     cfgs = [_api(page, f"/api/jobs/{r['run_id']}/config")["cfg"] for r in _api(page, "/api/history")["rows"]]
     assert {Path(c["input"]).name for c in cfgs} == {OLCI, FAILING}
     assert all(c["ancillary"] == "none" and c["landmask"] == "mask" for c in cfgs)
@@ -471,12 +486,11 @@ def test_profiles_roundtrip_after_reset(page):
     assert "not chosen" in page.locator("#summary-mount").inner_text()
     page.locator('[data-action="profiles-open"]').click()
     page.locator('[data-action="profile-load"][data-name="e2e profile"]').click()
-    page.wait_for_timeout(500)
-    assert "not chosen" not in page.locator("#summary-mount").inner_text()
+    _expect(page.locator("#summary-mount")).not_to_contain_text("not chosen")
     page.locator('[data-action="profiles-open"]').click()
     page.locator('[data-action="profile-delete"][data-name="e2e profile"]').click()
     _confirm(page)
-    page.wait_for_timeout(400)
+    page.wait_for_selector('[data-action="profile-load"][data-name="e2e profile"]', state="detached")
     assert _api(page, "/api/profiles")["profiles"] == []
     page.keyboard.press("Escape")
 
@@ -500,19 +514,19 @@ def test_prisma_api_note_and_v4_fallback_reason(page, app):
 
     # A v4-only option under Auto: the note explains why PRISMA goes to v4.
     page.select_option("#f-fmt", "hdf4")
-    page.wait_for_timeout(300)
+    _expect(field).to_contain_text("will run with Polymer v4")
     assert "will run with Polymer v4" in field.inner_text()
     assert "HDF4 output" in field.inner_text()
 
     # Explicit v4 stays available for PRISMA (no fallback message then).
     page.select_option("#f-fmt", "netcdf4")
     page.select_option("#f-api", "v4")
-    page.wait_for_timeout(300)
     field = page.locator(".field:has(#f-api)")
+    _expect(field).not_to_contain_text("will run with Polymer v4")
     assert note in field.inner_text()
     assert "will run with Polymer v4" not in field.inner_text()
     page.select_option("#f-api", "auto")
-    page.wait_for_timeout(300)
+    _expect(page.locator(".field:has(#f-api)")).to_contain_text(note)
     assert note in page.locator(".field:has(#f-api)").inner_text()
 
 
@@ -521,7 +535,7 @@ def test_crop_keeps_prisma_on_v5_and_sends_olci_to_v4(page):
     _go(page, "#/run/tuning")
     page.fill("#p-eline", "200")
     page.locator("#p-eline").dispatch_event("change")
-    page.wait_for_timeout(300)
+    _settled(page)
     _go(page, "#/run/essentials")
     assert "auto → v5" in page.locator("#summary-mount").inner_text()
     assert "will run with Polymer v4" not in page.locator(".field:has(#f-api)").inner_text()
@@ -544,11 +558,11 @@ def test_scenes_warn_when_sensor_needs_meteo_account(page):
     page.wait_for_selector(".nav-item.active")
     _go(page, "#/run/scenes")
     page.locator(f'input[data-product="{OLCI}"]').check()
-    page.wait_for_timeout(300)
+    _settled(page)
     assert page.locator(".callout-warn:has-text('needs meteorological data')").count() == 0
     page.locator(f'input[data-product="{MSI}"]').check()
-    page.wait_for_timeout(300)
     warn = page.locator(".callout-warn:has-text('needs meteorological data')")
+    _expect(warn).to_have_count(1)
     assert warn.count() == 1 and "MSI" in warn.inner_text()
     assert warn.locator('a[href="#/setup"]').count() == 1
     page.locator('[data-action="form-reset"]').click()
@@ -565,6 +579,39 @@ def test_dialog_holds_the_keyboard_focus_and_gives_it_back(page):
     assert page.evaluate("[document.activeElement.dataset.action, document.activeElement.dataset.root]") == [
         "folders-open", "input",
     ]
+
+
+def test_benchmark_results_and_verified_sensor_are_shown(page):
+    result = {
+        "engine": "numpy", "duration_s": 3, "compute": {"peak_speedup": 1.8, "peak_workers": 2}, "disk": {},
+        "recommendation": {
+            "single_scene": {"standard_mp": 2, "heavy_mp": 0},
+            "parallel_batch": {"max_workers": 2, "multiprocessing_per_job": 1},
+            "notes": [{"code": "optimal", "severity": "ok", "params": {}}],
+        },
+    }
+    page.route("**/api/settings/benchmark/run", lambda route: route.fulfill(json={"benchmark": result}))
+    _go(page, "#/settings")
+    page.locator('[data-action="benchmark-run"]').click()
+    page.wait_for_selector("#bench-card .bench-metrics")
+    assert "1.8x" in page.locator("#bench-card").inner_text()
+    assert page.locator('[data-action="benchmark-apply"]').count() == 1
+    page.unroute("**/api/settings/benchmark/run")
+    assert _api(page, "/api/bootstrap")["schema"]["VALIDATED_SENSORS"] == ["PRISMA"]
+
+
+def test_upload_a_scene_from_the_browser(page, app):
+    _go(page, "#/run/scenes")
+    uploader = page.locator('details[data-ui="uploader"]')
+    if uploader.get_attribute("open") is None:
+        uploader.locator("summary").click()
+    name = "UPLOADED_scene.nc"
+    page.locator("#upload-input").set_input_files(
+        files=[{"name": name, "mimeType": "application/octet-stream", "buffer": b"data"}]
+    )
+    page.locator('[data-action="upload-start"]').click()
+    page.wait_for_selector(f'input[data-product="{name}"]')
+    assert (app["root"] / "input" / name).read_bytes() == b"data"
 
 
 def test_quit_writes_shutdown_request(page, app):

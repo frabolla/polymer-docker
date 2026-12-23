@@ -225,7 +225,10 @@ mounted read-write into the container.
   SeaWiFS, PRISMA, Landsat 8/9 OLI, HICO, PACE OCI, HYPSO, EnMAP, SGLI, VENµS,
   and HawkEye; NetCDF4 output, NASA & ERA5 ancillary, custom cloud thresholds,
   optional OLCI `STREAK`/`CLOUD_EDGE` post-processing) and the legacy **v4 API**
-  (`polymer.v4.main.run_atm_corr`, automatic fallback for ASCII CSV, SNAP
+  (`polymer.v4.main.run_atm_corr`, automatic fallback for ASCII CSV (the file
+  needs a `DETECTOR` column, 0 if unknown; the `TOAR_xx` columns are
+  reflectances, `pi*L/(F0*cos(SZA))` already corrected for polarisation, for
+  MODIS, VIIRS and SeaWiFS, and radiances for MERIS and OLCI), SNAP
   NetCDF, HDF4 output, embedded Sentinel-2 `ECMWFT`, and external/custom masks).
 - **Crop with Polymer v5:** the crop rows/columns always refer to the original
   product grid (as in v4). v5 re-orients the image (south up), and the

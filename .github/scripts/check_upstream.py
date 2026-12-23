@@ -93,11 +93,16 @@ IMPACT_RULES: list[tuple[re.Pattern[str], list[str], str]] = [
     (
         re.compile(
             r"^polymer/(neldermead|polymer_main)\.pyx$"
-            r"|^polymer/(gsw|copernicus_dem)\.py$"
+            r"|^polymer/(v4/)?(gsw|copernicus_dem)\.py$"
             r"|^polymer/(v4/)?(level1_)?(prisma|hico)\.py$"
         ),
         ["docker/app/polymer_job.py", "docker/app/benchmark.py"],
         "Nucleo di calcolo, maschere terra/quota o reader usati dal benchmark e dai job",
+    ),
+    (
+        re.compile(r"^polymer/(v4/)?ancillary[^/]*\.py$"),
+        ["docker/app/polymer_job.py"],
+        "Dati meteo ausiliari usati dai job",
     ),
     (
         re.compile(r"^(pyproject\.toml|pixi\.lock|meson\.build|makefile)$"),
@@ -112,15 +117,22 @@ IMPACT_RULES: list[tuple[re.Pattern[str], list[str], str]] = [
 
 HYGEOS_REPOS = ("core", "eoread", "eotools", "luts")
 HYGEOS_PYPI_PACKAGES = ("hygeos-core", "eoread", "eotools", "luts")
+MAX_REPORT_FILES = 40  # keeps the report readable and within GitHub's size limit
+MAX_REPORT_ITEMS = 40
 
 CYTHON_DEF_RE = re.compile(
     r"^(?P<indent>[ \t]*)(?P<kind>cdef\s+class|class|cpdef|cdef|def)\s+(?P<rest>.+)$"
 )
 HYGEOS_SHA_RE = re.compile(
-    r"github\.com/hygeos/(?P<repo>core|eoread|eotools|luts)(?:\.git)?[#@](?P<sha>[0-9a-fA-F]{7,40})"
+    r"github\.com/hygeos/(?P<repo>[A-Za-z0-9_-]+?)(?:\.git)?[#@](?P<sha>[0-9a-fA-F]{7,40})"
 )
 HYGEOS_PYPI_SPEC_RE = re.compile(
     r'["\'](?P<pkg>hygeos-core|eoread|eotools|luts)(?:\[[^\]]*\])?(?P<spec>[<>=!~][^"\']*)?["\']'
+)
+# The same requirement written as a list item of a conda environment file.
+HYGEOS_YAML_SPEC_RE = re.compile(
+    r"(?m)^[ \t]*-[ \t]*(?P<pkg>hygeos-core|eoread|eotools|luts)(?:\[[^\]]*\])?"
+    r"(?P<spec>[<>=!~][^ \t#\n]*)?[ \t]*$"
 )
 HYGEOS_PYPI_LOCK_RE = re.compile(
     r"/(?P<pkg>hygeos_core|eoread|eotools|luts)-(?P<ver>[0-9][0-9A-Za-z._-]*?)-(?:py3|cp\d|none)"
@@ -546,12 +558,13 @@ def diff_file_symbols(
 
 
 def extract_hygeos_pins(text: str | None) -> dict[str, str]:
-    """Extract HYGEOS companion repo SHAs (core, eoread, eotools, luts) from text."""
+    """Extract the commit of every hygeos/<repo> git dependency in `text`."""
     if not text:
         return {}
     pins: dict[str, str] = {}
     for m in HYGEOS_SHA_RE.finditer(text):
-        pins[m.group("repo")] = m.group("sha").lower()
+        if m.group("repo") != "polymer":  # the repository being checked
+            pins[m.group("repo")] = m.group("sha").lower()
     return pins
 
 
@@ -565,6 +578,8 @@ def extract_hygeos_pypi_specs(text: str | None) -> dict[str, str]:
         pkg = m.group("pkg").lower()
         spec = (m.group("spec") or "").strip()
         specs[pkg] = spec or "*"
+    for m in HYGEOS_YAML_SPEC_RE.finditer(text):
+        specs[m.group("pkg")] = (m.group("spec") or "").strip() or "*"
     return specs
 
 
@@ -795,10 +810,13 @@ def analyze_repository(
     upstream_pixi_pins = extract_hygeos_pins(upstream_pixi_text)
 
     hygeos_pin_diffs: list[dict[str, str]] = []
-    for repo in HYGEOS_REPOS:
+    extra_repos = sorted((set(base_pixi_pins) | set(upstream_pixi_pins)) - set(HYGEOS_REPOS))
+    for repo in (*HYGEOS_REPOS, *extra_repos):
         df_sha = dockerfile_pins.get(repo, "")
         up_sha = upstream_pixi_pins.get(repo, "")
         base_pin = base_pixi_pins.get(repo, "")
+        if base_pin and not up_sha:
+            up_sha = "rimosso"
         if up_sha and not _sha_matches(df_sha, up_sha):
             hygeos_pin_diffs.append(
                 {
@@ -821,7 +839,16 @@ def analyze_repository(
         df_spec = dockerfile_pypi.get(pkg, "")
         base_spec = base_pyproject_pypi.get(pkg, "")
         lock_ver = upstream_lock_pypi.get(pkg, "")
-        if up_spec and _is_exact_pin(df_spec):
+        if base_spec and not up_spec:
+            hygeos_pin_diffs.append(
+                {
+                    "repo": pkg,
+                    "dockerfile_sha": df_spec or "n/a",
+                    "base_pixi_sha": base_spec,
+                    "upstream_pixi_sha": "rimosso",
+                }
+            )
+        elif up_spec and _is_exact_pin(df_spec):
             # The Dockerfile pins an exact version (reproducible builds): it may
             # differ on purpose from upstream's pixi.lock. Report only when the
             # pin falls outside upstream's requirement or upstream moved its
@@ -848,6 +875,19 @@ def analyze_repository(
                     "dockerfile_sha": df_spec or "n/a",
                     "base_pixi_sha": base_spec or "n/a",
                     "upstream_pixi_sha": up_label,
+                }
+            )
+
+    # The arm64 environment must not ask for a different version than the Dockerfile.
+    arm_env = extract_hygeos_pypi_specs(git_show_file(repo_dir, target_ref, "docker/environment.arm64.yml"))
+    for pkg, spec in sorted(arm_env.items()):
+        if spec != "*" and spec != dockerfile_pypi.get(pkg, spec):
+            hygeos_pin_diffs.append(
+                {
+                    "repo": f"{pkg} (environment.arm64.yml)",
+                    "dockerfile_sha": dockerfile_pypi[pkg],
+                    "base_pixi_sha": "n/a",
+                    "upstream_pixi_sha": f"environment.arm64.yml: {spec}",
                 }
             )
 
@@ -896,6 +936,9 @@ def render_markdown_report(status: dict[str, Any]) -> str:
     ahead = status["ahead_count"]
     merge_info = status["merge_check"]
     mstat = merge_info["status"]
+    upstream_ref = status["upstream_ref"]
+    # "HEAD" is not a branch one can switch to: the commands then use master.
+    branch = status["target_ref"] if status["target_ref"] != "HEAD" else "master"
 
     if ahead == 0:
         headline = f"ALLINEATO — Nessun nuovo commit su `{status['upstream_ref']}`"
@@ -913,14 +956,14 @@ def render_markdown_report(status: dict[str, Any]) -> str:
         f"- **Fork locale/target**: `Polymer-GUI v{status['fork_version']}` (`{status['target_sha']}`)",
         f"- **Upstream**: `{status['upstream_url']}` (`{status['upstream_ref']}` @ `{status['upstream_sha']}`, ultimo tag: `{status['latest_upstream_tag']}`)",
         f"- **Base comune (`merge-base`)**: `{status['base_sha']}` ({status['base_date']})",
-        f"- **Integrazione automatica**: **Disabilitata** (nessuna modifica viene applicata automaticamente a `master`)",
+        f"- **Integrazione automatica**: **Disabilitata** (nessuna modifica viene applicata automaticamente a `{branch}`)",
         "",
     ]
 
     # Merge simulation & pre-integration tests
     lines.append("## 1. Verifica pre-integrazione (dry-run & test)")
     if mstat == "up-to-date":
-        lines.append("- **Dry-run merge**: `master` contiene già tutti i commit di `upstream/master`.")
+        lines.append(f"- **Dry-run merge**: `{branch}` contiene già tutti i commit di `{upstream_ref}`.")
     elif mstat == "clean":
         lines.append("- **Dry-run merge (`git merge-tree`)**: **PULITO** — nessun conflitto Git rilevato.")
     elif mstat == "conflicts":
@@ -936,7 +979,10 @@ def render_markdown_report(status: dict[str, Any]) -> str:
         t_status = test_res.get("status", "unknown").upper()
         lines.append(f"- **Test suite su merge effimero (CI)**: **{t_status}** — {test_res.get('summary', '')}")
         if test_res.get("details"):
-            lines.extend(["", "```text", test_res["details"].strip(), "```"])
+            details = test_res["details"].strip()
+            longest = max((len(run) for run in re.findall(r"`+", details)), default=0)
+            fence = "`" * max(3, longest + 1)  # the output may contain ``` itself
+            lines.extend(["", f"{fence}text", details, fence])
     elif ahead > 0:
         lines.append("- **Test suite su merge effimero**: non eseguita (eseguire localmente su branch temporaneo prima di integrare).")
 
@@ -969,7 +1015,8 @@ def render_markdown_report(status: dict[str, Any]) -> str:
             lines.append("Nessuna aggiunta/rimozione/modifica di funzioni o classi rilevata nei file `.py`/`.pyx`.")
         lines.append("")
     else:
-        for sd in sdiffs:
+        for sd in sdiffs[:MAX_REPORT_FILES]:
+            sd = {k: (v[:MAX_REPORT_ITEMS] if isinstance(v, list) else v) for k, v in sd.items()}
             lines.append(f"### `{sd['path']}` ({sd['parser']})")
             for sym in sd["added"]:
                 doc = f" — _{sym['docstring']}_" if sym["docstring"] else ""
@@ -987,6 +1034,9 @@ def render_markdown_report(status: dict[str, Any]) -> str:
             if sd["constants_changed"]:
                 lines.append(f"- **Costanti**: {', '.join(f'`{c}`' for c in sd['constants_changed'])}")
             lines.append("")
+
+        if len(sdiffs) > MAX_REPORT_FILES:
+            lines.extend([f"_...altri {len(sdiffs) - MAX_REPORT_FILES} file omessi._", ""])
 
     # Dependencies & HYGEOS pins
     lines.append("## 4. Dipendenze e pacchetti HYGEOS (`pyproject.toml` / `pixi.lock` vs `docker/Dockerfile`)")
@@ -1045,15 +1095,15 @@ def render_markdown_report(status: dict[str, Any]) -> str:
     if ahead > 0:
         lines.extend(
             [
-                "## 7. Comandi per valutare e testare localmente (nessuna modifica a `master`)",
+                f"## 7. Comandi per valutare e testare localmente (nessuna modifica a `{branch}`)",
                 "```bash",
                 "git fetch upstream --tags",
-                "git switch -c test/upstream-review master",
-                "git merge --no-commit --no-ff upstream/master",
+                f"git switch -c test/upstream-review {branch}",
+                f"git merge --no-commit --no-ff {upstream_ref}",
                 "# Verifica diff, conflitti e lancia i test:",
                 "pytest docker/tests -q",
                 "# Se vuoi solo ispezionare senza tenere il branch:",
-                "# git merge --abort && git switch master && git branch -D test/upstream-review",
+                f"# git merge --abort && git switch {branch} && git branch -D test/upstream-review",
                 "```",
                 "",
             ]
@@ -1068,6 +1118,7 @@ def markdown_to_basic_html(md_text: str) -> str:
         "<html><body style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;line-height:1.5;color:#1f2937;max-width:860px;margin:0 auto;padding:16px;\">"
     ]
     in_code = False
+    code_fence = ""
     in_list = False
     in_table = False
     table_header_done = False
@@ -1102,12 +1153,14 @@ def markdown_to_basic_html(md_text: str) -> str:
 
     for raw_line in md_text.splitlines():
         line = raw_line.rstrip()
-        if line.startswith("```"):
+        # A block is closed only by the fence that opened it (its text may hold ```).
+        if (not in_code and line.startswith("```")) or (in_code and line == code_fence):
             close_blocks()
             if not in_code:
                 out.append(
                     '<pre style="background:#111827;color:#f9fafb;padding:12px;border-radius:6px;overflow-x:auto;font-size:12px;"><code>'
                 )
+                code_fence = re.match(r"`+", line).group(0)
                 in_code = True
             else:
                 out.append("</code></pre>")

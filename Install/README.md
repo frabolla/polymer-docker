@@ -51,7 +51,8 @@ Script: [`install-macOS-Linux.sh`](install-macOS-Linux.sh)
 2. **Download or update the repository**
    - Installs into `~/polymer-docker` (Windows: `%USERPROFILE%\polymer-docker`; override with `POLYMER_INSTALL_DIR`).
    - Uses `git clone` if `git` is installed; otherwise downloads the GitHub `.zip` archive and extracts it automatically.
-   - If `polymer-docker` already exists there, updates it via `git pull --ff-only` while preserving your `data/` folder.
+   - If `polymer-docker` already exists there and was cloned with `git`, updates it via `git pull --ff-only` while preserving your `data/` folder. A copy installed from the `.zip` is left as it is: update it with the launcher's `update` command.
+   - Before downloading, checks the free disk space (about 8.5 GB for a first installation, 2 GB for an existing one; `POLYMER_IGNORE_REQS=1` skips the block).
 3. **Clear OS download locks**
    - On Windows: runs `Unblock-File` so Windows SmartScreen does not block the local scripts.
    - On macOS: removes `com.apple.quarantine` (`xattr`) and sets executable permissions (`chmod +x`) on the launchers.
