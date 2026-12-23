@@ -319,16 +319,18 @@ def load_workdirs() -> dict:
 
 # A chosen folder becomes a read-write bind mount of a container that runs as
 # root, so system locations and whole disks are refused.
+# Compared in lower case: macOS volumes are case-insensitive ("/ETC" is "/etc").
 _POSIX_SYSTEM = {
     "bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32", "proc", "root",
-    "run", "sbin", "srv", "sys", "usr", "var", "private", "System", "Library",
-    "Applications", "cores",
+    "run", "sbin", "srv", "sys", "usr", "var", "private", "system", "library",
+    "applications", "cores",
 }
-_POSIX_TOO_BROAD = {"/home", "/Users", "/Volumes", "/mnt", "/media", "/opt", "/tmp"}
+_POSIX_TOO_BROAD = {"/home", "/users", "/volumes", "/mnt", "/media", "/opt", "/tmp"}
 _WINDOWS_SYSTEM = {"windows", "program files", "program files (x86)", "programdata", "users"}
 # `$` would be expanded by `docker compose --env-file`; quotes / `#` / control
-# characters would change how the line is parsed.
-_BAD_CHARS = re.compile(r'[\x00-\x1f\x7f$"\'`#]')
+# characters would change how the line is parsed. `:` (outside a Windows drive
+# letter) would split the `host:container` volume syntax of docker-compose.yml.
+_BAD_CHARS = re.compile(r'[\x00-\x1f\x7f\u0085\u2028\u2029$"\'`#]')
 
 
 def validate_workdir(value: str) -> str | None:
@@ -344,6 +346,8 @@ def validate_workdir(value: str) -> str | None:
     if _BAD_CHARS.search(value):
         return "chars"
     if re.match(r"^[A-Za-z]:[\\/]", value):  # Windows drive path
+        if ":" in value[2:]:
+            return "chars"
         wp = PureWindowsPath(value)
         if ".." in wp.parts:
             return "parent"
@@ -354,13 +358,17 @@ def validate_workdir(value: str) -> str | None:
             return "system"
         return None
     if value.startswith("/"):
+        if ":" in value:
+            return "chars"
+        if value.startswith("//"):  # UNC-style or doubled root: not a plain folder
+            return "system"
         pp = PurePosixPath(value)
         if ".." in pp.parts:
             return "parent"
         rest = pp.parts[1:]
         if not rest:
             return "root"
-        if rest[0] in _POSIX_SYSTEM or str(pp) in _POSIX_TOO_BROAD:
+        if rest[0].lower() in _POSIX_SYSTEM or str(pp).lower().rstrip("/") in _POSIX_TOO_BROAD:
             return "system"
         return None
     return "relative"

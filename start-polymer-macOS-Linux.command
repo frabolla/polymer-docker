@@ -1174,7 +1174,9 @@ _prune_docker_space_for_build() {
   if [ "$mode" = "light" ]; then
     docker builder prune -f --filter "until=24h" >/dev/null 2>&1 || true
   else
-    docker builder prune -af >/dev/null 2>&1 || true
+    # Unused cache only (no -a): "docker builder prune -af" would also wipe the
+    # build cache of every other Docker project on this computer.
+    docker builder prune -f >/dev/null 2>&1 || true
   fi
 }
 

@@ -1169,13 +1169,15 @@ def safe_output_name(name: str) -> str:
     other character outside [A-Za-z0-9._-] is replaced with '_': upstream
     polymer.v4.utils.safemove moves the finished file with `os.system("mv ...")`,
     so spaces or shell metacharacters would break the move or reach the shell.
+    Leading '_' and '.' are dropped: names starting with '_' are the app's own
+    files in the output folder (_jobs.log, _run/) and dotfiles are hidden.
     "" means "automatic name".
     """
     cleaned = "".join(ch for ch in (name or "") if ord(ch) >= 32 and ord(ch) != 127)
     base = cleaned.replace("\\", "/").strip().rsplit("/", 1)[-1].strip()
     if base in ("", ".", ".."):
         return ""
-    return _UNSAFE_NAME_CHARS.sub("_", base)
+    return _UNSAFE_NAME_CHARS.sub("_", base).lstrip("._")
 
 
 # Characters allowed in Level-2 file names (see safe_output_name).

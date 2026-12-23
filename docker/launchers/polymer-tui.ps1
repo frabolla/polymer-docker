@@ -815,7 +815,9 @@ function Invoke-DockerBuildSpacePrune {
     if ($Mode -eq "light") {
         & docker builder prune -f --filter "until=24h" 2>$null | Out-Null
     } else {
-        & docker builder prune -af 2>$null | Out-Null
+        # Unused cache only (no -a): "-af" would also wipe the build cache of every
+        # other Docker project on this computer.
+        & docker builder prune -f 2>$null | Out-Null
     }
 }
 

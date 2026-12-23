@@ -343,7 +343,10 @@ def test_build_ancillary_none_and_unknown():
 
 def test_safe_output_name_stays_in_output_folder():
     assert pj.safe_output_name("result.nc") == "result.nc"
-    assert pj.safe_output_name("../config/.netrc") == ".netrc"
+    assert pj.safe_output_name("../config/.netrc") == "netrc"
+    assert pj.safe_output_name("_jobs.log") == "jobs.log"
+    assert pj.safe_output_name("_run") == "run"
+    assert pj.safe_output_name("__.") == ""
     assert pj.safe_output_name("/etc/passwd") == "passwd"
     assert pj.safe_output_name("..\\..\\x.hdf") == "x.hdf"
     assert pj.safe_output_name("  ") == ""

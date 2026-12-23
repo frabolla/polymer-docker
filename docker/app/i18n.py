@@ -739,9 +739,9 @@ _STRINGS: dict[str, dict[str, str]] = {
     # -- validation messages
     "folders.invalid.chars": {
         "en": "The folder path contains a character that is not allowed "
-              "($, quotes, # or a line break).",
+              "($, quotes, #, : or a line break).",
         "it": "Il percorso contiene un carattere non ammesso "
-              "($, virgolette, # o un a capo).",
+              "($, virgolette, #, : o un a capo).",
     },
     "folders.invalid.relative": {
         "en": "Enter the full path of the folder (e.g. /Users/name/satellite or "

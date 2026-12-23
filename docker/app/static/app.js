@@ -5011,7 +5011,7 @@
         } else {
           state.f.maxWorkers = bw;
         }
-        saveFormDraft();
+        scheduleDraftSave();
         toast("ok", t("ui.bench.applied", {
           cores: rs.max_cores,
           mp: rs.default_multiprocessing,

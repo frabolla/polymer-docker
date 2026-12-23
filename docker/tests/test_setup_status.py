@@ -178,6 +178,13 @@ def test_workdirs_windows_host_dir(tmp_path, monkeypatch):
     ("/home/a/../../etc", "parent"),
     ("/home/a/$HOME", "chars"),
     ('/home/a/"x', "chars"),
+    ("/Users/alice/data:/etc/target:rw", "chars"),
+    ("D:\\sat:ellite", "chars"),
+    ("/ETC", "system"),
+    ("/Etc/passwd", "system"),
+    ("/users", "system"),
+    ("//home", "system"),
+    ("//attacker/share", "system"),
 ])
 def test_validate_workdir(path, reason):
     assert status.validate_workdir(path) == reason
