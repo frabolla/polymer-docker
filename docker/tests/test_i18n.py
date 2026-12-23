@@ -63,6 +63,7 @@ def test_frontend_only_uses_defined_keys():
         [f"ui.step.{s}" for s in ("scenes", "essentials", "masks", "tuning", "review")]
         + [f"ui.step.{s}_hint" for s in ("scenes", "essentials", "masks", "tuning", "review")]
         + [f"ui.guide.{s}_{k}" for s in ("setup", "scenes", "essentials", "masks", "tuning", "review", "activity", "results") for k in ("title", "body")]
+        + [f"ui.faq.{x}_{k}" for x in ("v4_v5",) for k in ("q", "a")]
         + [f"ui.mask.land_{m}" for m in params_schema.LANDMASK_MODES]
         + [f"ui.ess.anc_{a}" for a in params_schema.ANCILLARY_SOURCES if a not in ("NASA", "ERA5")]
         + [f"ui.theme.{x}" for x in ("auto", "light", "dark")]

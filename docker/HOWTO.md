@@ -159,7 +159,8 @@ The interface then opens on the **Overview** page. On the left there is the
 menu — **Overview**, **Setup**, **New correction**, **Activity**, **Results**,
 **Guide** — and at its bottom the **ENG** / **ITA** language buttons, **Settings**
 (theme, CPU/RAM limits, and the 3-second **System performance test** to see how many
-CPU cores fit your computer) and **Quit Polymer**. The round button at the
+CPU cores fit your computer), **FAQ** (frequently asked questions, such as how
+Polymer v4 and v5 results differ) and **Quit Polymer**. The round button at the
 top-right also switches the theme (automatic / light / dark).
 The **Readiness** card on the Overview tells you what is still missing (including system RAM checks).
 

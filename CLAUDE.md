@@ -193,7 +193,7 @@ docker/
                              app.js/style.css and an early theme script.
       app.js                 Vanilla-JS SPA with hash router: overview, setup,
                              run/{scenes,essentials,masks,tuning,review},
-                             activity/{live,history}, results, guide, settings.
+                             activity/{live,history}, results, guide, faq, settings.
                              Delegated events (data-action / data-bind / data-ui),
                              live SSE view patched in place, form draft + theme +
                              last batch in localStorage, Settings page for

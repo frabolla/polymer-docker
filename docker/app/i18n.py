@@ -1820,6 +1820,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.nav.activity": {"en": "Activity", "it": "Attività"},
     "ui.nav.results": {"en": "Results", "it": "Risultati"},
     "ui.nav.guide": {"en": "Guide", "it": "Guida"},
+    "ui.nav.faq": {"en": "FAQ", "it": "FAQ"},
     "ui.nav.settings": {"en": "Settings", "it": "Impostazioni"},
     "ui.nav.credits": {
         "en": "Fork of [Polymer](https://github.com/hygeos/polymer) by HYGEOS · Docker & UI by Francesco Tarini ([@frabolla](https://github.com/frabolla))",
@@ -1835,6 +1836,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.page.activity_sub": {"en": "Live progress of running jobs and the history of past runs", "it": "Avanzamento in tempo reale dei job e storico delle elaborazioni"},
     "ui.page.results_sub": {"en": "Browse, preview and export the corrected Level-2 files", "it": "Sfoglia, visualizza ed esporta i file Level-2 corretti"},
     "ui.page.guide_sub": {"en": "How the workflow fits together", "it": "Come funziona il flusso di lavoro"},
+    "ui.page.faq_sub": {"en": "Frequently asked questions", "it": "Domande frequenti"},
     "ui.page.settings_sub": {"en": "Compute resources, updates and interface theme", "it": "Risorse di calcolo, aggiornamenti e tema dell'interfaccia"},
 
     "ui.settings.res_title": {"en": "Compute resources & defaults", "it": "Risorse di calcolo e predefiniti"},
@@ -2090,6 +2092,11 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.guide.sensors_col_status": {"en": "Docker GUI status", "it": "Stato GUI Docker"},
     "ui.guide.sensors_status_ok": {"en": "✓ Validated", "it": "✓ Validato"},
     "ui.guide.sensors_status_untested": {"en": "Not yet validated", "it": "Non ancora validato"},
+    "ui.faq.v4_v5_q": {"en": "Do Polymer v4 and v5 give the same results?", "it": "Polymer v4 e v5 danno gli stessi risultati?"},
+    "ui.faq.v4_v5_a": {
+        "en": "Not exactly. We compared them on **a single scene**: one full PRISMA image.\n\n- Positions and land areas match.\n- Over water the spatial pattern is almost identical.\n- From blue to red (446 to 664 nm) the v5 values are about **9-16% lower** than the v4 ones.\n- At 703 nm the v5 values are **higher**.\n\nWithout field measurements we cannot tell which version is closer to the truth. With a single scene, we also do not know whether the difference is the same on other images or other sensors.\n\nWhen you compare several images with each other, process them all with the same version. You choose it in **New correction**, step **Sensor & meteo**, under **Polymer API**. The automatic choice uses v5, except when an input or option only works with v4.",
+        "it": "Non del tutto. Le abbiamo confrontate su **una sola scena**: un'immagine PRISMA intera.\n\n- Posizione e terraferma coincidono.\n- Sull'acqua l'andamento è quasi identico.\n- Dal blu al rosso (da 446 a 664 nm) i valori della v5 sono più bassi del **9-16% circa** rispetto alla v4.\n- A 703 nm i valori della v5 sono **più alti**.\n\nSenza misure sul campo non si può dire quale versione sia più vicina al vero. Con una sola scena non sappiamo nemmeno se la differenza resta uguale su altre immagini o altri sensori.\n\nQuando confronti più immagini tra loro, elaborale tutte con la stessa versione. La scegli in **Nuova correzione**, passo **Sensore e meteo**, alla voce **API Polymer**. La scelta automatica usa la v5, tranne quando un file in ingresso o un'opzione funziona solo con la v4.",
+    },
     "ui.licence.steps": {
         "en": "1. Accept the terms below (once).\n2. **Setup**: download the reference data (~1 GB) and add a meteo account.\n3. **New correction**: pick the scenes, check the settings, launch.\n4. **Results**: preview and download the corrected files.",
         "it": "1. Accetta i termini qui sotto (una volta).\n2. **Preparazione**: scarica i dati di riferimento (~1 GB) e aggiungi un account meteo.\n3. **Nuova correzione**: scegli le scene, controlla le impostazioni, avvia.\n4. **Risultati**: visualizza e scarica i file corretti.",

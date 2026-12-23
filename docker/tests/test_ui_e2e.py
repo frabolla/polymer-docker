@@ -248,6 +248,15 @@ def test_language_switch_in_sidebar_above_settings_with_flags(page):
     assert page.locator('.nav-foot .lang-switch [data-action="lang"][data-lang="en"]').get_attribute("aria-pressed") == "true"
 
 
+def test_faq_page_from_sidebar(page):
+    page.locator('.nav-foot a[href="#/faq"]').click()
+    page.wait_for_selector(".page-faq")
+    assert page.locator(".topbar-title h1").inner_text() == "FAQ"
+    assert "v4 and v5" in page.locator(".page-faq h3").inner_text()
+    assert "9-16%" in page.locator(".page-faq").inner_text()
+    _go(page, "#/overview")
+
+
 def test_theme_cycles_and_persists(page):
     seen = [page.evaluate("document.documentElement.dataset.theme")]
     for _ in range(3):

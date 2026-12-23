@@ -163,7 +163,8 @@ L'interfaccia si apre sulla pagina **Panoramica**. A sinistra c'è il menu —
 **Panoramica**, **Preparazione**, **Nuova correzione**, **Attività**,
 **Risultati**, **Guida** — e in fondo i pulsanti della lingua **ENG** / **ITA**,
 **Impostazioni** (tema, limiti CPU/RAM ed eseguire il **Test prestazioni di sistema** di ~3 secondi
-per sapere quanti core CPU usare) e **Chiudi Polymer**. Il pulsante
+per sapere quanti core CPU usare), **FAQ** (domande frequenti, per esempio su come
+cambiano i risultati tra Polymer v4 e v5) e **Chiudi Polymer**. Il pulsante
 rotondo in alto a destra cambia anche il tema (automatico / chiaro / scuro). La
 scheda **Stato di preparazione** della Panoramica dice cosa manca ancora (inclusi i controlli sulla RAM).
 

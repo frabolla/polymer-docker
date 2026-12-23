@@ -68,7 +68,7 @@
   // Only used when /api/bootstrap fails, i.e. before the i18n bundle is available.
   const BOOT_RELOAD_LABEL = { en: "Reload", it: "Ricarica" };
 
-  const VIEWS = ["overview", "setup", "run", "activity", "results", "guide", "settings"];
+  const VIEWS = ["overview", "setup", "run", "activity", "results", "guide", "faq", "settings"];
   const STEPS = ["scenes", "essentials", "masks", "tuning", "review"];
   const NON_PREFLIGHT_FIELDS = new Set(["execMode", "maxWorkers", "balanceCores"]);
 
@@ -453,6 +453,7 @@
     results: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
     guide: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    faq: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
     power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
     moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
@@ -2086,6 +2087,7 @@
       <div class="nav-foot">
         <div class="nav-tools">${langSwitch(true)}</div>
         <a href="#/settings" class="nav-link nav-settings${state.route.view === "settings" ? " active" : ""}" ${state.route.view === "settings" ? 'aria-current="page"' : ""}>${icon("settings", 15)}<span>${esc(t("ui.nav.settings"))}</span></a>
+        <a href="#/faq" class="nav-link nav-faq${state.route.view === "faq" ? " active" : ""}" ${state.route.view === "faq" ? 'aria-current="page"' : ""}>${icon("faq", 15)}<span>${esc(t("ui.nav.faq"))}</span></a>
         <button type="button" class="nav-link nav-quit" data-action="shutdown-open">${icon("power", 15)}<span>${esc(t("shutdown.btn"))}</span></button>
         <div class="nav-credits">${md(t("ui.nav.credits"))}</div>
         <div class="nav-version" id="nav-version-mount">${renderNavVersion()}</div>
@@ -2111,6 +2113,7 @@
     activity: ["ui.nav.activity", "ui.page.activity_sub"],
     results: ["ui.nav.results", "ui.page.results_sub"],
     guide: ["ui.nav.guide", "ui.page.guide_sub"],
+    faq: ["ui.nav.faq", "ui.page.faq_sub"],
     settings: ["ui.nav.settings", "ui.page.settings_sub"],
   };
 
@@ -2204,6 +2207,7 @@
     else if (view === "activity") html = renderActivity();
     else if (view === "results") html = renderResults();
     else if (view === "guide") html = renderGuide();
+    else if (view === "faq") html = renderFaq();
     else if (view === "settings") html = renderSettings();
     else html = renderOverview();
     mount.innerHTML = `<div class="page-inner page-${view}">${html}</div>`;
@@ -4082,6 +4086,17 @@
         <div class="md muted small">${md(t("app.author"))}</div>
       </section>
     `;
+  }
+
+  // ============================================================ FAQ
+  function renderFaq() {
+    const entries = ["v4_v5"];
+    return entries.map((id) => `
+      <section class="card">
+        <h3>${esc(t(`ui.faq.${id}_q`))}</h3>
+        <div class="md">${md(t(`ui.faq.${id}_a`))}</div>
+      </section>
+    `).join("");
   }
 
   // ============================================================ SETTINGS
