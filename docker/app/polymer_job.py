@@ -919,7 +919,10 @@ def load_external_mask(
     else:
         import xarray as xr
 
-        ds = xr.open_dataset(str(resolved))
+        # mask_and_scale=False: with the default decoding a mask whose
+        # _FillValue is 0 would turn every 0 ("keep") into NaN, which then
+        # compares as "masked" and hides the whole scene.
+        ds = xr.open_dataset(str(resolved), mask_and_scale=False)
         try:
             if not ds.data_vars and not ds.variables:
                 raise ValueError(f"No variables found in NetCDF mask: {resolved.name}")
@@ -1230,10 +1233,11 @@ def _native_crop(l1_kwargs: dict) -> dict[str, tuple[int, int | None]]:
     the native product grid, as Polymer v4 applies them (stop None = to the
     end). Axes without a crop are left out.
     """
-    sline = l1_kwargs.get("sline")
-    eline = l1_kwargs.get("eline")
-    scol = l1_kwargs.get("scol")
-    ecol = l1_kwargs.get("ecol")
+    # An empty form field ("") means "no limit", like a missing value.
+    sline, eline, scol, ecol = (
+        None if l1_kwargs.get(k) in ("", None) else l1_kwargs.get(k)
+        for k in ("sline", "eline", "scol", "ecol")
+    )
     out: dict[str, tuple[int, int | None]] = {}
     if (sline is not None and int(sline) > 0) or (eline is not None and int(eline) >= 0):
         y0 = int(sline) if sline is not None else 0

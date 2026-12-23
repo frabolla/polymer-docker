@@ -203,6 +203,29 @@ def test_apply_land_mode_sets_bitmask():
     assert pk["BITMASK_INVALID"] == 0
 
 
+def test_build_v5_roi_empty_form_fields_mean_no_limit():
+    assert pj.build_v5_roi({"sline": "", "eline": "", "scol": "", "ecol": ""}) is None
+    assert pj.build_v5_roi({"sline": "", "eline": 10}) == {"y": slice(0, 10)}
+
+
+def test_load_external_mask_netcdf_fillvalue_zero(tmp_path, monkeypatch):
+    import pytest
+
+    np = pytest.importorskip("numpy")
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("netCDF4")
+    arr = np.zeros((3, 3), dtype="uint8")
+    arr[1, 1] = 1
+    ds = xr.Dataset({"mask": (("y", "x"), arr)})
+    ds["mask"].encoding["_FillValue"] = 0
+    (tmp_path / "masks").mkdir()
+    ds.to_netcdf(tmp_path / "masks" / "m.nc")
+    monkeypatch.setattr(pj, "_resolve_external_mask_path", lambda p: tmp_path / "masks" / "m.nc")
+    loaded = pj.load_external_mask("m.nc")
+    # Only the pixel set to 1 is masked: _FillValue=0 must not turn zeros into NaN.
+    assert loaded.sum() == 1 and loaded[1, 1] == 1
+
+
 def test_build_v5_roi():
     assert pj.build_v5_roi({}) is None
     assert pj.build_v5_roi({"sline": 0, "eline": -1, "scol": 0, "ecol": -1}) is None

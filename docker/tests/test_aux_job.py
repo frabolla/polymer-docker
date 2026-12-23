@@ -1,5 +1,7 @@
 """Lifecycle tests for the background auxiliary-data download, subprocess mocked."""
 import json
+import os
+import time
 
 import pytest
 
@@ -39,12 +41,18 @@ def test_clear_stale_locks(aux, tmp_path):
     common.mkdir(parents=True)
     (common / "no2_climatology.hdf.lock").write_text("")
     (common / "LUT.hdf.tmp").write_text("partial")
+    old = time.time() - aux.STALE_TMP_AGE_S - 60
+    os.utime(common / "LUT.hdf.tmp", (old, old))
+    # A recent partial file may belong to a download that is still running.
+    fresh = common / "gsw_tile.tif.tmp"
+    fresh.write_text("downloading")
     keep = common / "k_oz.csv"
     keep.write_text("real data")
 
     assert aux.clear_stale_locks() == 2
     assert not (common / "no2_climatology.hdf.lock").exists()
     assert not (common / "LUT.hdf.tmp").exists()
+    assert fresh.exists()
     assert keep.exists()  # real files untouched
     assert aux.clear_stale_locks() == 0  # idempotent
 

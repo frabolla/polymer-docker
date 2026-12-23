@@ -178,20 +178,30 @@ def cancel() -> None:
         os.close(fd)
 
 
+# A *.tmp file touched more recently than this may belong to a download that is
+# still running (e.g. a Global Surface Water tile fetched by a job).
+STALE_TMP_AGE_S = 3600
+
+
 def clear_stale_locks() -> int:
     """
-    Remove leftover *.lock / *.tmp files under the auxdata folder.
+    Remove leftover *.lock files (and old *.tmp files) under the auxdata folder.
 
     core's download helper guards each file with a `<file>.lock`. If a previous
     download was killed (Cancel, container stop, Docker Desktop restart on
     Windows) the lock is orphaned and the next attempt fails with
     "Timeout on Lockfile ...". We are single-flight, so nothing legitimately
-    holds these when a new download starts.
+    holds these when a new download starts. Partial *.tmp files are only removed
+    when untouched for STALE_TMP_AGE_S, so a download running in a job (GSW
+    tiles) is not broken.
     """
     removed = 0
+    now = time.time()
     for pattern in ("*.lock", "*.tmp"):
         for p in AUXDATA_DIR.rglob(pattern):
             try:
+                if pattern == "*.tmp" and now - p.stat().st_mtime < STALE_TMP_AGE_S:
+                    continue
                 p.unlink()
                 removed += 1
                 print(f"[aux_job] removed stale {p.name}", flush=True)

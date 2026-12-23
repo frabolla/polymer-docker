@@ -31,7 +31,7 @@ function Get-ConfiguredPort {
     if (-not $p) {
         $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
         if (Test-Path $dirsEnv) {
-            foreach ($ln in (Get-Content -Path $dirsEnv -ErrorAction SilentlyContinue)) {
+            foreach ($ln in (Get-Content -Path $dirsEnv -Encoding UTF8 -ErrorAction SilentlyContinue)) {
                 if ($ln -match '^POLYMER_PORT=(.+)$') {
                     $p = $Matches[1].Trim().Trim('"').Trim("'")
                     break
@@ -2086,7 +2086,7 @@ function Do-PickFolders {
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
     if (Test-Path $dirsEnv) {
         Write-Host "${C_DIM}$(Msg 'Current custom folders (data\config\dirs.env):' 'Cartelle personalizzate attuali (data\config\dirs.env):')${C_RESET}"
-        Get-Content $dirsEnv | Where-Object { $_ -match '^POLYMER_(INPUT|OUTPUT)_DIR=' } | ForEach-Object { Write-Host "  $_" }
+        Get-Content -Path $dirsEnv -Encoding UTF8 | Where-Object { $_ -match '^POLYMER_(INPUT|OUTPUT)_DIR=' } | ForEach-Object { Write-Host "  $_" }
         Write-Host ""
     }
 
@@ -2152,7 +2152,7 @@ function Resolve-HostDirs {
     $outDir = (Join-Path $RepoRoot "data\output").Replace("\", "/").TrimEnd("/")
     $dirsEnv = Join-Path $RepoRoot "data\config\dirs.env"
     if (Test-Path $dirsEnv) {
-        foreach ($rawLine in (Get-Content -Path $dirsEnv -ErrorAction SilentlyContinue)) {
+        foreach ($rawLine in (Get-Content -Path $dirsEnv -Encoding UTF8 -ErrorAction SilentlyContinue)) {
             $line = ([string]$rawLine).Trim()
             if (-not $line -or $line.StartsWith("#")) { continue }
             if ($line.StartsWith("POLYMER_INPUT_DIR=")) {

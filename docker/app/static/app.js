@@ -348,10 +348,14 @@
     return String(iso).replace("T", " ").slice(0, 16);
   }
 
+  // `ts` is epoch seconds (update check) or an ISO-8601 string (benchmark).
   function fmtCheckedTs(ts) {
-    if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return t("ui.settings.upd_never");
+    let d = null;
+    if (typeof ts === "number" && Number.isFinite(ts) && ts > 0) d = new Date(ts * 1000);
+    else if (typeof ts === "string" && ts.trim()) d = new Date(ts);
+    if (!d || Number.isNaN(d.getTime())) return t("ui.settings.upd_never");
     try {
-      return new Date(ts * 1000).toLocaleString();
+      return d.toLocaleString();
     } catch (_) {
       return t("ui.settings.upd_never");
     }
