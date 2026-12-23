@@ -52,15 +52,18 @@ Stato al 2026-12-23 (secondo giro di correzioni, **revisionato**). Le voci non r
 - **CIC-13**: la proposta farebbe scaricare i `.bat` con fine riga LF dal link diretto; le prove controllano già CRLF.
 
 Non provato: launcher e installer Windows (nessun PC Windows; PowerShell non disponibile, la sintassi
-sarà controllata dalla CI al primo push), immagine Docker ricostruita da zero con il nuovo `Dockerfile`,
-installazione automatica di Docker Desktop, workflow GitHub nella nuova forma, scene satellitari reali con la v5 dopo queste correzioni.
+sarà controllata dalla CI al primo push),
+installazione automatica di Docker Desktop, v5 con scene reali di PACE, HYPSO, SGLI e VENUS.
 
 Scene reali provate il 2026-12-23: Sentinel-3B OLCI intera con la v5 (codice precedente alle correzioni di
 oggi, valori plausibili ma senza misura di riferimento); ritaglio PRISMA con la v4 e il codice corretto
-(5 bande confrontate, identiche al risultato del 2026-12-04).
+(5 bande confrontate, identiche al risultato del 2026-12-04); la stessa scena PRISMA, ritaglio e intera, con la v5
+e l'immagine ricostruita (stessa maschera di terra della v4, correlazione 0,99-1,00 sull'acqua, valori v5 più
+bassi del 9-16% circa tra 446 e 664 nm e più alti a 703 nm).
 
 Difetti trovati e corretti durante le revisioni:
 
+- **v5 con i dati meteo Copernicus (ERA5)**, fuori dalle 140 voci: falliva se il file meteo dell'ora era già stato scaricato e, comunque, perché Copernicus ora chiama `valid_time` la dimensione che `eoread` 2.0.1 cerca come `time`. Aggirato in `polymer_job.py` (`_era5_v5_provider`); da segnalare a HYGEOS.
 - `PIP-08` (parte CSV): i file CSV di MODIS, VIIRS e SeaWiFS fallivano sempre. Le colonne `TOAR_xx` di questi sensori sono lette come riflettanze: è l'unica lettura possibile, perché il lettore non ha l'irradianza solare F0 per convertire le radianze (verificato: con radianze il risultato è vuoto). Un avviso lo dice prima dell'avvio.
 - `WEB-05`: l'export ENVI/GeoTIFF caricava tutto il file nella memoria della pagina; sopra 200 MB ora il browser lo scarica direttamente su disco.
 - `SRV-16`: due primi salvataggi contemporanei potevano ancora sovrascrivere `cred.key`.

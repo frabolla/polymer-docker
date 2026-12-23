@@ -1209,6 +1209,50 @@ def test_resolve_external_mask_blocks_config_absolute_path(tmp_path, monkeypatch
         pj._resolve_external_mask_path(str(secret))
 
 
+def test_v5_era5_reuses_cached_file_and_accepts_valid_time(tmp_path, monkeypatch):
+    """eoread 2.0.1 refuses cached hourly files and the `valid_time` dimension."""
+    import sys
+    import types
+    from datetime import datetime
+
+    downloads = []
+
+    class FakeDataset:
+        def __init__(self, coords):
+            self.coords = set(coords)
+
+        def rename(self, names):
+            return FakeDataset({names.get(c, c) for c in self.coords})
+
+    class FakeERA5:
+        directory = tmp_path
+        pattern = "era5_%Y%m%d_%H%M%S.nc"
+
+        def download_file(self, target, dt):
+            if target.exists():
+                raise FileExistsError(target)
+            downloads.append(target.name)
+            target.write_bytes(b"x")
+
+    mod_era5 = types.ModuleType("eoread.ancillary.era5")
+    mod_era5.ERA5 = FakeERA5
+    mod_era5.open_ERA5 = lambda target: FakeDataset({"valid_time", "latitude"})
+    pkg_anc = types.ModuleType("eoread.ancillary")
+    pkg_anc.era5 = mod_era5
+    monkeypatch.setitem(sys.modules, "eoread", types.ModuleType("eoread"))
+    monkeypatch.setitem(sys.modules, "eoread.ancillary", pkg_anc)
+    monkeypatch.setitem(sys.modules, "eoread.ancillary.era5", mod_era5)
+
+    provider = pj.build_v5_ancillary("era5")
+    for _ in range(2):  # the second job of the same hour finds the file cached
+        ds = provider.download(datetime(2025, 4, 8, 10))
+        assert ds.coords == {"time", "latitude"}
+    assert downloads == ["era5_20250408_100000.nc"]
+
+    mod_era5.open_ERA5 = lambda target: FakeDataset({"time", "latitude"})
+    assert provider.download(datetime(2025, 4, 8, 10)).coords == {"time", "latitude"}
+
+
 def test_v5_era5_preflight_token_warning_and_auto_ancillary(tmp_path, monkeypatch):
     import sys
     import types
@@ -1222,14 +1266,16 @@ def test_v5_era5_preflight_token_warning_and_auto_ancillary(tmp_path, monkeypatc
     assert pj._preflight({"input": str(pace), "sensor": "PACE_OCI", "api": "v5", "ancillary": "ERA5"}) is None
 
     mod_era5 = types.ModuleType("eoread.ancillary.era5")
-    mod_era5.ERA5 = lambda: "era5_obj"
+    mod_era5.ERA5 = type("ERA5", (), {})
     mod_nasa = types.ModuleType("eoread.ancillary.nasa")
     mod_nasa.Ancillary_NASA = lambda: "nasa_obj"
     monkeypatch.setitem(sys.modules, "eoread", types.ModuleType("eoread"))
-    monkeypatch.setitem(sys.modules, "eoread.ancillary", types.ModuleType("eoread.ancillary"))
+    pkg_anc = types.ModuleType("eoread.ancillary")
+    pkg_anc.era5 = mod_era5
+    monkeypatch.setitem(sys.modules, "eoread.ancillary", pkg_anc)
     monkeypatch.setitem(sys.modules, "eoread.ancillary.era5", mod_era5)
     monkeypatch.setitem(sys.modules, "eoread.ancillary.nasa", mod_nasa)
-    assert pj.build_v5_ancillary("ERA5") == "era5_obj"
+    assert isinstance(pj.build_v5_ancillary("ERA5"), mod_era5.ERA5)
     assert pj.build_v5_ancillary("NASA") == "nasa_obj"
 
     monkeypatch.setattr(pj, "_has_nasa_credentials", lambda: True)

@@ -105,11 +105,16 @@ the `release` workflow.
   `pytest docker/tests`, the headless-browser UI suite (`e2e` job), native
   `linux/amd64` + `linux/arm64` image builds, and smoke tests importing Polymer
   v4+v5, `epr`, `netCDF4`, `osgeo.gdal`, `fastapi`, `uvicorn`.
-- Local test suite (2026-12-23): `412 passed, 38 skipped` with Playwright
-  (`395 passed` without it); skips are tests needing
+- Local test suite (2026-12-23): `413 passed, 38 skipped` with Playwright
+  (`396 passed` without it); skips are tests needing
   `xarray`/`netCDF4`/Cython modules outside the Docker image.
 - Real PRISMA scene, v4, 60x60 crop with cached ERA5 data (2026-12-23, job runner
   only, no UI): the 5 bands compared match the 2026-12-04 output exactly.
+- **PRISMA on Polymer v5.0.0** with the current fixes and a rebuilt image
+  (2026-12-23, through the web API, cached ERA5): crop and full 1000x1000 scene
+  (1 min). Against the v4 output of 2026-12-04: same geolocation (axis x
+  flipped), same land mask, correlation 0.99-1.00 on 266k water pixels; v5 is
+  about 9-16% lower between 446 and 664 nm and higher at 703 nm (medians). No in-situ reference.
 - Full end-to-end PRISMA + Copernicus CDS/ERA5 run + Results preview verified
   earlier (`v0.2.0` era, arm64 and Windows/amd64).
 
@@ -118,7 +123,7 @@ the `release` workflow.
   scripts** on real **macOS (arm64)** and **Windows 11 + WSL2 (amd64)** hosts
   (including Quit Polymer shutdown, saved profiles, preflight, flag quicklook,
   GeoTIFF export, and diagnostic bundle).
-- **Polymer v5.0.0 API** real processing of PRISMA, `PACE_OCI`, `HYPSO` and
+- **Polymer v5.0.0 API** real processing of `PACE_OCI`, `HYPSO` and
   VENUS with the new eoread 2.0.x readers. Done once for OLCI: a full
   Sentinel-3B scene (2025-06-02) on 2026-12-23, plausible water values, no
   reference comparison, with the code before that day's fixes mounted on the
@@ -328,6 +333,10 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
   2. NASA Earthdata or Copernicus ERA5 credentials (no built-in climatologies);
   3. `/data/ancillary/METEO` + `wget` (NASA) or `/data/ancillary/ERA5` + `cdsapi`
      (ERA5).
+- **ERA5 in v5**: `_era5_v5_provider()` subclasses eoread 2.0.1's `ERA5`, which
+  raises `FileExistsError` when the hourly file is already cached and expects a
+  `time` dimension that Copernicus now calls `valid_time`. Drop it when eoread
+  fixes both.
 - **Security invariants**:
   - `server.py` enforces `_localhost_guard` (`Host` header check) against DNS
     rebinding.
@@ -400,12 +409,10 @@ docker exec polymer-gui sh -lc 'cd /app && micromamba run -n polymer python poly
    combining `process_land` with `mask`/`gsw` are all implemented.)
 6. **macOS bind-mount perms**: bind mounts on macOS may not honour `chmod 700` on
    `data/config` (credential files still get `0600`).
-7. **PRISMA / PACE OCI / HYPSO / SGLI / VENUS on Polymer v5.0.0** (eoread 2.0.x
+7. **PACE OCI / HYPSO / SGLI / VENUS on Polymer v5.0.0** (eoread 2.0.x
    readers opened by `_v5_level1_input`): wiring is unit- and UI-tested, but no
-   real product has been processed yet. To do: the same PRISMA scene with v4
-   and v5 (NASA or ERA5), comparing `Rw<nm>` (v4) with `rho_w` (v5) on water
-   pixels and the LAND/CLOUD flags. Upstream itself skips its HYPSO v5 test
-   (the eoread reader fails on its L1C sample).
+   real product has been processed yet with this stack. Upstream itself skips
+   its HYPSO v5 test (the eoread reader fails on its L1C sample).
 
 ## 8. Git / workflow conventions
 

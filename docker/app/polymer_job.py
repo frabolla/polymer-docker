@@ -1171,6 +1171,31 @@ def build_ancillary(kind: str):
     raise ValueError(f"Unknown ancillary source: {kind!r}")
 
 
+def _era5_v5_provider():
+    """
+    ERA5 provider of eoread 2.0.x, with two defects worked around.
+
+    - `ERA5.download()` raises FileExistsError when the hourly file is already in
+      the cache (hygeos-core's `filegen` refuses existing files by default), so
+      only the first job for a given hour could work.
+    - Copernicus now names the time dimension `valid_time`; `ERA5.get()`
+      interpolates over `time` and fails. The v4 reader accepts both names.
+    """
+    from eoread.ancillary import era5
+
+    class CachedERA5(era5.ERA5):
+        def download(self, dt):
+            target = self.directory / dt.strftime(self.pattern)
+            if not target.exists():
+                self.download_file(target, dt=dt)
+            ds = era5.open_ERA5(target)
+            if "time" not in ds.coords and "valid_time" in ds.coords:
+                ds = ds.rename({"valid_time": "time"})
+            return ds
+
+    return CachedERA5()
+
+
 def build_v5_ancillary(kind: str):
     """Build an eoread v2 ancillary reader for Polymer v5."""
     kind = (kind or "auto").lower()
@@ -1182,8 +1207,7 @@ def build_v5_ancillary(kind: str):
         from eoread.ancillary.nasa import Ancillary_NASA
         return Ancillary_NASA()
     if kind == "era5":
-        from eoread.ancillary.era5 import ERA5
-        return ERA5()
+        return _era5_v5_provider()
     raise ValueError(f"Unknown ancillary source: {kind!r}")
 
 
