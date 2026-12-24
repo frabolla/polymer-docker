@@ -13,9 +13,16 @@ class FakeUpload:
         return self._data
 
 
+def save(name: str, data: bytes, chunk: int = 4) -> str:
+    """Feed an upload the way the server does, in chunks."""
+    incoming = uploads.IncomingFile(name)
+    for start in range(0, len(data), chunk):
+        incoming.write(data[start:start + chunk])
+    return incoming.finish()
+
+
 def save_all(uploaded) -> list[str]:
-    uploads.INPUT_DIR.mkdir(parents=True, exist_ok=True)
-    return [uploads.save_upload_stream(u.name, io.BytesIO(u.getbuffer())) for u in uploaded]
+    return [save(u.name, u.getbuffer(), chunk=65536) for u in uploaded]
 
 
 def _zip(entries: dict[str, bytes]) -> bytes:
@@ -79,53 +86,82 @@ def test_zip_larger_than_free_space_is_refused(tmp_path, monkeypatch):
     assert not (tmp_path / "P").exists()
 
 
-def test_save_upload_stream_single_file(tmp_path, monkeypatch):
+def test_upload_single_file(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
-    monkeypatch.setattr(uploads, "_CHUNK_SIZE", 4)
-    msg = uploads.save_upload_stream("scene.nc", io.BytesIO(b"hello-stream-world"))
+    msg = save("scene.nc", b"hello-stream-world")
     assert msg == "saved: scene.nc"
     assert (tmp_path / "scene.nc").read_bytes() == b"hello-stream-world"
     assert not (tmp_path / ".scene.nc.part").exists()
 
 
-def test_save_upload_stream_zip(tmp_path, monkeypatch):
+def test_upload_zip(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
     z = _zip({"S3B_Y.SEN3/xfdumanifest.xml": b"xml"})
-    msg = uploads.save_upload_stream("S3B_Y.zip", io.BytesIO(z))
+    msg = save("S3B_Y.zip", z)
     assert msg == "extracted: S3B_Y.SEN3"
     assert (tmp_path / "S3B_Y.SEN3" / "xfdumanifest.xml").read_bytes() == b"xml"
     assert not (tmp_path / ".S3B_Y.upload.zip").exists()
 
 
-def test_save_upload_stream_rejects_traversal(tmp_path, monkeypatch):
+def test_upload_rejects_traversal(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
     # Traversal inside a streamed zip archive is rejected.
     z = _zip({"../../evil.txt": b"nope", "ok.txt": b"ok"})
-    msg = uploads.save_upload_stream("bad.zip", io.BytesIO(z))
+    msg = save("bad.zip", z)
     assert "failed to extract" in msg
     assert not (tmp_path.parent / "evil.txt").exists()
     assert not (tmp_path.parent.parent / "evil.txt").exists()
 
     # Path components on the uploaded filename itself cannot escape INPUT_DIR.
-    msg2 = uploads.save_upload_stream("../../escaped.nc", io.BytesIO(b"data"))
+    msg2 = save("../../escaped.nc", b"data")
     assert msg2 == "saved: escaped.nc"
     assert (tmp_path / "escaped.nc").read_bytes() == b"data"
     assert not (tmp_path.parent / "escaped.nc").exists()
 
 
-def test_save_upload_stream_empty_filename(tmp_path, monkeypatch):
+def test_upload_empty_filename(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
-    assert uploads.save_upload_stream("", io.BytesIO(b"x")) == "ignored: empty filename"
-    assert uploads.save_upload_stream(".", io.BytesIO(b"x")) == "ignored: empty filename"
-    assert uploads.save_upload_stream("..", io.BytesIO(b"x")) == "ignored: empty filename"
+    assert save("", b"x") == "ignored: empty filename"
+    assert save(".", b"x") == "ignored: empty filename"
+    assert save("..", b"x") == "ignored: empty filename"
 
 
-def test_save_upload_stream_normalizes_windows_paths_and_rejects_dotfiles(tmp_path, monkeypatch):
+def test_upload_normalizes_windows_paths_and_rejects_dotfiles(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
-    msg_win = uploads.save_upload_stream(r"C:\Users\alice\data\scene.nc", io.BytesIO(b"payload"))
+    msg_win = save(r"C:\Users\alice\data\scene.nc", b"payload")
     assert msg_win == "saved: scene.nc"
     assert (tmp_path / "scene.nc").read_bytes() == b"payload"
 
-    msg_dot = uploads.save_upload_stream(".hidden.nc", io.BytesIO(b"nope"))
+    msg_dot = save(".hidden.nc", b"nope")
     assert "ignored" in msg_dot
     assert not (tmp_path / ".hidden.nc").exists()
+
+
+def test_aborted_upload_leaves_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
+    incoming = uploads.IncomingFile("scene.nc")
+    incoming.write(b"half a file")
+    incoming.abort()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_upload_stops_writing_when_the_disk_is_full(tmp_path, monkeypatch):
+    monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
+    monkeypatch.setattr(uploads, "_SPACE_MARGIN", 10**18)
+    incoming = uploads.IncomingFile("scene.nc")
+    incoming.write(b"data")
+    incoming.write(b"more data")  # ignored: the failure was already recorded
+    assert "free space" in incoming.finish()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unfinished_uploads_are_removed_at_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(uploads, "INPUT_DIR", tmp_path)
+    for name in ("scene.nc", "S3B_Y.zip"):  # the app is killed: no abort()
+        uploads.IncomingFile(name).write(b"half a file")
+    (tmp_path / ".S3B_Z.0123456789ab.upload.zip").write_bytes(b"x")
+    mine = {"scene.nc", ".notes.part", "data.0123456789ab.part", ".hidden"}
+    for name in mine:
+        (tmp_path / name).write_bytes(b"keep")
+    uploads.remove_unfinished()
+    assert {p.name for p in tmp_path.iterdir()} == mine

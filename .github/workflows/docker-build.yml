@@ -62,7 +62,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -c docker/tests/constraints-ci.txt pytest numpy fastapi httpx python-multipart
-      - run: node --check docker/app/static/app.js
+      # The web interface: lint (undefined names, wrong imports) and unit tests.
+      - run: npx --yes eslint@9.39.5 --config docker/tests/eslint.config.mjs docker/app/static
+      - run: node --test docker/tests/js/*.test.mjs
       # test_ui_e2e.py skips itself here (no Playwright): it runs in the e2e job.
       - run: pytest docker/tests -q
       # PRISMA / v5 Level-1 checks that need extra packages: which names
@@ -131,9 +133,9 @@ jobs:
 
       # Quicklook, export and reader tests need numpy/xarray/netCDF4/GDAL: they
       # skip themselves in the "test" job, so they run here inside the image.
-      # The synthetic-scene processing tests still skip: /src holds the sources
-      # of polymer/, not the compiled modules, and those tests also need the
-      # auxiliary tables (LUT.hdf), which are downloaded by the user only.
+      # The synthetic-scene processing tests skip here: they need the compiled
+      # modules and the auxiliary tables. science-tests.yml runs them before
+      # each release.
       - name: Scientific tests inside the image
         timeout-minutes: 15
         run: |

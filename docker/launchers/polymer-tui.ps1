@@ -55,6 +55,8 @@ $ShutdownReqFile = Join-Path $RepoRoot "data\config\.polymer_shutdown_request"
 $OpenFolderReqFile = Join-Path $RepoRoot "data\config\.polymer_open_folder_request"
 $OpenFolderAckFile = Join-Path $RepoRoot "data\config\.polymer_open_folder_ack"
 $BuildHashCacheFile = Join-Path $RepoRoot "data\config\.polymer_last_build_hash"
+# The ERA5 downloader needs the saved CDS key, which only exists inside this wrapper.
+$Script:Era5PyCmd = "import sys, runpy; sys.path.insert(0, '/app'); import credentials as _c; _c.run_with_earthdata(runpy.run_module, 'polymer.v4.ancillary_era5', run_name='__main__', alter_sys=True)"
 $BaseImage = "mambaorg/micromamba:1.5-jammy@sha256:210b5453f73baf5dce1f72ec269564c11fa6bcc60fa7f4cc8b883e7e3272c6e4"
 $UpstreamRepo = "https://github.com/hygeos/polymer"
 $ForkRepo = "https://github.com/frabolla/polymer-docker"
@@ -2686,8 +2688,8 @@ function Do-Cli {
         "v4"         { Invoke-CliPolymerV4 $rest }
         "get_auxdata" { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.get_auxdata") + $rest) }
         "auxdata"     { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.get_auxdata") + $rest) }
-        "ancillary_era5" { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.v4.ancillary_era5") + $rest) }
-        "era5"           { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.v4.ancillary_era5") + $rest) }
+        "ancillary_era5" { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-c", $Script:Era5PyCmd) + $rest) }
+        "era5"           { Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-c", $Script:Era5PyCmd) + $rest) }
         "postprocess_olci"  { Invoke-CliPostprocessOlci $rest }
         "olci"              { Invoke-CliPostprocessOlci $rest }
         "postprocess_modis" { Invoke-CliPostprocessModis $rest }
@@ -3224,9 +3226,10 @@ function Invoke-CliWizardAuxdata {
 function Invoke-CliWizardEra5 {
     Write-Host "${C_BTEAL}polymer.v4.ancillary_era5${C_RESET}"
     Write-Host "${C_DIM}$(Msg 'Downloads Copernicus ERA5 files into /data/ancillary/ERA5.' 'Scarica i file Copernicus ERA5 in /data/ancillary/ERA5.')${C_RESET}"
+    $cdsEnc = Join-Path $RepoRoot "data\config\.cds.enc"
     $cdsapirc = Join-Path $RepoRoot "data\config\.cdsapirc"
-    if (-not (Test-Path -LiteralPath $cdsapirc)) {
-        Write-Host "${C_YELLOW}! $(Msg 'Warning: data\config\.cdsapirc not found (configure Copernicus CDS in the Web UI Setup tab).' 'Attenzione: data\config\.cdsapirc non trovato (configura Copernicus CDS nella scheda Setup della Web UI).')${C_RESET}"
+    if (-not ((Test-Path -LiteralPath $cdsEnc) -or (Test-Path -LiteralPath $cdsapirc))) {
+        Write-Host "${C_YELLOW}! $(Msg 'Warning: no Copernicus CDS key saved (configure Copernicus CDS in the Web UI Setup tab).' 'Attenzione: nessuna chiave Copernicus CDS salvata (configura Copernicus CDS nella scheda Setup della Web UI).')${C_RESET}"
     }
     Write-Host ""
 
@@ -3267,7 +3270,7 @@ function Invoke-CliWizardEra5 {
     Write-Host ""
     Write-Host "${C_TEAL}> python -m polymer.v4.ancillary_era5 $d0 $d1 --time_resolution $res${C_RESET}"
     Write-Host ""
-    Invoke-InContainer @("micromamba", "run", "-n", "polymer", "python", "-m", "polymer.v4.ancillary_era5", $d0, $d1, "--time_resolution", $res)
+    Invoke-InContainer (@("micromamba", "run", "-n", "polymer", "python", "-c", $Script:Era5PyCmd) + @($d0, $d1, "--time_resolution", $res))
     if ($Script:LastCliExitCode -eq 0) {
         $Script:TuiCliMsg = "v $(Msg 'ancillary_era5 completed' 'ancillary_era5 completato')"
         $Script:TuiCliMsgKind = "ok"

@@ -270,7 +270,8 @@ exit 0
     exec_lines = [ln for ln in log_file.read_text(encoding="utf-8").splitlines() if ln.startswith("ARGS:exec ")]
     assert len(exec_lines) == 8
     assert "micromamba run -n polymer python -m polymer.get_auxdata" in exec_lines[0]
-    assert "micromamba run -n polymer python -m polymer.v4.ancillary_era5 2024-01-01 2024-01-02 --time_resolution 3" in exec_lines[1]
+    # Through the wrapper that provides the saved Copernicus key.
+    assert "_c.run_with_earthdata(runpy.run_module, 'polymer.v4.ancillary_era5', run_name='__main__', alter_sys=True) 2024-01-01 2024-01-02 --time_resolution 3" in exec_lines[1]
     assert "micromamba run -n polymer python -m polymer.postprocess_olci /data/output/out.nc /data/output/olci_out --size 40 --kernel 13x13 --no-compress" in exec_lines[2]
     assert "micromamba run -n polymer python -m polymer.v4.postprocess_modis /data/output/out.nc /data/output/modis_out --kernel 3x3 --thres_postfilter_std 0.004 --postfilter_kernel 3x5 --no-compress" in exec_lines[3]
     assert "micromamba run -n polymer python -m polymer.v4.postprocess_viirs /data/output/out.nc /data/output/viirs_out --thres_Rnir 0.06 --thres_Rcloud_std none --no-compress" in exec_lines[4]
@@ -1445,3 +1446,13 @@ def test_both_launchers_agree_on_thresholds_commands_and_build_inputs():
 
     deps = '"docker/environment.amd64.yml", "docker/environment.arm64.yml", "meson.build", "makefile", "pyproject.toml"'
     assert deps in unix and deps in win
+
+
+def test_release_waits_for_the_processing_tests():
+    workflows = ROOT / ".github" / "workflows"
+    release = (workflows / "release.yml").read_text(encoding="utf-8")
+    science = (workflows / "science-tests.yml").read_text(encoding="utf-8")
+    assert "uses: ./.github/workflows/science-tests.yml" in release
+    assert "needs: science" in release
+    assert "workflow_call:" in science and "test_synthetic_sensors.py" in science
+    assert "python -m polymer.get_auxdata" in science and "push: false" in science

@@ -1,5 +1,7 @@
 """API and security tests for the FastAPI server."""
 import json
+import posixpath
+import re
 from pathlib import Path
 import pytest
 
@@ -579,10 +581,25 @@ def test_root_serves_web_ui_with_cache_busted_assets(client):
     assert "__ASSET_V__" not in r.text
     assert r.headers.get("cache-control") == "no-cache"
 
-    r_js = client.get("/static/app.js")
-    assert r_js.status_code == 200
-    assert "buildJobsPayload" in r_js.text
-    assert "/api/jobs/enqueue" in r_js.text
+    assert 'type="module"' in r.text
+
+    # The entry point and every module it imports, directly or not, are served.
+    seen, todo, source = set(), ["/static/app.js"], ""
+    while todo:
+        url = todo.pop()
+        if url in seen:
+            continue
+        seen.add(url)
+        r_js = client.get(url)
+        assert r_js.status_code == 200, url
+        assert "javascript" in r_js.headers["content-type"], url
+        assert r_js.headers.get("cache-control") == "no-cache", url
+        source += r_js.text
+        for target in re.findall(r'from "(\.[^"]+)";', r_js.text):
+            todo.append(posixpath.normpath(posixpath.join(posixpath.dirname(url), target)))
+    assert len(seen) > 20
+    assert "buildJobsPayload" in source
+    assert "/api/jobs/enqueue" in source
 
     r_css = client.get("/static/style.css")
     assert r_css.status_code == 200
@@ -1004,10 +1021,16 @@ def test_open_tabs_share_one_status_reading(client, monkeypatch):
 
 
 def test_upload_inputs_saves_the_file_and_lists_it(client):
-    resp = client.post("/api/inputs/upload", files=[("files", ("scene.nc", b"data"))])
+    body = b"data" * 700_000  # several chunks
+    resp = client.post("/api/inputs/upload?name=my%20scene.nc", content=body)
     assert resp.status_code == 200
-    assert (server.INPUT_DIR / "scene.nc").read_bytes() == b"data"
-    assert any("saved" in m for m in resp.json()["messages"])
+    assert (server.INPUT_DIR / "my scene.nc").read_bytes() == body
+    assert resp.json()["messages"] == ["saved: my scene.nc"]
+    assert [p["name"] for p in resp.json()["inputs"]["products"]] == ["my scene.nc"]
+    assert client.post("/api/inputs/upload", content=b"x").status_code == 422
+    other_site = {"origin": "https://evil.example"}
+    assert client.post("/api/inputs/upload?name=b.nc", content=b"x", headers=other_site).status_code == 403
+    assert not (server.INPUT_DIR / "b.nc").exists()
 
 
 def test_job_stream_sends_the_queue_state(client, monkeypatch):

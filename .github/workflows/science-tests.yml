@@ -1,0 +1,63 @@
+# Full processing tests on synthetic scenes, run before each release (release.yml
+# calls this) and on demand. They are not part of every push because they first
+# download Polymer's auxiliary tables (about 300 MB on disk).
+# Nothing is published: the image never leaves the runner.
+name: science-tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  # A change to this file is tried out at once.
+  push:
+    paths:
+      - ".github/workflows/science-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  science:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: polymer-gui:ci
+          cache-from: type=gha,scope=linux/amd64
+
+      # The two tables from docker/auxdata are no longer served by their URLs:
+      # in the app, entrypoint.sh copies them into place.
+      - name: Download the auxiliary tables
+        timeout-minutes: 20
+        run: |
+          mkdir -p "$RUNNER_TEMP/auxdata/static/common"
+          cp docker/auxdata/common/*.txt "$RUNNER_TEMP/auxdata/static/common/"
+          docker run --rm --entrypoint micromamba -v "$RUNNER_TEMP/auxdata:/data/auxdata" polymer-gui:ci \
+            run -n polymer python -m polymer.get_auxdata
+
+      # "pytest", not "python -m pytest": the latter puts /src first on the path,
+      # and /src holds polymer/ without its compiled modules. A skipped test here
+      # means something is missing, so it fails the run.
+      - name: Processing tests
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint micromamba \
+            -v "$RUNNER_TEMP/auxdata:/data/auxdata" -v "$PWD:/src:ro" -w /src polymer-gui:ci \
+            run -n polymer pytest -rs -p no:cacheprovider \
+            docker/tests/test_synthetic_sensors.py docker/tests/test_quicklook.py | tee "$RUNNER_TEMP/science.log"
+          if grep -q "^SKIPPED" "$RUNNER_TEMP/science.log"; then
+            echo "::error::some processing tests were skipped"; exit 1
+          fi

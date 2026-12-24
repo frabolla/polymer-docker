@@ -177,7 +177,7 @@ A `data/` folder is created next to the repository:
 | `data/output` | Level-2 results + `_jobs.log` (history) |
 | `data/auxdata` | Polymer static tables (downloaded once) |
 | `data/ancillary` | meteorological data downloaded automatically |
-| `data/config` | credentials (`.earthdata.enc`, `.cdsapirc`), language, settings and licence consent |
+| `data/config` | encrypted credentials (`.earthdata.enc`, `.cds.enc`), language, settings and licence consent |
 
 None of this data lives inside the image: you can delete and rebuild the image
 without losing your setup and downloads.

@@ -42,7 +42,7 @@ the `release` workflow.
 
 **Main features (all on the branch; most predate it on `master`):**
 - **Workflow-first Web UI** (`docker/app/server.py`,
-  `docker/app/static/{index.html,app.js,style.css}`), FastAPI + vanilla JS/CSS
+  `docker/app/static/{index.html,app.js,js/,style.css}`), FastAPI + vanilla JS/CSS
   (replaced Streamlit, then a first tabbed UI): Overview → Setup → New
   correction (5-step wizard with live summary, automatic preflight, profiles,
   persistent draft) → Activity (SSE live queue, logs, failed-task log modal,
@@ -97,7 +97,7 @@ the `release` workflow.
   NASA Earthdata account or a Copernicus CDS key (everything on v5 except
   OLCI/MERIS, PRISMA on both APIs) show a warning in the *Scenes* step as soon as
   such a scene is selected and no account is saved
-  (`sensorsNeedingMeteoAccount()` in `app.js`, i18n `ui.scenes.needs_account`);
+  (`sensorsNeedingMeteoAccount()` in `js/schema.js`, i18n `ui.scenes.needs_account`);
   Essentials/Review show the stricter errors and `_preflight` blocks the job.
 
 **Verified working:**
@@ -105,8 +105,8 @@ the `release` workflow.
   `pytest docker/tests`, the headless-browser UI suite (`e2e` job), native
   `linux/amd64` + `linux/arm64` image builds, and smoke tests importing Polymer
   v4+v5, `epr`, `netCDF4`, `osgeo.gdal`, `fastapi`, `uvicorn`.
-- Local test suite (2026-12-23): `413 passed, 38 skipped` with Playwright
-  (`396 passed` without it); skips are tests needing
+- Local test suite (2026-12-24): `440 passed, 38 skipped` with Playwright
+  (`422 passed` without it); skips are tests needing
   `xarray`/`netCDF4`/Cython modules outside the Docker image.
 - Real PRISMA scene, v4, 60x60 crop with cached ERA5 data (2026-12-23, job runner
   only, no UI): the 5 bands compared match the 2026-12-04 output exactly.
@@ -191,13 +191,20 @@ docker/
     static/                  Single web UI served at / (old /beta URL -> 308 to /):
       index.html             Shell; server.index injects ?v=<mtime> cache-bust on
                              app.js/style.css and an early theme script.
-      app.js                 Vanilla-JS SPA with hash router: overview, setup,
-                             run/{scenes,essentials,masks,tuning,review},
-                             activity/{live,history}, results, guide, faq, settings.
-                             Delegated events (data-action / data-bind / data-ui),
-                             live SSE view patched in place, form draft + theme +
-                             last batch in localStorage, Settings page for
-                             resources and theme (language: ENG / ITA in the left menu).
+                             /static is served with Cache-Control: no-cache.
+      app.js                 Entry point (native ES modules, no build step):
+                             global listeners and boot.
+      js/                    Vanilla-JS SPA with hash router. constants, store
+                             (state), i18n, format, icons, http, schema (params,
+                             v4/v5 choice), estimate (RAM/disk), form (profiles,
+                             job payload), data (loading + SSE), router, ui,
+                             shell, fields, actions, and views/{gate,overview,
+                             setup,wizard,wizard-masks,wizard-review,activity,
+                             results,guide,settings,modals}. Delegated events
+                             (data-action / data-bind / data-ui), live SSE view
+                             patched in place, form draft + theme + last batch in
+                             localStorage (language: ENG / ITA in the left menu).
+      package.json           Only {"type": "module"}, for `node --test`.
       style.css              Light/dark "ocean" theme (auto via prefers-color-
                              scheme or forced with html[data-theme]).
     i18n.py                  t() + EN/IT string table (_STRINGS); saved in
@@ -226,7 +233,8 @@ docker/
     credentials.py           Encrypted NASA Earthdata store (.earthdata.enc via
                              PBKDF2-HMAC-SHA256 + HMAC-SHA256 CTR/MAC, password
                              or Bearer token, key in /etc/polymer-secrets/cred.key)
-                             + ephemeral runtime env + ~/.cdsapirc read/write/test
+                             + encrypted CDS key (.cds.enc; a plain .cdsapirc is converted
+                             at server start) + ephemeral runtime env + tests
     uploads.py               Streaming upload + safe zip extraction (skips macOS
                              __MACOSX/._* junk, checks free disk space)
     quicklook.py             list_2d_vars(), make_png() (nearest-wavelength RGB
@@ -243,10 +251,15 @@ docker/
   HOWTO.md / .it.md          Click-by-click beginner guide (EN/IT)
   tests/                     pytest suite (no Docker needed) — CI `test` job;
                              test_ui_e2e.py = Playwright/Chromium UI suite
-                             (real FastAPI app in a thread, fake jobs) — CI `e2e`
+                             (real FastAPI app in a thread, fake jobs; every test
+                             has its own app and browser session) — CI `e2e`
+                             js/ = `node --test`, eslint.config.mjs — CI `test`
 .github/workflows/docker-build.yml   test + e2e jobs → native amd64 + arm64 builds +
                              smoke tests; NEVER pushes the image.
-.github/workflows/release.yml        manual workflow_dispatch tag + GH release
+.github/workflows/release.yml        manual workflow_dispatch tag + GH release, only
+                             after science-tests passes
+.github/workflows/science-tests.yml  builds the image, downloads the auxiliary
+                             tables, runs the processing tests; fails on a skip
 .github/workflows/conda-lock.yml     manual: builds the builder stage per arch and uploads
                              docker/conda-lock/ files as artifacts (never pushes)
 .github/workflows/upstream-check.yml  scheduled check of new upstream releases
@@ -272,7 +285,7 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
     rectangular regions, custom GSW threshold, and disabling cloud mask are
     v4-only (documented in UI and guarded in `_preflight`).
   - **API "auto"** (`resolve_api`, mirrored by `resolveEffectiveApi` /
-    `v4OnlyReason` in `app.js`: keep them in sync): v5 for every sensor,
+    `v4OnlyReason` in `js/schema.js`: keep them in sync): v5 for every sensor,
     PRISMA included; v4 only for v4-only inputs/options (CSV, SNAP NetCDF,
     HDF4 output, ECMWFT, external mask, mask regions, v4 dataset presets or an
     explicit `datasets` list, or a crop that cannot be mapped onto the v5 grid —
@@ -320,7 +333,7 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
   L1 `Latitude_VNIR`/`Longitude_VNIR`). OLCI, MERIS SAFE, HICO, NASA L1C and
   SGLI readers decide per file from geolocation not probed here: a crop makes
   "auto" use v4 for them, and `_preflight` rejects it with v5 (SGLI/HawkEye
-  have no v4). `V5_CROP_SENSORS` (params_schema) mirrors this for `app.js`.
+  have no v4). `V5_CROP_SENSORS` (params_schema) mirrors this for `js/schema.js`.
   If an eoread reader changes its orientation rule, update both places. The
   v5 output itself stays in the eoread orientation (flipped w.r.t. v4).
 - **Auxiliary data (~1 GB, incl. `LUT.hdf`) is NOT baked in** — downloaded by
@@ -345,16 +358,21 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
     `[A-Za-z0-9._-]` and `v4_auto_output_name()` does the same for automatic
     names of inputs with unsafe characters; `validate_weights()` rejects string
     `weights_*` before upstream `Params.finalize` can `eval` them.
-  - **Credentials** (`.earthdata.enc`, legacy `.netrc`, `.cdsapirc`) are written `0600` (NASA Earthdata encrypted via PBKDF2-HMAC-SHA256 + HMAC-SHA256 with key in Docker volume `/etc/polymer-secrets/cred.key`, decrypted only into an ephemeral `0700` temp dir during job execution), never returned by API responses, and never included in `/api/diagnostics/bundle` (which also scrubs secret patterns from logs and redacts `earthdata_login`).
+  - **Credentials** (`.earthdata.enc`, `.cds.enc`, legacy `.netrc`, `.cdsapirc`) are written `0600` (NASA Earthdata and the Copernicus key encrypted via PBKDF2-HMAC-SHA256 + HMAC-SHA256 with key in Docker volume `/etc/polymer-secrets/cred.key`, decrypted only into an ephemeral `0700` temp dir during job execution), never returned by API responses, and never included in `/api/diagnostics/bundle` (which also scrubs secret patterns from logs and redacts `earthdata_login`).
   - `upload_masks`, `_resolve_external_mask_path`, `_safe_existing_output`,
     `_safe_profile_path`, `_resolve_browse_dir`, and `validate_workdir` all
     enforce strict path containment.
 - **Web UI**: a single interface at `/`; UI-only strings use i18n keys
   `ui.*`, parameter labels `param.*`, options by prefix (see `PARAM_PREFIX` in
-  `app.js`). `buildJobsPayload()` in `app.js` must stay in sync with
+  `js/constants.js`). `buildJobsPayload()` in `js/form.js` must stay in sync with
   `server._build_job_cfg()`. Profiles store `exportFormProfile()`.
+- **RAM estimate** exists in `js/estimate.js` (live) and
+  `polymer_job.estimate_batch_ram_mb` (preflight): both are tested against
+  `docker/tests/ram_cases.json`, change them together. Preset values shown in the
+  form come from `params_schema.PRESET_VALUES` (checked against
+  `polymer/params.py`).
 - **Persistent state** lives only in bind-mounted `data/` (plus the `polymer_secrets` Docker volume for `cred.key`):
-  `data/config/{.earthdata.enc,.cdsapirc,.polymer_licence_accepted,.polymer_lang,dirs.env,profiles/}`,
+  `data/config/{.earthdata.enc,.cds.enc,.polymer_licence_accepted,.polymer_lang,dirs.env,profiles/}`,
   `data/auxdata/{static,gsw,masks}`, `data/ancillary`, `data/output/{_jobs.log,_run/}`.
 
 ## 5. Localization rules
@@ -363,9 +381,9 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
   ENG / ITA buttons at the bottom of the left menu.
 - **Every user-facing string goes through `i18n.t("key")`.** Add keys to
   `_STRINGS` with BOTH `en` and `it`, identical `{placeholder}` names.
-  `docker/tests/test_i18n.py` enforces this + that `docker/app/static/app.js`
-  only uses defined keys.
-- Only exception: `BOOT_RELOAD_LABEL` in `static/app.js`, shown when
+  `docker/tests/test_i18n.py` enforces this + that `static/app.js` and
+  `static/js/` only use defined keys.
+- Only exception: `BOOT_RELOAD_LABEL` in `static/js/constants.js`, shown when
   `/api/bootstrap` fails and no translation bundle is available.
 - **Code comments & docstrings in English.** No emoji in the UI (status uses `✓`
   / `×` / `–`).
@@ -380,7 +398,8 @@ docker compose -f docker/docker-compose.yml down
 
 # app unit tests locally (via uv offline cache) or inside container
 uv run --no-project --offline -p 3.12 --with pytest --with numpy --with fastapi --with httpx --with python-multipart pytest docker/tests -v
-node --check docker/app/static/app.js
+npx --yes eslint@9.39.5 --config docker/tests/eslint.config.mjs docker/app/static
+node --test docker/tests/js/*.test.mjs
 
 # browser end-to-end UI tests (needs network once for Playwright + Chromium)
 uv run --no-project -p 3.12 --with playwright python -m playwright install chromium

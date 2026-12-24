@@ -62,7 +62,9 @@ def test_earthdata_token_roundtrip_and_runtime_env(cfgdir, monkeypatch):
         wgetrc = wrapper.parent.parent / ".wgetrc-token"
         assert stat.S_IMODE(wgetrc.stat().st_mode) == 0o600
         assert f"header = Authorization: Bearer {tok}" in wgetrc.read_text(encoding="utf-8")
-        assert os.environ["CDSAPI_RC"] == str(cfgdir / ".cdsapirc")
+        cds_rc = Path(os.environ["CDSAPI_RC"])
+        assert cds_rc.parent == wgetrc.parent and "key: CDS123" in cds_rc.read_text(encoding="utf-8")
+        assert stat.S_IMODE(cds_rc.stat().st_mode) == 0o600
 
         def seen(*urls):
             return subprocess.check_output([str(wrapper), "-q", *urls], text=True)
@@ -166,9 +168,49 @@ def test_test_earthdata_bearer_token(monkeypatch):
     assert seen["auth"] == "Bearer my-jwt-token"
 
 
-def test_cds_file_is_private(cfgdir):
+def test_cds_key_is_saved_encrypted_and_private(cfgdir):
     cred.write_cds("KEY123")
-    assert stat.S_IMODE((cfgdir / ".cdsapirc").stat().st_mode) == 0o600
+    enc = cfgdir / ".cds.enc"
+    assert stat.S_IMODE(enc.stat().st_mode) == 0o600
+    assert "KEY123" not in enc.read_text(encoding="utf-8")
+    assert not (cfgdir / ".cdsapirc").exists()
+    cred.clear_cds()
+    assert not enc.exists()
+
+
+def test_plain_cdsapirc_is_converted(cfgdir):
+    plain = cfgdir / ".cdsapirc"
+    plain.write_text("url: https://cds.example/api\nkey: OLDKEY\n", encoding="utf-8")
+    cred.migrate_cds()
+    assert not plain.exists()
+    assert cred.read_cds() == {"url": "https://cds.example/api", "key": "OLDKEY"}
+    # A plain file placed by hand later is the newer one.
+    plain.write_text("url: https://cds.example/api\nkey: NEWKEY\n", encoding="utf-8")
+    assert cred.read_cds()["key"] == "NEWKEY"
+    cred.migrate_cds()
+    assert cred.read_cds()["key"] == "NEWKEY" and not plain.exists()
+
+
+def test_plain_cdsapirc_survives_a_failed_conversion(cfgdir, monkeypatch):
+    plain = cfgdir / ".cdsapirc"
+    plain.write_text("url: https://cds.example/api\nkey: OLDKEY\n", encoding="utf-8")
+
+    def broken(_data):
+        raise RuntimeError("no key file")
+
+    monkeypatch.setattr(cred, "_encrypt_payload", broken)
+    cred.migrate_cds()
+    assert plain.is_file() and cred.read_cds()["key"] == "OLDKEY"
+
+
+def test_cds_only_runtime_env_keeps_home(cfgdir):
+    cred.write_cds("CDSONLY")
+    home, before = os.environ.get("HOME"), os.environ.get("CDSAPI_RC")
+    with cred.earthdata_runtime_env():
+        rc = Path(os.environ["CDSAPI_RC"])
+        assert "key: CDSONLY" in rc.read_text(encoding="utf-8")
+        assert os.environ.get("HOME") == home
+    assert not rc.exists() and os.environ.get("CDSAPI_RC") == before
 
 
 def test_multiline_netrc_migration_strips_plaintext_credentials(cfgdir):

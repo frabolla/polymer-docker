@@ -2,29 +2,27 @@
 
 **Base analizzata:** commit `44bd8f8` (`master`, `VERSION = 0.4.1`)  
 **Data revisione:** 2026-12-15  
-**Ultimo aggiornamento stato:** 2026-12-23  
+**Ultimo aggiornamento stato:** 2026-12-24  
 **Nota git:** questo file è un tracker di lavoro (è nel repository ma esce dal contesto di build Docker). Può essere eliminato al termine della remediation.
 
 ---
 
 ## Dashboard di avanzamento
 
-Stato al 2026-12-23 (secondo giro di correzioni, **revisionato**). Le voci non risolte sono elencate sotto; tutte le altre sono risolte.
+Stato al 2026-12-24. Il 2026-12-24 Francesco ha chiesto di implementare anche le voci che il 2026-12-23 erano state chiuse senza modifiche (SRV-12, SRV-33, WEB-17, TST-02, CIC-03): sono fatte e **revisionate**. Le voci non risolte sono elencate sotto; tutte le altre sono risolte.
 
 | Area | Risolte | Parziali | Aperte | Chiuse così | Non si fa |
 |---|---:|---:|---:|---:|---:|
-| `SRV` | 31 | 0 | 0 | 2 | 0 |
+| `SRV` | 33 | 0 | 0 | 0 | 0 |
 | `PIP` | 23 | 1 | 1 | 0 | 1 |
-| `WEB` | 16 | 0 | 0 | 1 | 0 |
+| `WEB` | 17 | 0 | 0 | 0 | 0 |
 | `DKR` | 6 | 0 | 0 | 0 | 0 |
 | `UNX` | 18 | 0 | 0 | 0 | 0 |
 | `WIN` | 12 | 4 | 0 | 0 | 0 |
 | `CIC` | 13 | 1 | 0 | 0 | 1 |
-| `TST` | 5 | 0 | 0 | 1 | 0 |
+| `TST` | 6 | 0 | 0 | 0 | 0 |
 | `DOC` | 3 | 0 | 0 | 0 | 0 |
-| **Totale (140)** | 127 | 6 | 1 | 4 | 2 |
-
-"Chiuse così" = Francesco ha deciso il 2026-12-23 di non fare altre modifiche: ciò che resta è descritto sotto.
+| **Totale (140)** | 131 | 6 | 1 | 0 | 2 |
 
 ### Da provare su un PC Windows (codice corretto, mai eseguito)
 
@@ -33,13 +31,13 @@ Stato al 2026-12-23 (secondo giro di correzioni, **revisionato**). Le voci non r
 - **WIN-15** (parziale): un comando inesistente deve dare errore; un file `VERSION` vuoto non deve bloccare il launcher.
 - **WIN-16** (parziale): codepage della console e limite RAM corretti. Il codice di uscita di `start-polymer-Windows.ps1` su un errore imprevisto è invariato: cambiarlo altera la gestione degli errori e va provato su Windows.
 
-### Decise da Francesco il 2026-12-23
+### Implementate il 2026-12-24
 
-- **SRV-12** (chiuso così): l'iniezione di righe è corretta. La chiave Copernicus resta leggibile in `data/config/.cdsapirc`; cifrarla è possibile come per NASA, ma i comandi lanciati senza il programma `polymer` (per esempio `ancillary_era5`) andrebbero adattati.
-- **SRV-33** (chiuso così): codice inutilizzato rimosso. Un caricamento di più GB passa ancora da una copia temporanea; toglierla significa riscrivere il caricamento dei file.
-- **WEB-17** (chiuso così): riorganizzazione del codice, non è un bug.
-- **CIC-03** (parziale, rimandato a dopo la 0.5.0, da eseguire solo prima di ogni versione): in CI mancano le tabelle ausiliarie (circa 190 MB da scaricare a ogni esecuzione). Inoltre il passo della CI usa `-w /src`, dove `polymer/` non è compilata: le 18 prove di calcolo saltano comunque, anche con le tabelle. In locale, con le tabelle e la copia compilata di `/opt/polymer`, passano 43 prove sintetiche su 47; le altre 4 (tutte v5) devono scaricare la tabella `solar_irradiance`.
-- **TST-02** (chiuso così): attese fisse e porta corrette, aggiunte prove. Le prove nel browser restano legate in sequenza: separarle significa riscrivere il file.
+- **SRV-12**: la chiave Copernicus è salvata cifrata in `data/config/.cds.enc`; un `.cdsapirc` in chiaro viene convertito all'avvio. Chi torna a una versione 0.4.x deve reinserirla.
+- **SRV-33**: il file caricato arriva come corpo della richiesta e viene scritto direttamente nella cartella di input, senza copia temporanea. Un caricamento interrotto dalla chiusura del programma viene cancellato all'avvio successivo.
+- **WEB-17**: `app.js` diviso in moduli ES (`static/js/`), senza passo di compilazione; `eslint` e `node --test` nel job `test`. I valori dei preset arrivano dal server. La stima della memoria resta calcolata anche nel browser (si aggiorna mentre si compila il modulo), ma browser e server sono provati sugli stessi casi (`docker/tests/ram_cases.json`); la prova ha trovato e fatto correggere una stima del server troppo alta con 4 scene in parallelo.
+- **TST-02**: ogni prova nel browser ha la propria applicazione e sessione; passano anche da sole e in ordine inverso.
+- **CIC-03** (parziale fino alla prima esecuzione su GitHub): `science-tests.yml` scarica le tabelle e lancia le prove di calcolo prima di ogni versione (`release.yml` lo richiede) e fallisce se una prova viene saltata. In un container con le tabelle passano 67 prove su 67; le 4 prove v5 che prima fallivano avevano un errore nel lettore finto della prova, ora corretto.
 
 ### Dipendono da HYGEOS (`polymer/` resta identica all'upstream)
 
@@ -134,7 +132,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **SRV-09** | `H8` | Alta | risolto | Event-loop starvation in `async def upload_inputs()` e altri endpoint async |
 | **SRV-10** | `M1` | Media | risolto | Canonicalizzazione MAC in `credentials.py` |
 | **SRV-11** | `M2` | Media | risolto | Credenziali plaintext orfane in `/tmp/polymer_edl_*` su cancel/kill & mutazione globale `os.environ` |
-| **SRV-12** | `M12` | Media | chiuso così | `.cdsapirc` plaintext & Unicode line-break / YAML injection |
+| **SRV-12** | `M12` | Media | risolto | `.cdsapirc` plaintext & Unicode line-break / YAML injection |
 | **SRV-13** | `M5` | Media | risolto | 7 bypass di `_redact_secrets()` + `diagnostics.json` non redatto + log caricati interamente in RAM |
 | **SRV-14** | `M7` | Media | risolto | `output_name` permette di sovrascrivere `/data/output/_jobs.log` (prefissi `_` / `.`) |
 | **SRV-15** | `M8` | Media | risolto | ZIP upload accetta dotfile nascosti / estensioni arbitrarie e lascia estrazioni parziali corrotte |
@@ -155,7 +153,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **SRV-30** | `L6` | Bassa | risolto | `list_input_products` senza gestione di `OSError` |
 | **SRV-31** | `L7` | Bassa | risolto | `auxdata_size_mb`/`_folder_stats` fuori da try/except e seguono i symlink |
 | **SRV-32** | `L8` | Bassa | risolto | Manca `encoding="utf-8"` in letture/scritture di file |
-| **SRV-33** | `L29` | Bassa | chiuso così | Codice morto e pulizia backend |
+| **SRV-33** | `L29` | Bassa | risolto | Codice morto e pulizia backend |
 
 ### SRV · priorità Alta
 
@@ -224,7 +222,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [x] **SRV-11** · Media · ex `M2` — **Credenziali plaintext orfane in `/tmp/polymer_edl_*` su cancel/kill & mutazione globale `os.environ`** (`docker/app/credentials.py:391-454`, `docker/app/polymer_job.py:1823`): `SIGTERM`/`SIGKILL` saltano `TemporaryDirectory.__exit__` lasciando `.netrc`/`.wgetrc` in `/tmp/`; `os.environ` mutato senza lock. *Fix:* handler `SIGTERM` in `polymer_job.py` che pulisce ed esce `143`, sweep `/tmp/polymer_edl_*` in startup `entrypoint.sh`/`_lifespan`, `threading.RLock` in `earthdata_runtime_env()`.
 
-- [ ] **SRV-12** · Media · ex `M12` — **`.cdsapirc` plaintext & Unicode line-break / YAML injection** (`docker/app/credentials.py:239-241,463-480`): `invalid_credential_chars()` accetta `\u0085`, `\u2028`, `\u2029` (che `splitlines()` e PyYAML trattano come newline, iniettando `url:` arbitrario); chiave CDS salvata in chiaro su bind-mount host. *Fix:* rifiutare `\u0085\u2028\u2029`, quotare valori YAML in `.cdsapirc` e valutare cifratura a riposo analoga a Earthdata.
+- [x] **SRV-12** · Media · ex `M12` — **`.cdsapirc` plaintext & Unicode line-break / YAML injection** (`docker/app/credentials.py:239-241,463-480`): `invalid_credential_chars()` accetta `\u0085`, `\u2028`, `\u2029` (che `splitlines()` e PyYAML trattano come newline, iniettando `url:` arbitrario); chiave CDS salvata in chiaro su bind-mount host. *Fix:* rifiutare `\u0085\u2028\u2029`, quotare valori YAML in `.cdsapirc` e valutare cifratura a riposo analoga a Earthdata.
 
 - [x] **SRV-13** · Media · ex `M5` — **7 bypass di `_redact_secrets()` + `diagnostics.json` non redatto + log caricati interamente in RAM** (`docker/app/server.py:1386-1462`): sfuggono chiavi JSON quotate (`"password": "..."`, `"Authorization": "Bearer ..."`), `.netrc` multi-riga, `key:` indentato, `access_token=...`/`*_password=...`, `Cookie:`/`Set-Cookie:`, `Bearer <jwt>` isolati, e `setup.workdirs` (username host) in `diagnostics.json`; i log sono letti per intero prima del taglio `[-500:]`. *Fix:* estendere regex, redigere `diagnostics.json` + mascherare home host, leggere solo la coda da EOF (es. 256 KiB) e usare `SpooledTemporaryFile`.
 
@@ -268,7 +266,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [x] **SRV-32** · Bassa · ex `L8` — **Manca `encoding="utf-8"` in letture/scritture di file.** Manca `encoding="utf-8"` su letture/scritture di `LICENCE.TXT` (87 byte non-ASCII), `dirs.env` e log (`docker/app/server.py:647,654,661,1427,1433,1451`, `docker/app/setup_status.py:298,498,512`).
 
-- [ ] **SRV-33** · Bassa · ex `L29` — **Codice morto e pulizia backend.** Dead code & pulizia backend minore: `AUXDATA_SENTINEL`, `overall_ready`, `save_uploads`, `chime_data_uri`, `_list_masks()` duplicato, docstring/click di `sound.py`, pre-spooling `/tmp` di Starlette su upload multi-GB.
+- [x] **SRV-33** · Bassa · ex `L29` — **Codice morto e pulizia backend.** Dead code & pulizia backend minore: `AUXDATA_SENTINEL`, `overall_ready`, `save_uploads`, `chime_data_uri`, `_list_masks()` duplicato, docstring/click di `sound.py`, pre-spooling `/tmp` di Starlette su upload multi-GB.
 
 ---
 
@@ -440,7 +438,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | **WEB-14** | `L18` | Bassa | risolto | Edge case di `inlineMd`/modali/escape e header di sicurezza HTTP mancanti |
 | **WEB-15** | `L21` | Bassa | risolto | Localizzazione: refusi, plurali e chiavi inutilizzate |
 | **WEB-16** | `L20` | Bassa | risolto | CSS: contrasto `--muted`, overflow benchmark, regole morte |
-| **WEB-17** | `I1` | Bassa | chiuso così | Modularizzazione di `docker/app/static/app.js` (5.623 righe) + linting/test JS in CI |
+| **WEB-17** | `I1` | Bassa | risolto | Modularizzazione di `docker/app/static/app.js` (5.623 righe) + linting/test JS in CI |
 
 ### WEB · priorità Alta
 
@@ -494,7 +492,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 - [x] **WEB-16** · Bassa · ex `L20` — **CSS: contrasto `--muted`, overflow benchmark, regole morte.** CSS & responsive (`docker/app/static/style.css`): `--muted` light-mode 4.19–4.46:1 (scurire a `#556373`, L15); `.bench-scale` clippa su `<440px` (`overflow-x: auto`, L828-832); fallback `background: var(--bg)` prima di `color-mix()` su `.topbar` (L375); pulizia regole morte `.tile-ico.tile-flag` (L655-656), blocco dark duplicato (L52-122), `textarea:disabled` (L189), commento obsoleto `"Beta theme"` (L2).
 
-- [ ] **WEB-17** · Bassa · ex `I1` — **Modularizzazione di `docker/app/static/app.js` (5.623 righe) + linting/test JS in CI:** suddividere la singola IIFE in moduli ES nativi (`<script type="module">`, zero build step) per vista/responsabilità (`state.js`, `api.js`, `i18n.js`, `payload.js`, `sse.js`, `modals.js`, `views/*.js`), eliminare duplicazione di `estimateRunResources()` / `PRESET_VALUES` rispetto al backend, e aggiungere `eslint` (`no-undef`) + `node --test` nel job CI `test`.
+- [x] **WEB-17** · Bassa · ex `I1` — **Modularizzazione di `docker/app/static/app.js` (5.623 righe) + linting/test JS in CI:** suddividere la singola IIFE in moduli ES nativi (`<script type="module">`, zero build step) per vista/responsabilità (`state.js`, `api.js`, `i18n.js`, `payload.js`, `sse.js`, `modals.js`, `views/*.js`), eliminare duplicazione di `estimateRunResources()` / `PRESET_VALUES` rispetto al backend, e aggiungere `eslint` (`no-undef`) + `node --test` nel job CI `test`.
 
 ---
 
@@ -827,7 +825,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 | Codice | Ex | Priorità | Stato | Titolo |
 |---|---|---|---|---|
 | **TST-01** | `H42` | Alta | risolto | `test_aux_job.py` invia `os.killpg` reale al PID `515151` dell'host e non ripristina i global |
-| **TST-02** | `M52` | Media | chiuso così | `test_ui_e2e.py`: `pytest.skip` su qualsiasi errore Chromium rende verde il job CI `e2e`, port race TOCTOU, sleep… |
+| **TST-02** | `M52` | Media | risolto | `test_ui_e2e.py`: `pytest.skip` su qualsiasi errore Chromium rende verde il job CI `e2e`, port race TOCTOU, sleep… |
 | **TST-03** | `M55` | Media | risolto | Gap di copertura su 15 rotte `server.py`, RAM watchdog, `apply_preset()`, `test_earthdata`/`test_cds`, chiavi i18n… |
 | **TST-04** | `M53` | Media | risolto | `test_job_runner.py:test_parallel_balances_cpu_cores` non isola `RUN_DIR` e fallisce in container con `< 8` CPU |
 | **TST-05** | `M54` | Media | risolto | `test_updater.py` over-mocka `_fetch_latest_release` (0% coverage su SSRF allowlist e HTTP/JSON) |
@@ -842,7 +840,7 @@ I seguenti **12 file** contengono già i fix `C1–C8` (e `H39`) verificati loca
 
 ### TST · priorità Media
 
-- [ ] **TST-02** · Media · ex `M52` — **`test_ui_e2e.py`: `pytest.skip` su qualsiasi errore Chromium rende verde il job CI `e2e`, port race TOCTOU, sleep fissi e ordine test accoppiato** (`docker/tests/test_ui_e2e.py:63-66,135-136,154-160,182-460`): *Fix:* fallire hard se `os.environ.get("CI")`, sostituire `wait_for_timeout` con `expect(...)`/`wait_for_selector`, pre-bind socket per uvicorn, disaccoppiare stato fra test e aggiungere test per benchmark UI / `VALIDATED_SENSORS` / upload.
+- [x] **TST-02** · Media · ex `M52` — **`test_ui_e2e.py`: `pytest.skip` su qualsiasi errore Chromium rende verde il job CI `e2e`, port race TOCTOU, sleep fissi e ordine test accoppiato** (`docker/tests/test_ui_e2e.py:63-66,135-136,154-160,182-460`): *Fix:* fallire hard se `os.environ.get("CI")`, sostituire `wait_for_timeout` con `expect(...)`/`wait_for_selector`, pre-bind socket per uvicorn, disaccoppiare stato fra test e aggiungere test per benchmark UI / `VALIDATED_SENSORS` / upload.
 
 - [x] **TST-03** · Media · ex `M55` — **Gap di copertura su 15 rotte `server.py`, RAM watchdog, `apply_preset()`, `test_earthdata`/`test_cds`, chiavi i18n dinamiche e AST `pwsh` in CI** (`docker/tests/test_{server,polymer_job,credentials,i18n,launchers}.py`): *Fix:* aggiungere test mirati sulle rotte non coperte (`/api/inputs/upload`, `/api/jobs/stream`, `/api/jobs/{run_id}/log`, `/api/jobs/rerun-failed/{batch_id}`, `/api/credentials/*/test`, `/api/auxdata/*`), su `_start_ram_watchdog()`/`apply_preset()`, sulle chiavi i18n dinamiche, e aggiungere validazione AST `pwsh` in `test_launchers.py` quando `pwsh` è disponibile (obbligatoria in CI).
 

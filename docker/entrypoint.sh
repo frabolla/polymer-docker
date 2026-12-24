@@ -40,9 +40,9 @@ if [ -d /opt/polymer-seed/auxdata ]; then
     done
 fi
 
-# Credentials (.earthdata.enc / legacy .netrc for NASA Earthdata, .cdsapirc for
-# Copernicus CDS) live in /data/config; the NASA encryption key lives inside the
-# Docker-only polymer_secrets volume at /etc/polymer-secrets.
+# Credentials (.earthdata.enc / legacy .netrc for NASA Earthdata, .cds.enc / legacy
+# .cdsapirc for Copernicus CDS) live in /data/config; the encryption key lives
+# inside the Docker-only polymer_secrets volume at /etc/polymer-secrets.
 export HOME=/data/config
 mkdir -p /etc/polymer-secrets || true
 chmod 700 /etc/polymer-secrets 2>/dev/null || true
@@ -54,7 +54,7 @@ chmod 600 /etc/polymer-secrets/cred.key 2>/dev/null || true
 # Temporary plain-text credential folders left behind by a killed job.
 rm -rf /tmp/polymer_edl_* 2>/dev/null || true
 
-for f in .earthdata.enc .netrc .cdsapirc; do
+for f in .earthdata.enc .netrc .cds.enc .cdsapirc; do
     if [ -f "/data/config/$f" ]; then
         chmod 600 "/data/config/$f" || true
         echo "==> Found credentials: $f"

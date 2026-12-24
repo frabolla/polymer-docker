@@ -180,7 +180,7 @@ Accanto al repository viene creata la cartella `data/`:
 | `data/output` | risultati Level-2 + `_jobs.log` (cronologia) |
 | `data/auxdata` | tabelle statiche di Polymer (scaricate una volta) |
 | `data/ancillary` | dati meteo scaricati automaticamente |
-| `data/config` | credenziali (`.earthdata.enc`, `.cdsapirc`), lingua, impostazioni e consenso alla licenza |
+| `data/config` | credenziali cifrate (`.earthdata.enc`, `.cds.enc`), lingua, impostazioni e consenso alla licenza |
 
 Nessuno di questi dati è dentro l'immagine: puoi cancellare e ricostruire
 l'immagine senza perdere configurazione e download.

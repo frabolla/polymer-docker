@@ -3449,7 +3449,7 @@ do_cli() {
       _run_in_container micromamba run -n polymer python -m polymer.get_auxdata "$@"
       ;;
     ancillary_era5|era5)
-      _run_in_container micromamba run -n polymer python -m polymer.v4.ancillary_era5 "$@"
+      _run_in_container micromamba run -n polymer python -c "import sys, runpy; sys.path.insert(0, '/app'); import credentials as _c; _c.run_with_earthdata(runpy.run_module, 'polymer.v4.ancillary_era5', run_name='__main__', alter_sys=True)" "$@"
       ;;
     postprocess_olci|olci)
       _cli_run_postprocess_olci "$@"
@@ -4095,8 +4095,8 @@ _cli_tui_wizard_auxdata() {
 _cli_tui_wizard_era5() {
   echo "${C_BTEAL}polymer.v4.ancillary_era5${C_RESET}"
   echo "${C_DIM}$(msg "Downloads Copernicus ERA5 files into /data/ancillary/ERA5." "Scarica i file Copernicus ERA5 in /data/ancillary/ERA5.")${C_RESET}"
-  if [ ! -f "$REPO_ROOT/data/config/.cdsapirc" ]; then
-    echo "${C_YELLOW}! $(msg "Warning: data/config/.cdsapirc not found (configure Copernicus CDS in the Web UI Setup tab)." "Attenzione: data/config/.cdsapirc non trovato (configura Copernicus CDS nella scheda Setup della Web UI).")${C_RESET}"
+  if [ ! -f "$REPO_ROOT/data/config/.cds.enc" ] && [ ! -f "$REPO_ROOT/data/config/.cdsapirc" ]; then
+    echo "${C_YELLOW}! $(msg "Warning: no Copernicus CDS key saved (configure Copernicus CDS in the Web UI Setup tab)." "Attenzione: nessuna chiave Copernicus CDS salvata (configura Copernicus CDS nella scheda Setup della Web UI).")${C_RESET}"
   fi
   echo
 
@@ -4141,7 +4141,7 @@ _cli_tui_wizard_era5() {
   echo
   echo "${C_TEAL}▸ python -m polymer.v4.ancillary_era5 $d0 $d1 --time_resolution $res${C_RESET}"
   echo
-  if _run_in_container micromamba run -n polymer python -m polymer.v4.ancillary_era5 "$d0" "$d1" --time_resolution "$res"; then
+  if _run_in_container micromamba run -n polymer python -c "import sys, runpy; sys.path.insert(0, '/app'); import credentials as _c; _c.run_with_earthdata(runpy.run_module, 'polymer.v4.ancillary_era5', run_name='__main__', alter_sys=True)" "$d0" "$d1" --time_resolution "$res"; then
     TUI_CLI_MSG="✓ $(msg "ancillary_era5 completed" "ancillary_era5 completato")"
     TUI_CLI_MSG_KIND="ok"
   else

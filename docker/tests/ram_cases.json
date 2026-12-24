@@ -1,0 +1,19 @@
+[
+  {"title": "OLCI on one thread", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": 0, "expected_mb": 1260},
+  {"title": "OLCI v4 with two cores", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v4", "mp": 2, "expected_mb": 1990},
+  {"title": "all cores", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": -1, "expected_mb": 5620},
+  {"title": "MSI at 10 m", "scene": "S2B_MSIL1C_20240701T101559_N0510_R065_T32TQQ.SAFE", "sensor": "msi", "api": "v5", "mp": 2, "resolution": "10", "expected_mb": 4900},
+  {"title": "MSI at 20 m with GSW", "scene": "S2B_MSIL1C_20240701T101559_N0510_R065_T32TQQ.SAFE", "sensor": "msi", "api": "v4", "mp": 2, "resolution": "20", "landmask": "gsw", "gsw_agg": 4, "expected_mb": 2845},
+  {"title": "PRISMA, land processed, no cloud mask", "scene": "PRS_L1_STD_OFFL_20210721102700_20210721102705_0001.he5", "sensor": "prisma", "api": "v5", "mp": 2, "landmask": "process", "cloudmask": false, "expected_mb": 3687},
+  {"title": "MODIS with uncertainties and external mask", "scene": "A2004181120500.L1C", "sensor": "modis", "api": "v4", "mp": 1, "uncertainties": 1, "external_mask": "mask.nc", "expected_mb": 1768},
+  {"title": "v4 with all datasets", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v4", "mp": 2, "dataset_preset": "all", "expected_mb": 2270},
+  {"title": "v4 with analysis datasets", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v4", "mp": 2, "dataset_preset": "default+analysis", "expected_mb": 2130},
+  {"title": "v5 with debug outputs", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": 2, "outputs": "all", "expected_mb": 2650},
+  {"title": "large chunks", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": 2, "chunks": {"y": 1000, "x": 1000}, "expected_mb": 2568},
+  {"title": "small chunks", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": 2, "chunks": {"y": 100, "x": 100}, "expected_mb": 2186},
+  {"title": "ENVI export", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": 2, "envi": true, "expected_mb": 2570},
+  {"title": "cropped PRISMA", "scene": "PRS_L1_STD_OFFL_20210721102700_20210721102705_0001.he5", "sensor": "prisma", "api": "v5", "mp": 2, "crop": {"sline": 0, "eline": 500, "scol": 0, "ecol": 500}, "expected_mb": 2012},
+  {"title": "three scenes in parallel", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": 4, "scenes": 3, "workers": 3, "expected_mb": 6770},
+  {"title": "four parallel slots, one extra process asked", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": 1, "scenes": 4, "workers": 4, "cores": 4, "expected_mb": 4620},
+  {"title": "parallel without core balancing", "scene": "S3A_OL_1_EFR____20240612T094512.SEN3", "sensor": "olci", "api": "v5", "mp": 8, "scenes": 2, "workers": 2, "balance": false, "expected_mb": 11100}
+]

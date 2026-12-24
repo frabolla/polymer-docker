@@ -361,18 +361,15 @@ V5_SENSORS = [
 
 
 class _SyntheticFlagsReader:
-    """Minimal eoread v2 Reader flag interface returning all-False flags."""
+    """Minimal eoread flag reader (FlagsReaderBase interface): all flags False."""
 
-    @classmethod
-    def flag_requires(cls) -> list[str]:
+    def requires(self) -> list[str]:
         return []
 
-    @classmethod
-    def flag_dims_like(cls) -> str:
+    def dims_like(self) -> str:
         return "latitude"
 
-    @classmethod
-    def getflag(cls, ds, flag_name):
+    def getflag(self, ds, flag_name):
         import xarray as xr
 
         return xr.zeros_like(ds["latitude"], dtype=bool)
@@ -417,7 +414,7 @@ def test_v5_synthetic_pipeline_all_sensors(tmp_path: Path, sensor: str, platform
         },
     )
 
-    extra_kw = {}
+    extra_kw = {"gsw_agg": None}  # no GSW land-mask tile to download for a 4x4 scene
     if sensor in ("OCI", "HYPSO", "ENMAP"):
         # Avoid network download of NASA k_no2.txt / k_oz.csv in offline tests
         extra_kw["K_NO2"] = {b: 0.0 for b in bands}

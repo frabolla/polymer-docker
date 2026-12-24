@@ -188,7 +188,7 @@ A `data/` folder is created next to the project:
 | `data/output` | Level-2 results + `_jobs.log` (history) |
 | `data/auxdata` | Polymer static tables (downloaded once) |
 | `data/ancillary` | weather data downloaded automatically |
-| `data/config` | encrypted NASA credentials (`.earthdata.enc`), `.cdsapirc`, language, resource settings, licence acceptance |
+| `data/config` | encrypted NASA and Copernicus credentials (`.earthdata.enc`, `.cds.enc`), language, resource settings, licence acceptance |
 
 Nothing is stored inside the container — you can delete and rebuild it without
 losing your setup. `data/input` and `data/output` can be moved elsewhere (e.g. an

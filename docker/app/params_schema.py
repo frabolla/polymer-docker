@@ -163,8 +163,32 @@ V4_DATASET_PRESETS = [
 V5_OUTPUT_MODES = ["tags", "created_modified", "all", "named"]
 V5_OUTPUT_TAGS = ["level2", "ancillary", "geometry", "debug"]
 
-# Curated parameter presets from polymer/params.py.
+# Curated parameter presets from polymer/params.py. The values are what the form
+# shows when a preset is chosen (the job applies the full preset from
+# polymer.params); test_params_presets.py keeps the two in step.
 PRESETS = ["none", "v3_5", "minabs2_OLCI", "minabs2_MSI"]
+_MINABS2 = {"min_abs": -2, "bounds": [[-2, 4], [-2, 3.5]]}
+PRESET_VALUES = {
+    "v3_5": {
+        "reinit_rw_neg": True,
+        "constraint_logfb": [1e-3, 0.2258, 0.9233],
+        "metrics": "polymer_3_5",
+        "Rprime_consistency": False,
+        "absorption": "bricaud95_aphy",
+    },
+    "minabs2_OLCI": {
+        **_MINABS2,
+        "bands_corr": [443, 490, 510, 560, 620, 665, 754, 779, 865, 1020],
+        "bands_oc": [443, 490, 510, 560, 620, 665, 754, 779, 865, 1020],
+    },
+    "minabs2_MSI": {
+        **_MINABS2,
+        "bands_corr": [443, 490, 560, 665, 705, 740, 783, 865, 1610],
+        "bands_oc": [443, 490, 560, 665, 705, 740, 783, 865, 1610],
+        "weights_corr": [1, 1, 1, 1, 1, 1, 1, 1, 0.01],
+        "weights_oc": [1, 1, 1, 1, 1, 1, 1, 1, 0.01],
+    },
+}
 
 # Common fields, kept for backward compatibility.
 COMMON_PARAMS = [
@@ -323,6 +347,7 @@ def to_dict() -> dict:
         "V5_OUTPUT_MODES": list(V5_OUTPUT_MODES),
         "V5_OUTPUT_TAGS": list(V5_OUTPUT_TAGS),
         "PRESETS": list(PRESETS),
+        "PRESET_VALUES": PRESET_VALUES,
         "COMMON_PARAMS": list(COMMON_PARAMS),
         "L2_FLAGS": dict(L2_FLAGS),
         "PARAM_GROUPS": PARAM_GROUPS,

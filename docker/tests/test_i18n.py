@@ -51,13 +51,19 @@ def test_param_schema_keys_defined():
     assert not missing, f"missing schema translation keys: {missing}"
 
 
+def _frontend_source() -> str:
+    """app.js and every module under static/js/."""
+    static = APP / "static"
+    modules = sorted(static.glob("js/**/*.js"))
+    assert modules
+    return "\n".join(f.read_text(encoding="utf-8") for f in [static / "app.js", *modules])
+
+
 def test_frontend_only_uses_defined_keys():
     keys = set(i18n._STRINGS)
-    app_js = APP / "static" / "app.js"
-    assert app_js.is_file()
-    src = app_js.read_text()
+    src = _frontend_source()
     static = set(re.findall(r"""(?<![\w.$])t\(\s*["']([a-zA-Z0-9_.]+)["']""", src))
-    assert not (static - keys), f"undefined i18n keys in app.js: {sorted(static - keys)}"
+    assert not (static - keys), f"undefined i18n keys in the web interface: {sorted(static - keys)}"
     # Keys built dynamically from a template literal in beta/app.js.
     dynamic = (
         [f"ui.step.{s}" for s in ("scenes", "essentials", "masks", "tuning", "review")]
@@ -124,7 +130,7 @@ def test_one_language_is_kept_for_a_whole_rendering():
 def test_keys_built_from_lists_in_the_code_are_defined():
     """history.col.*, the v4 fallback reasons and the benchmark notes are built at run time."""
     keys = set(i18n._STRINGS)
-    src = (APP / "static" / "app.js").read_text()
+    src = _frontend_source()
     cols = re.findall(r'"(\w+)"', re.search(r"const cols = \[(.*?)\];", src).group(1))
     body = src[src.index("function v4OnlyReason"):src.index("function hasV4OnlyOption")]
     reasons = set(re.findall(r'return "(\w+)";', body))

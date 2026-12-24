@@ -25,7 +25,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # No release unless the processing tests pass with the real tables.
+  science:
+    uses: ./.github/workflows/science-tests.yml
+    permissions:
+      contents: read
+
   release:
+    needs: science
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

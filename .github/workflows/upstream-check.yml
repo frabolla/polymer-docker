@@ -123,7 +123,7 @@ jobs:
           EOF
             else
               js_rc=0
-              node --check docker/app/static/app.js > /tmp/test-out.txt 2>&1 || js_rc=$?
+              node --test docker/tests/js/*.test.mjs > /tmp/test-out.txt 2>&1 || js_rc=$?
               py_rc=0
               pytest docker/tests -q >> /tmp/test-out.txt 2>&1 || py_rc=$?
               python - "$js_rc" "$py_rc" << 'EOF'

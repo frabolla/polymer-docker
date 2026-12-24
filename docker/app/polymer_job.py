@@ -420,7 +420,8 @@ def estimate_batch_ram_mb(
         if slots > 1 and balance_cores:
             per_job = cap_cores // slots
             balanced = 0 if per_job <= 1 else per_job
-            if req_mp < 0 or req_mp > max(1, per_job):
+            # Same rule as job_runner._prepare_cfg_for_slot, which runs the jobs.
+            if req_mp < 0 or req_mp > max(1, per_job) or (per_job <= 1 and req_mp == 1):
                 mp_override = balanced
         job_ests.append(estimate_job_ram_mb(c, max_cores=cap_cores, mp_override=mp_override))
 
@@ -633,7 +634,7 @@ def resolve_api(cfg: dict) -> str:
     _V5_EXPLICIT_READERS) and falls back to 'v4' only when a v4-only input or
     feature is requested. Missing meteo credentials never trigger the fallback:
     _preflight reports them instead. Keep in sync with resolveEffectiveApi /
-    hasV4OnlyOption in static/app.js. The v4-only inputs and features are:
+    hasV4OnlyOption in static/js/schema.js. The v4-only inputs and features are:
       - ASCII CSV input
       - SNAP subsetted NetCDF (.nc) for OLCI/MERIS/MSI/unknown sensor
       - HDF4 output format or '.hdf' output filename
@@ -1535,7 +1536,7 @@ def _has_cds_credentials() -> bool:
     cds_rc = os.environ.get("CDSAPI_RC")
     if cds_rc and Path(cds_rc).exists():
         return True
-    return (Path(os.environ.get("HOME", "/data/config")) / ".cdsapirc").exists()
+    return bool(cred.read_cds().get("key"))
 
 
 def _has_meteo_credentials() -> bool:

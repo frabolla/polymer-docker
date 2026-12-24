@@ -3,7 +3,8 @@
 The real FastAPI app runs in a background thread on a free localhost port, with
 every /data path pointed at a temporary folder and Polymer jobs replaced by a
 tiny fake script. Playwright then drives the single-page interface the way a
-user would.
+user would. Every test gets its own app, data folders and browser session, so
+each one also runs alone and in any order.
 
 Skipped automatically when Playwright (or its Chromium) is not installed, so
 the plain unit-test job keeps working. To run locally:
@@ -69,7 +70,7 @@ def _listening_socket() -> socket.socket:
     return sock
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def app(tmp_path_factory):
     root = tmp_path_factory.mktemp("polymer-e2e")
     cfg_dir, inp, out, aux = (root / n for n in ("config", "input", "output", "auxdata"))
@@ -134,6 +135,8 @@ def app(tmp_path_factory):
         mp.setattr(job_runner.subprocess, "Popen", fake_popen)
         job_runner.configure(out)
         aux_job.configure(out / "_run", aux)
+        server._invalidate_stream_snapshot()  # nothing cached from another test
+        (cfg_dir / ".polymer_licence_accepted").write_text("yes")
 
         sock = _listening_socket()
         port = sock.getsockname()[1]
@@ -153,25 +156,33 @@ def app(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def page(app):
+def browser():
     with sync_api.sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            chromium = p.chromium.launch()
         except Exception:
             try:
-                browser = p.chromium.launch(channel="chrome")
+                chromium = p.chromium.launch(channel="chrome")
             except Exception as exc:  # no browser installed
                 if os.environ.get("CI"):
                     pytest.fail(f"Chromium must be available in CI: {exc}")
                 pytest.skip(f"no Chromium available for Playwright: {exc}")
-        ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US")
-        pg = ctx.new_page()
-        pg.set_default_timeout(10_000)
-        pg.js_errors = []
-        pg.on("pageerror", lambda exc: pg.js_errors.append(str(exc)))
-        pg.goto(app["url"] + "/")
-        yield pg
-        browser.close()
+        yield chromium
+        chromium.close()
+
+
+@pytest.fixture
+def page(browser, app):
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, locale="en-US")
+    pg = ctx.new_page()
+    pg.set_default_timeout(10_000)
+    errors = []
+    pg.on("pageerror", lambda exc: errors.append(str(exc)))
+    pg.goto(app["url"] + "/")
+    pg.wait_for_selector(".nav-item.active")
+    yield pg
+    ctx.close()
+    assert errors == [], "JavaScript errors in the page"
 
 
 def _api(page, path, method="GET", body=None):
@@ -208,9 +219,32 @@ def _confirm(page):
     _settled(page)
 
 
-# Tests run in file order and share one browser page and one server.
+def _add_prisma(page, app):
+    """Put a PRISMA pair in the input folder and reload the page to list it."""
+    inp = app["root"] / "input"
+    (inp / PRISMA).write_bytes(b"x")
+    (inp / PRISMA.replace("PRS_L1_STD_OFFL_", "PRS_L2C_STD_", 1)).write_bytes(b"x")
+    page.reload()
+    page.wait_for_selector(".nav-item.active")
 
-def test_licence_gate_then_overview(page):
+
+def _launch_two_scenes(page):
+    """One job that succeeds and one that fails, both finished."""
+    _go(page, "#/run/scenes")
+    page.locator(f'input[data-product="{OLCI}"]').check()
+    page.locator(f'input[data-product="{FAILING}"]').check()
+    _go(page, "#/run/essentials")
+    page.locator('label.tile:has(input[data-bind="ancillary"][value="none"])').click()
+    _go(page, "#/run/review")
+    page.wait_for_function("document.querySelectorAll('.pf-item').length === 2")
+    page.locator('[data-action="launch"]').click()
+    page.wait_for_function("location.hash === '#/activity/live'")
+    page.wait_for_selector("#live-mount .outcome", timeout=30_000)
+
+
+def test_licence_gate_then_overview(page, app):
+    (app["root"] / "config" / ".polymer_licence_accepted").unlink()
+    page.reload()
     page.locator('[data-action="lang"][data-lang="en"]').click()
     page.locator("#licence-agree").check()
     page.locator("#licence-continue").click()
@@ -267,6 +301,7 @@ def test_theme_cycles_and_persists(page):
 
 
 def test_settings_page_theme_language_and_resources(page):
+    page.wait_for_selector(".nav-foot .nav-update-pill")  # the update check is done
     page.locator('.nav-foot a[href="#/settings"]').click()
     page.wait_for_function("location.hash === '#/settings'")
     page.wait_for_selector(".page-settings")
@@ -386,6 +421,7 @@ def test_wizard_masks_preflight_launch_and_outcome(page, app):
 
 
 def test_results_and_history_load_into_form(page):
+    _launch_two_scenes(page)
     # The fake outputs hold no real datasets: serve a realistic variable list.
     page.route("**/api/outputs/*/vars", lambda route: route.fulfill(
         status=200, content_type="application/json",
@@ -484,6 +520,10 @@ def test_results_and_history_load_into_form(page):
 
 
 def test_profiles_roundtrip_after_reset(page):
+    _go(page, "#/run/scenes")
+    page.locator(f'input[data-product="{OLCI}"]').check()
+    _go(page, "#/run/essentials")
+    page.locator('label.tile:has(input[data-bind="ancillary"][value="none"])').click()
     page.locator('[data-action="profiles-open"]').click()
     page.fill("#profile-name", "e2e profile")
     page.locator('[data-action="profile-save"]').click()
@@ -505,13 +545,7 @@ def test_profiles_roundtrip_after_reset(page):
 
 
 def test_prisma_api_note_and_v4_fallback_reason(page, app):
-    inp = app["root"] / "input"
-    (inp / PRISMA).write_bytes(b"x")
-    (inp / PRISMA.replace("PRS_L1_STD_OFFL_", "PRS_L2C_STD_", 1)).write_bytes(b"x")
-    page.locator('[data-action="form-reset"]').click()
-    _confirm(page)
-    page.reload()
-    page.wait_for_selector(".nav-item.active")
+    _add_prisma(page, app)
     _go(page, "#/run/scenes")
     page.locator(f'input[data-product="{PRISMA}"]').check()
     _go(page, "#/run/essentials")
@@ -539,8 +573,10 @@ def test_prisma_api_note_and_v4_fallback_reason(page, app):
     assert note in page.locator(".field:has(#f-api)").inner_text()
 
 
-def test_crop_keeps_prisma_on_v5_and_sends_olci_to_v4(page):
-    # Continues from the PRISMA test (PRISMA selected, API auto).
+def test_crop_keeps_prisma_on_v5_and_sends_olci_to_v4(page, app):
+    _add_prisma(page, app)
+    _go(page, "#/run/scenes")
+    page.locator(f'input[data-product="{PRISMA}"]').check()
     _go(page, "#/run/tuning")
     page.fill("#p-eline", "200")
     page.locator("#p-eline").dispatch_event("change")
@@ -555,16 +591,11 @@ def test_crop_keeps_prisma_on_v5_and_sends_olci_to_v4(page):
     _go(page, "#/run/essentials")
     assert "auto → v4" in page.locator("#summary-mount").inner_text()
 
-    page.locator('[data-action="form-reset"]').click()
-    _confirm(page)
-
 
 def test_scenes_warn_when_sensor_needs_meteo_account(page):
     # No NASA / CDS credentials are saved here: MSI (v5) needs one, OLCI does not.
     st = _api(page, "/api/status")
     assert not st["credentials"]["earthdata"] and not st["credentials"]["cds"]
-    page.reload()
-    page.wait_for_selector(".nav-item.active")
     _go(page, "#/run/scenes")
     page.locator(f'input[data-product="{OLCI}"]').check()
     _settled(page)
@@ -574,8 +605,6 @@ def test_scenes_warn_when_sensor_needs_meteo_account(page):
     _expect(warn).to_have_count(1)
     assert warn.count() == 1 and "MSI" in warn.inner_text()
     assert warn.locator('a[href="#/setup"]').count() == 1
-    page.locator('[data-action="form-reset"]').click()
-    _confirm(page)
 
 
 def test_dialog_holds_the_keyboard_focus_and_gives_it_back(page):
@@ -609,6 +638,14 @@ def test_benchmark_results_and_verified_sensor_are_shown(page):
     assert _api(page, "/api/bootstrap")["schema"]["VALIDATED_SENSORS"] == ["PRISMA"]
 
 
+def test_preset_fills_the_form_with_the_values_from_the_server(page):
+    _go(page, "#/run/essentials")
+    page.select_option("#f-preset", "minabs2_OLCI")
+    _go(page, "#/run/tuning")
+    assert page.input_value("#p-min_abs") == "-2"
+    assert page.input_value("#p-bands_corr") == "[443,490,510,560,620,665,754,779,865,1020]"
+
+
 def test_upload_a_scene_from_the_browser(page, app):
     _go(page, "#/run/scenes")
     uploader = page.locator('details[data-ui="uploader"]')
@@ -633,7 +670,3 @@ def test_quit_writes_shutdown_request(page, app):
     data = json.loads(flag.read_text())
     assert data["quit_docker_desktop"] is False
     assert data["close_browser_tab"] is False
-
-
-def test_no_javascript_errors(page):
-    assert page.js_errors == []

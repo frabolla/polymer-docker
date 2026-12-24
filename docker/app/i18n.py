@@ -505,8 +505,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "config.cds_save": {"en": "Save CDS API key", "it": "Salva API key CDS"},
     "config.cds_saved": {
-        "en": "API key saved to data/config/.cdsapirc",
-        "it": "API key salvata in data/config/.cdsapirc",
+        "en": "API key saved, encrypted, in data/config/.cds.enc",
+        "it": "API key salvata cifrata in data/config/.cds.enc",
     },
     "config.cds_need_key": {"en": "Enter the API key.", "it": "Inserisci la API key."},
     "config.cds_removed": {"en": "CDS API key removed.", "it": "API key CDS rimossa."},
@@ -1704,8 +1704,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "maint.diag_btn": {"en": "Download diagnostic bundle (.zip)", "it": "Scarica pacchetto diagnostico (.zip)"},
     "maint.diag_hint": {
-        "en": "Includes setup status, recent job configs and logs. Credentials (.netrc / .cdsapirc) are never included.",
-        "it": "Include stato setup, config e log recenti. Le credenziali (.netrc / .cdsapirc) non sono mai incluse.",
+        "en": "Includes setup status, recent job configs and logs. NASA and Copernicus credentials are never included.",
+        "it": "Include stato setup, config e log recenti. Le credenziali NASA e Copernicus non sono mai incluse.",
     },
 
     # -- metrics & absorption options
@@ -1812,7 +1812,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "preflight.dismiss": {"en": "Dismiss", "it": "Chiudi"},
 
-    # -- Web interface (static/app.js)
+    # -- Web interface (static/app.js and static/js/)
     "ui.nav.label": {"en": "Main navigation", "it": "Navigazione principale"},
     "ui.nav.overview": {"en": "Overview", "it": "Panoramica"},
     "ui.nav.setup": {"en": "Setup", "it": "Preparazione"},

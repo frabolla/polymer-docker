@@ -31,6 +31,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 import uuid as _uuid
 
@@ -99,6 +100,8 @@ async def _lifespan(_app: FastAPI):
         cred.read_earthdata(migrate=True)
     except Exception:
         pass
+    cred.migrate_cds()
+    uploads.remove_unfinished()
     i18n.set_lang(i18n.load_saved_lang())
     task = asyncio.create_task(_poll_loop())
     try:
@@ -167,8 +170,21 @@ async def _localhost_guard(request: Request, call_next):
     return response
 
 
+class _RevalidatedFiles(StaticFiles):
+    """Static files the browser checks again on every load.
+
+    Only app.js carries ?v=<mtime>: the modules it imports do not, and without
+    this a browser could mix old modules with new ones after an update.
+    """
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 if STATIC_DIR.is_dir():
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.mount("/static", _RevalidatedFiles(directory=str(STATIC_DIR)), name="static")
 
 
 # ---------------------------------------------------------------------- helpers
@@ -676,9 +692,9 @@ def _index_html() -> str:
     """index.html with ?v=<mtime> on the JS/CSS so a browser never mixes an old app.js with a new backend."""
     html_path = STATIC_DIR / "index.html"
     stamp = 0
-    for name in ("app.js", "style.css"):
+    for path in (STATIC_DIR / "app.js", STATIC_DIR / "style.css", *STATIC_DIR.glob("js/**/*.js")):
         try:
-            stamp = max(stamp, int((STATIC_DIR / name).stat().st_mtime))
+            stamp = max(stamp, int(path.stat().st_mtime))
         except OSError:
             pass
     return html_path.read_text(encoding="utf-8").replace("__ASSET_V__", str(stamp))
@@ -1178,15 +1194,28 @@ def list_inputs():
 
 
 @app.post("/api/inputs/upload")
-async def upload_inputs(files: list[UploadFile] = File(...)):
-    messages: list[str] = []
-    for uf in files:
-        try:
-            msg = await asyncio.to_thread(uploads.save_upload_stream, uf.filename or "", uf.file)
-            messages.append(msg)
-        finally:
-            await uf.close()
-    return {"messages": messages, "inputs": await asyncio.to_thread(list_inputs)}
+async def upload_input(request: Request, name: str = Query(..., max_length=1024)):
+    """One file per request, sent as the raw body.
+
+    It is written directly into the input folder: a multipart form would first
+    copy the whole file to /tmp, on the Docker disk.
+    """
+    incoming = await asyncio.to_thread(uploads.IncomingFile, name)
+    try:
+        buffer = bytearray()
+        async for chunk in request.stream():
+            buffer += chunk
+            if len(buffer) >= uploads._CHUNK_SIZE:
+                await asyncio.to_thread(incoming.write, bytes(buffer))
+                buffer.clear()
+        if buffer:
+            await asyncio.to_thread(incoming.write, bytes(buffer))
+        message = await asyncio.to_thread(incoming.finish)
+    except ClientDisconnect:
+        return Response(status_code=400)  # nobody is there to read it
+    finally:
+        incoming.abort()  # a dropped connection leaves no partial file
+    return {"messages": [message], "inputs": await asyncio.to_thread(list_inputs)}
 
 
 # -- jobs (serial + parallel)

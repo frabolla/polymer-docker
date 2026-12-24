@@ -5,7 +5,10 @@ Credential handling for the auxiliary meteorological data.
                      HMAC-SHA256 stream cipher with Encrypt-then-MAC), supporting
                      both username/password and Earthdata Bearer API tokens.
                      Decrypted only into an ephemeral 0700 temp dir during job execution.
-- Copernicus CDS  -> file ~/.cdsapirc (url + key)
+- Copernicus CDS  -> encrypted the same way in ~/.cds.enc (url + key). The plain
+                     ~/.cdsapirc that cdsapi reads is written only into the
+                     temp dir. A ~/.cdsapirc found in the config dir (older
+                     versions, or placed by hand) is converted at server start.
 
 Credential files live in /data/config (host bind mount) while the encryption key
 lives inside the Docker-only `polymer_secrets` volume (/etc/polymer-secrets/cred.key).
@@ -38,6 +41,7 @@ CONFIG_DIR = _DEFAULT_CONFIG_DIR
 NETRC = CONFIG_DIR / ".netrc"
 CDSAPIRC = CONFIG_DIR / ".cdsapirc"
 EARTHDATA_ENC = CONFIG_DIR / ".earthdata.enc"
+CDS_ENC = CONFIG_DIR / ".cds.enc"
 SECRET_KEY_PATH = _DEFAULT_SECRET_KEY_PATH
 
 EARTHDATA_MACHINE = "urs.earthdata.nasa.gov"
@@ -70,6 +74,13 @@ def _earthdata_enc_path() -> Path:
     if EARTHDATA_ENC != _DEFAULT_CONFIG_DIR / ".earthdata.enc":
         return EARTHDATA_ENC
     return _effective_config_dir() / ".earthdata.enc"
+
+
+def _cds_enc_path() -> Path:
+    if CDS_ENC != _DEFAULT_CONFIG_DIR / ".cds.enc":
+        return CDS_ENC
+    # Next to the plain file, wherever that one is.
+    return _cdsapirc_path().with_name(".cds.enc")
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -465,11 +476,12 @@ def _install_token_wget(tmp: Path, token: str) -> None:
 @contextlib.contextmanager
 def earthdata_runtime_env():
     """
-    Decrypt saved NASA Earthdata credentials into an ephemeral 0700 temp directory
-    for wget/Polymer execution, then wipe the temp directory on exit.
+    Decrypt the saved NASA Earthdata and Copernicus CDS credentials into an
+    ephemeral 0700 temp directory for wget/cdsapi/Polymer, then wipe it on exit.
     """
     ed = read_earthdata(migrate=False)
-    if not ed:
+    cds = read_cds()
+    if not ed and not cds.get("key"):
         yield
         return
 
@@ -479,7 +491,6 @@ def earthdata_runtime_env():
     old_cdsrc = os.environ.get("CDSAPI_RC")
     old_path = os.environ.get("PATH")
     orig_cfg = _effective_config_dir()
-    cds_rc = _cdsapirc_path()
     netrc_src = _netrc_path()
 
     with tempfile.TemporaryDirectory(prefix="polymer_edl_") as tmp_dir:
@@ -488,12 +499,17 @@ def earthdata_runtime_env():
             tmp.chmod(0o700)
         except OSError:
             pass
-        if not old_cdsrc and cds_rc.is_file():
-            os.environ["CDSAPI_RC"] = str(cds_rc)
+        if cds.get("key") and not old_cdsrc:
+            rc = tmp / ".cdsapirc"
+            _write_private(rc, f"url: {cds.get('url') or CDS_URL}\nkey: {cds['key']}\n")
+            os.environ["CDSAPI_RC"] = str(rc)
         os.environ["POLYMER_ORIG_CONFIG_DIR"] = str(orig_cfg)
-        os.environ["HOME"] = str(tmp)
+        if ed:
+            os.environ["HOME"] = str(tmp)
 
-        if ed.get("mode") == "token":
+        if not ed:
+            pass
+        elif ed.get("mode") == "token":
             _install_token_wget(tmp, ed["token"])
         else:
             lines: list[str] = []
@@ -537,26 +553,58 @@ def run_with_earthdata(fn, *args, **kwargs):
 
 
 # ---------------------------------------------------------------------------- CDS
-def read_cds() -> dict:
+def _read_plain_cds() -> dict:
     p = _cdsapirc_path()
-    if not p.exists():
+    if not p.is_file():
         return {}
     out: dict[str, str] = {}
-    for ln in p.read_text(encoding="utf-8").splitlines():
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
         if ":" in ln:
             k, _, v = ln.partition(":")
             out[k.strip()] = v.strip()
     return out
 
 
+def read_cds() -> dict:
+    """
+    Saved CDS access as {'url': ..., 'key': ...}, or {}.
+
+    A plain .cdsapirc wins over the encrypted store: it is only there when it was
+    put there after the last save, or when it has not been converted yet.
+    """
+    plain = _read_plain_cds()
+    if plain.get("key"):
+        return plain
+    enc = _cds_enc_path()
+    if not enc.is_file():
+        return {}
+    data = _decrypt_payload(enc.read_text(encoding="utf-8"))
+    if not data.get("key"):
+        return {}
+    return {"url": str(data.get("url") or CDS_URL), "key": str(data["key"])}
+
+
 def write_cds(key: str, url: str = CDS_URL) -> None:
+    """Encrypt and save the CDS key in ~/.cds.enc (0600) and drop the plain file."""
     if invalid_credential_chars(key, url):
         raise ValueError("line break or control character in the CDS key")
     _ensure_config_dir()
-    _write_private(_cdsapirc_path(), f"url: {url}\nkey: {key}\n")
+    _write_private(_cds_enc_path(), _encrypt_payload({"url": url, "key": key}))
+    _cdsapirc_path().unlink(missing_ok=True)
+
+
+def migrate_cds() -> None:
+    """Encrypt a plain .cdsapirc; on any failure it stays as it is and keeps working."""
+    try:
+        plain = _read_plain_cds()
+        if plain.get("key"):
+            write_cds(plain["key"], plain.get("url") or CDS_URL)
+    except Exception as exc:
+        print(f"[credentials] WARNING: .cdsapirc not encrypted: {exc}", file=sys.stderr, flush=True)
 
 
 def clear_cds() -> None:
+    _cds_enc_path().unlink(missing_ok=True)
     _cdsapirc_path().unlink(missing_ok=True)
 
 

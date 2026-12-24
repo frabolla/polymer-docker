@@ -9,6 +9,7 @@ never reside in RAM.
 """
 from __future__ import annotations
 
+import re
 import secrets
 import shutil
 import tempfile
@@ -25,6 +26,8 @@ SINGLE_FILE_EXT = {".nc", ".he5", ".h5", ".hdf", ".n1", ".l1c", ".csv"}
 _SPACE_MARGIN = 500 * 1024 * 1024
 _CHUNK_SIZE = 1024 * 1024  # 1 MB streaming chunks
 _MAX_MEMBERS = 50_000
+# The hidden names IncomingFile gives to a file while it arrives.
+_UNFINISHED_RE = re.compile(r"\..+\.[0-9a-f]{12}\.(part|upload\.zip)")
 
 
 def _is_junk(name: str) -> bool:
@@ -125,37 +128,108 @@ def _extract_zip_file(tmp_zip: Path, orig_name: str) -> str:
         tmp_zip.unlink(missing_ok=True)
 
 
+def remove_unfinished() -> None:
+    """Delete uploads cut off when the app was stopped: hidden, so nobody would find them."""
+    try:
+        entries = list(INPUT_DIR.iterdir())
+    except OSError:
+        return
+    for p in entries:
+        try:
+            if _UNFINISHED_RE.fullmatch(p.name) and p.is_file() and not p.is_symlink():
+                p.unlink()
+        except OSError:
+            continue
+
+
 def _clean_filename(filename: str) -> str:
     return Path((filename or "").replace("\\", "/")).name
 
 
-def save_upload_stream(filename: str, stream: BinaryIO) -> str:
-    """Persist a single file-like stream into INPUT_DIR with bounded RAM."""
-    INPUT_DIR.mkdir(parents=True, exist_ok=True)
-    name = _clean_filename(filename)
+def _refusal(name: str) -> str:
+    """Why `name` is not accepted, or "" when it is."""
     if not name or name in (".", ".."):
         return "ignored: empty filename"
     if name.startswith("."):
         return f"ignored {name}: hidden files are not allowed"
     ext = Path(name).suffix.lower()
+    if ext != ".zip" and ext not in SINGLE_FILE_EXT:
+        return (
+            f"ignored {name}: use a .zip for folder products, or one of "
+            + ", ".join(sorted(SINGLE_FILE_EXT))
+        )
+    return ""
 
-    if ext == ".zip":
-        tmp_zip = INPUT_DIR / f".{Path(name).stem}.{secrets.token_hex(6)}.upload.zip"
+
+class IncomingFile:
+    """One uploaded file, written chunk by chunk straight into INPUT_DIR.
+
+    Feed it with write(), then call finish() for the message to show. abort()
+    removes what was written and does nothing after finish().
+    """
+
+    def __init__(self, filename: str) -> None:
+        INPUT_DIR.mkdir(parents=True, exist_ok=True)
+        self.name = _clean_filename(filename)
+        self._refused = _refusal(self.name)
+        self._error = ""
+        self._out: BinaryIO | None = None
+        self._tmp: Path | None = None
+        self._written = 0
+        if self._refused:
+            return
+        self._zip = Path(self.name).suffix.lower() == ".zip"
+        self._target = INPUT_DIR / (
+            f".{Path(self.name).stem}.{secrets.token_hex(6)}.upload.zip" if self._zip else self.name
+        )
         try:
-            _copy_stream_to_path(stream, tmp_zip)
-        except Exception as exc:
-            tmp_zip.unlink(missing_ok=True)
-            return f"failed to save {name}: {exc}"
-        return _extract_zip_file(tmp_zip, name)
+            self._free = shutil.disk_usage(str(INPUT_DIR)).free
+            self._tmp = self._target.with_name(f".{self._target.name}.{secrets.token_hex(6)}.part")
+            self._out = self._tmp.open("wb")
+        except OSError as exc:
+            self._fail(exc)
 
-    if ext in SINGLE_FILE_EXT:
+    def _fail(self, error: Exception | str) -> None:
+        self._error = str(error)
+        self.abort()
+
+    def write(self, chunk: bytes) -> None:
+        """Append a chunk. After a failure the rest is ignored: finish() reports it."""
+        if self._out is None:
+            return
+        self._written += len(chunk)
+        if self._written + _SPACE_MARGIN > self._free:
+            self._fail(f"not enough free space ({self._free / 1e6:.0f} MB available)")
+            return
         try:
-            _copy_stream_to_path(stream, INPUT_DIR / name)
-            return f"saved: {name}"
-        except Exception as exc:
-            return f"failed to save {name}: {exc}"
+            self._out.write(chunk)
+        except OSError as exc:
+            self._fail(exc)
 
-    return (
-        f"ignored {name}: use a .zip for folder products, or one of "
-        + ", ".join(sorted(SINGLE_FILE_EXT))
-    )
+    def finish(self) -> str:
+        if self._refused:
+            return self._refused
+        if self._out is not None:
+            try:
+                self._out.close()
+                self._out = None
+                self._tmp.replace(self._target)
+                self._tmp = None
+            except OSError as exc:
+                self._fail(exc)
+        if self._error:
+            return f"failed to save {self.name}: {self._error}"
+        if self._zip:
+            return _extract_zip_file(self._target, self.name)
+        return f"saved: {self.name}"
+
+    def abort(self) -> None:
+        if self._out is not None:
+            try:
+                self._out.close()
+            except OSError:
+                pass
+            self._out = None
+        if self._tmp is not None:
+            self._tmp.unlink(missing_ok=True)
+            self._tmp = None
