@@ -465,6 +465,7 @@ function Ensure-Docker {
             }
             Write-Host ""
             Write-Host "${C_RED}x $(Msg 'Docker Desktop did not start in time.' 'Docker Desktop non si e'' avviato in tempo.')${C_RESET}"
+            Write-Host "  $(Msg 'What to do: open Docker Desktop yourself, wait until it shows ''Engine running'' (accept any window it shows), then start Polymer again. If it stays stuck, restart the computer.' 'Cosa fare: apri tu Docker Desktop, attendi ''Engine running'' (conferma eventuali finestre), poi riavvia Polymer. Se resta bloccato, riavvia il computer.')"
             return $false
         }
         Write-Host "${C_RED}x $(Msg 'Docker daemon is not running. Open Docker Desktop, wait for Engine running, and retry.' 'Il demone Docker non e'' attivo. Apri Docker Desktop, attendi Engine running e riprova.')${C_RESET}"
@@ -540,12 +541,20 @@ function Prepull-Base {
         Write-Host "${C_YELLOW}! $(Msg "Attempt $attempt failed, retrying in 15 s..." "Tentativo $attempt fallito, riprovo tra 15 s...")${C_RESET}"
         Start-Sleep -Seconds 15
     }
-    Write-Host "${C_RED}x $(Msg "Could not pull $BaseImage. Check internet / VPN / Docker Desktop." "Impossibile scaricare $BaseImage. Controlla rete / VPN / Docker Desktop.")${C_RESET}"
+    Write-Host "${C_RED}x $(Msg "Could not download the base image $BaseImage (all attempts failed)." "Impossibile scaricare l'immagine di base $BaseImage (tutti i tentativi falliti).")${C_RESET}"
+    Write-Host "  $(Msg 'What to do: check the internet connection, disconnect any VPN or proxy, restart Docker Desktop, then start again. The lines above give the exact cause.' 'Cosa fare: controlla la connessione, disattiva eventuali VPN o proxy, riavvia Docker Desktop, poi riprova. Le righe sopra indicano la causa esatta.')"
     return $false
 }
 
 function Open-Browser {
     try { Start-Process $Url | Out-Null } catch {}
+}
+
+# What to do when "docker compose up" fails.
+function Show-ContainerStartHint {
+    Write-Host "  $(Msg "Read the message above. 'port is already allocated': another program uses that port; close it or set POLYMER_PORT=8502." "Leggi il messaggio qui sopra. 'port is already allocated': un altro programma usa quella porta; chiudilo o imposta POLYMER_PORT=8502.")"
+    Write-Host "  $(Msg "'mounts denied' or 'file sharing': add your folders in Docker Desktop -> Settings -> Resources -> File sharing." "'mounts denied' o 'file sharing': aggiungi le tue cartelle in Docker Desktop -> Settings -> Resources -> File sharing.")"
+    Write-Host "  $(Msg 'Otherwise restart Docker Desktop and try again.' 'Altrimenti riavvia Docker Desktop e riprova.')"
 }
 
 function Wait-Healthy {
@@ -569,13 +578,15 @@ function Wait-Healthy {
             Write-Host ""
             Write-Host "${C_RED}x $(Msg 'Container exited unexpectedly. Last logs:' 'Il container si e'' arrestato inaspettatamente. Ultimi log:')${C_RESET}"
             & docker logs --tail 25 $Container | Out-Host
+            Write-Host "  $(Msg 'What to do: read the ERROR lines above. Then try ''restart''; if it happens again, use ''rebuild'' (your data folder is kept).' 'Cosa fare: leggi le righe ERROR qui sopra. Poi prova ''restart''; se succede ancora usa ''rebuild'' (la cartella data resta intatta).')"
             return $false
         }
         Write-Host "`r${C_TEAL}$($spin[$i % 4])${C_RESET} $waitTxt" -NoNewline
         Start-Sleep -Seconds 1
     }
     Write-Host ""
-    Write-Host "${C_YELLOW}! $(Msg "Healthcheck timed out, opening $Url anyway." "Timeout attesa healthcheck, apro comunque $Url.")${C_RESET}"
+    Write-Host "${C_YELLOW}! $(Msg "The web interface did not answer in time; opening $Url anyway." "L'interfaccia web non ha risposto in tempo; apro comunque $Url.")${C_RESET}"
+    Write-Host "  $(Msg 'If the page does not load, wait a minute and reload it; then check ''logs'' for errors, or use ''restart''.' 'Se la pagina non si apre, attendi un minuto e ricaricala; poi guarda ''logs'' per gli errori, oppure usa ''restart''.')"
     return $true
 }
 
@@ -1164,7 +1175,7 @@ function Test-HostDiskSpace {
             $hostPath = Get-DockerHostStoragePath
             if ($hostFreeMb -lt $reqMb) {
                 Write-Host "${C_RED}x $(Msg "Insufficient host disk space for ${reason}: $hostFreeGb GB free on $hostPath, at least $reqGb GB required." "Spazio su disco insufficiente sul computer per ${reason}: $hostFreeGb GB liberi su $hostPath, richiesti almeno $reqGb GB.")${C_RESET}"
-                Write-Host "  $(Msg "Free disk space on your computer (or run 'docker system prune') before starting the build." "Libera spazio sul disco del computer (o esegui 'docker system prune') prima di avviare la build.")"
+                Write-Host "  $(Msg "Free disk space on your computer before starting the build. 'docker system prune' also helps, but it deletes unused data of other Docker projects too." "Libera spazio sul disco del computer prima di avviare la build. Anche 'docker system prune' aiuta, ma cancella pure i dati non usati di altri progetti Docker.")"
                 if (-not (Confirm-LowRequirement "Proceed with build anyway despite insufficient host disk space?" "Procedere comunque con la build nonostante lo spazio su disco insufficiente?")) {
                     return $false
                 }
@@ -1228,7 +1239,7 @@ function Test-DockerBuildSpace {
     $vmFreeGb = [math]::Round($vmFreeMb / 1024.0, 1)
     if ($vmFreeMb -lt $reqMb) {
         Write-Host "${C_RED}x $(Msg "Docker storage has only $vmFreeGb GB free ($reqGb GB required for $reason)." "Lo storage Docker ha solo $vmFreeGb GB liberi (servono $reqGb GB per $reason).")${C_RESET}"
-        Write-Host "  $(Msg 'Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free Docker disk space (docker system prune).' 'Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources, oppure libera spazio Docker (docker system prune).')"
+        Write-Host "  $(Msg 'Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free Docker disk space (''docker system prune'' also deletes unused data of other projects).' 'Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources, oppure libera spazio Docker (''docker system prune'' cancella anche i dati non usati di altri progetti).')"
         if (-not (Confirm-LowRequirement "Attempt build anyway?" "Provare comunque la build?")) {
             return $false
         }
@@ -1438,7 +1449,10 @@ function Do-Start {
             }
         }
         if (-not $buildOk) {
-            Write-Host "${C_RED}x $(Msg "Docker image build failed. If you saw 'No space left on device', increase Docker Desktop's Virtual disk limit (Settings -> Resources) or free disk space." "Build dell'immagine Docker fallita. Se hai visto 'No space left on device', aumenta il limite disco virtuale di Docker Desktop (Settings -> Resources) o libera spazio.")${C_RESET}"
+            Write-Host "${C_RED}x $(Msg "Docker image build failed. The first line with 'ERROR' above says why." "Build dell'immagine Docker fallita. La prima riga con 'ERROR' qui sopra dice il motivo.")${C_RESET}"
+            Write-Host "  $(Msg '''No space left on device'': free disk space or raise the Virtual disk limit (Docker Desktop -> Settings -> Resources).' '''No space left on device'': libera spazio o aumenta il Virtual disk limit (Docker Desktop -> Settings -> Resources).')"
+            Write-Host "  $(Msg '''Could not resolve'', ''timed out'', ''connection'': check the internet, disconnect VPN or proxy, restart Docker Desktop.' '''Could not resolve'', ''timed out'', ''connection'': controlla internet, disattiva VPN o proxy, riavvia Docker Desktop.')"
+            Write-Host "  $(Msg '''Killed'' or ''exit code: 137'': not enough memory, give Docker Desktop at least 8 GB.' '''Killed'' o ''exit code: 137'': memoria insufficiente, assegna a Docker Desktop almeno 8 GB.')"
             return $false
         }
 
@@ -1449,6 +1463,7 @@ function Do-Start {
         & docker compose @cArgs up -d --force-recreate | Out-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host "${C_RED}x $(Msg 'Failed to start Polymer container.' 'Impossibile avviare il container Polymer.')${C_RESET}"
+            Show-ContainerStartHint
             return $false
         }
     } else {
@@ -1460,6 +1475,7 @@ function Do-Start {
             & docker compose @cArgs up -d | Out-Host
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "${C_RED}x $(Msg 'Failed to start Polymer container.' 'Impossibile avviare il container Polymer.')${C_RESET}"
+                Show-ContainerStartHint
                 return $false
             }
         }
@@ -1581,6 +1597,7 @@ function Restore-GitRevision {
     & git -C $RepoRoot checkout -q $target 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "${C_RED}x $(Msg "Could not restore the previous revision ($Head)." "Impossibile ripristinare la revisione precedente ($Head).")${C_RESET}"
+        Write-Host "  $(Msg "Your data folder is safe. Run 'git checkout $Head' in $RepoRoot, or download Polymer-GUI again and copy the data folder into it." "La cartella data e' al sicuro. Esegui 'git checkout $Head' in $RepoRoot, oppure riscarica Polymer-GUI e copiaci la cartella data.")"
         return
     }
     if ($Branch) { & git -C $RepoRoot reset --hard $Head 2>$null | Out-Null }
@@ -1613,11 +1630,13 @@ function Invoke-GitUpdate {
     & git -C $RepoRoot fetch origin --tags | Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-Host "${C_RED}x $(Msg 'git fetch failed.' 'git fetch fallito.')${C_RESET}"
+        Write-Host "  $(Msg 'Polymer is unchanged. Check the internet connection (or VPN) and run the update again; the git lines above give the cause.' 'Polymer e'' rimasto com''era. Controlla la connessione (o la VPN) e rilancia l''aggiornamento; le righe di git qui sopra indicano la causa.')"
         return $false
     }
     $null = & git -C $RepoRoot rev-parse -q --verify "refs/tags/$Tag" 2>$null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "${C_RED}x $(Msg "Tag $Tag not found after fetch." "Tag $Tag non trovato dopo fetch.")${C_RESET}"
+        Write-Host "  $(Msg 'Polymer is unchanged. Check that ''origin'' is the Polymer-GUI repository (git remote -v), or download the release from GitHub.' 'Polymer e'' rimasto com''era. Controlla che ''origin'' sia la repository di Polymer-GUI (git remote -v), oppure scarica la versione da GitHub.')"
         return $false
     }
 
@@ -3552,7 +3571,7 @@ function Invoke-TuiAction {
                     $Script:TuiMsg = "v $(Msg 'Polymer started at' 'Polymer avviato su') $Url"
                     $Script:TuiMsgKind = "ok"
                 } else {
-                    $Script:TuiMsg = "x $(Msg 'Startup failed' 'Errore durante l''avvio')"
+                    $Script:TuiMsg = "x $(Msg 'Startup failed: option 6 (system check) helps find why' 'Avvio fallito: la voce 6 (verifica sistema) aiuta a capire')"
                     $Script:TuiMsgKind = "err"
                     Pause-Prompt
                 }
@@ -3563,7 +3582,7 @@ function Invoke-TuiAction {
                 $Script:TuiMsg = "v $(Msg 'Container restarted' 'Container riavviato')"
                 $Script:TuiMsgKind = "ok"
             } else {
-                $Script:TuiMsg = "x $(Msg 'Restart failed' 'Errore durante il riavvio')"
+                $Script:TuiMsg = "x $(Msg 'Restart failed: check that Docker Desktop is running' 'Riavvio fallito: controlla che Docker Desktop sia acceso')"
                 $Script:TuiMsgKind = "err"
                 Pause-Prompt
             }
@@ -3573,7 +3592,7 @@ function Invoke-TuiAction {
                 $Script:TuiMsg = "v $(Msg 'Container stopped' 'Container fermato')"
                 $Script:TuiMsgKind = "ok"
             } else {
-                $Script:TuiMsg = "x $(Msg 'Stop failed' 'Errore durante l''arresto')"
+                $Script:TuiMsg = "x $(Msg 'Stop failed: stop the polymer-gui container from Docker Desktop' 'Arresto fallito: ferma il container polymer-gui da Docker Desktop')"
                 $Script:TuiMsgKind = "err"
                 Pause-Prompt
             }

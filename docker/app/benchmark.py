@@ -27,6 +27,8 @@ from typing import Any
 
 import numpy as np
 
+import i18n
+
 
 SCHEMA_VERSION = 1
 
@@ -496,7 +498,7 @@ def blocking_benchmark():
     """Hold back the benchmark while a job is queued; refuse if it is running."""
     with _JOB_GATE:
         if is_running():
-            raise BenchmarkBusyError("Benchmark already in progress")
+            raise BenchmarkBusyError(i18n.t("err.bench.busy"))
         yield
 
 
@@ -508,14 +510,12 @@ def run_benchmark(*, io_size_mb: int = DEFAULT_IO_SIZE_MB) -> dict[str, Any]:
     import job_runner
 
     if not _BENCH_LOCK.acquire(blocking=False):
-        raise BenchmarkBusyError("Benchmark already in progress")
+        raise BenchmarkBusyError(i18n.t("err.bench.busy"))
     try:
         with _JOB_GATE:  # wait for a job that is being queued right now
             active = job_runner.has_active_jobs()
         if active:
-            raise BenchmarkBusyError(
-                "Cannot run performance benchmark while Polymer jobs are active or queued"
-            )
+            raise BenchmarkBusyError(i18n.t("err.bench.jobs"))
         return _run_benchmark_impl(io_size_mb=io_size_mb)
     finally:
         _BENCH_LOCK.release()

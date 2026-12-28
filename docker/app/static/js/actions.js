@@ -75,7 +75,7 @@ function sendUpload(file, onProgress) {
         data = JSON.parse(xhr.responseText);
       } catch (_) {}
       if (xhr.status >= 200 && xhr.status < 300 && data) resolve({ data });
-      else resolve({ error: (data && serverDetail(data.detail)) || `HTTP ${xhr.status}` });
+      else resolve({ error: (data && serverDetail(data.detail)) || t("err.api.http", { status: xhr.status }) });
     };
     xhr.onerror = xhr.onabort = xhr.ontimeout = () => resolve({ error: t("ui.err.network") });
     xhr.send(file);
@@ -132,7 +132,7 @@ export async function uploadMasks(files) {
     try {
       data = await res.json();
     } catch (_) {}
-    if (!res.ok) throw new Error((data && data.detail) || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error((data && data.detail) || t("err.api.http", { status: res.status }));
     state.maskUploadMessages = (data && data.messages) || [];
     state.masks = (data && data.masks) || [];
     state.inputs.masks = state.masks;
@@ -146,7 +146,7 @@ export async function uploadMasks(files) {
       }
     }
   } catch (err) {
-    state.maskUploadMessages = [err.message || t("ui.err.network")];
+    state.maskUploadMessages = [err instanceof TypeError ? t("ui.err.network") : err.message];
   }
   renderPage();
 }

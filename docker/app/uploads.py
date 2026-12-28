@@ -17,6 +17,8 @@ import zipfile
 from pathlib import Path
 from typing import BinaryIO
 
+import i18n
+
 INPUT_DIR = Path("/data/input")
 
 # Extensions accepted directly (no unzip).
@@ -48,19 +50,18 @@ def _safe_extract(zf: zipfile.ZipFile, dest: Path, members: list[zipfile.ZipInfo
     """Extract `members` into `dest` through a staging folder, so a failure leaves nothing."""
     dest = dest.resolve()
     if len(members) > _MAX_MEMBERS:
-        raise ValueError(f"too many files in the archive ({len(members)})")
+        raise ValueError(i18n.t("err.up.too_many", n=len(members)))
     for m in members:
         target = (dest / m.filename).resolve()
         if target != dest and not target.is_relative_to(dest):
-            raise ValueError(f"unsafe path in zip: {m.filename}")
+            raise ValueError(i18n.t("err.up.unsafe_zip", name=m.filename))
     # Refuse archives that would not fit (also stops "zip bombs" filling the disk;
     # zipfile never writes more than the declared size of a member).
     need = sum(m.file_size for m in members)
     free = shutil.disk_usage(str(dest if dest.exists() else dest.parent)).free
     if need + _SPACE_MARGIN > free:
         raise ValueError(
-            f"not enough free space: needs {need / 1e6:.0f} MB, "
-            f"{free / 1e6:.0f} MB available"
+            i18n.t("err.up.no_space", need=f"{need / 1e6:.0f}", free=f"{free / 1e6:.0f}")
         )
     staging = Path(tempfile.mkdtemp(prefix=".unzip-", dir=str(dest.parent if not dest.exists() else dest)))
     try:
@@ -76,7 +77,7 @@ def _merge_tree(src: Path, dest: Path) -> None:
     for item in src.iterdir():
         target = dest / item.name
         if target.is_symlink():
-            raise ValueError(f"refusing to write through a link: {item.name}")
+            raise ValueError(i18n.t("err.up.link", name=item.name))
         if item.is_dir() and target.is_dir():
             _merge_tree(item, target)
         else:
@@ -96,9 +97,7 @@ def _copy_stream_to_path(stream: BinaryIO, target: Path) -> None:
                     break
                 written += len(chunk)
                 if written + _SPACE_MARGIN > free:
-                    raise ValueError(
-                        f"not enough free space ({free / 1e6:.0f} MB available)"
-                    )
+                    raise ValueError(i18n.t("err.up.no_space_stream", free=f"{free / 1e6:.0f}"))
                 out.write(chunk)
         tmp.replace(target)
     except Exception:
@@ -112,18 +111,20 @@ def _extract_zip_file(tmp_zip: Path, orig_name: str) -> str:
         with zipfile.ZipFile(tmp_zip) as zf:
             members = _members(zf)
             if not members:
-                raise ValueError("the archive is empty")
+                raise ValueError(i18n.t("err.up.empty_zip"))
             tops = {Path(m.filename).parts[0] for m in members}
             if len(tops) == 1:
                 _safe_extract(zf, INPUT_DIR, members)
                 return f"extracted: {next(iter(tops))}"
             if stem.startswith(".") or not stem.strip():
-                raise ValueError("invalid archive name")
+                raise ValueError(i18n.t("err.up.zip_name"))
             out = INPUT_DIR / stem
             _safe_extract(zf, out, members)
             return f"extracted: {stem}/"
+    except zipfile.BadZipFile:
+        return i18n.t("err.up.extract", name=orig_name, detail=i18n.t("err.up.bad_zip"))
     except Exception as exc:
-        return f"failed to extract {orig_name}: {exc}"
+        return i18n.t("err.up.extract", name=orig_name, detail=exc)
     finally:
         tmp_zip.unlink(missing_ok=True)
 
@@ -149,15 +150,12 @@ def _clean_filename(filename: str) -> str:
 def _refusal(name: str) -> str:
     """Why `name` is not accepted, or "" when it is."""
     if not name or name in (".", ".."):
-        return "ignored: empty filename"
+        return i18n.t("err.up.empty_name")
     if name.startswith("."):
-        return f"ignored {name}: hidden files are not allowed"
+        return i18n.t("err.up.hidden", name=name)
     ext = Path(name).suffix.lower()
     if ext != ".zip" and ext not in SINGLE_FILE_EXT:
-        return (
-            f"ignored {name}: use a .zip for folder products, or one of "
-            + ", ".join(sorted(SINGLE_FILE_EXT))
-        )
+        return i18n.t("err.up.type", name=name, types=", ".join(sorted(SINGLE_FILE_EXT)))
     return ""
 
 
@@ -199,7 +197,7 @@ class IncomingFile:
             return
         self._written += len(chunk)
         if self._written + _SPACE_MARGIN > self._free:
-            self._fail(f"not enough free space ({self._free / 1e6:.0f} MB available)")
+            self._fail(i18n.t("err.up.no_space_stream", free=f"{self._free / 1e6:.0f}"))
             return
         try:
             self._out.write(chunk)
@@ -218,7 +216,7 @@ class IncomingFile:
             except OSError as exc:
                 self._fail(exc)
         if self._error:
-            return f"failed to save {self.name}: {self._error}"
+            return i18n.t("err.up.save", name=self.name, detail=self._error)
         if self._zip:
             return _extract_zip_file(self._target, self.name)
         return f"saved: {self.name}"

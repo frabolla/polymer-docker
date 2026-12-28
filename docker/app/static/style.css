@@ -472,6 +472,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .file-rows { display: flex; flex-direction: column; }
 .file-row { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); min-width: 0; }
 .file-row:last-child { border-bottom: 0; }
+/* A failed file: the whole explanation on its own line, under name and buttons. */
+.file-row-err { flex-wrap: wrap; }
+.file-msg { order: 1; flex-basis: 100%; padding-left: 36px; overflow-wrap: anywhere; }
 .file-row > .mono, .file-row > .link-btn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-ico { width: 28px; height: 28px; flex: none; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; background: var(--surface-3); color: var(--muted); }
 .file-ico.ok { background: var(--ok-soft); color: var(--ok); }

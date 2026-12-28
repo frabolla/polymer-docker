@@ -166,10 +166,10 @@ export function renderBatchOutcome(compact) {
                 <a class="icon-btn" href="/api/outputs/${encodeURIComponent(b)}/download" download aria-label="${esc(t("done.download"))}" title="${esc(t("done.download"))}">${icon("download", 16)}</a>` : ""}
               </div>`;
           }).join("")}
-            ${fail.map((r) => `<div class="file-row">
+            ${fail.map((r) => `<div class="file-row file-row-err">
                 <span class="file-ico err">${icon("x", 14)}</span>
                 <span class="mono ellipsis">${esc(baseName(r.input))}</span>
-                <span class="small text-err ellipsis" title="${esc(r.error || r.result)}">${esc(r.error || r.result)}</span>
+                <span class="small text-err file-msg">${esc(r.error || r.result)}</span>
                 ${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm" data-action="job-log-open" data-run="${esc(r.run_id)}" data-name="${esc(baseName(r.input))}">${icon("list", 14)} ${esc(t("run.view_log"))}</button>` : ""}
                 ${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm" data-action="history-load" data-run="${esc(r.run_id)}">${esc(t("history.load_cfg"))}</button>` : ""}
               </div>`).join("")}

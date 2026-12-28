@@ -553,6 +553,7 @@ wait_for_docker_daemon() {
   done
   echo
   echo "${C_RED}× $(msg "Docker did not start in time." "Docker non si e' avviato in tempo.")${C_RESET}"
+  echo "  $(msg "What to do: open Docker Desktop yourself, wait until it shows 'Engine running' (accept any window it shows), then start Polymer again. If it stays stuck, quit Docker Desktop or restart the computer." "Cosa fare: apri tu Docker Desktop, attendi 'Engine running' (conferma eventuali finestre), poi riavvia Polymer. Se resta bloccato, chiudi Docker Desktop o riavvia il computer.")"
   return 1
 }
 
@@ -1463,7 +1464,7 @@ check_host_disk_space() {
       local host_path=""
       host_path="$(detect_docker_host_path)"
       echo "${C_RED}× $(msg "Insufficient host disk space for ${reason}: ${host_free_gb} GB free on ${host_path}, at least ${req_gb} GB required." "Spazio su disco insufficiente sul computer per ${reason}: ${host_free_gb} GB liberi su ${host_path}, richiesti almeno ${req_gb} GB.")${C_RESET}"
-      echo "  $(msg "Free disk space on your computer (or run 'docker system prune') before starting the build." "Libera spazio sul disco del computer (o esegui 'docker system prune') prima di avviare la build.")"
+      echo "  $(msg "Free disk space on your computer before starting the build. 'docker system prune' also helps, but it deletes unused data of other Docker projects too." "Libera spazio sul disco del computer prima di avviare la build. Anche 'docker system prune' aiuta, ma cancella pure i dati non usati di altri progetti Docker.")"
       _confirm_low_requirement "Proceed with build anyway despite insufficient host disk space?" "Procedere comunque con la build nonostante lo spazio su disco insufficiente?" || return 1
     else
       echo "${C_GREEN}✓ $(msg "Host disk space for ${reason}: ${host_free_gb} GB free (>= ${req_gb} GB required)" "Spazio disco host per ${reason}: ${host_free_gb} GB liberi (>= ${req_gb} GB richiesti)")${C_RESET}"
@@ -1528,7 +1529,7 @@ check_docker_build_space() {
   vm_free_gb="$(_fmt_gb_from_mb "$vm_free_mb")"
   if [ "$vm_free_mb" -lt "$req_mb" ]; then
     echo "${C_RED}× $(msg "Docker storage has only ${vm_free_gb} GB free (${req_gb} GB required for ${reason})." "Lo storage Docker ha solo ${vm_free_gb} GB liberi (servono ${req_gb} GB per ${reason}).")${C_RESET}"
-    echo "  $(msg "Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free Docker disk space (docker system prune)." "Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources, oppure libera spazio Docker (docker system prune).")"
+    echo "  $(msg "Increase Virtual disk limit in Docker Desktop -> Settings -> Resources, or free Docker disk space ('docker system prune' also deletes unused data of other projects)." "Aumenta il Virtual disk limit in Docker Desktop -> Settings -> Resources, oppure libera spazio Docker ('docker system prune' cancella anche i dati non usati di altri progetti).")"
     _confirm_low_requirement "Attempt build anyway?" "Provare comunque la build?" || return 1
   else
     echo "${C_GREEN}✓ $(msg "Docker build storage: ${vm_free_gb} GB free (>= ${req_gb} GB required)" "Storage Docker per la build: ${vm_free_gb} GB liberi (>= ${req_gb} GB richiesti)")${C_RESET}"
@@ -1658,7 +1659,8 @@ prepull_base() {
       sleep 10
     done
     if [ "$ok" -ne 1 ]; then
-      echo "${C_RED}× $(msg "Could not pull $BASE_IMAGE. Check internet / VPN." "Impossibile scaricare $BASE_IMAGE. Controlla rete / VPN.")${C_RESET}"
+      echo "${C_RED}× $(msg "Could not download the base image $BASE_IMAGE (3 attempts)." "Impossibile scaricare l'immagine di base $BASE_IMAGE (3 tentativi).")${C_RESET}"
+      echo "  $(msg "What to do: check the internet connection, disconnect any VPN or proxy, restart Docker Desktop, then start again. The lines above give the exact cause." "Cosa fare: controlla la connessione, disattiva eventuali VPN o proxy, riavvia Docker Desktop, poi riprova. Le righe sopra indicano la causa esatta.")"
       return 1
     fi
   fi
@@ -1713,6 +1715,7 @@ wait_healthy() {
       echo
       echo "${C_RED}× $(msg "Container exited unexpectedly. Last logs:" "Il container si e' arrestato inaspettatamente. Ultimi log:")${C_RESET}"
       docker logs --tail 25 "$CONTAINER" 2>&1 || true
+      echo "  $(msg "What to do: read the ERROR lines above. Then try 'restart'; if it happens again, use 'rebuild' (your data folder is kept)." "Cosa fare: leggi le righe ERROR qui sopra. Poi prova 'restart'; se succede ancora usa 'rebuild' (la cartella data resta intatta).")"
       return 1
     fi
     printf "\r${C_TEAL}%s${C_RESET} %s" "${spin[$((i % 10))]}" "$wait_txt"
@@ -1720,8 +1723,16 @@ wait_healthy() {
     sleep 1
   done
   echo
-  echo "${C_YELLOW}! $(msg "Healthcheck timed out, opening $URL anyway." "Timeout attesa healthcheck, apro comunque $URL.")${C_RESET}"
+  echo "${C_YELLOW}! $(msg "The web interface has not answered after 90 s; opening $URL anyway." "L'interfaccia web non ha risposto dopo 90 s; apro comunque $URL.")${C_RESET}"
+  echo "  $(msg "If the page does not load, wait a minute and reload it; then check 'logs' for errors, or use 'restart'." "Se la pagina non si apre, attendi un minuto e ricaricala; poi guarda 'logs' per gli errori, oppure usa 'restart'.")"
   return 0
+}
+
+# What to do when "docker compose up" fails.
+_hint_container_start() {
+  echo "  $(msg "Read the message above. 'port is already allocated': another program uses port ${PORT}; close it or start with POLYMER_PORT=8502." "Leggi il messaggio qui sopra. 'port is already allocated': un altro programma usa la porta ${PORT}; chiudilo o avvia con POLYMER_PORT=8502.")"
+  echo "  $(msg "'mounts denied' or 'file sharing': add your folders in Docker Desktop -> Settings -> Resources -> File sharing." "'mounts denied' o 'file sharing': aggiungi le tue cartelle in Docker Desktop -> Settings -> Resources -> File sharing.")"
+  echo "  $(msg "Otherwise restart Docker Desktop and try again." "Altrimenti riavvia Docker Desktop e riprova.")"
 }
 
 # ------------------------------------------------------------------ Actions
@@ -1830,7 +1841,10 @@ do_start() {
       fi
     done
     if [ "$build_ok" -ne 1 ]; then
-      echo "${C_RED}× $(msg "Docker image build failed. If you saw 'No space left on device', increase Docker Desktop's Virtual disk limit (Settings -> Resources) or free disk space." "Build dell'immagine Docker fallita. Se hai visto 'No space left on device', aumenta il limite disco virtuale di Docker Desktop (Settings -> Resources) o libera spazio.")${C_RESET}"
+      echo "${C_RED}× $(msg "Docker image build failed (2 attempts). The first line with 'ERROR' above says why." "Build dell'immagine Docker fallita (2 tentativi). La prima riga con 'ERROR' qui sopra dice il motivo.")${C_RESET}"
+      echo "  $(msg "'No space left on device': free disk space or raise the Virtual disk limit (Docker Desktop -> Settings -> Resources)." "'No space left on device': libera spazio o aumenta il Virtual disk limit (Docker Desktop -> Settings -> Resources).")"
+      echo "  $(msg "'Could not resolve', 'timed out', 'connection': check the internet, disconnect VPN or proxy, restart Docker Desktop." "'Could not resolve', 'timed out', 'connection': controlla internet, disattiva VPN o proxy, riavvia Docker Desktop.")"
+      echo "  $(msg "'Killed' or 'exit code: 137': not enough memory, give Docker Desktop at least 8 GB." "'Killed' o 'exit code: 137': memoria insufficiente, assegna a Docker Desktop almeno 8 GB.")"
       return 1
     fi
 
@@ -1840,6 +1854,7 @@ do_start() {
     echo "${C_TEAL}▸ $(msg "Starting Polymer container..." "Avvio container Polymer...")${C_RESET}"
     if ! docker compose "${COMPOSE_ARGS[@]}" up -d --force-recreate; then
       echo "${C_RED}× $(msg "Failed to start Polymer container." "Impossibile avviare il container Polymer.")${C_RESET}"
+      _hint_container_start
       return 1
     fi
   else
@@ -1850,6 +1865,7 @@ do_start() {
       echo "${C_TEAL}▸ $(msg "Starting Polymer container (image up to date)..." "Avvio container Polymer (immagine aggiornata)...")${C_RESET}"
       if ! docker compose "${COMPOSE_ARGS[@]}" up -d; then
         echo "${C_RED}× $(msg "Failed to start Polymer container." "Impossibile avviare il container Polymer.")${C_RESET}"
+        _hint_container_start
         return 1
       fi
     fi
@@ -2257,10 +2273,12 @@ _apply_git_update() {
   echo "${C_TEAL}▸ $(msg "Fetching release $tag from GitHub..." "Download release $tag da GitHub...")${C_RESET}"
   if ! git -C "$REPO_ROOT" fetch origin --tags; then
     echo "${C_RED}× $(msg "git fetch failed." "git fetch fallito.")${C_RESET}" >&2
+    echo "  $(msg "Polymer is unchanged. Check the internet connection (or VPN) and run the update again; the git lines above give the cause." "Polymer e' rimasto com'era. Controlla la connessione (o la VPN) e rilancia l'aggiornamento; le righe di git qui sopra indicano la causa.")" >&2
     return 1
   fi
   if ! git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1; then
     echo "${C_RED}× $(msg "Tag $tag not found after fetch." "Tag $tag non trovato dopo fetch.")${C_RESET}" >&2
+    echo "  $(msg "Polymer is unchanged. Check that 'origin' is the Polymer-GUI repository (git remote -v), or download the release from GitHub." "Polymer e' rimasto com'era. Controlla che 'origin' sia la repository di Polymer-GUI (git remote -v), oppure scarica la versione da GitHub.")" >&2
     return 1
   fi
 
@@ -2318,6 +2336,7 @@ _git_restore() {
     return 0
   fi
   echo "${C_RED}× $(msg "Could not restore the previous revision ($head)." "Impossibile ripristinare la revisione precedente ($head).")${C_RESET}" >&2
+  echo "  $(msg "Your data folder is safe. Run 'git checkout $head' in $REPO_ROOT, or download Polymer-GUI again and copy the data folder into it." "La cartella data e' al sicuro. Esegui 'git checkout $head' in $REPO_ROOT, oppure riscarica Polymer-GUI e copiaci la cartella data.")" >&2
   return 1
 }
 
@@ -2370,6 +2389,7 @@ _apply_zip_update() {
   done
   if [ -z "$src_dir" ]; then
     echo "${C_RED}× $(msg "Downloaded archive is incomplete or invalid." "Archivio scaricato incompleto o non valido.")${C_RESET}" >&2
+    echo "  $(msg "Polymer is unchanged. Run the update again; if it repeats, check the free disk space or download the release from GitHub." "Polymer e' rimasto com'era. Rilancia l'aggiornamento; se si ripete controlla lo spazio libero o scarica la versione da GitHub.")" >&2
     rm -rf "$tmp_work"
     return 1
   fi
@@ -4477,7 +4497,7 @@ tui_run_action() {
           TUI_MSG="✓ $(msg "Polymer started at" "Polymer avviato su") $URL"
           TUI_MSG_KIND="ok"
         else
-          TUI_MSG="× $(msg "Startup failed" "Errore durante l'avvio")"
+          TUI_MSG="× $(msg "Startup failed: option 6 (system check) helps find why" "Avvio fallito: la voce 6 (verifica sistema) aiuta a capire")"
           TUI_MSG_KIND="err"
           pause_prompt
         fi
@@ -4488,7 +4508,7 @@ tui_run_action() {
         TUI_MSG="✓ $(msg "Container restarted" "Container riavviato")"
         TUI_MSG_KIND="ok"
       else
-        TUI_MSG="× $(msg "Restart failed" "Errore durante il riavvio")"
+        TUI_MSG="× $(msg "Restart failed: check that Docker Desktop is running" "Riavvio fallito: controlla che Docker Desktop sia acceso")"
         TUI_MSG_KIND="err"
         pause_prompt
       fi
@@ -4498,7 +4518,7 @@ tui_run_action() {
         TUI_MSG="✓ $(msg "Container stopped" "Container fermato")"
         TUI_MSG_KIND="ok"
       else
-        TUI_MSG="× $(msg "Stop failed" "Errore durante l'arresto")"
+        TUI_MSG="× $(msg "Stop failed: stop the polymer-gui container from Docker Desktop" "Arresto fallito: ferma il container polymer-gui da Docker Desktop")"
         TUI_MSG_KIND="err"
         pause_prompt
       fi

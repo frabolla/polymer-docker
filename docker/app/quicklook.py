@@ -333,7 +333,7 @@ def make_png(
             if chl is None:
                 name = _first_informative_2d(ds)
                 if name is None:
-                    raise RuntimeError("No 2D variable suitable for a preview.")
+                    raise RuntimeError(i18n.t("err.ql.no_variable"))
                 chl = ds[name]
                 desc = _with_north_tag(i18n.t("quicklook.map_var", name=name))
             else:
@@ -375,7 +375,7 @@ def make_flags_png(
     try:
         vname, da = _find_flag_var(ds)
         if da is None:
-            raise RuntimeError("No bitmask/flags variable in output.")
+            raise RuntimeError(i18n.t("err.ql.no_flags"))
         raw = np.asarray(da.values)
         if raw.ndim > 2:
             raw = np.squeeze(raw)
@@ -515,10 +515,10 @@ def _find_lat_lon(ds):
     lat_name = next((n for n in ("latitude", "lat") if n in ds.variables), None)
     lon_name = next((n for n in ("longitude", "lon") if n in ds.variables), None)
     if not lat_name or not lon_name:
-        raise RuntimeError("Latitude/longitude variables are required for GeoTIFF export.")
+        raise RuntimeError(i18n.t("err.ql.no_latlon"))
     lat, lon = ds[lat_name], ds[lon_name]
     if lat.ndim != 2 or lon.ndim != 2 or lat.shape != lon.shape:
-        raise RuntimeError("2D latitude/longitude arrays are required for GeoTIFF export.")
+        raise RuntimeError(i18n.t("err.ql.no_latlon"))
     return lat, lon
 
 
@@ -635,7 +635,7 @@ def _warp_multiband_gdal(
         & (lon_full <= 360.0)
     )
     if not np.any(valid_geo):
-        raise RuntimeError("No valid latitude/longitude coordinates found.")
+        raise RuntimeError(i18n.t("err.ql.no_latlon"))
 
     lat_clean = np.where(valid_geo, lat_full, np.nan).astype("float64", copy=False)
     lon_clean = np.where(valid_geo, _continuous_lon(lon_full, valid_geo), np.nan)
@@ -804,7 +804,7 @@ def _build_north_up_resampler(
         & (lon <= 360.0)
     )
     if not np.any(valid_geo):
-        raise RuntimeError("No valid latitude/longitude coordinates found.")
+        raise RuntimeError(i18n.t("err.ql.no_latlon"))
 
     lon_cont = np.where(valid_geo, _continuous_lon(lon, valid_geo), np.nan)
     lat_clean = np.where(valid_geo, lat, np.nan)
@@ -951,7 +951,7 @@ def export_geotiff_multiband(level2_path: str, out_tif: str) -> list[str]:
         lat_full, lon_full = _find_lat_lon(ds)
         bands = _collect_all_2d_bands(ds, lat_full.shape)
         if not bands:
-            raise RuntimeError("No 2D science variables found for multi-band GeoTIFF export.")
+            raise RuntimeError(i18n.t("err.ql.no_variable"))
         out_path = Path(out_tif)
         try:
             import osgeo.gdal  # noqa: F401
@@ -1007,7 +1007,7 @@ def export_geotiff(
                 if name is None:
                     name = _first_informative_2d(ds)
                 if name is None:
-                    raise RuntimeError("No 2D variable suitable for GeoTIFF export.")
+                    raise RuntimeError(i18n.t("err.ql.no_variable"))
                 selected = [(name, ds[name])]
                 desc = name
 
@@ -1032,7 +1032,7 @@ def _infer_2d_shape(ds) -> tuple[int, int]:
             other = [d for d in da.dims if d != "bands"]
             if len(other) == 2:
                 return (int(da.sizes[other[0]]), int(da.sizes[other[1]]))
-    raise RuntimeError("No 2D spatial grid found for ENVI export.")
+    raise RuntimeError(i18n.t("err.ql.no_variable"))
 
 
 def _envi_band_wavelength(name: str, ds) -> tuple[float, int]:
@@ -1228,7 +1228,7 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
                     if all(bname != geo_name for bname, _ in bands):
                         bands.append((geo_name, da))
         if not bands:
-            raise RuntimeError("No 2D variables found for ENVI export.")
+            raise RuntimeError(i18n.t("err.ql.no_variable"))
 
         out_bin = Path(out_envi)
         out_hdr = out_bin.with_suffix(".hdr")

@@ -15,6 +15,7 @@ if not [%1]==[] set "NOARGS="
 
 if not defined PS_EXE (
   echo PowerShell is required to run the Polymer installer.
+  echo What to do: install PowerShell from https://aka.ms/powershell, then run this file again.
   if defined NOARGS pause
   exit /b 1
 )

@@ -24,7 +24,8 @@ export function toast(kind, text) {
   };
   el.querySelector(".toast-close").addEventListener("click", close);
   root.appendChild(el);
-  setTimeout(close, kind === "err" ? 9000 : 5500);
+  // Error messages say what to do too: leave time to read them.
+  setTimeout(close, kind === "err" ? Math.max(9000, String(text).length * 80) : 5500);
 }
 
 export function confirmDialog({ title, body, confirm, danger = false }) {

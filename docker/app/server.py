@@ -210,11 +210,11 @@ def _resolve_input_path(rel_name: str) -> Path:
     """Resolve an input product relative to INPUT_DIR, blocking path traversal."""
     cleaned = (rel_name or "").strip().lstrip("/")
     if not cleaned:
-        raise ValueError("Empty input product name.")
+        raise ValueError(i18n.t("err.api.input_empty"))
     root = INPUT_DIR.resolve()
     target = (root / cleaned).resolve()
     if target == root or not target.is_relative_to(root):
-        raise ValueError(f"Invalid input product path: {rel_name!r}")
+        raise ValueError(i18n.t("err.api.input_path", path=repr(rel_name)))
     return target
 
 
@@ -223,11 +223,11 @@ def _safe_existing_output(filename: str, allow_extra: bool = False) -> Path:
     base = Path(filename or "").name
     allowed = (".nc", ".hdf", ".envi", ".hdr", ".tif", ".tiff") if allow_extra else (".nc", ".hdf")
     if base != filename or base.startswith("_") or Path(base).suffix.lower() not in allowed:
-        raise HTTPException(status_code=400, detail="Invalid output filename")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.output_name"))
     root = OUTPUT_DIR.resolve()
     target = (root / base).resolve()
     if not target.is_relative_to(root) or not target.is_file():
-        raise HTTPException(status_code=404, detail="Output file not found")
+        raise HTTPException(status_code=404, detail=i18n.t("err.api.output_missing"))
     return target
 
 
@@ -366,25 +366,25 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
 
     raw_l1_obj = item.get("l1_kwargs") or {}
     if not isinstance(raw_l1_obj, dict):
-        raise ValueError("l1_kwargs must be an object")
+        raise ValueError(i18n.t("err.api.bad_field", name="l1_kwargs"))
     raw_l1 = dict(raw_l1_obj)
     crop_defaults = {"sline": 0, "eline": -1, "scol": 0, "ecol": -1}
     l1_kwargs: dict[str, Any] = {}
     for k, dflt in crop_defaults.items():
         if k in raw_l1 and raw_l1[k] is not None and str(raw_l1[k]).strip() != "":
             if isinstance(raw_l1[k], bool):
-                raise ValueError(f"Invalid integer for {k}: {raw_l1[k]!r}")
+                raise ValueError(i18n.t("err.api.integer", name=k, value=repr(raw_l1[k])))
             try:
                 val = int(raw_l1[k])
             except (TypeError, ValueError) as exc:
-                raise ValueError(f"Invalid integer for {k}: {raw_l1[k]!r}") from exc
+                raise ValueError(i18n.t("err.api.integer", name=k, value=repr(raw_l1[k]))) from exc
             if val != dflt:
                 l1_kwargs[k] = val
 
     rset = job_runner.get_resource_settings()
     raw_pk = item.get("polymer_kwargs") or {}
     if not isinstance(raw_pk, dict):
-        raise ValueError("polymer_kwargs must be an object")
+        raise ValueError(i18n.t("err.api.bad_field", name="polymer_kwargs"))
     # Strip empty/None optional JSON parameters so Polymer defaults apply cleanly.
     pk = {k: v for k, v in raw_pk.items() if v is not None and v != ""}
     pk.setdefault("multiprocessing", rset["default_multiprocessing"])
@@ -400,7 +400,7 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
     validate_weights(pk)
     for key, value in pk.items():
         if isinstance(value, float) and not math.isfinite(value):
-            raise ValueError(f"Invalid number for {key}: {value!r}")
+            raise ValueError(i18n.t("err.api.number", name=key, value=repr(value)))
 
     if "multiprocessing" in pk:
         try:
@@ -413,34 +413,34 @@ def _build_job_cfg(item: dict[str, Any]) -> dict[str, Any]:
 
     raw_v5 = item.get("v5_kwargs") or {}
     if not isinstance(raw_v5, dict):
-        raise ValueError("v5_kwargs must be an object")
+        raise ValueError(i18n.t("err.api.bad_field", name="v5_kwargs"))
     v5_kwargs = {k: v for k, v in raw_v5.items() if v is not None and v != ""}
 
     raw_regions = item.get("custom_mask_regions") or []
     if not isinstance(raw_regions, list):
-        raise ValueError("custom_mask_regions must be a list")
+        raise ValueError(i18n.t("err.api.bad_field", name="custom_mask_regions"))
 
     raw_thr = item.get("gsw_threshold")
     try:
         gsw_thr = float(50.0 if raw_thr in (None, "") else raw_thr)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid gsw_threshold: {raw_thr!r}") from exc
+        raise ValueError(i18n.t("err.api.number", name="gsw_threshold", value=repr(raw_thr))) from exc
     if not math.isfinite(gsw_thr):
-        raise ValueError(f"Invalid gsw_threshold: {raw_thr!r}")
+        raise ValueError(i18n.t("err.api.number", name="gsw_threshold", value=repr(raw_thr)))
 
     raw_agg = item.get("gsw_agg")
     if isinstance(raw_agg, bool):
-        raise ValueError(f"Invalid gsw_agg: {raw_agg!r}")
+        raise ValueError(i18n.t("err.api.integer", name="gsw_agg", value=repr(raw_agg)))
     try:
         gsw_agg = int(1 if raw_agg in (None, "") else raw_agg)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid gsw_agg: {raw_agg!r}") from exc
+        raise ValueError(i18n.t("err.api.integer", name="gsw_agg", value=repr(raw_agg))) from exc
 
     sensor_val = str(item.get("sensor") or "auto")
     api_val = str(item.get("api") or "auto")
     raw_output_name = str(item.get("output_name") or "")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_output_name):
-        raise ValueError("Invalid output file name: control characters are not allowed.")
+        raise ValueError(i18n.t("err.pf.outname_control"))
     clean_output_name = safe_output_name(raw_output_name)
     raw_fmt = str(item.get("fmt") or "netcdf4")
     anc_val = str(item.get("ancillary") or "none")
@@ -587,11 +587,11 @@ def _profiles_dir() -> Path:
 def _safe_profile_path(name: str) -> Path:
     cleaned = (name or "").strip()
     if not _PROFILE_NAME_RE.match(cleaned) or ".." in cleaned or "/" in cleaned or "\\" in cleaned:
-        raise HTTPException(status_code=400, detail="Invalid profile name")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.profile_name"))
     root = _profiles_dir().resolve()
     target = root / f"{cleaned}.json"
     if target.is_symlink() or not target.resolve().is_relative_to(root):
-        raise HTTPException(status_code=400, detail="Invalid profile name")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.profile_name"))
     return target
 
 
@@ -758,7 +758,7 @@ def set_language(req: LangReq):
     if req.lang not in i18n.LANGUAGES:
         raise HTTPException(status_code=400, detail="Unsupported language")
     if not i18n.save_lang(req.lang):
-        raise HTTPException(status_code=500, detail="Could not save the language setting")
+        raise HTTPException(status_code=500, detail=i18n.t("err.api.lang_save"))
     i18n.set_lang(req.lang)
     return {"lang": req.lang, "strings": i18n.get_bundle(req.lang)}
 
@@ -793,7 +793,7 @@ async def run_benchmark_endpoint():
     except benchmark.BenchmarkBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=i18n.t("err.api.benchmark_failed", detail=str(exc)))
     return {"benchmark": result}
 
 
@@ -801,7 +801,7 @@ async def run_benchmark_endpoint():
 def apply_benchmark_recommendation():
     cached = benchmark.get_cached()
     if not cached or not isinstance(cached.get("recommendation"), dict):
-        raise HTTPException(status_code=404, detail="No benchmark results available yet")
+        raise HTTPException(status_code=404, detail=i18n.t("err.api.no_benchmark"))
     rec = cached["recommendation"]
     hw = job_runner.system_resources()
     hw_cpus = max(1, int(hw.get("cpu_count") or 1))
@@ -997,12 +997,12 @@ def _resolve_browse_dir(root_kind: str, sub: str) -> tuple[Path, Path, str]:
     base.mkdir(parents=True, exist_ok=True)
     rel = (sub or "").strip().strip("/")
     if "\x00" in rel or any(part.startswith((".", "_")) for part in Path(rel).parts):
-        raise HTTPException(status_code=400, detail="Invalid folder path")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.folder_path"))
     target = (base / rel).resolve() if rel else base
     if target != base and not target.is_relative_to(base):
-        raise HTTPException(status_code=400, detail="Invalid folder path")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.folder_path"))
     if not target.is_dir():
-        raise HTTPException(status_code=404, detail="Folder not found")
+        raise HTTPException(status_code=404, detail=i18n.t("err.api.folder_missing"))
     rel_clean = "" if target == base else str(target.relative_to(base))
     return base, target, rel_clean
 
@@ -1037,14 +1037,14 @@ def create_folder(req: CreateFolderReq):
     if not clean_name or clean_name != req.name.strip() or clean_name in (".", "..") or clean_name.startswith((".", "_")) or any(
         ord(c) < 32 or ord(c) == 127 or c == "\\" for c in clean_name
     ):
-        raise HTTPException(status_code=400, detail="Invalid folder name")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.folder_name"))
     new_dir = (target / clean_name).resolve()
     if not new_dir.is_relative_to(target):
-        raise HTTPException(status_code=400, detail="Invalid folder name")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.folder_name"))
     try:
         new_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
-        raise HTTPException(status_code=400, detail="Invalid folder name")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.folder_name"))
     return browse_folders(root=req.root, sub=req.sub)
 
 
@@ -1067,7 +1067,7 @@ async def open_host_folder(req: OpenFolderReq):
     rel_clean = ""
     if req.sub.strip():
         if req.kind == "config":
-            raise HTTPException(status_code=400, detail="Invalid folder path")
+            raise HTTPException(status_code=400, detail=i18n.t("err.api.folder_path"))
         _, _, rel_clean = await asyncio.to_thread(_resolve_browse_dir, req.kind, req.sub)
 
     host_path = await asyncio.to_thread(_format_host_folder_path, req.kind, rel_clean)
@@ -1136,17 +1136,17 @@ async def upload_masks(files: list[UploadFile] = File(...)):
             ext = Path(name).suffix.lower()
             if not name or name in (".", "..") or name.startswith(".") or ext not in _MASK_EXTS:
                 messages.append(
-                    f"ignored {name}: allowed extensions {', '.join(sorted(_MASK_EXTS))}"
+                    i18n.t("err.up.mask_type", name=name, types=", ".join(sorted(_MASK_EXTS)))
                 )
                 continue
             target = (MASKS_DIR / name).resolve()
             if not target.is_relative_to(MASKS_DIR.resolve()):
-                messages.append(f"rejected {name}: unsafe path")
+                messages.append(i18n.t("err.up.mask_path", name=name))
                 continue
             await asyncio.to_thread(uploads._copy_stream_to_path, uf.file, target)
             messages.append(f"saved: {name}")
         except Exception as exc:
-            messages.append(f"failed {uf.filename}: {exc}")
+            messages.append(i18n.t("err.up.save", name=uf.filename, detail=exc))
         finally:
             await uf.close()
     return {"messages": messages, "masks": await asyncio.to_thread(_list_masks)}
@@ -1156,11 +1156,11 @@ async def upload_masks(files: list[UploadFile] = File(...)):
 def delete_mask(filename: str):
     base = Path(filename or "").name
     if base != filename or base.startswith(".") or Path(base).suffix.lower() not in _MASK_EXTS:
-        raise HTTPException(status_code=400, detail="Invalid mask filename")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.mask_name"))
     root = MASKS_DIR.resolve()
     target = root / base
     if target.is_symlink() or not target.is_file():
-        raise HTTPException(status_code=404, detail="Mask file not found")
+        raise HTTPException(status_code=404, detail=i18n.t("err.api.mask_missing"))
     target.unlink()
     return {"ok": True, "masks": _list_masks()}
 
@@ -1307,25 +1307,19 @@ def _check_batch_disk_or_raise(cfgs: list[dict[str, Any]]) -> None:
     disk_batch = estimate_batch_disk_mb(cfgs)
     req_out_mb = _effective_output_required_mb(spaces, disk_batch)
     if spaces["output_free_mb"] < req_out_mb:
-        cache_part = (
-            f" + ~{disk_batch['cache_mb']:.0f} MB cache"
-            if req_out_mb > disk_batch["required_output_mb"]
-            else ""
-        )
         raise HTTPException(
             status_code=400,
-            detail=(
-                f"Insufficient free disk space in output folder ({OUTPUT_DIR}): "
-                f"{spaces['output_free_mb']:.0f} MB available, at least ~{req_out_mb:.0f} MB required "
-                f"(~{disk_batch['estimated_output_mb']:.0f} MB estimated output{cache_part} + {disk_batch['safety_margin_mb']:.0f} MB margin)."
+            detail=i18n.t(
+                "err.api.batch_disk_output", path=OUTPUT_DIR,
+                free=f"{spaces['output_free_mb']:.0f}", need=f"{req_out_mb:.0f}",
             ),
         )
     if disk_batch["cache_mb"] > 0 and spaces["data_free_mb"] < disk_batch["required_data_mb"]:
         raise HTTPException(
             status_code=400,
-            detail=(
-                f"Insufficient free disk space in /data for ancillary/GSW cache: "
-                f"{spaces['data_free_mb']:.0f} MB available, at least ~{disk_batch['required_data_mb']:.0f} MB required."
+            detail=i18n.t(
+                "err.api.batch_disk_data",
+                free=f"{spaces['data_free_mb']:.0f}", need=f"{disk_batch['required_data_mb']:.0f}",
             ),
         )
 
@@ -1345,7 +1339,7 @@ def _jobs_allowed():
     except benchmark.BenchmarkBusyError:
         raise HTTPException(
             status_code=409,
-            detail="Cannot enqueue Polymer jobs while the performance benchmark is running",
+            detail=i18n.t("err.api.bench_busy_jobs"),
         )
 
 
@@ -1386,7 +1380,7 @@ def rerun_failed(batch_id: str):
     with _jobs_allowed():
         failed = job_runner.failed_cfgs(batch_id)
         if not failed:
-            raise HTTPException(status_code=404, detail="No failed jobs in this batch")
+            raise HTTPException(status_code=404, detail=i18n.t("err.api.no_failed"))
         _check_batch_disk_or_raise(failed)
         new_bid = job_runner.enqueue(failed, version=status.app_version())
     return {"batch_id": new_bid, "count": len(failed), "state": job_runner.state()}
@@ -1401,7 +1395,7 @@ def get_job_log(run_id: str, tail: int = Query(default=400, ge=10, le=5000)):
 def get_job_config(run_id: str):
     cfg = job_runner.get_job_config(run_id)
     if cfg is None:
-        raise HTTPException(status_code=404, detail="Job configuration not found")
+        raise HTTPException(status_code=404, detail=i18n.t("err.api.no_config"))
     return {"run_id": run_id, "cfg": cfg}
 
 
@@ -1501,7 +1495,7 @@ def save_profile(req: ProfileReq):
     }
     text = json.dumps(payload, ensure_ascii=False, indent=2)
     if len(text.encode("utf-8")) > _PROFILE_MAX_BYTES:
-        raise HTTPException(status_code=400, detail="Profile is too large")
+        raise HTTPException(status_code=400, detail=i18n.t("err.api.profile_large"))
     tmp = target.with_name(f".{target.stem}.{_uuid.uuid4().hex[:8]}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")
@@ -1515,11 +1509,11 @@ def save_profile(req: ProfileReq):
 def load_profile(name: str):
     target = _safe_profile_path(name)
     if not target.is_file():
-        raise HTTPException(status_code=404, detail="Profile not found")
+        raise HTTPException(status_code=404, detail=i18n.t("err.api.profile_missing"))
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Invalid profile file: {exc}")
+        raise HTTPException(status_code=500, detail=i18n.t("err.api.profile_broken", detail=str(exc)))
     data = raw.get("data") if isinstance(raw, dict) else {}
     if not isinstance(data, dict):
         data = {}
@@ -1530,7 +1524,7 @@ def load_profile(name: str):
 def delete_profile(name: str):
     target = _safe_profile_path(name)
     if not target.is_file():
-        raise HTTPException(status_code=404, detail="Profile not found")
+        raise HTTPException(status_code=404, detail=i18n.t("err.api.profile_missing"))
     target.unlink()
     return {"ok": True, "profiles": _list_profiles()}
 
@@ -1729,7 +1723,7 @@ async def output_envi(filename: str):
         await asyncio.to_thread(_pack)
     except Exception as exc:
         await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=i18n.t("err.api.export_failed", detail=str(exc)))
     except BaseException:  # client went away (CancelledError)
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
@@ -1748,7 +1742,7 @@ async def output_vars(filename: str):
     try:
         variables = await asyncio.to_thread(quicklook.list_2d_vars, str(target))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=i18n.t("err.api.preview_failed", detail=str(exc)))
     return {"vars": variables}
 
 
@@ -1766,7 +1760,7 @@ async def output_preview(
         desc = await asyncio.to_thread(quicklook.make_png, str(target), str(png), var or None, **kwargs)
         png_bytes = await asyncio.to_thread(png.read_bytes)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=i18n.t("err.api.preview_failed", detail=str(exc)))
     finally:
         png.unlink(missing_ok=True)
     return Response(
@@ -1790,7 +1784,7 @@ async def output_flags_preview(
         desc = await asyncio.to_thread(quicklook.make_flags_png, str(target), str(png), flag or None, **kwargs)
         png_bytes = await asyncio.to_thread(png.read_bytes)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=i18n.t("err.api.preview_failed", detail=str(exc)))
     finally:
         png.unlink(missing_ok=True)
     return Response(
@@ -1825,7 +1819,7 @@ async def output_geotiff(
             await asyncio.to_thread(quicklook.export_geotiff, str(target), str(tif), var or None)
     except Exception as exc:
         tif.unlink(missing_ok=True)
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=i18n.t("err.api.export_failed", detail=str(exc)))
     except BaseException:  # client went away (CancelledError)
         tif.unlink(missing_ok=True)
         raise

@@ -82,6 +82,10 @@ if ((Test-Path -LiteralPath $Dest) -and (Test-Path -LiteralPath $ComposeCheck)) 
         $ErrorActionPreference = "Continue"
         & git -C $Dest pull --ff-only
         $ErrorActionPreference = "Stop"
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "WARNING: the update failed; continuing with the installed version." -ForegroundColor Yellow
+            Write-Host "         What to do: check the internet connection. If git reports local changes, save or undo them, then run the installer again." -ForegroundColor Yellow
+        }
     }
 } else {
     if (Test-Path -LiteralPath $Dest) {
@@ -98,20 +102,24 @@ if ((Test-Path -LiteralPath $Dest) -and (Test-Path -LiteralPath $ComposeCheck)) 
         $ErrorActionPreference = "Continue"
         & git clone $RepoUrl $Dest
         $ErrorActionPreference = "Stop"
-        if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit code $LASTEXITCODE)." }
+        if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit code $LASTEXITCODE). Check the internet connection (and any proxy, VPN or firewall), then run the installer again." }
     } else {
         Write-Host "==> Downloading repository archive..."
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $TmpZip = Join-Path $env:TEMP "polymer-docker-master.zip"
         $TmpDir = Join-Path $env:TEMP ("polymer-extract-" + [Guid]::NewGuid().ToString("N"))
         $ProgressPreference = "SilentlyContinue"  # the progress bar makes PS 5.1 very slow
-        Invoke-WebRequest -UseBasicParsing -Uri $ZipUrl -OutFile $TmpZip
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $ZipUrl -OutFile $TmpZip
+        } catch {
+            throw "The download from GitHub failed: $($_.Exception.Message) Check the internet connection (and any proxy, VPN or firewall), then run the installer again."
+        }
         New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
         Expand-Archive -LiteralPath $TmpZip -DestinationPath $TmpDir -Force
         $Extracted = Get-ChildItem -LiteralPath $TmpDir -Directory | Where-Object {
             Test-Path -LiteralPath (Join-Path $_.FullName "docker\docker-compose.yml")
         } | Select-Object -First 1
-        if (-not $Extracted) { throw "Extracted folder not found." }
+        if (-not $Extracted) { throw "The downloaded archive is incomplete (Polymer folder not found). Check the internet connection and the free disk space, then run the installer again." }
         $Parent = Split-Path -Parent $Dest
         if ($Parent -and -not (Test-Path -LiteralPath $Parent)) { New-Item -ItemType Directory -Path $Parent -Force | Out-Null }
         # Move-Item cannot move a folder to another drive (TEMP on C:, Dest on D:).
@@ -131,6 +139,6 @@ if (-not (Test-Path -LiteralPath $PsExe)) {
     $PwshCmd = Get-Command pwsh.exe -ErrorAction SilentlyContinue
     if ($PwshCmd) { $PsExe = $PwshCmd.Source }
 }
-if (-not (Test-Path -LiteralPath $PsExe)) { throw "PowerShell executable not found." }
+if (-not (Test-Path -LiteralPath $PsExe)) { throw "PowerShell executable not found. Polymer is installed in $Dest : open that folder and double-click start-polymer-Windows.bat." }
 & $PsExe -NoProfile -ExecutionPolicy Bypass -File $TuiScript start
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
