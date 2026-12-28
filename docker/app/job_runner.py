@@ -39,6 +39,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import i18n
 APP_DIR = Path(__file__).parent
 OUTPUT_DIR = Path("/data/output")
 RUN_DIR = OUTPUT_DIR / "_run"
@@ -285,10 +286,10 @@ def set_resource_settings(
 
         if max_cores is not None:
             if isinstance(max_cores, bool):
-                raise ValueError("max_cores must be an integer")
+                raise ValueError(i18n.t("err.res.integer", name="max_cores"))
             c = int(max_cores)
             if c < 1 or c > hw_cpus:
-                raise ValueError(f"max_cores must be between 1 and {hw_cpus} (available)")
+                raise ValueError(i18n.t("err.res.cores", max=hw_cpus))
             s["max_cores"] = c
             eff_cores = c
         else:
@@ -296,22 +297,20 @@ def set_resource_settings(
 
         if max_ram_gb is not None:
             if isinstance(max_ram_gb, bool):
-                raise ValueError("max_ram_gb must be a number")
+                raise ValueError(i18n.t("err.res.integer", name="max_ram_gb"))
             r = round(float(max_ram_gb), 1)
             if r < 1.0:
-                raise ValueError("max_ram_gb must be at least 1.0 GB")
+                raise ValueError(i18n.t("err.res.ram_min"))
             if hw_ram_gb is not None and r > float(hw_ram_gb) + 1e-6:
-                raise ValueError(f"max_ram_gb cannot exceed {hw_ram_gb} GB (available)")
+                raise ValueError(i18n.t("err.res.ram_max", max=hw_ram_gb))
             s["max_ram_gb"] = min(r, float(hw_ram_gb)) if hw_ram_gb is not None else r
 
         if default_multiprocessing is not None:
             if isinstance(default_multiprocessing, bool):
-                raise ValueError("default_multiprocessing must be an integer")
+                raise ValueError(i18n.t("err.res.integer", name="default_multiprocessing"))
             mp = int(default_multiprocessing)
             if mp < -1 or mp > eff_cores:
-                raise ValueError(
-                    f"default_multiprocessing must be -1, 0, or between 1 and {eff_cores} (configured max_cores)"
-                )
+                raise ValueError(i18n.t("err.res.mp", max=eff_cores))
             s["default_multiprocessing"] = mp
         elif cur["default_multiprocessing"] > eff_cores:
             s["default_multiprocessing"] = eff_cores
@@ -522,11 +521,7 @@ def _finalize(cur: dict) -> None:
     if rc is None:
         # Process ended without writing a result (container stopped, OOM kill...)
         rc = 1
-        err = err or (
-            "The job did not finish — the container was stopped, or it was killed "
-            "(often out of memory: reduce parallel jobs or raise the memory limit "
-            "in Docker Desktop -> Settings -> Resources)."
-        )
+        err = err or i18n.t("err.job.no_result")
     row = {
         "when": cur.get("started", datetime.now().isoformat(timespec="seconds")),
         "input": cur["cfg"].get("input", ""),

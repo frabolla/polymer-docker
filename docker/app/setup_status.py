@@ -9,6 +9,8 @@ import re
 import shutil
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+import i18n
+
 AUXDATA_DIR = Path(os.environ.get("DIR_POLYMER_AUXDATA", "/data/auxdata/static"))
 ANCILLARY_DIR = Path(os.environ.get("DIR_POLYMER_ANCILLARY", "/data/ancillary"))
 INPUT_DIR = Path("/data/input")
@@ -89,13 +91,10 @@ def verify_auxdata() -> tuple[bool, list[str]]:
         try:
             size = p.stat().st_size
         except OSError:
-            problems.append(f"missing: {rel}")
+            problems.append(i18n.t("err.aux.missing", name=rel))
             continue
         if size < min_size:
-            problems.append(
-                f"too small: {rel} ({size} B < {min_size} B) — "
-                "download likely incomplete"
-            )
+            problems.append(i18n.t("err.aux.too_small", name=rel, size=size, min=min_size))
     return (not problems), problems
 
 

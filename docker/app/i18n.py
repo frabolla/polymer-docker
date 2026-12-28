@@ -15,6 +15,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from error_strings import ERROR_STRINGS
+
 LANGUAGES = {"en": "English", "it": "Italiano"}
 DEFAULT_LANG = "en"
 
@@ -364,8 +366,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "config.aux_ok": {"en": "Download complete.", "it": "Download completato."},
     "config.aux_fail": {
-        "en": "Download failed (code {rc}). Check your connection and try again.",
-        "it": "Download fallito (codice {rc}). Controlla la connessione e riprova.",
+        "en": "Download failed (code {rc}). What to do: check the internet connection, any VPN and the free disk space, then press 'Retry'. The download log shows the exact cause.",
+        "it": "Download fallito (codice {rc}). Cosa fare: controlla connessione internet, eventuale VPN e spazio libero, poi premi 'Riprova'. Il log del download mostra la causa esatta.",
     },
     "config.aux_running": {
         "en": "Downloading auxiliary data… ({s} s). It runs in the background — "
@@ -503,8 +505,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Verifica fallita: {msg}",
     },
     "config.cred_test_skip": {
-        "en": "Could not verify (no network?): {msg}",
-        "it": "Impossibile verificare (rete assente?): {msg}",
+        "en": "Could not verify: {msg}",
+        "it": "Impossibile verificare: {msg}",
     },
     "config.low_disk": {
         "en": "Only {mb:.0f} MB free in `data/`. Free up space before downloading.",
@@ -744,8 +746,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Il percorso non deve contenere '..'.",
     },
     "config.cred_invalid_chars": {
-        "en": "The value contains a line break or a control character: re-type it.",
-        "it": "Il valore contiene un a capo o un carattere di controllo: riscrivilo.",
+        "en": "The value contains a line break or an invisible character. What to do: delete the field and type or paste it again.",
+        "it": "Il valore contiene un a capo o un carattere invisibile. Cosa fare: svuota il campo e riscrivilo o incollalo di nuovo.",
     },
     "config.cds_key_keep": {
         "en": "A key is already saved. Type a new one only to replace it.",
@@ -1529,8 +1531,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Chiudi questa pagina",
     },
     "shutdown.error": {
-        "en": "Could not reach the server to shut down: {err}",
-        "it": "Impossibile contattare il server per l'arresto: {err}",
+        "en": "Could not reach the server to shut down: {err} What to do: close the launcher window, or stop Polymer from Docker Desktop.",
+        "it": "Impossibile contattare il server per l'arresto: {err} Cosa fare: chiudi la finestra di avvio, oppure ferma Polymer da Docker Desktop.",
     },
 
     # -- results flags & export
@@ -1574,8 +1576,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Verifica pre-run superata con avvisi.",
     },
     "preflight.auxdata_bad": {
-        "en": "Auxiliary static data is missing or incomplete ({problems}).",
-        "it": "I dati ausiliari statici sono mancanti o incompleti ({problems}).",
+        "en": "Auxiliary static data is missing or incomplete ({problems}). What to do: on the Setup page press 'Download / update auxiliary data'.",
+        "it": "I dati ausiliari statici sono mancanti o incompleti ({problems}). Cosa fare: nella pagina Preparazione premi 'Scarica / aggiorna dati ausiliari'.",
     },
 
     # -- history actions & filter
@@ -1586,8 +1588,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Impostazioni caricate dal run {id}.",
     },
     "history.load_missing": {
-        "en": "Saved config for this older run is no longer available.",
-        "it": "La configurazione salvata per questo run meno recente non è più disponibile.",
+        "en": "The settings of this older run are no longer available (only recent runs are kept). What to do: set them again in New correction.",
+        "it": "Le impostazioni di questa elaborazione meno recente non sono più disponibili (si conservano solo le ultime). Cosa fare: reimpostale in Nuova correzione.",
     },
     "history.search_ph": {"en": "Filter by product, sensor, result...", "it": "Filtra per prodotto, sensore, esito..."},
 
@@ -1944,7 +1946,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ui.confirm.cancel_all": {"en": "Stop all {n} running or queued job(s)?", "it": "Fermare tutti i {n} job in corso o in coda?"},
 
     "ui.err.copy": {"en": "Could not copy automatically. Select and copy this path: {path}", "it": "Copia automatica non riuscita. Seleziona e copia questo percorso: {path}"},
-    "ui.err.network": {"en": "Network error — is Polymer still running?", "it": "Errore di rete — Polymer è ancora in esecuzione?"},
+    "ui.err.network": {
+        "en": "Cannot reach Polymer. What to do: check that Docker Desktop is running and the Polymer launcher window is still open, then reload this page.",
+        "it": "Polymer non risponde. Cosa fare: controlla che Docker Desktop sia acceso e che la finestra di avvio di Polymer sia ancora aperta, poi ricarica la pagina.",
+    },
 
     "ui.guide.flow_title": {"en": "The workflow at a glance", "it": "Il flusso di lavoro in breve"},
     "ui.guide.flow_sub": {"en": "The left menu follows the same order.", "it": "Il menu a sinistra segue lo stesso ordine."},
@@ -2056,7 +2061,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "ui.settings.upd_toast_avail": {"en": "Polymer-GUI {v} is available.", "it": "È disponibile Polymer-GUI {v}."},
     "ui.settings.upd_toast_ok": {"en": "You are running the latest version ({v}).", "it": "Stai già usando l'ultima versione ({v})."},
-    "ui.settings.upd_toast_err": {"en": "Could not reach GitHub: {err}", "it": "Impossibile contattare GitHub: {err}"},
+    "ui.settings.upd_toast_err": {
+        "en": "Could not check for updates on GitHub: {err}. Polymer keeps working; try again when you are online.",
+        "it": "Impossibile controllare gli aggiornamenti su GitHub: {err}. Polymer funziona lo stesso; riprova quando sei connesso.",
+    },
 
     # -- system requirements, live RAM prediction & pre-run disk checks
     "ui.ram.docker_low": {
@@ -2204,3 +2212,5 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Scalabilità CPU, margine RAM e disco I/O sono ottimali (multiprocessing standard consigliato = {std_mp}).",
     },
 }
+
+_STRINGS.update(ERROR_STRINGS)

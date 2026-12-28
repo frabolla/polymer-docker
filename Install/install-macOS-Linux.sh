@@ -11,6 +11,11 @@ set -euo pipefail
 REPO_URL="https://github.com/frabolla/polymer-docker.git"
 ZIP_URL="https://github.com/frabolla/polymer-docker/archive/refs/heads/master.zip"
 DEST="${POLYMER_INSTALL_DIR:-${HOME:-.}/polymer-docker}"
+if [ -e "$DEST" ] && [ ! -d "$DEST" ]; then
+  echo "ERROR: $DEST exists and is not a folder. Set POLYMER_INSTALL_DIR to another path." >&2
+  echo "       Or move that file elsewhere and run the installer again." >&2
+  exit 1
+fi
 
 OS_NAME="$(uname -s)"
 ARCH_RAW="$(uname -m)"
@@ -82,7 +87,10 @@ if [ -d "$DEST" ] && [ -f "$DEST/docker/docker-compose.yml" ]; then
   echo "==> Existing installation found in $DEST"
   if [ -d "$DEST/.git" ] && command -v git >/dev/null 2>&1; then
     echo "==> Updating via git pull..."
-    git -C "$DEST" pull --ff-only || true
+    if ! git -C "$DEST" pull --ff-only; then
+      echo "WARNING: the update failed; continuing with the installed version." >&2
+      echo "         What to do: check the internet connection. If git reports local changes, save or undo them, then run the installer again." >&2
+    fi
   fi
 else
   if [ -d "$DEST" ]; then
@@ -96,19 +104,29 @@ else
   fi
   if command -v git >/dev/null 2>&1; then
     echo "==> Cloning repository..."
-    git clone "$REPO_URL" "$DEST"
+    if ! git clone "$REPO_URL" "$DEST"; then
+      echo "ERROR: the download from GitHub failed (git clone)." >&2
+      echo "       Check the internet connection (and any proxy, VPN or firewall), then run the installer again." >&2
+      exit 1
+    fi
   else
     echo "==> Downloading repository archive..."
+    _download_failed() {
+      echo "ERROR: the download from GitHub failed." >&2
+      echo "       Check the internet connection (and any proxy, VPN or firewall), then run the installer again." >&2
+      exit 1
+    }
     TMP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/polymer-install.XXXXXX")"
     TMP_ZIP="$TMP_WORK/polymer-repo.zip"
     TMP_DIR="$TMP_WORK/extract"
     mkdir -p "$TMP_DIR"
     if command -v curl >/dev/null 2>&1; then
-      curl -fL --progress-bar "$ZIP_URL" -o "$TMP_ZIP"
+      curl -fL --progress-bar "$ZIP_URL" -o "$TMP_ZIP" || _download_failed
     elif command -v wget >/dev/null 2>&1; then
-      wget -O "$TMP_ZIP" "$ZIP_URL"
+      wget -O "$TMP_ZIP" "$ZIP_URL" || _download_failed
     else
       echo "ERROR: curl or wget is required." >&2
+      echo "       Install one of them (or git) with your package manager, then run the installer again." >&2
       rm -rf "$TMP_WORK"
       exit 1
     fi
@@ -121,6 +139,7 @@ else
       python3 -m zipfile -e "$TMP_ZIP" "$TMP_DIR"
     else
       echo "ERROR: unzip, ditto, or python3 is required to extract the archive." >&2
+      echo "       Install unzip (or git) with your package manager, then run the installer again." >&2
       rm -rf "$TMP_WORK"
       exit 1
     fi

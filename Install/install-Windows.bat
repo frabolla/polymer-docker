@@ -10,6 +10,7 @@ if not defined PS_EXE for /f "delims=" %%I in ('where pwsh.exe 2^>nul') do if no
 
 if not defined PS_EXE (
   echo PowerShell is required to run the Polymer installer.
+  echo What to do: install PowerShell from https://aka.ms/powershell, then run this file again.
   if "%~1"=="" pause
   exit /b 1
 )

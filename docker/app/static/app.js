@@ -494,10 +494,19 @@
 
   // ============================================================ HTTP
   async function api(url, opts = {}) {
-    const res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
-      ...opts,
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts,
+      });
+    } catch (cause) {
+      // The browser only says "Failed to fetch": explain what that means here.
+      if (cause && cause.name === "AbortError") throw cause;
+      const err = new Error(t("ui.err.network"), { cause });
+      err.detail = err.message;
+      throw err;
+    }
     let data = null;
     try {
       data = await res.json();
@@ -505,7 +514,7 @@
       data = null;
     }
     if (!res.ok) {
-      const err = new Error((data && data.detail) || `HTTP ${res.status}`);
+      const err = new Error((data && data.detail) || t("err.api.http", { status: res.status }));
       err.status = res.status;
       err.detail = data && data.detail;
       throw err;
@@ -1719,7 +1728,8 @@
     };
     el.querySelector(".toast-close").addEventListener("click", close);
     root.appendChild(el);
-    setTimeout(close, kind === "err" ? 9000 : 5500);
+    // Error messages say what to do too: leave time to read them.
+    setTimeout(close, kind === "err" ? Math.max(9000, String(text).length * 80) : 5500);
   }
 
   function confirmDialog({ title, body, confirm, danger = false }) {
@@ -3455,10 +3465,10 @@
                 <a class="icon-btn" href="/api/outputs/${encodeURIComponent(b)}/download" download aria-label="${esc(t("done.download"))}" title="${esc(t("done.download"))}">${icon("download", 16)}</a>` : ""}
               </div>`;
             }).join("")}
-            ${fail.map((r) => `<div class="file-row">
+            ${fail.map((r) => `<div class="file-row file-row-err">
                 <span class="file-ico err">${icon("x", 14)}</span>
                 <span class="mono ellipsis">${esc(baseName(r.input))}</span>
-                <span class="small text-err ellipsis" title="${esc(r.error || r.result)}">${esc(r.error || r.result)}</span>
+                <span class="small text-err file-msg">${esc(r.error || r.result)}</span>
                 ${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm" data-action="job-log-open" data-run="${esc(r.run_id)}" data-name="${esc(baseName(r.input))}">${icon("list", 14)} ${esc(t("run.view_log"))}</button>` : ""}
                 ${r.run_id ? `<button type="button" class="btn btn-ghost btn-sm" data-action="history-load" data-run="${esc(r.run_id)}">${esc(t("history.load_cfg"))}</button>` : ""}
               </div>`).join("")}
@@ -4671,10 +4681,14 @@
           }
           state.uploadFiles = [];
         } catch (_) {
-          state.uploadMessages = [`HTTP ${xhr.status}`];
+          state.uploadMessages = [t("err.api.http", { status: xhr.status })];
         }
       } else {
-        state.uploadMessages = [`HTTP ${xhr.status}`];
+        let detail = "";
+        try {
+          detail = serverDetail(JSON.parse(xhr.responseText).detail);
+        } catch (_) {}
+        state.uploadMessages = [detail || t("err.api.http", { status: xhr.status })];
       }
       renderPage();
     };
@@ -4697,7 +4711,7 @@
       try {
         data = await res.json();
       } catch (_) {}
-      if (!res.ok) throw new Error((data && data.detail) || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error((data && data.detail) || t("err.api.http", { status: res.status }));
       state.maskUploadMessages = (data && data.messages) || [];
       state.masks = (data && data.masks) || [];
       state.inputs.masks = state.masks;
@@ -4711,7 +4725,7 @@
         }
       }
     } catch (err) {
-      state.maskUploadMessages = [err.message || t("ui.err.network")];
+      state.maskUploadMessages = [err instanceof TypeError ? t("ui.err.network") : err.message];
     }
     renderPage();
   }
@@ -4801,7 +4815,7 @@
         } else {
           state.f.maxWorkers = bw;
         }
-        saveFormDraft();
+        scheduleDraftSave();
         toast("ok", t("ui.bench.applied", {
           cores: rs.max_cores,
           mp: rs.default_multiprocessing,

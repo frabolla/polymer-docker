@@ -49,6 +49,7 @@ import traceback
 from pathlib import Path
 
 import credentials as cred
+import i18n
 import setup_status as _status
 
 DATA_ROOT = Path(os.environ.get("DIR_DATA", "/data"))
@@ -432,7 +433,7 @@ def resolve_v4_datasets(cfg: dict) -> list[str] | None:
             or not explicit
             or any(not isinstance(item, str) or not item.strip() for item in explicit)
         ):
-            raise ValueError("Parameter 'datasets' must be a non-empty JSON list of dataset names.")
+            raise _explained(ValueError(i18n.t("err.param.datasets")))
         seen: set[str] = set()
         out: list[str] = []
         for item in explicit:
@@ -446,7 +447,7 @@ def resolve_v4_datasets(cfg: dict) -> list[str] | None:
         pk.get("v4_dataset_preset") or cfg.get("v4_dataset_preset") or "default"
     ).strip().lower()
     if preset not in _V4_DATASET_PRESETS:
-        raise ValueError(f"Unknown v4_dataset_preset: {preset!r}")
+        raise _explained(ValueError(i18n.t("err.param.dataset_preset", preset=repr(preset))))
 
     try:
         want_unc = bool(int(pk.get("uncertainties", 0))) if pk.get("uncertainties") is not None else False
@@ -606,7 +607,7 @@ def apply_preset(cfg: dict, pk: dict) -> None:
     }
     base = mapping.get(preset)
     if not isinstance(base, dict):
-        raise ValueError(f"Unknown preset: {preset!r}")
+        raise _explained(ValueError(i18n.t("err.pf.preset", preset=repr(preset))))
     for k, v in base.items():
         pk.setdefault(k, v)
 
@@ -617,13 +618,13 @@ def normalize_calib(pk: dict) -> None:
     if calib is None:
         return
     if not isinstance(calib, dict):
-        raise ValueError("Parameter 'calib' must be a JSON object mapping wavelength (int) to gain (float).")
+        raise _explained(ValueError(i18n.t("err.param.calib_object")))
     if not calib:
-        raise ValueError("Parameter 'calib' cannot be empty; use null to disable calibration.")
+        raise _explained(ValueError(i18n.t("err.param.calib_empty")))
     normalized: dict[int, float] = {}
     for k, v in calib.items():
         if isinstance(k, bool):
-            raise ValueError(f"Invalid band key in 'calib': {k!r}")
+            raise _explained(ValueError(i18n.t("err.param.calib_key", band=repr(k))))
         if isinstance(k, int):
             band = k
         elif isinstance(k, float) and math.isfinite(k) and k.is_integer():
@@ -631,19 +632,19 @@ def normalize_calib(pk: dict) -> None:
         elif isinstance(k, str) and re.fullmatch(r"[+-]?\d+(?:\.0+)?", k.strip()):
             band = int(k.strip().split(".", 1)[0])
         else:
-            raise ValueError(f"Invalid band key in 'calib': {k!r} (expected positive integer wavelength in nm).")
+            raise _explained(ValueError(i18n.t("err.param.calib_key", band=repr(k))))
         if band <= 0:
-            raise ValueError(f"Invalid band key in 'calib': {k!r} (expected positive integer wavelength in nm).")
+            raise _explained(ValueError(i18n.t("err.param.calib_key", band=repr(k))))
         if band in normalized:
-            raise ValueError(f"Duplicate band key in 'calib': {band}")
+            raise _explained(ValueError(i18n.t("err.param.calib_dup", band=band)))
         if isinstance(v, bool):
-            raise ValueError(f"Invalid gain value for band {band} in 'calib': {v!r}")
+            raise _explained(ValueError(i18n.t("err.param.calib_gain", band=band, value=repr(v))))
         try:
             gain = float(v)
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"Invalid gain value for band {band} in 'calib': {v!r}") from exc
+            raise _explained(ValueError(i18n.t("err.param.calib_gain", band=band, value=repr(v)))) from exc
         if not math.isfinite(gain) or gain <= 0:
-            raise ValueError(f"Invalid gain value for band {band} in 'calib': {v!r} (expected positive finite number).")
+            raise _explained(ValueError(i18n.t("err.param.calib_gain", band=band, value=repr(v))))
         normalized[band] = gain
     pk["calib"] = normalized
 
@@ -655,22 +656,17 @@ def validate_weights(pk: dict) -> None:
         if val is None:
             continue
         if not isinstance(val, (list, tuple)) or not val:
-            raise ValueError(
-                f"Parameter '{key}' must be a non-empty JSON list of non-negative numbers "
-                "(string expressions are not allowed)."
-            )
+            raise _explained(ValueError(i18n.t("err.param.weights_list", name=key)))
         cleaned: list[float] = []
         for item in val:
             if isinstance(item, bool):
-                raise ValueError(f"Invalid weight value in '{key}': {item!r}")
+                raise _explained(ValueError(i18n.t("err.param.weights_value", name=key, value=repr(item))))
             try:
                 num = float(item)
             except (TypeError, ValueError) as exc:
-                raise ValueError(f"Invalid weight value in '{key}': {item!r}") from exc
+                raise _explained(ValueError(i18n.t("err.param.weights_value", name=key, value=repr(item)))) from exc
             if not math.isfinite(num) or num < 0:
-                raise ValueError(
-                    f"Invalid weight value in '{key}': {item!r} (expected finite number >= 0)."
-                )
+                raise _explained(ValueError(i18n.t("err.param.weights_value", name=key, value=repr(item))))
             cleaned.append(num)
         pk[key] = cleaned
 
@@ -684,7 +680,7 @@ def _resolve_external_mask_path(path_str: str) -> Path:
         in_input = (input_root / p).resolve()
         in_masks = (masks_root / p).resolve()
         if not in_input.is_relative_to(input_root):
-            raise ValueError("External mask path must stay inside /data/input or /data/auxdata/masks.")
+            raise _explained(ValueError(i18n.t("err.pf.mask_outside")))
         if in_input.is_file():
             resolved = in_input
         elif in_masks.is_relative_to(masks_root) and in_masks.is_file():
@@ -694,7 +690,7 @@ def _resolve_external_mask_path(path_str: str) -> Path:
     else:
         resolved = p.resolve()
     if not (resolved.is_relative_to(input_root) or resolved.is_relative_to(masks_root)):
-        raise ValueError("External mask path must be inside /data/input or /data/auxdata/masks.")
+        raise _explained(ValueError(i18n.t("err.pf.mask_outside")))
     return resolved
 
 
@@ -715,7 +711,7 @@ def load_external_mask(
 
     resolved = _resolve_external_mask_path(path_str)
     if not resolved.is_file():
-        raise FileNotFoundError(f"External mask file not found: {resolved.name}")
+        raise _explained(FileNotFoundError(i18n.t("err.pf.mask_missing", name=resolved.name)))
 
     ext = resolved.suffix.lower()
     arr = None
@@ -733,7 +729,7 @@ def load_external_mask(
 
             ds = gdal.Open(str(resolved))
             if ds is None:
-                raise RuntimeError(f"Could not open GeoTIFF mask: {resolved.name}")
+                raise _explained(RuntimeError(i18n.t("err.mask.open", name=resolved.name)))
             arr = ds.ReadAsArray()
     elif ext == ".hdf":
         from pyhdf.SD import SD
@@ -742,10 +738,10 @@ def load_external_mask(
         try:
             datasets = sd.datasets()
             if not datasets:
-                raise ValueError(f"No datasets found in HDF4 mask: {resolved.name}")
+                raise _explained(ValueError(i18n.t("err.mask.empty", name=resolved.name)))
             if var_name:
                 if var_name not in datasets:
-                    raise KeyError(f"Dataset {var_name!r} not found in {resolved.name}")
+                    raise _missing_mask_var(resolved.name, var_name, datasets)
                 key = var_name
             else:
                 key = "mask" if "mask" in datasets else next(iter(datasets))
@@ -764,7 +760,7 @@ def load_external_mask(
 
             h5.visititems(_collect)
             if not datasets:
-                raise ValueError(f"No datasets found in HDF5 mask: {resolved.name}")
+                raise _explained(ValueError(i18n.t("err.mask.empty", name=resolved.name)))
             chosen = None
             var_clean = var_name.strip("/") if var_name else ""
             if var_clean:
@@ -778,7 +774,7 @@ def load_external_mask(
                         None,
                     )
                     if chosen is None:
-                        raise KeyError(f"Dataset {var_name!r} not found in {resolved.name}")
+                        raise _missing_mask_var(resolved.name, var_name, [n for n, _ in datasets])
             if chosen is None:
                 chosen = next(
                     (
@@ -799,10 +795,10 @@ def load_external_mask(
         ds = xr.open_dataset(str(resolved))
         try:
             if not ds.data_vars and not ds.variables:
-                raise ValueError(f"No variables found in NetCDF mask: {resolved.name}")
+                raise _explained(ValueError(i18n.t("err.mask.empty", name=resolved.name)))
             if var_name:
                 if var_name not in ds.variables:
-                    raise KeyError(f"Variable {var_name!r} not found in {resolved.name}")
+                    raise _missing_mask_var(resolved.name, var_name, ds.variables)
                 key = var_name
             elif "mask" in ds.data_vars:
                 key = "mask"
@@ -818,7 +814,7 @@ def load_external_mask(
     if arr.ndim > 2:
         arr = np.squeeze(arr)
     if arr.ndim != 2:
-        raise ValueError(f"External mask must be 2D, got shape {arr.shape}")
+        raise _explained(ValueError(i18n.t("err.pf.mask_not_2d", shape=arr.shape)))
     mask_bool = (arr != 0)
     if invert:
         mask_bool = ~mask_bool
@@ -897,16 +893,14 @@ def fit_external_mask_to_level1(mask, l1, l1_kwargs: dict | None = None):
                 flush=True,
             )
             return mask[r0:r1, c0:c1]
-        raise ValueError(
-            f"Crop bounds rows {r0}:{r1}, cols {c0}:{c1} are outside full scene "
-            f"{(int(total_h), int(total_w))} for external_mask."
-        )
+        raise _explained(ValueError(i18n.t(
+            "err.mask.outside_scene", r0=r0, r1=r1, c0=c0, c1=c1, size=(int(total_h), int(total_w)),
+        )))
 
-    raise ValueError(
-        f"External mask shape {mask.shape} does not match Level-1 shape {(h, w)}"
-        + (f" (or full scene {(int(total_h), int(total_w))})" if total_h and total_w else "")
-        + "."
-    )
+    scene = f"{(h, w)}"
+    if total_h and total_w and (int(total_h), int(total_w)) != (h, w):
+        scene += f" / {(int(total_h), int(total_w))}"
+    raise _explained(ValueError(i18n.t("err.mask.shape", mask=mask.shape, scene=scene)))
 
 
 def build_level1(cfg: dict):
@@ -920,9 +914,7 @@ def build_level1(cfg: dict):
     if suffix == ".csv":
         ascii_sensor = _ASCII_SENSORS.get(sensor)
         if not ascii_sensor:
-            raise ValueError(
-                f"ASCII CSV input requires sensor OLCI, MERIS, MODIS, VIIRS or SeaWiFS (got '{sensor or 'auto'}')."
-            )
+            raise _explained(ValueError(i18n.t("err.pf.csv_sensor")))
         from polymer.level1_ascii import Level1_ASCII
         from polymer.params import dir_static
 
@@ -1036,10 +1028,7 @@ def build_v5_ancillary(kind: str):
             from eoread.ancillary_era5 import Ancillary_ERA5
             return Ancillary_ERA5()
         except ImportError as exc:
-            raise ValueError(
-                "Polymer API v5 does not support ERA5 in this eoread version; "
-                "use NASA Earthdata, or switch API to v4."
-            ) from exc
+            raise _explained(ValueError(i18n.t("err.pf.v5_era5"))) from exc
     raise ValueError(f"Unknown ancillary source: {kind!r}")
 
 
@@ -1205,188 +1194,133 @@ def _preflight(cfg: dict) -> str | None:
     """Cheap input checks before doing any real work. Returns an error string or None."""
     raw_input = str(cfg.get("input") or "").strip()
     if not raw_input:
-        return "No input product specified."
+        return i18n.t("err.pf.no_input")
     src = Path(raw_input)
     if not src.exists():
-        return f"Input file not found: {src.name} (in data/input/)."
+        return i18n.t("err.pf.input_missing", name=src.name)
 
     sensor = resolve_sensor(cfg)
     api = resolve_api(cfg)
 
     if api == "v4" and sensor in _V5_ONLY_SENSORS:
-        return (
-            f"Sensor '{sensor}' requires Polymer API v5. Switch API to 'auto' "
-            "or 'v5' in the Processing tab."
-        )
+        return i18n.t("err.pf.needs_v5", sensor=sensor)
     if api == "v5" and sensor not in ("", "auto") and sensor not in _V5_SUPPORTED_SENSORS:
-        return (
-            f"Polymer API v5 currently supports OLCI, PACE OCI and HYPSO only "
-            f"(not '{sensor}'). Switch API to 'auto' or 'v4'."
-        )
+        return i18n.t("err.pf.v5_only", sensor=sensor)
 
     raw_out_name = str(cfg.get("output_name") or "")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_out_name):
-        return "Invalid output file name: control characters are not allowed."
+        return i18n.t("err.pf.outname_control")
     name = safe_output_name(raw_out_name)
     if name:
         if api == "v5" and name.lower().endswith(".hdf"):
-            return (
-                "Polymer API v5 writes NetCDF (.nc) files only. Remove the '.hdf' "
-                "extension from the output file name."
-            )
+            return i18n.t("err.pf.v5_hdf_name")
         out = Path(cfg.get("output_dir") or "/data/output") / name
         if out.resolve() == src.resolve():
-            return (
-                "The output file name is the same as the input product: it would "
-                "be overwritten. Choose a different output name."
-            )
+            return i18n.t("err.pf.outname_same")
 
     kind = (cfg.get("ancillary") or "auto").lower()
     eff_sensor = effective_v4_sensor(cfg)
     if src.suffix.lower() == ".csv":
         if api == "v5":
-            return "ASCII CSV inputs are supported with Polymer API v4 only."
+            return i18n.t("err.pf.csv_v5")
         if eff_sensor not in _ASCII_SENSORS:
-            return (
-                "ASCII CSV input requires choosing sensor OLCI, MERIS, MODIS, "
-                "VIIRS, or SeaWiFS."
-            )
+            return i18n.t("err.pf.csv_sensor")
 
     if kind == "ecmwft":
         if api == "v5":
-            return (
-                "Embedded ECMWF ('ECMWFT') is only supported for Sentinel-2 MSI "
-                "with Polymer API v4."
-            )
+            return i18n.t("err.pf.ecmwft_v5")
         if eff_sensor not in ("", "auto", "msi"):
-            return (
-                f"Embedded ECMWF ('ECMWFT') is only supported for Sentinel-2 MSI "
-                f"(not '{eff_sensor}'). Choose NASA Earthdata, Copernicus ERA5, or 'none'."
-            )
+            return i18n.t("err.pf.ecmwft_sensor", sensor=eff_sensor)
     if kind == "nasa" and not _has_nasa_credentials():
-        return (
-            "NASA Earthdata was chosen as the meteorological source, but no "
-            "Earthdata account is saved. Add it in the Setup tab, or choose ERA5."
-        )
+        return i18n.t("err.pf.nasa_missing")
     if kind == "era5" and not _has_cds_credentials():
-        return (
-            "Copernicus ERA5 was chosen as the meteorological source, but no CDS "
-            "key is saved. Add it in the Setup tab, or choose NASA."
-        )
+        return i18n.t("err.pf.era5_missing")
     if api == "v5" and kind == "era5" and not _v5_era5_supported():
-        return (
-            "Polymer API v5 does not support Copernicus ERA5 in this eoread version; "
-            "use NASA Earthdata, or switch API to v4."
-        )
+        return i18n.t("err.pf.v5_era5")
 
     if api == "v5" and (kind == "none" or (kind == "auto" and _auto_ancillary_kind() is None)):
         # run_polymer_dataset needs total_column_ozone, horizontal_wind and
         # sea_level_pressure, which only an ancillary provider adds: v5 has no
         # built-in climatology fallback.
-        return (
-            "Polymer API v5 needs meteo/ozone ancillary data and has no built-in "
-            "climatologies: choose NASA Earthdata (and save an Earthdata account in "
-            "Setup), or switch API to v4 if the sensor supports it."
-        )
+        return i18n.t("err.pf.v5_needs_meteo")
 
     if sensor == "prisma":
         if kind == "none":
-            return (
-                "PRISMA cannot use built-in climatologies ('none'). Choose NASA "
-                "Earthdata or Copernicus ERA5 as the meteorological source."
-            )
+            return i18n.t("err.pf.prisma_no_climatology")
         if src.name.startswith("PRS_L1_STD_OFFL_"):
             companion = src.with_name(
                 src.name.replace("PRS_L1_STD_OFFL_", "PRS_L2C_STD_", 1)
             )
             if not companion.exists():
-                return (
-                    "PRISMA needs both files: the L1 and its L2C companion "
-                    f"'{companion.name}' in the same folder (this one is missing)."
-                )
+                return i18n.t("err.pf.prisma_companion_v4", expected=companion.name)
         if not _has_meteo_credentials():
-            return (
-                "PRISMA needs meteorological data (ozone / wind / pressure) that "
-                "Polymer downloads from NASA Earthdata or Copernicus ERA5. Add a "
-                "NASA Earthdata account or a Copernicus CDS key in the Setup tab, "
-                "then run again."
-            )
+            return i18n.t("err.pf.prisma_meteo")
 
     if (cfg.get("landmask") or "").lower() == "gsw":
         eff_sensor = effective_v4_sensor(cfg)
         if api == "v4" and eff_sensor not in _LANDMASK_SENSORS and eff_sensor not in ("", "auto"):
-            return (
-                f"The '{eff_sensor}' reader does not support the GSW land mask. Pick "
-                "'Mask land out (default)' or 'Correct land pixels too' for "
-                "Land handling."
-            )
+            return i18n.t("err.pf.gsw_sensor", sensor=eff_sensor)
         try:
             agg = int(cfg.get("gsw_agg") if cfg.get("gsw_agg") is not None else 1)
         except (TypeError, ValueError):
-            return f"GSW aggregation factor must be a power of 2 (got {cfg.get('gsw_agg')!r})."
+            return i18n.t("err.pf.gsw_agg", value=repr(cfg.get('gsw_agg')))
         if agg <= 0 or (agg & (agg - 1)) != 0:
-            return f"GSW aggregation factor must be a power of 2 (got {agg})."
+            return i18n.t("err.pf.gsw_agg", value=agg)
         try:
             thr = float(cfg.get("gsw_threshold") if cfg.get("gsw_threshold") is not None else 50.0)
         except (TypeError, ValueError):
-            return f"GSW water threshold must be between 0 and 100 (got {cfg.get('gsw_threshold')!r})."
+            return i18n.t("err.pf.gsw_threshold", value=repr(cfg.get('gsw_threshold')))
         if not math.isfinite(thr) or not (0.0 <= thr <= 100.0):
-            return f"GSW water threshold must be between 0 and 100 (got {thr})."
+            return i18n.t("err.pf.gsw_threshold", value=thr)
 
     l1_kw = dict(cfg.get("l1_kwargs") or {})
     for k in ("sline", "eline", "scol", "ecol"):
         val = l1_kw.get(k)
         if val not in (None, ""):
             if isinstance(val, bool):
-                return f"Crop parameter '{k}' must be an integer (got {val!r})."
+                return i18n.t("err.pf.crop_int", field=k, value=repr(val))
             try:
                 int(val)
             except (TypeError, ValueError):
-                return f"Crop parameter '{k}' must be an integer (got {val!r})."
+                return i18n.t("err.pf.crop_int", field=k, value=repr(val))
     sline = _opt_int(l1_kw.get("sline"), 0)
     eline = _opt_int(l1_kw.get("eline"), -1)
     scol = _opt_int(l1_kw.get("scol"), 0)
     ecol = _opt_int(l1_kw.get("ecol"), -1)
     if sline < 0 or scol < 0:
-        return f"Crop start indices sline/scol must be >= 0 (got sline={sline}, scol={scol})."
+        return i18n.t("err.pf.crop_start", sline=sline, scol=scol)
     if eline >= 0 and eline <= sline:
-        return f"Crop end line 'eline' ({eline}) must be greater than 'sline' ({sline}), or negative."
+        return i18n.t("err.pf.crop_end_line", eline=eline, sline=sline)
     if ecol >= 0 and ecol <= scol:
-        return f"Crop end column 'ecol' ({ecol}) must be greater than 'scol' ({scol}), or negative."
+        return i18n.t("err.pf.crop_end_col", ecol=ecol, scol=scol)
     if api == "v4" and _is_crop_active(l1_kw) and (
         src.suffix.lower() == ".csv" or _is_snap_netcdf_v4(src, eff_sensor, api)
     ):
-        return (
-            "Crop bounds (sline/eline/scol/ecol) are not supported for ASCII CSV "
-            "or SNAP NetCDF inputs in Polymer v4."
-        )
+        return i18n.t("err.pf.crop_unsupported")
 
     ext_mask = (cfg.get("external_mask_path") or "").strip()
     regions = cfg.get("custom_mask_regions") or []
     if api == "v5" and (ext_mask or regions):
-        return (
-            "External mask files and rectangular mask regions are supported with "
-            "Polymer API v4 only."
-        )
+        return i18n.t("err.pf.v5_mask")
     if ext_mask:
         try:
             mp = _resolve_external_mask_path(ext_mask)
         except ValueError as exc:
             return str(exc)
         if not mp.is_file():
-            return f"External mask file not found: {mp.name}."
+            return i18n.t("err.pf.mask_missing", name=mp.name)
 
     pk_in = dict(cfg.get("polymer_kwargs") or {})
     alt_raw = pk_in.get("altitude")
     if alt_raw not in (None, ""):
         if isinstance(alt_raw, bool):
-            return f"Invalid 'altitude' value: {alt_raw!r}"
+            return i18n.t("err.pf.altitude", value=repr(alt_raw))
         try:
             alt_f = float(alt_raw)
         except (TypeError, ValueError):
-            return f"Invalid 'altitude' value: {alt_raw!r}"
+            return i18n.t("err.pf.altitude", value=repr(alt_raw))
         if not math.isfinite(alt_f):
-            return f"Invalid 'altitude' value: {alt_raw!r}"
+            return i18n.t("err.pf.altitude", value=repr(alt_raw))
 
     try:
         normalize_calib(pk_in)
@@ -1409,11 +1343,7 @@ def _preflight(cfg: dict) -> str | None:
             src_label = "ASCII CSV" if src.suffix.lower() == ".csv" else (
                 "SNAP NetCDF" if _is_snap_netcdf_v4(src, eff_sensor, api) else eff_sensor
             )
-            return (
-                "Pixel-level uncertainty estimation (uncertainties=1) in Polymer v4 is only "
-                "supported for native Sentinel-3 OLCI (.SEN3) and Sentinel-2 MSI (.SAFE) "
-                f"products (not '{src_label}')."
-            )
+            return i18n.t("err.pf.unc_sensor", source=src_label)
 
         explicit_ds = pk_in.get("datasets") if "datasets" in pk_in else cfg.get("datasets")
         if explicit_ds is not None and not want_unc:
@@ -1427,28 +1357,19 @@ def _preflight(cfg: dict) -> str | None:
                 )
             ]
             if unc_requested:
-                return (
-                    f"Requested uncertainty datasets ({', '.join(unc_requested)}) require "
-                    "uncertainties=1."
-                )
+                return i18n.t("err.pf.unc_datasets", names=", ".join(unc_requested))
 
         partial_raw = pk_in.get("partial")
         if partial_raw not in (None, ""):
             if isinstance(partial_raw, bool):
-                return f"Invalid 'partial' value: {partial_raw!r}"
+                return i18n.t("err.pf.partial_value", value=repr(partial_raw))
             try:
                 partial_val = int(partial_raw)
             except (TypeError, ValueError):
-                return f"Invalid 'partial' value: {partial_raw!r}"
+                return i18n.t("err.pf.partial_value", value=repr(partial_raw))
             if partial_val >= 1:
                 if explicit_ds is None:
-                    return (
-                        f"Partial processing (partial={partial_val}) skips atmospheric "
-                        "optimization, so default Level-2 datasets (Rw, logchl, logfb) are "
-                        "not produced. Specify an explicit 'datasets' list with only "
-                        "pre-optimization variables (e.g. [\"latitude\", \"longitude\", "
-                        "\"bitmask\", \"Rtoa\"])."
-                    )
+                    return i18n.t("err.pf.partial_datasets", value=partial_val)
                 bad_opt = [
                     d.strip()
                     for d in explicit_ds
@@ -1462,10 +1383,7 @@ def _preflight(cfg: dict) -> str | None:
                     )
                 ]
                 if bad_opt:
-                    return (
-                        f"Partial processing (partial={partial_val}) does not compute "
-                        f"optimization datasets: {', '.join(bad_opt)}."
-                    )
+                    return i18n.t("err.pf.partial_optim", value=partial_val, names=", ".join(bad_opt))
 
     if api == "v5":
         v5 = dict(cfg.get("v5_kwargs") or {})
@@ -1476,25 +1394,25 @@ def _preflight(cfg: dict) -> str | None:
                 or not names
                 or any(not isinstance(n, str) or not n.strip() for n in names)
             ):
-                return "Polymer API v5 output mode 'named' requires a non-empty list of variable names in 'outputs_names'."
+                return i18n.t("err.pf.v5_named")
 
     # Verify the destination filesystem has enough free space before starting.
     disk_est = estimate_job_disk_mb(cfg)
     out_dir = Path(cfg.get("output_dir") or "/data/output")
     out_free_mb = _dir_free_mb(out_dir)
     if out_free_mb < disk_est["required_output_mb"]:
-        return (
-            f"Insufficient free disk space in output folder ({out_dir}): "
-            f"{out_free_mb:.0f} MB available, at least ~{disk_est['required_output_mb']:.0f} MB required "
-            f"(~{disk_est['estimated_output_mb']:.0f} MB output + {disk_est['safety_margin_mb']:.0f} MB safety margin)."
+        return i18n.t(
+            "err.pf.disk_output", path=out_dir, free=f"{out_free_mb:.0f}",
+            need=f"{disk_est['required_output_mb']:.0f}", est=f"{disk_est['estimated_output_mb']:.0f}",
+            margin=f"{disk_est['safety_margin_mb']:.0f}",
         )
     if disk_est["cache_mb"] > 0:
         cache_dir = (DATA_ROOT / "ancillary") if (DATA_ROOT / "ancillary").exists() else DATA_ROOT
         data_free_mb = _dir_free_mb(cache_dir)
         if data_free_mb < disk_est["required_data_mb"]:
-            return (
-                f"Insufficient free disk space in data folder ({cache_dir}) for ancillary/GSW cache: "
-                f"{data_free_mb:.0f} MB available, at least ~{disk_est['required_data_mb']:.0f} MB required."
+            return i18n.t(
+                "err.pf.disk_data", path=cache_dir, free=f"{data_free_mb:.0f}",
+                need=f"{disk_est['required_data_mb']:.0f}",
             )
         if _status.same_filesystem(out_dir, cache_dir):
             shared_free_mb = min(out_free_mb, data_free_mb)
@@ -1504,10 +1422,10 @@ def _preflight(cfg: dict) -> str | None:
                 + disk_est["safety_margin_mb"]
             )
             if shared_free_mb < combined_req_mb:
-                return (
-                    f"Insufficient combined free disk space on shared volume ({out_dir}): "
-                    f"{shared_free_mb:.0f} MB available, at least ~{combined_req_mb:.0f} MB required "
-                    f"(~{disk_est['estimated_output_mb']:.0f} MB output + ~{disk_est['cache_mb']:.0f} MB cache + {disk_est['safety_margin_mb']:.0f} MB safety margin)."
+                return i18n.t(
+                    "err.pf.disk_shared", path=out_dir, free=f"{shared_free_mb:.0f}",
+                    need=f"{combined_req_mb:.0f}", est=f"{disk_est['estimated_output_mb']:.0f}",
+                    cache=f"{disk_est['cache_mb']:.0f}", margin=f"{disk_est['safety_margin_mb']:.0f}",
                 )
 
     return None
@@ -1550,9 +1468,7 @@ def inspect_job_preflight(cfg: dict) -> dict:
         errors.append(err)
 
     if api == "v4" and sensor == "auto" and not _is_snap_netcdf_v4(src, sensor, api):
-        warnings.append(
-            "Could not auto-detect sensor from filename; consider choosing the sensor explicitly."
-        )
+        warnings.append(i18n.t("err.warn.sensor_auto"))
     if api == "v4" and src.suffix.lower() == ".csv":
         info.append("Input format: ASCII CSV (Level1_ASCII)")
     elif _is_snap_netcdf_v4(src, sensor, api):
@@ -1560,14 +1476,8 @@ def inspect_job_preflight(cfg: dict) -> dict:
 
     kind = (cfg.get("ancillary") or "auto").lower()
     if api == "v4" and sensor == "msi" and kind == "none":
-        if not _has_nasa_credentials():
-            warnings.append(
-                "Level1_MSI treats ancillary 'none' as NASA Earthdata fallback, and no Earthdata account is saved. Choose 'ECMWFT' (embedded ECMWF) or 'ERA5'."
-            )
-        else:
-            warnings.append(
-                "Level1_MSI treats ancillary 'none' as NASA Earthdata fallback; choose 'ECMWFT' to use embedded Sentinel-2 ECMWF data."
-            )
+        key = "err.warn.msi_none" if _has_nasa_credentials() else "err.warn.msi_none_no_account"
+        warnings.append(i18n.t(key))
 
     pk_in = dict(cfg.get("polymer_kwargs") or {})
     alt_raw = pk_in.get("altitude")
@@ -1577,15 +1487,13 @@ def inspect_job_preflight(cfg: dict) -> dict:
         alt_val = 0.0
     if alt_val != 0.0:
         if api == "v5":
-            warnings.append("Polymer API v5 uses the DEM option rather than scalar 'altitude'.")
+            warnings.append(i18n.t("err.warn.v5_altitude"))
         elif sensor in ("prisma", "hico") or src.suffix.lower() == ".csv":
-            warnings.append(f"The '{sensor}'/CSV reader ignores scalar 'altitude'.")
+            warnings.append(i18n.t("err.warn.reader_altitude", sensor=sensor))
 
     try:
         if int(pk_in.get("partial") or 0) > 0:
-            warnings.append(
-                f"Partial processing mode ({pk_in.get('partial')}) is active: full atmospheric optimization will be skipped."
-            )
+            warnings.append(i18n.t("err.warn.partial", value=pk_in.get("partial")))
     except (TypeError, ValueError):
         pass
 
@@ -1599,31 +1507,28 @@ def inspect_job_preflight(cfg: dict) -> dict:
 
     if _land_mode(cfg) == "gsw":
         if api == "v4" and src.suffix.lower() == ".csv":
-            warnings.append("ASCII CSV reader ignores GSW/geographic land masks.")
+            warnings.append(i18n.t("err.warn.csv_gsw"))
         has_tiles = GSW_DIR.is_dir() and any(
             p for p in GSW_DIR.iterdir() if not p.name.startswith(".")
         )
         if has_tiles:
             info.append("GSW tiles cached locally.")
         else:
-            warnings.append("GSW cache is empty: required tiles will be downloaded during run.")
+            warnings.append(i18n.t("err.warn.gsw_empty"))
         try:
             thr_val = float(cfg.get("gsw_threshold") if cfg.get("gsw_threshold") is not None else 50.0)
             if api == "v5" and thr_val != 50.0:
-                warnings.append("Polymer API v5 ignores custom GSW water threshold (uses default).")
+                warnings.append(i18n.t("err.warn.v5_gsw_threshold"))
         except (TypeError, ValueError):
             pass
 
     if api == "v5" and (kind == "nasa" or (kind == "auto" and _auto_ancillary_kind() == "nasa")):
         ed = cred.read_earthdata(migrate=False)
         if ed.get("mode") == "token":
-            warnings.append(
-                "Polymer API v5 reads NASA Earthdata credentials from .netrc and ignores Bearer tokens. "
-                "Switch NASA Earthdata to username/password in Setup, or use API v4."
-            )
+            warnings.append(i18n.t("err.warn.v5_token"))
 
     if api == "v5" and cfg.get("cloudmask_enabled") is False:
-        warnings.append("Polymer API v5 ignores disabling cloud mask (uses fixed thresholds).")
+        warnings.append(i18n.t("err.warn.v5_cloudmask"))
 
     ext_mask = (cfg.get("external_mask_path") or "").strip()
     if ext_mask and not errors:
@@ -1635,14 +1540,12 @@ def inspect_job_preflight(cfg: dict) -> dict:
             if shape is not None:
                 non_singleton = [d for d in shape if d != 1]
                 if len(shape) < 2 or (len(shape) > 2 and len(non_singleton) != 2):
-                    errors.append(f"External mask must be 2D, got shape {shape}.")
+                    errors.append(i18n.t("err.pf.mask_not_2d", shape=shape))
         except Exception:
             pass
         crop_active = _is_crop_active(cfg.get("l1_kwargs") or {})
         if crop_active:
-            warnings.append(
-                "Crop is active: if the external mask has full-scene dimensions, it will be cropped automatically."
-            )
+            warnings.append(i18n.t("err.warn.crop_mask"))
 
     for reg in cfg.get("custom_mask_regions") or []:
         if not isinstance(reg, dict):
@@ -1653,12 +1556,10 @@ def inspect_job_preflight(cfg: dict) -> dict:
             cs0 = _opt_int(reg.get("scol"), 0)
             ce1 = _opt_int(reg.get("ecol"), -1)
             if (re1 >= 0 and re1 <= rs0) or (ce1 >= 0 and ce1 <= cs0):
-                warnings.append(
-                    "A custom mask region has empty bounds (eline <= sline or ecol <= scol) and will have no effect."
-                )
+                warnings.append(i18n.t("err.warn.region_empty"))
                 break
         except (TypeError, ValueError):
-            warnings.append("A custom mask region has non-integer bounds.")
+            warnings.append(i18n.t("err.warn.region_int"))
             break
 
     disk_est = estimate_job_disk_mb(cfg)
@@ -1684,80 +1585,74 @@ def inspect_job_preflight(cfg: dict) -> dict:
     }
 
 
+# (key, any of these, and also any of these) in order of priority: the first match
+# wins, so the precise causes come before the generic ones. {detail} in a message
+# is the last line of the traceback.
+_CDS_CONTEXT = ("ancillary_era5", "cdsapi", "cds.climate", "ancillary/era5")
 _ERROR_HINTS = [
-    (
-        ("authenticating to NASA EarthData", "urs.earthdata", "401 Unauthorized",
-         "Username/Password Authentication Failed"),
-        "The NASA Earthdata login failed or is missing. Open the Setup tab and "
-        "enter (or correct) your Earthdata username and password, then run again.",
-    ),
-    (
-        ("does not exist.Please create it for hosting ERA5", "ancillary/ERA5\" does not"),
-        "The ERA5 data folder is missing inside the container. Rebuild the image "
-        "(docker compose build) — newer images create it automatically at startup.",
-    ),
-    (
-        ("licence", "not agreed to the required terms", "required licences",
-         "Terms and conditions have not been accepted"),
-        "Your Copernicus account has not accepted the ERA5 licence yet. Sign in at "
-        "cds.climate.copernicus.eu, open the 'ERA5 hourly data on single levels' "
-        "dataset, accept its terms at the bottom of the page, then run again.",
-    ),
-    (
-        ("401 Client Error", "Authorization failed", "invalid_token",
-         "Bad token", "403 Client Error"),
-        "The Copernicus CDS key was not accepted. Re-copy it from your CDS "
-        "profile page into the Setup tab, then run again.",
-    ),
-    (
-        ("Maximum number queued requests", "The job has been rejected"),
-        "Copernicus CDS rejected the ERA5 request because too many requests are "
-        "already queued on your account or on the CDS server. Check or cancel "
-        "pending requests at cds.climate.copernicus.eu/requests (or switch to "
-        "NASA Earthdata) and retry.",
-    ),
-    (
-        # downstream symptom when the meteo/ozone download failed
-        ("polymer/ancillary.py", "polymer/ancillary_era5.py"),
-        "The meteorological data (ozone / wind / pressure) could not be "
-        "downloaded. Check your NASA Earthdata account or Copernicus CDS key "
-        "in the Setup tab — it is missing, wrong, or the service is unreachable.",
-    ),
-    (
-        ("Unable to detect sensor",),
-        "Polymer could not tell which sensor this file is from. Pick the sensor "
-        "explicitly in the Processing tab instead of leaving it on 'auto'.",
-    ),
-    (
-        ("LUT.hdf", "No such file or directory: '/data/auxdata", "get_auxdata"),
-        "The auxiliary data is missing or incomplete. Use 'Download / update "
-        "auxiliary data' on the Setup tab, then run again.",
-    ),
-    (
-        ("/data/ancillary", "METEO does not exist"),
-        "The ancillary-data folder is missing inside the container. Rebuild the "
-        "image (docker compose build) so the latest fix is applied.",
-    ),
-    (
-        ("wget: not found", "wget: command not found"),
-        "'wget' is missing from the image. Rebuild it (docker compose build) so "
-        "the latest fix is applied.",
-    ),
-    (
-        ("MemoryError", "Cannot allocate memory", "Killed"),
-        "The container ran out of memory. Reduce parallel jobs or raise the "
-        "memory limit in Docker Desktop -> Settings -> Resources, then run again.",
-    ),
+    ("disk_full", ("No space left on device", "[Errno 28]", "Disk quota exceeded"), ()),
+    ("era5_folder", ("does not exist.Please create it for hosting ERA5", "ancillary/ERA5\" does not",
+                     "ancillary/ERA5' does not"), ()),
+    ("missing_wget", ("wget: not found", "wget: command not found"), ()),
+    ("dns", ("Temporary failure in name resolution", "Name or service not known", "Could not resolve host",
+             "unable to resolve host address", "getaddrinfo failed", "NameResolutionError",
+             "Failed to resolve"), ()),
+    ("certificate", ("CERTIFICATE_VERIFY_FAILED", "certificate verify failed",
+                     "cannot verify urs.earthdata"), ()),
+    ("network", ("Read timed out", "ConnectTimeout", "Connection timed out", "Connection refused",
+                 "Network is unreachable", "Max retries exceeded", "Connection reset by peer",
+                 "RemoteDisconnected"), ()),
+    ("earthdata", ("authenticating to NASA EarthData", "urs.earthdata", "401 Unauthorized",
+                   "Username/Password Authentication Failed"), ()),
+    ("cds_licence", ("not agreed to the required terms", "required licences", "licences not accepted",
+                     "Terms and conditions have not been accepted"), ()),
+    ("cds_queue", ("Maximum number queued requests", "The job has been rejected"), ()),
+    ("cds_key", ("401 Client Error", "Authorization failed", "invalid_token", "Bad token",
+                 "403 Client Error"), _CDS_CONTEXT),
+    ("memory", ("MemoryError", "Cannot allocate memory", "Unable to allocate", "std::bad_alloc", "Killed"), ()),
+    ("prisma_l2c", ("PRS_L2C",), ("No such file", "FileNotFoundError", "not found")),
+    ("damaged_input", ("NetCDF: HDF error", "HDF error", "NetCDF: Unknown file format", "truncated file",
+                       "file signature not found", "BadZipFile", "not a valid HDF"), ()),
+    ("permission", ("PermissionError", "Permission denied", "Read-only file system", "[Errno 13]",
+                    "[Errno 30]"), ()),
+    # downstream symptom when the meteo/ozone download failed
+    ("meteo", ("polymer/ancillary.py", "polymer/ancillary_era5.py", "polymer/v4/ancillary.py",
+               "polymer/v4/ancillary_era5.py", "eoread/ancillary/"), ()),
+    ("sensor", ("Unable to detect sensor",), ()),
+    ("auxdata", ("LUT.hdf", "No such file or directory: '/data/auxdata", "get_auxdata"), ()),
+    ("missing_folder", ("METEO does not exist", "/data/ancillary"), ("does not exist",)),
+    ("product_incomplete", ("FileNotFoundError", "No such file or directory"), ("/data/input/",)),
 ]
 
 
 def _humanize_error(text: str) -> str:
-    """Turn a raw traceback / message into one plain-language sentence for the user."""
-    for needles, message in _ERROR_HINTS:
-        if any(n in text for n in needles):
-            return message
-    last = text.strip().splitlines()[-1] if text.strip() else "unknown error"
-    return f"Processing failed: {last}"
+    """Turn a raw traceback / message into what happened and what to do."""
+    lines = text.strip().splitlines()
+    detail = lines[-1].strip()[:300] if lines else i18n.t("err.job.unknown_detail")
+    for key, needles, context in _ERROR_HINTS:
+        if not any(n in text for n in needles):
+            continue
+        if context and not any(c in text for c in context):
+            continue
+        return i18n.t(f"err.job.{key}", detail=detail)
+    return i18n.t("err.job.unknown", detail=detail)
+
+
+def _explained(exc: Exception) -> Exception:
+    """Mark an exception whose message is already written for the user."""
+    exc.explained = True
+    return exc
+
+
+def _friendly_error(exc: BaseException, tb: str) -> str:
+    if getattr(exc, "explained", False) and exc.args:
+        return str(exc.args[0])
+    return _humanize_error(tb)
+
+
+def _missing_mask_var(name: str, var: str, available) -> Exception:
+    names = ", ".join(str(v) for v in list(available)[:12]) or "-"
+    return _explained(KeyError(i18n.t("err.mask.no_var", name=name, var=var, available=names)))
 
 
 def _v5_level1_input(cfg: dict, chunks=None):
@@ -1908,11 +1803,7 @@ def _start_ram_watchdog(max_ram_gb, result_path: str, run_id: str):
             pss_kb = _process_group_pss_kb(pgid)
             if pss_kb is not None and pss_kb > limit_kb:
                 used_gb = pss_kb / (1024 * 1024)
-                msg = (
-                    f"Job stopped because physical RAM usage ({used_gb:.2f} GB) exceeded "
-                    f"the configured limit ({limit_gb:.1f} GB). Lower 'multiprocessing' or raise "
-                    f"Max RAM in Settings."
-                )
+                msg = i18n.t("err.job.ram_limit", used=f"{used_gb:.2f}", limit=f"{limit_gb:.1f}")
                 print(f"[polymer_job] ERROR: {msg}", flush=True)
                 _write_result(result_path, run_id, 1, None, msg)
                 try:
@@ -1995,10 +1886,10 @@ def run(args) -> int:
                 var_name=str(cfg.get("external_mask_var") or "").strip(),
                 invert=bool(cfg.get("invert_external_mask", False)),
             )
-    except Exception:
+    except Exception as exc:
         tb = traceback.format_exc()
         traceback.print_exc()
-        friendly = _humanize_error(tb)
+        friendly = _friendly_error(exc, tb)
         print(f"[polymer_job] ERROR: {friendly}", flush=True)
         _write_result(args.result, args.run_id, 1, None, friendly)
         return 1
@@ -2065,10 +1956,10 @@ def run(args) -> int:
                     _pop_non_solver_kwargs(pk)
                     result = run_atm_corr(target_l1, l2, **pk)
                     out = str(getattr(result, "filename", None) or cfg.get("output_dir"))
-    except Exception:
+    except Exception as exc:
         tb = traceback.format_exc()
         traceback.print_exc()  # full detail stays in the job log
-        friendly = _humanize_error(tb)
+        friendly = _friendly_error(exc, tb)
         print(f"[polymer_job] ERROR: {friendly}", flush=True)
         _write_result(args.result, args.run_id, 1, None, friendly)
         return 1
@@ -2082,6 +1973,7 @@ def run(args) -> int:
 
 
 if __name__ == "__main__":
+    i18n.set_lang(i18n.load_saved_lang())
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--run-id", default="", dest="run_id")
@@ -2091,8 +1983,8 @@ if __name__ == "__main__":
         sys.exit(run(_a))
     except SystemExit:
         raise
-    except Exception:
+    except Exception as exc:
         tb = traceback.format_exc()
         traceback.print_exc()
-        _write_result(_a.result, _a.run_id, 1, None, _humanize_error(tb))
+        _write_result(_a.result, _a.run_id, 1, None, _friendly_error(exc, tb))
         sys.exit(1)

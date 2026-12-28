@@ -25,6 +25,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import i18n
+
 _DEFAULT_CONFIG_DIR = Path(os.environ.get("HOME", "/data/config"))
 _DEFAULT_SECRET_KEY_PATH = Path("/etc/polymer-secrets/cred.key")
 _FALLBACK_KEY_WARNED = False
@@ -498,26 +500,26 @@ def test_earthdata(
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {tok}"})
         try:
             with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
-                return ("ok", "") if resp.status == 200 else ("bad", f"HTTP {resp.status}")
+                return ("ok", "") if resp.status == 200 else ("bad", i18n.t("err.cred.server", code=resp.status))
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
-                return ("bad", "invalid or expired API token")
-            return ("skip", f"HTTP {e.code}")
+                return ("bad", i18n.t("err.cred.token"))
+            return ("skip", i18n.t("err.cred.server", code=e.code))
         except Exception as e:  # network/DNS/timeout
-            return ("skip", str(e))
+            return ("skip", i18n.t("err.cred.network", detail=e))
 
     mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
     mgr.add_password(None, "https://urs.earthdata.nasa.gov/", login, password)
     opener = urllib.request.build_opener(urllib.request.HTTPBasicAuthHandler(mgr))
     try:
         with opener.open(url, timeout=_TIMEOUT) as resp:
-            return ("ok", "") if resp.status == 200 else ("bad", f"HTTP {resp.status}")
+            return ("ok", "") if resp.status == 200 else ("bad", i18n.t("err.cred.server", code=resp.status))
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
-            return ("bad", "wrong username or password")
-        return ("skip", f"HTTP {e.code}")
+            return ("bad", i18n.t("err.cred.password"))
+        return ("skip", i18n.t("err.cred.server", code=e.code))
     except Exception as e:  # network/DNS/timeout
-        return ("skip", str(e))
+        return ("skip", i18n.t("err.cred.network", detail=e))
 
 
 def test_cds(key: str, url: str = CDS_URL) -> tuple[str, str]:
@@ -526,13 +528,13 @@ def test_cds(key: str, url: str = CDS_URL) -> tuple[str, str]:
     req = urllib.request.Request(endpoint, headers={"PRIVATE-TOKEN": key})
     try:
         with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
-            return ("ok", "") if resp.status == 200 else ("bad", f"HTTP {resp.status}")
+            return ("ok", "") if resp.status == 200 else ("bad", i18n.t("err.cred.server", code=resp.status))
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
-            return ("bad", "invalid API key")
-        return ("skip", f"HTTP {e.code}")
+            return ("bad", i18n.t("err.cred.cds_key"))
+        return ("skip", i18n.t("err.cred.server", code=e.code))
     except Exception as e:
-        return ("skip", str(e))
+        return ("skip", i18n.t("err.cred.network", detail=e))
 
 
 # ------------------------------------------------------------------------- status

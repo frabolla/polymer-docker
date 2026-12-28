@@ -16,6 +16,8 @@ import zipfile
 from pathlib import Path
 from typing import BinaryIO
 
+import i18n
+
 INPUT_DIR = Path("/data/input")
 
 # Extensions accepted directly (no unzip).
@@ -46,14 +48,13 @@ def _safe_extract(zf: zipfile.ZipFile, dest: Path, members: list[zipfile.ZipInfo
     for m in members:
         target = (dest / m.filename).resolve()
         if target != dest and not target.is_relative_to(dest):
-            raise ValueError(f"unsafe path in zip: {m.filename}")
+            raise ValueError(i18n.t("err.up.unsafe_zip", name=m.filename))
     # Refuse archives that would not fit (also stops "zip bombs" filling the disk).
     need = sum(m.file_size for m in members)
     free = shutil.disk_usage(str(dest if dest.exists() else dest.parent)).free
     if need + _SPACE_MARGIN > free:
         raise ValueError(
-            f"not enough free space: needs {need / 1e6:.0f} MB, "
-            f"{free / 1e6:.0f} MB available"
+            i18n.t("err.up.no_space", need=f"{need / 1e6:.0f}", free=f"{free / 1e6:.0f}")
         )
     zf.extractall(dest, members=members)
 
@@ -71,9 +72,7 @@ def _copy_stream_to_path(stream: BinaryIO, target: Path) -> None:
                     break
                 written += len(chunk)
                 if written + _SPACE_MARGIN > free:
-                    raise ValueError(
-                        f"not enough free space ({free / 1e6:.0f} MB available)"
-                    )
+                    raise ValueError(i18n.t("err.up.no_space_stream", free=f"{free / 1e6:.0f}"))
                 out.write(chunk)
         tmp.replace(target)
     except Exception:
@@ -87,7 +86,7 @@ def _extract_zip_file(tmp_zip: Path, orig_name: str) -> str:
         with zipfile.ZipFile(tmp_zip) as zf:
             members = _members(zf)
             if not members:
-                raise ValueError("the archive is empty")
+                raise ValueError(i18n.t("err.up.empty_zip"))
             tops = {Path(m.filename).parts[0] for m in members}
             if len(tops) == 1:
                 _safe_extract(zf, INPUT_DIR, members)
@@ -96,8 +95,10 @@ def _extract_zip_file(tmp_zip: Path, orig_name: str) -> str:
             out.mkdir(exist_ok=True)
             _safe_extract(zf, out, members)
             return f"extracted: {stem}/"
+    except zipfile.BadZipFile:
+        return i18n.t("err.up.extract", name=orig_name, detail=i18n.t("err.up.bad_zip"))
     except Exception as exc:
-        return f"failed to extract {orig_name}: {exc}"
+        return i18n.t("err.up.extract", name=orig_name, detail=exc)
     finally:
         tmp_zip.unlink(missing_ok=True)
 
@@ -111,9 +112,9 @@ def save_upload_stream(filename: str, stream: BinaryIO) -> str:
     INPUT_DIR.mkdir(parents=True, exist_ok=True)
     name = _clean_filename(filename)
     if not name or name in (".", ".."):
-        return "ignored: empty filename"
+        return i18n.t("err.up.empty_name")
     if name.startswith("."):
-        return f"ignored {name}: hidden files are not allowed"
+        return i18n.t("err.up.hidden", name=name)
     ext = Path(name).suffix.lower()
 
     if ext == ".zip":
@@ -122,7 +123,7 @@ def save_upload_stream(filename: str, stream: BinaryIO) -> str:
             _copy_stream_to_path(stream, tmp_zip)
         except Exception as exc:
             tmp_zip.unlink(missing_ok=True)
-            return f"failed to save {name}: {exc}"
+            return i18n.t("err.up.save", name=name, detail=exc)
         return _extract_zip_file(tmp_zip, name)
 
     if ext in SINGLE_FILE_EXT:
@@ -130,12 +131,9 @@ def save_upload_stream(filename: str, stream: BinaryIO) -> str:
             _copy_stream_to_path(stream, INPUT_DIR / name)
             return f"saved: {name}"
         except Exception as exc:
-            return f"failed to save {name}: {exc}"
+            return i18n.t("err.up.save", name=name, detail=exc)
 
-    return (
-        f"ignored {name}: use a .zip for folder products, or one of "
-        + ", ".join(sorted(SINGLE_FILE_EXT))
-    )
+    return i18n.t("err.up.type", name=name, types=", ".join(sorted(SINGLE_FILE_EXT)))
 
 
 def save_uploads(uploaded_files) -> list[str]:

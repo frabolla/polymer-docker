@@ -82,6 +82,10 @@ if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) {
         $ErrorActionPreference = "Continue"
         & git -C $Dest pull --ff-only
         $ErrorActionPreference = "Stop"
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "WARNING: the update failed; continuing with the installed version." -ForegroundColor Yellow
+            Write-Host "         What to do: check the internet connection. If git reports local changes, save or undo them, then run the installer again." -ForegroundColor Yellow
+        }
     }
 } else {
     if (Test-Path $Dest) {
@@ -95,17 +99,21 @@ if ((Test-Path $Dest) -and (Test-Path $ComposeCheck)) {
     if (Get-Command git -ErrorAction SilentlyContinue) {
         Write-Host "==> Cloning repository..."
         & git clone $RepoUrl $Dest
-        if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit code $LASTEXITCODE)." }
+        if ($LASTEXITCODE -ne 0) { throw "git clone failed (exit code $LASTEXITCODE). Check the internet connection (and any proxy, VPN or firewall), then run the installer again." }
     } else {
         Write-Host "==> Downloading repository archive..."
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $TmpZip = Join-Path $env:TEMP "polymer-docker-master.zip"
         $TmpDir = Join-Path $env:TEMP ("polymer-extract-" + [Guid]::NewGuid().ToString("N"))
-        Invoke-WebRequest -UseBasicParsing -Uri $ZipUrl -OutFile $TmpZip
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $ZipUrl -OutFile $TmpZip
+        } catch {
+            throw "The download from GitHub failed: $($_.Exception.Message) Check the internet connection (and any proxy, VPN or firewall), then run the installer again."
+        }
         New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
         Expand-Archive -Path $TmpZip -DestinationPath $TmpDir -Force
         $Extracted = Get-ChildItem -Path $TmpDir -Directory | Select-Object -First 1
-        if (-not $Extracted) { throw "Extracted folder not found." }
+        if (-not $Extracted) { throw "The downloaded archive is incomplete (Polymer folder not found). Check the internet connection and the free disk space, then run the installer again." }
         $Parent = Split-Path -Parent $Dest
         if ($Parent -and -not (Test-Path $Parent)) { New-Item -ItemType Directory -Path $Parent -Force | Out-Null }
         Move-Item -Path $Extracted.FullName -Destination $Dest -Force
@@ -124,6 +132,6 @@ if (-not (Test-Path $PsExe)) {
     $PwshCmd = Get-Command pwsh.exe -ErrorAction SilentlyContinue
     if ($PwshCmd) { $PsExe = $PwshCmd.Source }
 }
-if (-not (Test-Path $PsExe)) { throw "PowerShell executable not found." }
+if (-not (Test-Path $PsExe)) { throw "PowerShell executable not found. Polymer is installed in $Dest : open that folder and double-click start-polymer.bat." }
 & $PsExe -NoProfile -ExecutionPolicy Bypass -File $TuiScript start
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
