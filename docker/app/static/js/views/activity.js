@@ -91,7 +91,11 @@ export function renderJobDyn(job) {
     ? t(job.eta_estimated ? "run.eta_task_est" : "run.eta_task", { t: fmtDuration(job.eta_s) })
     : t("batch.eta_calculating");
   return `
-      <div class="job-phase">${esc(phaseLabel(job.phase || "reading"))}</div>
+      <div class="job-phase">${esc(job.meteo_state
+    ? t(`run.meteo_${job.meteo_state}`, { t: fmtDuration(job.meteo_wait_s || 0) })
+    : phaseLabel(job.phase || "reading"))}</div>
+      ${job.meteo_state ? `<p class="muted small">${esc(t("run.meteo_help", { t: fmtDuration(job.meteo_limit_s) }))}
+        <a href="https://cds.climate.copernicus.eu/requests?tab=all" target="_blank" rel="noopener noreferrer">${esc(t("run.meteo_requests_link"))}</a></p>` : ""}
       <div class="job-bar">${progressBar(pct, !hasPct)}${hasPct ? `<span class="small strong">${Math.round(pct)}%</span>` : ""}</div>
       <div class="job-meta">
         <span>${esc(t("run.batch_pos", { i: job.index || 1, n: job.total_in_batch || 1, q: ((state.jobs && state.jobs.queue) || []).length }))}</span>

@@ -95,6 +95,41 @@ def kill_group(pid: int, *markers: bytes, grace_s: float = 2.0) -> None:
             return
 
 
+def group_activity(pgid: int) -> tuple[float, int] | None:
+    """
+    (CPU seconds, bytes moved) so far by the processes in `pgid`, finished
+    children included (Linux). The bytes are file reads and writes plus the pages
+    fetched from disk or swap: a job short of RAM computes little but moves a lot.
+    """
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return None
+    ticks = 0
+    moved = 0
+    seen = False
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:  # after ")": state ppid pgrp ... majflt cmajflt utime stime cutime cstime at 9..14
+            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            if int(fields[2]) != pgid:
+                continue
+            ticks += sum(int(v) for v in fields[11:15])
+            moved += (int(fields[9]) + int(fields[10])) * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, IndexError, ValueError):
+            continue
+        seen = True
+        try:
+            for ln in (entry / "io").read_text().splitlines():
+                key, _, value = ln.partition(":")
+                if key in ("rchar", "wchar"):
+                    moved += int(value)
+        except (OSError, ValueError):
+            pass  # not readable: judged from the rest
+    return (ticks / os.sysconf("SC_CLK_TCK"), moved) if seen else None
+
+
 def group_pss_kb(pgid: int) -> int | None:
     """Best-effort total Proportional Set Size (kB) of the processes in `pgid` (Linux)."""
     proc = Path("/proc")

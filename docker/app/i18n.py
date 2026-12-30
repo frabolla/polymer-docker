@@ -152,6 +152,22 @@ _STRINGS: dict[str, dict[str, str]] = {
     "run.phase_reading": {
         "en": "Reading the input image…", "it": "Lettura dell'immagine di input…",
     },
+    "run.meteo_queued": {
+        "en": "Waiting in the Copernicus queue for {t}. The computation has not started yet.",
+        "it": "In coda sul servizio Copernicus da {t}. Il calcolo non è ancora iniziato.",
+    },
+    "run.meteo_preparing": {
+        "en": "Copernicus is preparing the meteo data ({t} since the request).",
+        "it": "Copernicus sta preparando i dati meteo (richiesta inviata da {t}).",
+    },
+    "run.meteo_help": {
+        "en": "The queue can last from a few seconds to some hours. The task stops with an error after {t} without data.",
+        "it": "La coda può durare da pochi secondi ad alcune ore. Il task si ferma con un errore dopo {t} senza dati.",
+    },
+    "run.meteo_requests_link": {
+        "en": "See your requests on Copernicus",
+        "it": "Vedi le tue richieste su Copernicus",
+    },
     "run.phase_meteo": {
         "en": "Downloading meteorological data (ozone / wind / pressure)…",
         "it": "Scaricamento dati meteo (ozono / vento / pressione)…",

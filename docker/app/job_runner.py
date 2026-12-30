@@ -64,6 +64,29 @@ _TOTAL_RE = re.compile(r"BLOCKS_TOTAL (\d+)")
 _RUN_ID_RE = re.compile(r"^[a-fA-F0-9_-]{4,64}$")
 STALE_ANCILLARY_LOCK_S = 600
 
+# A job is stopped as blocked after this long without any sign of activity.
+STALL_LIMIT_S = 15 * 60
+METEO_LIMIT_S = 30 * 60  # the meteo server does not answer
+# Copernicus has accepted the request: its queue can legitimately take hours, and
+# stopping the job means asking again.
+METEO_QUEUE_LIMIT_S = 2 * 3600
+# Activity is judged over windows of this length: CPU use above this share of one
+# core, or this many bytes per second read, written or swapped. Both are above what
+# the RAM watchdog and the progress bar of a blocked job use on their own.
+STALL_WINDOW_S = 60
+STALL_CPU_SHARE = 0.2
+STALL_BYTES_PER_S = 16 * 1024
+_clock = time.monotonic
+
+# The dask progress bar is redrawn with a new elapsed time even when nothing moves
+# (its "\r" is read as "\n" from the log).
+_DASK_BAR_RE = re.compile(r"\n?\[[# ]*\]\s*\|\s*\d{1,3}% Completed[^\n\[]*")
+
+# Messages of the Copernicus client: "<time> INFO Request ID is ..." and
+# "... status has been updated to accepted|running|successful".
+_CDS_REQUEST_RE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ INFO Request ID is", re.M)
+_CDS_STATUS_RE = re.compile(r"status has been updated to (\w+)")
+
 
 def configure(output_dir) -> None:
     """Repoint all paths at `output_dir` (used by the test suite)."""
@@ -687,12 +710,90 @@ def _requeue_solo(cur: dict, running: list[dict], q: list[dict]) -> None:
     q.insert(0, {**item, "cfg": cur.get("orig_cfg", cur["cfg"]), "solo": True})
 
 
+def _phase_of(log_path: str) -> str:
+    done, _total, phase = _progress(log_path)
+    if not done and _write_stage_pct(log_path) is not None:
+        return "processing"  # the meteo download lines above are history by now
+    return phase
+
+
+def _log_mark(log_path: str) -> list:
+    """Changes when the log has new messages or a new percentage, not a redrawn bar."""
+    try:
+        text = Path(log_path).read_text(errors="replace")
+    except OSError:
+        return [0, None]
+    return [len(_DASK_BAR_RE.sub("", text)), _write_stage_pct(log_path)]
+
+
+def _stall_limit(phase: str, log_path: str) -> tuple[int, str]:
+    """(seconds without activity allowed in `phase`, key of the error shown after them)."""
+    if phase != "meteo":
+        return STALL_LIMIT_S, "err.job.stalled"
+    if _meteo_wait(log_path)[0]:
+        return METEO_QUEUE_LIMIT_S, "err.job.meteo_queue_stalled"
+    return METEO_LIMIT_S, "err.job.meteo_stalled"
+
+
+def _stall_error(cur: dict) -> str | None:
+    """
+    The error to stop `cur` with when it is blocked, or None while it shows activity.
+
+    Keeps its bookkeeping in cur["activity"]. While waiting for the meteo server,
+    status and retry messages in the log are not progress.
+    """
+    now = _clock()
+    mark = cur.get("activity")
+    if not isinstance(mark, dict) or "idle_s" not in mark or now < mark["ts"]:
+        mark = None
+    if mark and now - mark["ts"] < STALL_WINDOW_S:
+        return None
+    used = procgroup.group_activity(int(cur["pid"]))
+    if used is None:
+        return None  # no /proc: nothing to judge from
+    cpu, moved = used
+    phase = _phase_of(cur["log"])
+    log = _log_mark(cur["log"])
+    idle_s = 0.0
+    if mark:
+        gap = now - mark["ts"]
+        busy = (
+            phase != mark["phase"]
+            or abs(cpu - mark["cpu"]) > STALL_CPU_SHARE * gap
+            or abs(moved - mark["moved"]) > STALL_BYTES_PER_S * gap
+            or (phase != "meteo" and log != mark["log"])
+        )
+        if not busy:
+            # A long gap (computer asleep, app restarted) counts as two windows at most.
+            idle_s = mark["idle_s"] + min(gap, 2 * STALL_WINDOW_S)
+    cur["activity"] = {"ts": now, "cpu": cpu, "moved": moved, "log": log, "phase": phase, "idle_s": idle_s}
+    limit, key = _stall_limit(phase, cur["log"])
+    if idle_s < limit:
+        return None
+    print(f"[job_runner] stopping blocked job {cur['run_id']} (phase: {phase})", flush=True)
+    return i18n.t(key, minutes=round(limit / 60), hours=round(limit / 3600))
+
+
+def _stop_stalled(cur: dict, msg: str) -> None:
+    _kill_process_group(int(cur["pid"]))
+    res = Path(cur["result"])
+    if _read_json(res, {}).get("rc") is not None:
+        return  # it had finished, with a result of its own, and hung on exit
+    try:
+        with open(cur["log"], "a") as fh:
+            fh.write(f"\n[polymer_job] ERROR: {msg}\n")
+    except OSError:
+        pass
+    _write_json(res, {"run_id": cur["run_id"], "rc": 1, "output": None, "error": msg})
+
+
 def poll() -> None:
     """Heartbeat: finalize finished jobs and start queued ones up to max_workers."""
     with _Lock():
         active = _read_active_unlocked()
         still_running: list[dict] = []
         finalized_any = False
+        marks_changed = False
 
         for cur in active:
             pid = int(cur["pid"])
@@ -707,7 +808,15 @@ def poll() -> None:
                 _finalize(cur)
                 finalized_any = True
             else:
-                still_running.append(cur)
+                mark = cur.get("activity")
+                blocked = _stall_error(cur)
+                marks_changed = marks_changed or cur.get("activity") != mark
+                if blocked:
+                    _stop_stalled(cur, blocked)
+                    _finalize(cur)
+                    finalized_any = True
+                else:
+                    still_running.append(cur)
 
         q = _read_queue_unlocked()
         requeued = _over_ram_budget(still_running)
@@ -717,7 +826,7 @@ def poll() -> None:
         try:
             changed = _fill_slots(still_running, q) or changed
         finally:
-            if changed or len(still_running) != len(active):
+            if changed or marks_changed or len(still_running) != len(active):
                 _write_json(ACTIVE, still_running)
                 _write_json(QUEUE, q)
         if finalized_any:
@@ -898,6 +1007,32 @@ def _write_stage_pct(log_path: str) -> float | None:
     return float(min(100, int(found[-1]))) if found else None
 
 
+def _meteo_wait(log_path: str) -> tuple[str | None, int | None]:
+    """
+    ("queued" | "preparing", seconds since the request) while the last Copernicus
+    request of the log is not ready, else (None, None).
+    """
+    try:
+        text = Path(log_path).read_text(errors="replace")
+    except OSError:
+        return None, None
+    request = None
+    for request in _CDS_REQUEST_RE.finditer(text):
+        pass
+    if request is None:
+        return None, None
+    statuses = _CDS_STATUS_RE.findall(text, request.end())
+    last = statuses[-1] if statuses else "accepted"
+    state_ = {"accepted": "queued", "running": "preparing"}.get(last)
+    if state_ is None:
+        return None, None
+    try:
+        sent = datetime.strptime(request.group(1), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return state_, None
+    return state_, max(0, round((datetime.now() - sent).total_seconds()))
+
+
 def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
     done, total, phase = _progress(cur["log"])
     mp = (cur["cfg"].get("polymer_kwargs") or {}).get("multiprocessing", 0)
@@ -930,8 +1065,13 @@ def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
         eta_estimated = True
         progress_pct = round(min(95.0, (elapsed / fallback_dur_s) * 100.0), 1)
 
+    meteo_state, meteo_wait_s = _meteo_wait(cur["log"]) if phase == "meteo" else (None, None)
+
     return {
         "run_id": cur["run_id"],
+        "meteo_state": meteo_state,
+        "meteo_wait_s": meteo_wait_s,
+        "meteo_limit_s": METEO_QUEUE_LIMIT_S,
         "input": cur["cfg"].get("input", ""),
         "input_name": Path(cur["cfg"].get("input", "")).name,
         "sensor": _sensor_of(cur["cfg"]),

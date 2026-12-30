@@ -346,6 +346,11 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
   2. NASA Earthdata or Copernicus ERA5 credentials (no built-in climatologies);
   3. `/data/ancillary/METEO` + `wget` (NASA) or `/data/ancillary/ERA5` + `cdsapi`
      (ERA5).
+- **Blocked jobs** (`_stall_error` in `job_runner.py`, run by the server's poll
+  loop): a job is stopped with an error after 15 min without CPU use, file or swap
+  traffic, or new log messages (the redrawn dask bar does not count); 30 min when
+  the meteo server does not answer; 2 h when Copernicus has accepted the request,
+  because its queue can take hours.
 - **PRISMA radiance cubes in v5**: `_use_low_ram_prisma_cubes()` replaces eoread
   2.0.1's `_lazy_dset` for the `*_Cube` datasets only (band-by-band blocks over a
   cube decompressed once), because eoread scales both whole cubes in float64

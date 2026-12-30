@@ -503,3 +503,116 @@ def test_v5_progress_comes_from_the_write_stage(tmp_path):
         fh.write("(i) 15:51:58 Writing:/data/output/x.nc\n\r[####      ] | 10% Completed | 1.0s\r[########  ] | 42% Completed | 2.0s")
     view = job_runner._format_active(cur)
     assert view["phase"] == "processing" and view["progress_pct"] == 42.0
+
+
+# ----------------------------------------------------------------- blocked jobs
+@pytest.fixture
+def watched(runner, monkeypatch):
+    """A running job with a fake clock and fake activity counters."""
+    fake = {"now": 1000.0, "cpu": 0.0, "moved": 0}
+    monkeypatch.setattr(job_runner, "_clock", lambda: fake["now"])
+    monkeypatch.setattr(job_runner.procgroup, "group_activity", lambda pgid: (fake["cpu"], fake["moved"]))
+    runner.enqueue([_cfg("A")])
+    log = Path(job_runner._read_active_unlocked()[0]["log"])
+
+    def run_for(minutes, cpu_share=0.0, new_log_lines=False, bytes_per_s=0, bar_pct=None, step_s=60):
+        for i in range(int(minutes * 60 / step_s)):
+            fake["now"] += step_s
+            fake["cpu"] += step_s * cpu_share
+            fake["moved"] += step_s * bytes_per_s
+            with log.open("a") as fh:
+                if new_log_lines:
+                    fh.write("WARNING retrying\n")
+                if bar_pct is not None:
+                    fh.write(f"\r[####      ] | {bar_pct(i)}% Completed | {i}.0s")
+            job_runner.poll()
+        return job_runner.state()["running"]
+
+    job_runner.poll()
+    return runner, log, run_for
+
+
+def test_a_job_with_no_activity_is_stopped_with_an_error(watched):
+    runner, log, run_for = watched
+    assert run_for(14)
+    assert not run_for(2)
+    row = runner.read_history()[0]
+    assert row["result"] == "error (1)" and "15" in row["error"]
+    assert row["error"] in log.read_text()
+
+
+def test_a_computing_or_logging_job_is_left_alone(watched):
+    _runner, _log, run_for = watched
+    assert run_for(60, cpu_share=0.5)
+    assert run_for(60, new_log_lines=True)
+    # Little CPU but much disk traffic: a computer short of RAM that is swapping.
+    assert run_for(60, cpu_share=0.02, bytes_per_s=200_000)
+
+
+def test_a_blocked_v5_computation_is_found_although_its_bar_is_redrawn(watched):
+    runner, log, run_for = watched
+    log.write_text("(i) 15:51:58 Writing:/data/output/x.nc\n")
+    assert run_for(60, bar_pct=lambda i: i)
+    # What a blocked job uses by itself (RAM check, bar) is not activity.
+    assert not run_for(17, bar_pct=lambda i: 60, cpu_share=0.05, bytes_per_s=2_000)
+    assert "15" in runner.read_history()[0]["error"]
+
+
+def test_a_computer_that_was_asleep_does_not_stop_the_job(watched):
+    _runner, _log, run_for = watched
+    assert run_for(8 * 60, step_s=8 * 3600)
+
+
+def test_a_job_that_hangs_after_its_own_error_keeps_it(watched):
+    runner, log, run_for = watched
+    result = Path(job_runner._read_active_unlocked()[0]["result"])
+    result.write_text(json.dumps({"rc": 1, "output": None, "error": "the real reason"}))
+    assert not run_for(17)
+    assert runner.read_history()[0]["error"] == "the real reason"
+    assert "ERROR" not in log.read_text()
+
+
+def test_meteo_wait_stops_after_its_own_limit_despite_log_lines(watched):
+    runner, log, run_for = watched
+    log.write_text("Downloading /data/ancillary/ERA5/x.nc...\n")
+    assert run_for(29, new_log_lines=True)
+    assert not run_for(3, new_log_lines=True)
+    assert "30" in runner.read_history()[0]["error"]
+
+
+def test_a_request_in_the_copernicus_queue_gets_more_time(watched):
+    runner, log, run_for = watched
+    log.write_text(
+        "Downloading /data/ancillary/ERA5/x.nc...\n2026-12-30 10:00:00,123 INFO Request ID is abc\n"
+        "2026-12-30 10:00:01,123 INFO status has been updated to accepted\n"
+    )
+    assert run_for(119)
+    assert not run_for(3)
+    assert "Copernicus" in runner.read_history()[0]["error"]
+
+
+def test_a_slow_meteo_download_is_left_alone(watched):
+    _runner, log, run_for = watched
+    log.write_text("Downloading /data/ancillary/METEO/x.nc...\n")
+    assert run_for(60, bytes_per_s=50_000)
+
+
+@pytest.mark.parametrize("statuses, expected", [
+    ([], "queued"),
+    (["accepted"], "queued"),
+    (["accepted", "running"], "preparing"),
+    (["accepted", "successful"], None),
+])
+def test_copernicus_queue_state_is_read_from_the_log(runner, statuses, expected):
+    runner.enqueue([_cfg("A")])
+    log = Path(job_runner._read_active_unlocked()[0]["log"])
+    sent = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 600))
+    log.write_text(
+        "Downloading /data/ancillary/ERA5/x.nc...\n"
+        f"{sent},123 INFO Request ID is abc\n"
+        + "".join(f"{sent},456 INFO status has been updated to {s}\n" for s in statuses)
+    )
+    view = runner.state()["active"][0]
+    assert view["phase"] == "meteo" and view["meteo_state"] == expected
+    if expected:
+        assert 590 <= view["meteo_wait_s"] <= 700

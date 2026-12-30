@@ -514,6 +514,32 @@ ERROR_STRINGS: dict[str, dict[str, str]] = {
         "L'accesso a NASA Earthdata è fallito o mancano le credenziali. Cosa fare: nella pagina Preparazione reinserisci "
         "nome utente e password Earthdata, usa 'Prova', poi rilancia.",
     ),
+    "err.job.meteo_stalled": _m(
+        "The meteo server sent no data for {minutes} minutes, so the task was stopped. What to do: check the internet "
+        "connection and try again later, or choose the other meteo source (NASA Earthdata or Copernicus ERA5) in the "
+        "Sensor & meteo step.",
+        "Il server dei dati meteo non ha inviato dati per {minutes} minuti, quindi il task è stato fermato. Cosa fare: "
+        "controlla la connessione a internet e riprova più tardi, oppure scegli l'altra fonte meteo (NASA Earthdata o "
+        "Copernicus ERA5) nel passo Sensore e meteo.",
+    ),
+    "err.job.meteo_queue_stalled": _m(
+        "Copernicus accepted the request but did not deliver the meteo data within {hours} hours, so the task was "
+        "stopped. The service is probably very busy. What to do: open your requests page on the Copernicus site and run "
+        "the task again when the request is complete (do not start it many times in a row: every run adds a request to "
+        "the queue), or choose NASA Earthdata as meteo source in the Sensor & meteo step.",
+        "Copernicus ha accettato la richiesta ma non ha consegnato i dati meteo entro {hours} ore, quindi il task è stato "
+        "fermato. Probabilmente il servizio è molto occupato. Cosa fare: apri la pagina delle tue richieste sul sito "
+        "Copernicus e rilancia il task quando la richiesta risulta completata (non avviarlo molte volte di seguito: ogni "
+        "avvio aggiunge una richiesta alla coda), oppure scegli NASA Earthdata come fonte meteo nel passo Sensore e meteo.",
+    ),
+    "err.job.stalled": _m(
+        "The task did nothing for {minutes} minutes (no computation, no file activity and no new messages), so it was stopped. What to do: "
+        "close other programs to free memory and run again, with fewer CPU cores or a smaller crop. If it happens again, "
+        "copy the task log from the Activity page and send it to whoever supports you.",
+        "Il task non ha fatto nulla per {minutes} minuti (nessun calcolo, nessuna lettura o scrittura di file e nessun nuovo messaggio), quindi è stato "
+        "fermato. Cosa fare: chiudi altri programmi per liberare memoria e rilancia, con meno core CPU o un ritaglio "
+        "più piccolo. Se succede ancora, copia il log del task dalla pagina Attività e mandalo a chi ti assiste.",
+    ),
     "err.job.era5_folder": _m(
         "The ERA5 data folder is missing inside the container. What to do: restart Polymer with the launcher; "
         "if it happens again, rebuild the image (docker compose build).",
