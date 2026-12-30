@@ -283,25 +283,36 @@ def test_export_envi_lossless_and_header(tmp_path):
     hdr = hdr_p.read_text(encoding="utf-8")
     assert f"samples = {w}" in hdr
     assert f"lines   = {h}" in hdr
-    assert "bands   = 5" in hdr
+    assert "bands   = 2" in hdr
     assert "interleave = bsq" in hdr
     assert "data type = 4" in hdr
     assert "map info = {Geographic Lat/Lon" in hdr
     assert "coordinate system string = {GEOGCS[" in hdr
     assert "wavelength units = Nanometers" in hdr
-    assert "443, 560, 0, 0, 0" in hdr
-    assert "1, 1, 0, 0, 0" in hdr
+    # Only bands with a wavelength: ENVI Classic reverses the axis otherwise.
+    assert "wavelength = {\n  443, 560\n}" in hdr
+    assert "bbl = {\n  1, 1\n}" in hdr
+    assert "bands without wavelength in scene_extra.envi" in hdr
+
+    extra_bin = tmp_path / "scene_extra.envi"
+    extra_hdr = tmp_path / "scene_extra.hdr"
+    extra = extra_hdr.read_text(encoding="utf-8")
+    assert "bands   = 3" in extra and "wavelength" not in extra.replace("without wavelength", "")
+    assert "band names = {\n  logchl, latitude, longitude\n}" in extra
+    assert "map info = {Geographic Lat/Lon" in extra
+    assert quicklook.envi_extra_files(hdr_p) == [extra_bin, extra_hdr]
+    assert quicklook.envi_extra_files(extra_hdr) == []
+    assert quicklook.envi_is_current(hdr_p) and quicklook.envi_is_current(extra_hdr)
 
     aux_p = tmp_path / "scene.envi.aux.xml"
     assert aux_p.is_file()
     assert 'GCPList Projection="EPSG:4326"' in aux_p.read_text(encoding="utf-8")
 
-    cube = np.fromfile(bin_p, dtype="<f4").reshape((5, h, w))
-    np.testing.assert_allclose(cube[0], rw443, equal_nan=True)
-    np.testing.assert_allclose(cube[1], rw560, equal_nan=True)
-    np.testing.assert_allclose(cube[2], logchl, equal_nan=True)
-    np.testing.assert_allclose(cube[3], lat, equal_nan=True)
-    np.testing.assert_allclose(cube[4], lon, equal_nan=True)
+    cube = np.fromfile(bin_p, dtype="<f4").reshape((2, h, w))
+    np.testing.assert_array_equal(cube[0], rw443)
+    np.testing.assert_array_equal(cube[1], rw560)
+    rest = np.fromfile(extra_bin, dtype="<f4").reshape((3, h, w))
+    np.testing.assert_array_equal(rest, np.stack([logchl, lat, lon]))
 
 
 def _assert_north_up_copy(bin_p, hdr_p, names, source, complete=True):
@@ -310,7 +321,11 @@ def _assert_north_up_copy(bin_p, hdr_p, names, source, complete=True):
     assert "map info = {Geographic Lat/Lon" in hdr and "geo points" not in hdr
     assert not hdr_p.with_name(bin_p.name + ".aux.xml").exists()
     size = {k: int(hdr.split(f"{k} ")[1].split("= ")[1].split("\n")[0]) for k in ("samples", "lines")}
-    cube = np.fromfile(bin_p, dtype="<f4").reshape((len(names), size["lines"], size["samples"]))
+    # The bands without wavelength are in a second cube, listed after the others in `names`.
+    files = [bin_p, *quicklook.envi_extra_files(hdr_p)[:1]]
+    cube = np.concatenate([np.fromfile(f, dtype="<f4") for f in files]).reshape(
+        (len(names), size["lines"], size["samples"])
+    )
     lat_up, lon_up = cube[names.index("latitude")], cube[names.index("longitude")]
     valid = np.isfinite(lat_up)
     # North at the top, West on the left.
@@ -394,6 +409,15 @@ def test_envi_in_sensor_geometry_is_not_current(tmp_path):
     hdr.write_text("ENVI\ngeo points = {\n  1.0, 1.0, 45.0, 10.0\n}\n", encoding="utf-8")
     assert not quicklook.envi_is_current(hdr)
     assert not quicklook.envi_is_current(tmp_path / "missing.hdr")
+    # One cube ending with bands without wavelength: the axis comes out reversed.
+    hdr.write_text("ENVI\nwavelength = {\n  443, 0\n}\nbbl = {\n  1, 0\n}\n", encoding="utf-8")
+    assert not quicklook.envi_is_current(hdr)
+    # The second cube named in the header has to be there.
+    hdr.write_text("ENVI\ndescription = {bands without wavelength in old_extra.envi}\n", encoding="utf-8")
+    assert not quicklook.envi_is_current(hdr)
+    (tmp_path / "old_extra.envi").write_bytes(b"x")
+    (tmp_path / "old_extra.hdr").write_text("ENVI\n", encoding="utf-8")
+    assert quicklook.envi_is_current(hdr)
 
 
 # PRISMA VNIR nominal wavelengths written by Polymer v5 as `bands` labels
@@ -479,7 +503,10 @@ def test_prisma_v5_envi_export_keeps_every_band(tmp_path):
     assert "cwav" not in names
 
     hdr = hdr_p.read_text(encoding="utf-8")
-    assert f"bands   = {len(names)}" in hdr
+    extra = quicklook.envi_extra_files(hdr_p)[1].read_text(encoding="utf-8")
+    assert f"bands   = {len(rw_names)}" in hdr
+    assert f"bands   = {len(names) - len(rw_names)}" in extra and names[: len(rw_names)] == rw_names
+    assert "0" not in [v.strip() for v in hdr.split("bbl = {")[1].split("}")[0].split(",")]
     # ENVI wavelengths come from the actual central wavelengths (cwav).
     assert "406.37" in hdr and "977.37" in hdr
 

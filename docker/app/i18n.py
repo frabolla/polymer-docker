@@ -584,8 +584,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Esporta anche file ENVI (.envi + .hdr)",
     },
     "process.export_envi_help": {
-        "en": "Writes an ENVI BSQ float32 cube (.envi + .hdr with band names and wavelengths) next to the Polymer output, North at the top. Pixels are moved onto a geographic grid: values are copied, not changed, and some appear more than once. The Polymer output file is not touched.",
-        "it": "Scrive un cubo ENVI BSQ float32 (.envi + .hdr con nomi banda e lunghezze d'onda) accanto all'output Polymer, con il nord in alto. I pixel vengono disposti su una griglia geografica: i valori sono copiati, non modificati, e alcuni compaiono più di una volta. Il file di output di Polymer resta com'è.",
+        "en": "Writes an ENVI BSQ float32 cube (.envi + .hdr with band names and wavelengths) next to the Polymer output, North at the top. Pixels are moved onto a geographic grid: values are copied, not changed, and some appear more than once. Latitude, longitude, flags and the other bands without a wavelength go in a second pair of files (_extra.envi + _extra.hdr). The Polymer output file is not touched.",
+        "it": "Scrive un cubo ENVI BSQ float32 (.envi + .hdr con nomi banda e lunghezze d'onda) accanto all'output Polymer, con il nord in alto. I pixel vengono disposti su una griglia geografica: i valori sono copiati, non modificati, e alcuni compaiono più di una volta. Latitudine, longitudine, flag e le altre bande senza lunghezza d'onda vanno in una seconda coppia di file (_extra.envi + _extra.hdr). Il file di output di Polymer resta com'è.",
     },
     "process.postprocess_olci": {
         "en": "Run OLCI post-processing (STREAK + CLOUD_EDGE flags)",

@@ -264,7 +264,8 @@ def _output_files() -> list[dict]:
                     ):
                         envi_name = envi_p.name
                         envi_hdr_name = hdr_p.name
-                        envi_mb = round((est.st_size + hst.st_size) / 1e6, 2)
+                        extra = sum(f.stat().st_size for f in quicklook.envi_extra_files(hdr_p))
+                        envi_mb = round((est.st_size + hst.st_size + extra) / 1e6, 2)
             except OSError:
                 pass
             out.append(
@@ -1698,9 +1699,12 @@ async def output_envi(filename: str):
             and _safe_companion(comp_hdr)
             and comp_bin.stat().st_mtime >= target.stat().st_mtime
             and quicklook.envi_is_current(comp_hdr)
+            and all(_safe_companion(p) for p in quicklook.envi_extra_files(comp_hdr))
         ):
             use_companion = True
-            companion_bytes = comp_bin.stat().st_size
+            companion_bytes = comp_bin.stat().st_size + sum(
+                p.stat().st_size for p in quicklook.envi_extra_files(comp_hdr)
+            )
     except OSError:
         use_companion = False
     if use_companion:  # only the zip is written
@@ -1725,6 +1729,8 @@ async def output_envi(filename: str):
             with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
                 zf.write(bin_path, arcname=bin_path.name)
                 zf.write(hdr_path, arcname=hdr_path.name)
+                for extra in quicklook.envi_extra_files(hdr_path):
+                    zf.write(extra, arcname=extra.name)
                 if _safe_companion(aux_path) or (not use_companion and aux_path.is_file()):
                     zf.write(aux_path, arcname=aux_path.name)
 

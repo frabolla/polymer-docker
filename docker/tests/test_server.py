@@ -749,6 +749,21 @@ def test_default_format_netcdf4_and_envi_outputs(client, monkeypatch):
     assert dl_hdr.status_code == 200
     assert dl_hdr.content == b"ENVI\n"
 
+    # The second cube, when the header names it, goes in the same archive.
+    extra_bin = server.OUTPUT_DIR / "scene.polymer_extra.envi"
+    extra_hdr = server.OUTPUT_DIR / "scene.polymer_extra.hdr"
+    extra_bin.write_bytes(b"X" * 20000)
+    extra_hdr.write_text("ENVI\n", encoding="utf-8")
+    envi_hdr.write_text("ENVI\ndescription = {in scene.polymer_extra.envi}\n", encoding="utf-8")
+    listed = client.get("/api/outputs").json()["files"]
+    assert len(listed) == 1 and listed[0]["envi_size_mb"] >= 0.02
+    with zipfile.ZipFile(io.BytesIO(client.get("/api/outputs/scene.polymer.nc/envi").content)) as zf:
+        assert {"scene.polymer_extra.envi", "scene.polymer_extra.hdr"} <= set(zf.namelist())
+    extra_bin.unlink()
+    assert client.get("/api/outputs").json()["files"][0]["envi_file"] == ""
+    extra_hdr.unlink()
+    envi_hdr.write_text("ENVI\n", encoding="utf-8")
+
     zip_resp = client.get("/api/outputs/scene.polymer.nc/envi")
     assert zip_resp.status_code == 200
     assert zip_resp.headers["content-type"] == "application/zip"

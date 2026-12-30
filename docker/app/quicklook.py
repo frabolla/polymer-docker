@@ -1251,12 +1251,37 @@ def _is_regular_latlon_grid(
     return (float(lon_n[0, 0]) - 0.5 * dx, float(lat[0, 0]) + 0.5 * dy, dx, dy)
 
 
-def envi_is_current(hdr_path: Path) -> bool:
-    """False for an ENVI file exported in sensor geometry by an earlier version."""
+def envi_extra_path(envi_path: Path) -> Path:
+    """Second cube of an ENVI export: the bands that have no wavelength."""
+    p = Path(envi_path)
+    return p.with_name(f"{p.stem}_extra.envi")
+
+
+def envi_extra_files(hdr_path: Path) -> list[Path]:
+    """The second cube (.envi and .hdr) named in this header; empty if none."""
+    hdr_path = Path(hdr_path)
+    extra = envi_extra_path(hdr_path.with_suffix(".envi"))
     try:
-        return "geo points" not in Path(hdr_path).read_text(encoding="utf-8", errors="replace")
+        text = hdr_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [extra, extra.with_suffix(".hdr")] if extra.name in text else []
+
+
+def envi_is_current(hdr_path: Path) -> bool:
+    """False for an ENVI export that has to be made again: written by an earlier
+    version (sensor geometry, or bands without wavelength in the main cube), or
+    with its second cube missing."""
+    try:
+        text = Path(hdr_path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
+    if "geo points" in text:
+        return False
+    bbl = re.search(r"\bbbl = \{(.*?)\}", text, re.S)
+    if bbl and "0" in [v.strip() for v in bbl.group(1).split(",")]:
+        return False
+    return all(p.is_file() for p in envi_extra_files(hdr_path))
 
 
 def _write_gdal_pam_aux_xml(aux_path: Path, lat: np.ndarray, lon: np.ndarray) -> bool:
@@ -1307,10 +1332,14 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
     at the top.
 
     A swath product is placed on a regular EPSG:4326 grid, fine enough to keep the
-    sensor pixels, by nearest neighbour: values are copied, never interpolated. Some Polymer pixels are repeated, the area
-    outside the scene is NaN, and `latitude`/`longitude` keep the position of the
-    copied pixel. A product already on a North-up regular grid, or without
+    sensor pixels, by nearest neighbour: values are copied, never interpolated.
+    Some Polymer pixels are repeated, the area outside the scene is NaN, and
+    `latitude`/`longitude` keep the position of the copied pixel. A product already on a North-up regular grid, or without
     geolocation, is written as it is.
+
+    ENVI Classic draws the spectral axis backwards when the last bands have no
+    wavelength: if there are both kinds, `out_envi` holds the bands with a
+    wavelength and `envi_extra_path(out_envi)` all the others, on the same grid.
 
     All bands are float32, as in the Polymer output: a latitude/longitude value
     stored this way is precise to about 1-2 m.
@@ -1336,13 +1365,18 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
         out_aux = Path(f"{out_bin}.aux.xml")
         out_bin.parent.mkdir(parents=True, exist_ok=True)
         token = uuid.uuid4().hex[:8]
-        tmp_bin = out_bin.with_name(f".{out_bin.name}.{token}.tmp")
-        tmp_hdr = out_hdr.with_name(f".{out_hdr.name}.{token}.tmp")
         tmp_aux = out_bin.with_name(f".{out_bin.name}.{token}.aux.xml.tmp")
 
+        described = [(bname, da, *_envi_band_wavelength(bname, ds)) for bname, da in bands]
+        spectral = [band for band in described if band[3]]
+        others = [band for band in described if not band[3]]
+        extra_bin = envi_extra_path(out_bin) if spectral and others else None
+        cubes = [(out_bin, spectral), (extra_bin, others)] if extra_bin else [(out_bin, described)]
+
+        def _tmp(path: Path) -> Path:
+            return path.with_name(f".{path.name}.{token}.tmp")
+
         names: list[str] = []
-        wavelengths: list[str] = []
-        bbl: list[str] = []
         try:
             reg = None
             steps = None
@@ -1364,69 +1398,79 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
                 h_out, w_out = index.shape
                 reg = (lon_ul, lat_ul, dx, -dy_neg)
 
-            with open(tmp_bin, "wb") as fh:
-                for bname, da in bands:
-                    arr = np.asarray(da.values, dtype="<f4")
-                    if arr.shape != (h_src, w_src):
-                        raise RuntimeError(f"Band {bname!r} shape {arr.shape} != {(h_src, w_src)}")
-                    if index is None:
-                        np.ascontiguousarray(arr, dtype="<f4").tofile(fh)
-                    else:
-                        flat = arr.ravel()
-                        for top in range(0, h_out, 512):  # a few rows at a time, to save memory
-                            rows = index[top : top + 512]
-                            np.where(rows >= 0, flat[rows], np.float32(np.nan)).astype("<f4").tofile(fh)
-                    names.append(bname)
-                    wl, good = _envi_band_wavelength(bname, ds)
-                    wavelengths.append(f"{wl:g}")
-                    bbl.append(str(good))
-
             safe_src = Path(level2_path).name.replace("{", "(").replace("}", ")")
-            safe_names = [n.replace(",", "_").replace("{", "(").replace("}", ")") for n in names]
-            hdr_lines = [
-                "ENVI",
-                f"description = {{Polymer Level-2 export from {safe_src}{', North up' if reg is not None else ''}}}",
-                f"samples = {w_out}",
-                f"lines   = {h_out}",
-                f"bands   = {len(names)}",
-                "header offset = 0",
-                "file type = ENVI Standard",
-                "data type = 4",
-                "interleave = bsq",
-                "sensor type = Unknown",
-                "byte order = 0",
-                "data ignore value = NaN",
-            ]
             wrote_aux = False
-            if reg is not None:
-                lon_ul, lat_ul, dx, dy = reg
-                hdr_lines.append(
-                    f"map info = {{Geographic Lat/Lon, 1.0, 1.0, {lon_ul:.8f}, {lat_ul:.8f}, "
-                    f"{dx:.10g}, {dy:.10g}, WGS-84, units=Degrees}}"
-                )
-                hdr_lines.append(f"coordinate system string = {{{_WGS84_ENVI_WKT}}}")
-                # Ground control points only for a grid that was not resampled:
-                # they refer to the pixels of the source product.
-                if steps is None:
-                    wrote_aux = _write_gdal_pam_aux_xml(tmp_aux, lat_2d, lon_2d)
+            for cube_bin, cube_bands in cubes:
+                wavelengths: list[str] = []
+                bbl: list[str] = []
+                cube_names: list[str] = []
+                with open(_tmp(cube_bin), "wb") as fh:
+                    for bname, da, wl, good in cube_bands:
+                        arr = np.asarray(da.values, dtype="<f4")
+                        if arr.shape != (h_src, w_src):
+                            raise RuntimeError(f"Band {bname!r} shape {arr.shape} != {(h_src, w_src)}")
+                        if index is None:
+                            np.ascontiguousarray(arr, dtype="<f4").tofile(fh)
+                        else:
+                            flat = arr.ravel()
+                            for top in range(0, h_out, 512):  # a few rows at a time, to save memory
+                                rows = index[top : top + 512]
+                                np.where(rows >= 0, flat[rows], np.float32(np.nan)).astype("<f4").tofile(fh)
+                        cube_names.append(bname)
+                        wavelengths.append(f"{wl:g}")
+                        bbl.append(str(good))
+                names.extend(cube_names)
 
-            hdr_lines.append(f"band names = {_format_envi_list(safe_names)}")
-            if any(flag == "1" for flag in bbl):
-                hdr_lines.append("wavelength units = Nanometers")
-                hdr_lines.append(f"wavelength = {_format_envi_list(wavelengths)}")
-                hdr_lines.append(f"bbl = {_format_envi_list(bbl)}")
-            tmp_hdr.write_text("\n".join(hdr_lines) + "\n", encoding="utf-8")
+                note = ", North up" if reg is not None else ""
+                if extra_bin and cube_bin == out_bin:
+                    note += f"; bands without wavelength in {extra_bin.name}"
+                safe_names = [n.replace(",", "_").replace("{", "(").replace("}", ")") for n in cube_names]
+                hdr_lines = [
+                    "ENVI",
+                    f"description = {{Polymer Level-2 export from {safe_src}{note}}}",
+                    f"samples = {w_out}",
+                    f"lines   = {h_out}",
+                    f"bands   = {len(cube_names)}",
+                    "header offset = 0",
+                    "file type = ENVI Standard",
+                    "data type = 4",
+                    "interleave = bsq",
+                    "sensor type = Unknown",
+                    "byte order = 0",
+                    "data ignore value = NaN",
+                ]
+                if reg is not None:
+                    lon_ul, lat_ul, dx, dy = reg
+                    hdr_lines.append(
+                        f"map info = {{Geographic Lat/Lon, 1.0, 1.0, {lon_ul:.8f}, {lat_ul:.8f}, "
+                        f"{dx:.10g}, {dy:.10g}, WGS-84, units=Degrees}}"
+                    )
+                    hdr_lines.append(f"coordinate system string = {{{_WGS84_ENVI_WKT}}}")
+                    # Ground control points only for a grid that was not resampled:
+                    # they refer to the pixels of the source product.
+                    if steps is None and cube_bin == out_bin:
+                        wrote_aux = _write_gdal_pam_aux_xml(tmp_aux, lat_2d, lon_2d)
 
-            tmp_bin.replace(out_bin)
-            tmp_hdr.replace(out_hdr)
+                hdr_lines.append(f"band names = {_format_envi_list(safe_names)}")
+                if any(flag == "1" for flag in bbl):
+                    hdr_lines.append("wavelength units = Nanometers")
+                    hdr_lines.append(f"wavelength = {_format_envi_list(wavelengths)}")
+                    hdr_lines.append(f"bbl = {_format_envi_list(bbl)}")
+                _tmp(cube_bin.with_suffix(".hdr")).write_text("\n".join(hdr_lines) + "\n", encoding="utf-8")
+
+            # The main cube last: once it is there, the second one is there too.
+            for cube_bin, _ in reversed(cubes):
+                _tmp(cube_bin).replace(cube_bin)
+                _tmp(cube_bin.with_suffix(".hdr")).replace(cube_bin.with_suffix(".hdr"))
             if wrote_aux and tmp_aux.is_file():
                 tmp_aux.replace(out_aux)
             else:
                 out_aux.unlink(missing_ok=True)
             return out_bin, out_hdr, names
         except Exception:
-            tmp_bin.unlink(missing_ok=True)
-            tmp_hdr.unlink(missing_ok=True)
+            for cube_bin, _ in cubes:
+                _tmp(cube_bin).unlink(missing_ok=True)
+                _tmp(cube_bin.with_suffix(".hdr")).unlink(missing_ok=True)
             tmp_aux.unlink(missing_ok=True)
             raise
     finally:

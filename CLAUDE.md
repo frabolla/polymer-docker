@@ -244,7 +244,8 @@ docker/
                              or var+histogram, optional North-up), make_flags_png()
                              (bitmask/flags), export_geotiff() (EPSG:4326 LZW
                              GeoTIFF via GDAL/cKDTree), export_envi() (BSQ
-                             .envi + .hdr, North up: nearest-neighbour copy of
+                             .envi + .hdr, bands without wavelength in a second
+                             *_extra.envi, North up: nearest-neighbour copy of
                              swath pixels onto a geographic grid).
     aux_job.py               Detached `python -m polymer.get_auxdata` + Cancel,
                              clear_stale_locks(), DNS check, retry once.
