@@ -1008,6 +1008,20 @@ def test_export_is_refused_when_it_cannot_fit(client, monkeypatch):
         assert resp.status_code == 507 and "MB" in resp.json()["detail"], url
 
 
+def test_ready_envi_only_needs_room_for_the_zip(client, monkeypatch):
+    server.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    (server.OUTPUT_DIR / "big.nc").write_bytes(b"x")
+    (server.OUTPUT_DIR / "big.envi").write_bytes(b"ENVI-BIN")
+    hdr = server.OUTPUT_DIR / "big.hdr"
+    hdr.write_text("ENVI\n", encoding="utf-8")
+    monkeypatch.setattr(server.quicklook, "estimate_export_bytes", lambda *a: 10**12)
+    monkeypatch.setattr(server.status, "free_space_mb", lambda *a: 10_000.0)
+    assert client.get("/api/outputs/big.nc/envi").status_code == 200
+    # Written in sensor geometry by an earlier version: it has to be made again.
+    hdr.write_text("ENVI\ngeo points = {1, 1, 45, 10}\n", encoding="utf-8")
+    assert client.get("/api/outputs/big.nc/envi").status_code == 507
+
+
 def test_open_tabs_share_one_status_reading(client, monkeypatch):
     calls = []
     monkeypatch.setattr(server.job_runner, "poll", lambda: calls.append(1))

@@ -260,6 +260,7 @@ def _output_files() -> list[dict]:
                         _stat.S_ISREG(est.st_mode)
                         and _stat.S_ISREG(hst.st_mode)
                         and est.st_mtime >= st_.st_mtime
+                        and quicklook.envi_is_current(hdr_p)
                     ):
                         envi_name = envi_p.name
                         envi_hdr_name = hdr_p.name
@@ -1665,10 +1666,13 @@ def download_output(filename: str):
 async def _require_export_space(target: Path, *, var: str | None, copies: int) -> None:
     """Refuse an export that would fill the disk (skipped when the size is unknown)."""
     size = await asyncio.to_thread(quicklook.estimate_export_bytes, str(target), var)
-    if not size:
-        return
+    if size:
+        await _require_free_bytes(size * copies)
+
+
+async def _require_free_bytes(need: int) -> None:
     free_mb = await asyncio.to_thread(status.free_space_mb, job_runner.RUN_DIR)
-    need_mb = size * copies / (1024 * 1024) + _EXPORT_MARGIN_MB
+    need_mb = need / (1024 * 1024) + _EXPORT_MARGIN_MB
     if free_mb is not None and free_mb < need_mb:
         raise HTTPException(
             status_code=507,
@@ -1687,23 +1691,27 @@ async def output_envi(filename: str):
 
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", target.stem).strip("._") or "export"
     job_runner.RUN_DIR.mkdir(parents=True, exist_ok=True)
-    # Binary cube plus the zip that holds a copy of it.
-    await _require_export_space(target, var=None, copies=2)
+    use_companion = False
+    try:
+        if (
+            _safe_companion(comp_bin)
+            and _safe_companion(comp_hdr)
+            and comp_bin.stat().st_mtime >= target.stat().st_mtime
+            and quicklook.envi_is_current(comp_hdr)
+        ):
+            use_companion = True
+            companion_bytes = comp_bin.stat().st_size
+    except OSError:
+        use_companion = False
+    if use_companion:  # only the zip is written
+        await _require_free_bytes(companion_bytes)
+    else:
+        # A North-up cube is 2-3 times the sensor grid; plus the zip and the work files.
+        await _require_export_space(target, var=None, copies=7)
     tmp_dir = Path(tempfile.mkdtemp(prefix="_envi_", dir=str(job_runner.RUN_DIR)))
     zip_path = tmp_dir / f"{safe_stem}_envi.zip"
 
     try:
-        use_companion = False
-        try:
-            if (
-                _safe_companion(comp_bin)
-                and _safe_companion(comp_hdr)
-                and comp_bin.stat().st_mtime >= target.stat().st_mtime
-            ):
-                use_companion = True
-        except OSError:
-            use_companion = False
-
         if use_companion:
             bin_path, hdr_path = comp_bin, comp_hdr
         else:

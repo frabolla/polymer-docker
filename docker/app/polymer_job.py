@@ -253,8 +253,14 @@ def estimate_job_disk_mb(cfg: dict) -> dict[str, float]:
 
         est_out_mb = max(25.0, input_mb * base_ratio * crop_scale)
         if export_envi:
-            # Lossless float32 ENVI cube adds ~1.25x uncompressed output footprint.
-            envi_factor = 1.8 if sensor in ("prisma", "hico") else (1.5 if sensor == "msi" and res_m == "10" else 1.1)
+            # Uncompressed float32 cube on a North-up grid: about twice the pixels of a tilted
+            # swath, nearly the same number for MSI tiles. Keep in sync with js/estimate.js.
+            if sensor in ("prisma", "hico"):
+                envi_factor = 1.8
+            elif sensor == "msi":
+                envi_factor = 1.5 if res_m == "10" else 1.1
+            else:
+                envi_factor = 4.0
             est_out_mb += max(30.0, input_mb * envi_factor * crop_scale)
 
     kind = (cfg.get("ancillary") or "auto").lower()
@@ -1591,7 +1597,7 @@ def _maybe_postprocess_olci(cfg: dict, output_path: str) -> bool:
 
 
 def _maybe_export_envi(cfg: dict, output_path: str) -> str | None:
-    """Optionally export a lossless native-grid ENVI cube (.envi + .hdr) next to `output_path`."""
+    """Optionally export a North-up ENVI cube (.envi + .hdr) next to `output_path`."""
     if not bool(cfg.get("export_envi", False)):
         return None
     out_p = Path(output_path)
@@ -1601,7 +1607,7 @@ def _maybe_export_envi(cfg: dict, output_path: str) -> str | None:
     try:
         import quicklook
 
-        print(f"[polymer_job] Exporting lossless ENVI cube -> {envi_p}", flush=True)
+        print(f"[polymer_job] Exporting North-up ENVI cube -> {envi_p}", flush=True)
         bin_p, hdr_p, bands = quicklook.export_envi(str(out_p), str(envi_p))
         print(f"[polymer_job] ENVI -> {bin_p} + {hdr_p.name} ({len(bands)} bands)", flush=True)
         return str(bin_p)

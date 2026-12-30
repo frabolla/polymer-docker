@@ -142,7 +142,7 @@ def estimate_export_bytes(path: str, var: str | None = None) -> int | None:
         return None
 
 
-def _open(path: str):
+def _open(path: str, cache: bool = True):
     import xarray as xr
 
     if str(path).lower().endswith(".hdf"):
@@ -152,9 +152,9 @@ def _open(path: str):
         except Exception:
             pass  # no pyhdf, or not really an HDF4 file
     try:
-        return xr.open_dataset(path)
+        return xr.open_dataset(path, cache=cache)
     except Exception:
-        return xr.open_dataset(path, engine="netcdf4")
+        return xr.open_dataset(path, engine="netcdf4", cache=cache)
 
 
 def _is_spatial_2d(da, ds) -> bool:
@@ -779,6 +779,136 @@ class _NorthUpResampler:
         return out.reshape((self.out_h, self.out_w))
 
 
+def _ground_steps(lat_clean: np.ndarray, lon_cont: np.ndarray, cos_lat: float) -> list[float]:
+    """Median ground distance (degrees of latitude) between neighbours along each image axis.
+
+    On a rotated swath neither axis follows a parallel or a meridian.
+    """
+    steps: list[float] = []
+    for axis in (0, 1):
+        dlat = np.diff(lat_clean, axis=axis)
+        dlon = np.diff(lon_cont, axis=axis)
+        dlon = np.where(dlon > 180.0, dlon - 360.0, np.where(dlon < -180.0, dlon + 360.0, dlon))
+        dist = np.hypot(dlat, dlon * cos_lat)
+        pos = dist[np.isfinite(dist) & (dist > 0) & (dist <= 90.0)]
+        if pos.size:
+            steps.append(float(np.median(pos)))
+    return steps
+
+
+def _north_up_steps(lat: np.ndarray, lon: np.ndarray, valid: np.ndarray) -> tuple[float, float] | None:
+    """Cell size `(dlon, dlat)` in degrees of a North-up grid that keeps every sensor pixel.
+
+    Cells are square on the ground, so the scene is not stretched away from the
+    equator. A square pixel of side s tilted by an angle a always contains the
+    centre of a cell when the cells are not larger than s / (|cos a| + |sin a|).
+    """
+    lat_clean = np.where(valid, lat, np.nan)
+    lon_cont = np.where(valid, _continuous_lon(lon, valid), np.nan)
+    cos_mean = max(0.05, float(np.cos(np.deg2rad(np.mean(lat[valid])))))
+    steps = _ground_steps(lat_clean, lon_cont, cos_mean)
+    if not steps:
+        return None
+    # Tilt of the image rows (of the columns for a one-column image); it varies
+    # across a wide swath: take nearly the worst case.
+    axis = 1 if lat.shape[1] > 1 else 0
+    dn = np.abs(np.diff(lat_clean, axis=axis))
+    de = np.abs(np.diff(lon_cont, axis=axis)) * cos_mean
+    length = np.hypot(dn, de)
+    tilt = (dn + de)[length > 0] / length[length > 0]
+    spread = float(np.percentile(tilt, 95)) if tilt.size else float(np.sqrt(2.0))
+    dlat = max(min(steps) / spread, 1e-5)
+    # A degree of longitude is longest at the edge nearest to the equator.
+    cos_max = max(0.05, float(np.cos(np.deg2rad(np.min(np.abs(lat[valid]))))))
+    return dlat / cos_max, dlat
+
+
+# A tilted scene needs up to 4 times its pixels; far more means a scene next to a
+# pole, where a latitude/longitude grid is mostly empty.
+_ENVI_MAX_GRID_RATIO = 8
+
+
+def _check_envi_grid_size(lat: np.ndarray, lon: np.ndarray, valid: np.ndarray, steps: tuple[float, float]) -> None:
+    lon_span = float(np.ptp(_continuous_lon(lon, valid)[valid]))
+    lat_span = float(np.ptp(lat[valid]))
+    cells = (lon_span / steps[0] + 3.0) * (lat_span / steps[1] + 3.0)
+    # More than half a turn of longitude: the pole is inside the scene.
+    if lon_span > 180.0 or cells > _ENVI_MAX_GRID_RATIO * lat.size + 10_000:
+        raise RuntimeError(i18n.t("err.ql.envi_grid"))
+
+
+def _north_up_source_index(
+    lat: np.ndarray, lon: np.ndarray, valid: np.ndarray, steps: tuple[float, float], work_dir: Path
+) -> tuple[np.ndarray, tuple[float, ...]]:
+    """Flat source pixel number (-1 outside the scene) for every cell of a North-up grid.
+
+    Returns the index array and the GDAL geotransform. Nearest neighbour, with the
+    same GDAL geolocation warp as the GeoTIFF export.
+    """
+    from osgeo import gdal
+
+    gdal.UseExceptions()
+    h, w = lat.shape
+    drv = gdal.GetDriverByName("GTiff")
+    lat_path, lon_path = work_dir / "lat.tif", work_dir / "lon.tif"
+    lon = _continuous_lon(lon, valid)
+    lon_v = lon[valid]
+    for path, arr in ((lat_path, lat), (lon_path, lon)):
+        ds = drv.Create(str(path), w, h, 1, gdal.GDT_Float64)
+        ds.GetRasterBand(1).SetNoDataValue(float("nan"))
+        ds.GetRasterBand(1).WriteArray(np.where(valid, arr, np.nan))
+        ds = None
+
+    index_path = work_dir / "index.tif"
+    ds = drv.Create(str(index_path), w, h, 1, gdal.GDT_Int32)
+    ds.GetRasterBand(1).WriteArray(np.arange(h * w, dtype="int32").reshape(h, w))
+    ds.SetMetadata(
+        {
+            "X_DATASET": str(lon_path),
+            "X_BAND": "1",
+            "Y_DATASET": str(lat_path),
+            "Y_BAND": "1",
+            "PIXEL_OFFSET": "0",
+            "LINE_OFFSET": "0",
+            "PIXEL_STEP": "1",
+            "LINE_STEP": "1",
+            "SRS": _WGS84_ENVI_WKT,
+            # Latitude/longitude are given at pixel centres.
+            "GEOREFERENCING_CONVENTION": "PIXEL_CENTER",
+        },
+        "GEOLOCATION",
+    )
+    ds = None
+
+    # GDAL writes its work files in the current folder unless told otherwise.
+    with gdal.config_option("CPL_TMPDIR", str(work_dir)):
+        warped = gdal.Warp(
+            str(work_dir / "north_up.tif"),
+            str(index_path),
+            dstSRS="EPSG:4326",
+            format="GTiff",
+            geoloc=True,
+            resampleAlg="near",
+            # One cell of margin: GDAL's own frame can cut the corners of a tilted scene.
+            outputBounds=(
+                float(np.min(lon_v)) - steps[0],
+                max(-90.0, float(np.min(lat[valid])) - steps[1]),
+                float(np.max(lon_v)) + steps[0],
+                min(90.0, float(np.max(lat[valid])) + steps[1]),
+            ),
+            xRes=steps[0],
+            yRes=steps[1],
+            errorThreshold=0,  # exact position of every cell
+            dstNodata=-1,
+        )
+    if warped is None:
+        raise RuntimeError("GDAL geolocation warp failed.")
+    index = warped.ReadAsArray()
+    if not np.any(index >= 0):  # e.g. a crop one pixel wide: GDAL finds no surface to place
+        raise RuntimeError(i18n.t("err.ql.envi_grid"))
+    return index, warped.GetGeoTransform()
+
+
 def _build_north_up_resampler(
     lat_full: np.ndarray,
     lon_full: np.ndarray,
@@ -817,17 +947,7 @@ def _build_north_up_resampler(
 
     cos_lat = max(0.05, float(np.cos(np.deg2rad(0.5 * (lat_min + lat_max)))))
 
-    # Ground distance between neighbours along both image axes: on a rotated swath
-    # neither axis follows a parallel or a meridian.
-    axis_steps: list[float] = []
-    for axis in (0, 1):
-        dlat = np.diff(lat_clean, axis=axis)
-        dlon = np.diff(lon_cont, axis=axis)
-        dlon = np.where(dlon > 180.0, dlon - 360.0, np.where(dlon < -180.0, dlon + 360.0, dlon))
-        dist = np.hypot(dlat, dlon * cos_lat)
-        pos = dist[np.isfinite(dist) & (dist > 0) & (dist <= 90.0)]
-        if pos.size:
-            axis_steps.append(float(np.median(pos)))
+    axis_steps = _ground_steps(lat_clean, lon_cont, cos_lat)
     res = min(axis_steps) if axis_steps else min(
         (lat_max - lat_min) / max(1, lat.shape[0]),
         ((lon_max - lon_min) * cos_lat) / max(1, lat.shape[1]),
@@ -1131,36 +1251,12 @@ def _is_regular_latlon_grid(
     return (float(lon_n[0, 0]) - 0.5 * dx, float(lat[0, 0]) + 0.5 * dy, dx, dy)
 
 
-def _nearest_valid_corner(
-    valid: np.ndarray, target_r: int, target_c: int
-) -> tuple[int, int] | None:
-    if valid[target_r, target_c]:
-        return (target_r, target_c)
-    rr, cc = np.nonzero(valid)
-    if rr.size == 0:
-        return None
-    dist = np.abs(rr - target_r) + np.abs(cc - target_c)
-    idx = int(np.argmin(dist))
-    return (int(rr[idx]), int(cc[idx]))
-
-
-def _envi_geo_points(lat: np.ndarray, lon: np.ndarray) -> list[str] | None:
-    """Build 4 corner tie points `(px_1based, py_1based, lat, lon)` for ENVI `geo points`."""
-    h, w = lat.shape
-    valid = _valid_geo_mask(lat, lon)
-    if not np.any(valid):
-        return None
-    lon_n = _norm_lon(lon)
-    pts: list[str] = []
-    seen: set[tuple[int, int]] = set()
-    for tr, tc in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)):
-        rc = _nearest_valid_corner(valid, tr, tc)
-        if rc is None or rc in seen:
-            continue
-        seen.add(rc)
-        r, c = rc
-        pts.append(f"{c + 1:.1f}, {r + 1:.1f}, {float(lat[r, c]):.8f}, {float(lon_n[r, c]):.8f}")
-    return pts or None
+def envi_is_current(hdr_path: Path) -> bool:
+    """False for an ENVI file exported in sensor geometry by an earlier version."""
+    try:
+        return "geo points" not in Path(hdr_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
 
 
 def _write_gdal_pam_aux_xml(aux_path: Path, lat: np.ndarray, lon: np.ndarray) -> bool:
@@ -1206,16 +1302,21 @@ def _write_gdal_pam_aux_xml(aux_path: Path, lat: np.ndarray, lon: np.ndarray) ->
 
 def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]:
     """
-    Losslessly export all 2D science and geolocation bands of a Polymer Level-2
-    product (.nc or .hdf) to an ENVI Standard BSQ float32 binary + `.hdr` header
-    in native sensor geometry (no resampling / warping), preserving georeferencing
-    (`map info` / `geo points`, `coordinate system string`, `.envi.aux.xml` GCPs,
-    plus native `latitude`/`longitude` bands).
+    Export all 2D science and geolocation bands of a Polymer Level-2 product
+    (.nc or .hdf) to an ENVI Standard BSQ float32 binary + `.hdr` header, North
+    at the top.
+
+    A swath product is placed on a regular EPSG:4326 grid, fine enough to keep the
+    sensor pixels, by nearest neighbour: values are copied, never interpolated. Some Polymer pixels are repeated, the area
+    outside the scene is NaN, and `latitude`/`longitude` keep the position of the
+    copied pixel. A product already on a North-up regular grid, or without
+    geolocation, is written as it is.
 
     All bands are float32, as in the Polymer output: a latitude/longitude value
     stored this way is precise to about 1-2 m.
     """
-    ds = _open(level2_path)
+    # Bands are read once each: caching them would keep the whole product in memory.
+    ds = _open(level2_path, cache=False)
     try:
         h_src, w_src = _infer_2d_shape(ds)
         lat_2d, lon_2d = _extract_lat_lon_2d(ds, (h_src, w_src))
@@ -1243,12 +1344,38 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
         wavelengths: list[str] = []
         bbl: list[str] = []
         try:
+            reg = None
+            steps = None
+            if lat_2d is not None and lon_2d is not None:
+                reg = _is_regular_latlon_grid(lat_2d, lon_2d)
+                valid = _valid_geo_mask(lat_2d, lon_2d)
+                if reg is None and np.any(valid):
+                    steps = _north_up_steps(lat_2d, lon_2d, valid)
+
+            index = None
+            h_out, w_out = h_src, w_src
+            if steps is not None:
+                _check_envi_grid_size(lat_2d, lon_2d, valid, steps)
+                # Next to the output: the container's /tmp is too small for large scenes.
+                with tempfile.TemporaryDirectory(prefix=".polymer_envi_", dir=out_bin.parent) as td:
+                    index, (lon_ul, dx, _, lat_ul, _, dy_neg) = _north_up_source_index(
+                        lat_2d, lon_2d, valid, steps, Path(td)
+                    )
+                h_out, w_out = index.shape
+                reg = (lon_ul, lat_ul, dx, -dy_neg)
+
             with open(tmp_bin, "wb") as fh:
                 for bname, da in bands:
                     arr = np.asarray(da.values, dtype="<f4")
                     if arr.shape != (h_src, w_src):
                         raise RuntimeError(f"Band {bname!r} shape {arr.shape} != {(h_src, w_src)}")
-                    np.ascontiguousarray(arr, dtype="<f4").tofile(fh)
+                    if index is None:
+                        np.ascontiguousarray(arr, dtype="<f4").tofile(fh)
+                    else:
+                        flat = arr.ravel()
+                        for top in range(0, h_out, 512):  # a few rows at a time, to save memory
+                            rows = index[top : top + 512]
+                            np.where(rows >= 0, flat[rows], np.float32(np.nan)).astype("<f4").tofile(fh)
                     names.append(bname)
                     wl, good = _envi_band_wavelength(bname, ds)
                     wavelengths.append(f"{wl:g}")
@@ -1258,9 +1385,9 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
             safe_names = [n.replace(",", "_").replace("{", "(").replace("}", ")") for n in names]
             hdr_lines = [
                 "ENVI",
-                f"description = {{Polymer Level-2 lossless export from {safe_src}}}",
-                f"samples = {w_src}",
-                f"lines   = {h_src}",
+                f"description = {{Polymer Level-2 export from {safe_src}{', North up' if reg is not None else ''}}}",
+                f"samples = {w_out}",
+                f"lines   = {h_out}",
                 f"bands   = {len(names)}",
                 "header offset = 0",
                 "file type = ENVI Standard",
@@ -1271,23 +1398,17 @@ def export_envi(level2_path: str, out_envi: str) -> tuple[Path, Path, list[str]]
                 "data ignore value = NaN",
             ]
             wrote_aux = False
-            if lat_2d is not None and lon_2d is not None:
-                reg = _is_regular_latlon_grid(lat_2d, lon_2d)
-                if reg is not None:
-                    lon_ul, lat_ul, dx, dy = reg
-                    hdr_lines.append(
-                        f"map info = {{Geographic Lat/Lon, 1.0, 1.0, {lon_ul:.8f}, {lat_ul:.8f}, "
-                        f"{dx:.10g}, {dy:.10g}, WGS-84, units=Degrees}}"
-                    )
-                    hdr_lines.append(f"coordinate system string = {{{_WGS84_ENVI_WKT}}}")
-                else:
-                    geo_pts = _envi_geo_points(lat_2d, lon_2d)
-                    if geo_pts:
-                        hdr_lines.append(
-                            "geo points = {\n  " + ",\n  ".join(geo_pts) + "\n}"
-                        )
-                        hdr_lines.append(f"coordinate system string = {{{_WGS84_ENVI_WKT}}}")
-                wrote_aux = _write_gdal_pam_aux_xml(tmp_aux, lat_2d, lon_2d)
+            if reg is not None:
+                lon_ul, lat_ul, dx, dy = reg
+                hdr_lines.append(
+                    f"map info = {{Geographic Lat/Lon, 1.0, 1.0, {lon_ul:.8f}, {lat_ul:.8f}, "
+                    f"{dx:.10g}, {dy:.10g}, WGS-84, units=Degrees}}"
+                )
+                hdr_lines.append(f"coordinate system string = {{{_WGS84_ENVI_WKT}}}")
+                # Ground control points only for a grid that was not resampled:
+                # they refer to the pixels of the source product.
+                if steps is None:
+                    wrote_aux = _write_gdal_pam_aux_xml(tmp_aux, lat_2d, lon_2d)
 
             hdr_lines.append(f"band names = {_format_envi_list(safe_names)}")
             if any(flag == "1" for flag in bbl):

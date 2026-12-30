@@ -107,8 +107,8 @@ the first time), and opens the interface at **<http://localhost:8501>**
    wizard with a live summary on the side:
    1. **Scenes** — pick one or more products (batch);
    2. **Sensor & meteo** — sensor and API (`auto` detects them), output format
-      (`NetCDF4` default, or `HDF4` in v4, plus optional lossless georeferenced
-      **ENVI** export), meteorological source (NASA / ERA5 / ECMWF / none — no
+      (`NetCDF4` default, or `HDF4` in v4, plus optional **ENVI** export (North
+      up)), meteorological source (NASA / ERA5 / ECMWF / none — no
       climatologies for PRISMA), algorithm preset, output name;
    3. **Masks** — land handling (`mask` / `process` / `GSW` with threshold &
       aggregation), cloud mask, external mask files (auto-cropped),
@@ -126,7 +126,7 @@ the first time), and opens the interface at **<http://localhost:8501>**
    **Results** lets you preview an RGB/variable map or the **quality flags**
    (with optional **North-up** orientation), download the Level-2 file
    (`NetCDF4` by default, or `HDF4` in v4), export a georeferenced **GeoTIFF**
-   or lossless **ENVI** cube, open the output folder, or save the preview as PNG.
+   or **ENVI** cube (both North up), open the output folder, or save the preview as PNG.
    A chime confirms finished runs.
 
 ### Subsequent starts (daily use)

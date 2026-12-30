@@ -296,30 +296,104 @@ def test_export_envi_lossless_and_header(tmp_path):
     assert aux_p.is_file()
     assert 'GCPList Projection="EPSG:4326"' in aux_p.read_text(encoding="utf-8")
 
-    # Rotated swath grid must emit `geo points` instead of `map info`.
-    lat_rot = np.broadcast_to(np.linspace(45.7, 45.4, w)[None, :], (h, w)).astype("float32")
-    lon_rot = np.broadcast_to(np.linspace(10.8, 10.4, h)[:, None], (h, w)).astype("float32")
-    p_rot = str(tmp_path / "swath.nc")
-    xr.Dataset(
-        {
-            "Rw443": (("height", "width"), rw443),
-            "latitude": (("height", "width"), lat_rot),
-            "longitude": (("height", "width"), lon_rot),
-        }
-    ).to_netcdf(p_rot)
-    _, rot_hdr_p, _ = quicklook.export_envi(p_rot, str(tmp_path / "swath.envi"))
-    rot_hdr = rot_hdr_p.read_text(encoding="utf-8")
-    assert "geo points = {" in rot_hdr
-    assert "map info =" not in rot_hdr
-    assert "coordinate system string = {GEOGCS[" in rot_hdr
-    assert (tmp_path / "swath.envi.aux.xml").is_file()
-
     cube = np.fromfile(bin_p, dtype="<f4").reshape((5, h, w))
     np.testing.assert_allclose(cube[0], rw443, equal_nan=True)
     np.testing.assert_allclose(cube[1], rw560, equal_nan=True)
     np.testing.assert_allclose(cube[2], logchl, equal_nan=True)
     np.testing.assert_allclose(cube[3], lat, equal_nan=True)
     np.testing.assert_allclose(cube[4], lon, equal_nan=True)
+
+
+def _assert_north_up_copy(bin_p, hdr_p, names, source, complete=True):
+    """Every output value is the value of the source pixel named by latitude/longitude."""
+    hdr = hdr_p.read_text(encoding="utf-8")
+    assert "map info = {Geographic Lat/Lon" in hdr and "geo points" not in hdr
+    assert not hdr_p.with_name(bin_p.name + ".aux.xml").exists()
+    size = {k: int(hdr.split(f"{k} ")[1].split("= ")[1].split("\n")[0]) for k in ("samples", "lines")}
+    cube = np.fromfile(bin_p, dtype="<f4").reshape((len(names), size["lines"], size["samples"]))
+    lat_up, lon_up = cube[names.index("latitude")], cube[names.index("longitude")]
+    valid = np.isfinite(lat_up)
+    # North at the top, West on the left.
+    rows = np.where(valid.any(axis=1))[0]
+    cols = np.where(valid.any(axis=0))[0]
+    assert np.nanmean(lat_up[rows[0]]) > np.nanmean(lat_up[rows[-1]])
+    assert np.nanmean(lon_up[:, cols[0]]) < np.nanmean(lon_up[:, cols[-1]])
+    index = {
+        (float(a), float(o)): rc
+        for rc, (a, o) in enumerate(zip(source["latitude"].ravel(), source["longitude"].ravel()))
+    }
+    picked = np.array([index[(float(a), float(o))] for a, o in zip(lat_up[valid], lon_up[valid])])
+    for name, values in source.items():
+        np.testing.assert_array_equal(cube[names.index(name)][valid], values.ravel()[picked])
+    if complete:  # no Polymer pixel is left out
+        assert len(set(picked)) == source["latitude"].size
+
+
+def _tilted_scene(h, w, lat0, angle, step=0.0003):
+    """Square pixels of `step` degrees of latitude, tilted by `angle` degrees."""
+    yy, xx = np.meshgrid(np.arange(h) - h / 2, np.arange(w) - w / 2, indexing="ij")
+    c, s = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
+    lat = lat0 - (xx * s + yy * c) * step
+    lon = 10.0 + (xx * c - yy * s) * step / np.cos(np.deg2rad(lat0))
+    return {"latitude": lat.astype("float32"), "longitude": lon.astype("float32")}
+
+
+@pytest.mark.parametrize("lat0", [0.5, 45.0, 70.0])
+@pytest.mark.parametrize("angle", [12.0, 45.0, 102.0])
+def test_export_envi_keeps_every_pixel_and_the_proportions(tmp_path, lat0, angle):
+    pytest.importorskip("osgeo.gdal")
+    source = _tilted_scene(60, 60, lat0, angle)
+    source["Rw443"] = np.arange(3600, dtype="float32").reshape(60, 60)
+    p = str(tmp_path / "s.nc")
+    xr.Dataset({k: (("height", "width"), v) for k, v in source.items()}).to_netcdf(p)
+    bin_p, hdr_p, names = quicklook.export_envi(p, str(tmp_path / "s.envi"))
+    _assert_north_up_copy(bin_p, hdr_p, names, source)
+    hdr = hdr_p.read_text(encoding="utf-8")
+    dx, dy = (float(v) for v in hdr.split("map info = {")[1].split(",")[5:7])
+    assert dx * np.cos(np.deg2rad(lat0)) == pytest.approx(dy, rel=0.02)  # square on the ground
+    lines, samples = (int(hdr.split(f"{k} ")[1].split("= ")[1].split("\n")[0]) for k in ("lines", "samples"))
+    assert lines * samples < 4.5 * 3600
+
+
+@pytest.mark.parametrize("scene", ["pole", "one_row"])
+def test_export_envi_refuses_what_it_cannot_place(tmp_path, scene):
+    pytest.importorskip("osgeo.gdal")
+    if scene == "pole":
+        yy, xx = np.meshgrid(np.arange(60) - 30.2, np.arange(60) - 30.2, indexing="ij")
+        geo = {"latitude": 90 - np.hypot(yy, xx) * 0.01, "longitude": np.rad2deg(np.arctan2(yy, xx))}
+    else:
+        geo = _tilted_scene(1, 40, 45.0, 12.0)
+    source = {**geo, "Rw443": np.ones(geo["latitude"].shape, dtype="float32")}
+    p = str(tmp_path / "s.nc")
+    xr.Dataset({k: (("height", "width"), v) for k, v in source.items()}).to_netcdf(p)
+    with pytest.raises(RuntimeError, match="North-up ENVI"):
+        quicklook.export_envi(p, str(tmp_path / "s.envi"))
+    assert [f.name for f in tmp_path.iterdir()] == ["s.nc"]  # nothing left behind
+
+
+def test_export_envi_puts_a_rotated_swath_north_up(tmp_path):
+    pytest.importorskip("osgeo.gdal")
+    h, w = 40, 32
+    yy, xx = np.meshgrid(np.arange(h), np.arange(w), indexing="ij")
+    # PRISMA-like layout: rows run East to West, columns North to South, tilted.
+    source = {
+        "latitude": (45.6 + 0.00006 * yy - 0.00026 * xx).astype("float32"),
+        "longitude": (10.6 - 0.00038 * yy - 0.00009 * xx).astype("float32"),
+        "Rw443": np.random.default_rng(3).random((h, w), dtype="float32"),
+    }
+    source["Rw443"][5, :] = np.nan
+    p = str(tmp_path / "swath.nc")
+    xr.Dataset({k: (("height", "width"), v) for k, v in source.items()}).to_netcdf(p)
+    bin_p, hdr_p, names = quicklook.export_envi(p, str(tmp_path / "swath.envi"))
+    _assert_north_up_copy(bin_p, hdr_p, names, source)
+    assert quicklook.envi_is_current(hdr_p)
+
+
+def test_envi_in_sensor_geometry_is_not_current(tmp_path):
+    hdr = tmp_path / "old.hdr"
+    hdr.write_text("ENVI\ngeo points = {\n  1.0, 1.0, 45.0, 10.0\n}\n", encoding="utf-8")
+    assert not quicklook.envi_is_current(hdr)
+    assert not quicklook.envi_is_current(tmp_path / "missing.hdr")
 
 
 # PRISMA VNIR nominal wavelengths written by Polymer v5 as `bands` labels
@@ -396,6 +470,7 @@ def test_prisma_v5_quicklook_rgb_flags_and_north_up(tmp_path):
 
 
 def test_prisma_v5_envi_export_keeps_every_band(tmp_path):
+    pytest.importorskip("osgeo.gdal")
     p = _write_prisma_v5_l2(tmp_path / "prisma_v5.nc")
     bin_p, hdr_p, names = quicklook.export_envi(p, str(tmp_path / "prisma_v5.envi"))
     rw_names = [n for n in names if n.startswith("rho_w")]
@@ -408,15 +483,19 @@ def test_prisma_v5_envi_export_keeps_every_band(tmp_path):
     # ENVI wavelengths come from the actual central wavelengths (cwav).
     assert "406.37" in hdr and "977.37" in hdr
 
-    # Lossless: the cube round-trips bit for bit (BSQ float32).
-    raw = np.fromfile(bin_p, dtype="<f4").reshape(len(names), 14, 11)
+    # Values are copied, not changed.
     ds = xr.open_dataset(p)
     try:
-        idx = names.index("rho_w664")
-        ref = ds["rho_w"].sel(bands=664).values
-        np.testing.assert_array_equal(raw[idx], ref)
+        source = {
+            "latitude": ds["latitude"].values,
+            "longitude": ds["longitude"].values,
+            "rho_w664": ds["rho_w"].sel(bands=664).values,
+            "flags": ds["flags"].values.astype("float32"),
+        }
     finally:
         ds.close()
+    # This grid is strongly sheared, unlike a real sensor: not every pixel is sampled.
+    _assert_north_up_copy(bin_p, hdr_p, names, source, complete=False)
 
 
 def test_prisma_v5_geotiff_multiband(tmp_path):

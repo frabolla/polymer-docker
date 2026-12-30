@@ -220,7 +220,7 @@ non vuoi un account, clicca **Salta le credenziali meteo per ora**.
    2. **Sensore e meteo** — lascia **Sensore** e **API Polymer** su automatico;
       la pagina mostra il sensore rilevato (per **PRISMA** e **HICO** sceglilo
       tu). Scegli il **formato di output** (`NetCDF`, predefinito, o `HDF` in v4;
-      puoi anche spuntare l'esportazione **ENVI** senza perdite) e
+      puoi anche spuntare l'esportazione **ENVI**, con il nord in alto) e
       clicca una fonte di **dati meteo**: **NASA Earthdata**, **Copernicus
       ERA5**, **ECMWF integrato** (solo Sentinel-2) o **Nessuno** (climatologie
       interne; non ammesso per PRISMA). Nulla è preselezionato.

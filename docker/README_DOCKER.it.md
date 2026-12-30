@@ -133,8 +133,8 @@ Nella pagina **Preparazione** (una volta sola):
    1. **Scene** — seleziona un prodotto, o più prodotti per un lotto.
    2. **Sensore e meteo** — sensore e API di Polymer (`auto` li rileva, PRISMA
       compreso; per **HICO** sceglilo a mano), formato di output (`NetCDF4`
-      predefinito, `HDF4` in v4, più esportazione **ENVI** georeferenziata senza
-      perdite facoltativa), fonte dei dati meteo, preset dell'algoritmo e nome
+      predefinito, `HDF4` in v4, più esportazione **ENVI** facoltativa (nord in
+      alto)), fonte dei dati meteo, preset dell'algoritmo e nome
       dell'output.
    3. **Maschere** — terra (escludi / correggi anche la terra / GSW con soglia e
       aggregazione), maschera nuvole, file maschera esterni (ritagliati in
@@ -156,7 +156,7 @@ Nella pagina **Preparazione** (una volta sola):
    può ricaricarne la configurazione nel modulo.
 4. **Risultati**: scegli un file di output, visualizza una mappa RGB/variabile o
    i **flag di qualità** (con orientamento **Nord in alto** facoltativo),
-   **Scaricalo**, esporta un **GeoTIFF** georeferenziato o un cubo **ENVI**,
+   **Scaricalo**, esporta un **GeoTIFF** georeferenziato o un cubo **ENVI** (entrambi con il nord in alto),
    apri la cartella di output o salva l'anteprima come PNG.
 
 ## 6. Fermare / aggiornare

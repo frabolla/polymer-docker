@@ -267,7 +267,7 @@ export function estimateRunResources() {
         }
         let oneOut = Math.max(25, inMb * ratio * cropScale);
         if (f.exportEnvi) {
-          const enviFac = (sensor === "prisma" || sensor === "hico") ? 1.8 : (sensor === "msi" && resM === "10" ? 1.5 : 1.1);
+          const enviFac = (sensor === "prisma" || sensor === "hico") ? 1.8 : sensor === "msi" ? (resM === "10" ? 1.5 : 1.1) : 4;
           oneOut += Math.max(30, inMb * enviFac * cropScale);
         }
         diskOutMb += oneOut;

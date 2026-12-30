@@ -47,7 +47,7 @@ the `release` workflow.
   correction (5-step wizard with live summary, automatic preflight, profiles,
   persistent draft) → Activity (SSE live queue, logs, failed-task log modal,
   cancel, re-run failed, history with "load into form") → Results (quicklook with
-  optional North-up orientation, flags, GeoTIFF, lossless georeferenced ENVI
+  optional North-up orientation, flags, GeoTIFF, North-up ENVI
   export, open output folder) → Settings (CPU core & physical RAM limits with
   PSS watchdog, default `multiprocessing=2`, light/dark/auto theme), ENG / ITA
   language buttons at the bottom of the left menu. Streaming uploads/downloads, serial/parallel batches with CPU
@@ -68,7 +68,7 @@ the `release` workflow.
 - **Workflow & inspection features**: saved configuration profiles (`/api/profiles`),
   interactive preflight (`POST /api/jobs/preflight`), History search + **Load into
   form** (`GET /api/jobs/{run_id}/config`), Quicklook quality-flag inspector,
-  North-up preview resampler, GeoTIFF & lossless georeferenced ENVI export
+  North-up preview resampler, GeoTIFF & North-up ENVI export
   (`/api/outputs/{filename}/flags-preview`, `/geotiff`, `/envi`), host folder
   opener (`/api/folders/open`), resource limits (`/api/settings/resources`),
   safe cache cleanup (`/api/storage/*`), and credential-free diagnostic bundle
@@ -243,8 +243,9 @@ docker/
     quicklook.py             list_2d_vars(), make_png() (nearest-wavelength RGB
                              or var+histogram, optional North-up), make_flags_png()
                              (bitmask/flags), export_geotiff() (EPSG:4326 LZW
-                             GeoTIFF via GDAL/cKDTree), export_envi() (lossless
-                             native-grid BSQ .envi + .hdr + .aux.xml GCPs).
+                             GeoTIFF via GDAL/cKDTree), export_envi() (BSQ
+                             .envi + .hdr, North up: nearest-neighbour copy of
+                             swath pixels onto a geographic grid).
     aux_job.py               Detached `python -m polymer.get_auxdata` + Cancel,
                              clear_stale_locks(), DNS check, retry once.
   launchers/

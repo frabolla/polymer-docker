@@ -213,7 +213,7 @@ an account now, click **Skip meteorological credentials for now**.
    2. **Sensor & meteo** — leave **Sensor** and **Polymer API** on automatic;
       the page shows the detected sensor (for **PRISMA** and **HICO** pick it
       yourself). Choose the **output format** (`NetCDF`, default, or `HDF` in v4;
-      you can also tick optional lossless **ENVI** export) and
+      you can also tick an optional **ENVI** export, North up) and
       click one **meteorological data** source: **NASA Earthdata**,
       **Copernicus ERA5**, **Embedded ECMWF** (Sentinel-2 only) or **None**
       (built-in climatologies; not allowed for PRISMA). Nothing is pre-selected.

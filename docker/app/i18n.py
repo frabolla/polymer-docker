@@ -584,8 +584,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "Esporta anche file ENVI (.envi + .hdr)",
     },
     "process.export_envi_help": {
-        "en": "Losslessly writes a native-grid ENVI BSQ float32 cube (.envi + .hdr with band names and wavelengths) next to the Polymer output without resampling.",
-        "it": "Scrive senza perdita di dati un cubo ENVI BSQ float32 sulla griglia nativa (.envi + .hdr con nomi banda e lunghezze d'onda) accanto all'output Polymer, senza ricampionamento.",
+        "en": "Writes an ENVI BSQ float32 cube (.envi + .hdr with band names and wavelengths) next to the Polymer output, North at the top. Pixels are moved onto a geographic grid: values are copied, not changed, and some appear more than once. The Polymer output file is not touched.",
+        "it": "Scrive un cubo ENVI BSQ float32 (.envi + .hdr con nomi banda e lunghezze d'onda) accanto all'output Polymer, con il nord in alto. I pixel vengono disposti su una griglia geografica: i valori sono copiati, non modificati, e alcuni compaiono più di una volta. Il file di output di Polymer resta com'è.",
     },
     "process.postprocess_olci": {
         "en": "Run OLCI post-processing (STREAK + CLOUD_EDGE flags)",
@@ -1663,6 +1663,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "it": "File grande: può richiedere qualche minuto, poi il browser lo salva da solo.",
     },
     "results.download_envi": {"en": "Download ENVI (.zip)", "it": "Scarica ENVI (.zip)"},
+    "err.ql.envi_grid": {
+        "en": "This image cannot be turned into a North-up ENVI file (too close to a pole, or only one pixel wide): use the Polymer output file (.nc or .hdf) instead.",
+        "it": "Questa immagine non si può mettere in un file ENVI con il nord in alto (troppo vicina a un polo, o larga un solo pixel): usa il file di output di Polymer (.nc o .hdf).",
+    },
     "err.export_no_space": {
         "en": "Not enough free space for this export: about {need} MB needed, {free} MB available.",
         "it": "Spazio libero insufficiente per questa esportazione: servono circa {need} MB, disponibili {free} MB.",
@@ -2121,8 +2125,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "ui.guide.results_title": {"en": "Results", "it": "Risultati"},
     "ui.guide.results_body": {
-        "en": "Preview reflectance or quality flags (with optional North-up orientation), download the Level-2 file, export a georeferenced GeoTIFF or lossless ENVI cube, or open the output folder.",
-        "it": "Visualizza riflettanza o flag di qualità (con orientamento Nord in alto facoltativo), scarica il file Level-2, esporta un GeoTIFF georeferenziato o un cubo ENVI senza perdite, oppure apri la cartella di output.",
+        "en": "Preview reflectance or quality flags (with optional North-up orientation), download the Level-2 file, export a georeferenced GeoTIFF or ENVI cube (North up), or open the output folder.",
+        "it": "Visualizza riflettanza o flag di qualità (con orientamento Nord in alto facoltativo), scarica il file Level-2, esporta un GeoTIFF georeferenziato o un cubo ENVI (nord in alto), oppure apri la cartella di output.",
     },
     "ui.guide.sensors_header": {"en": "Supported sensors & validation status", "it": "Sensori supportati e stato di validazione"},
     "ui.guide.sensors_intro": {

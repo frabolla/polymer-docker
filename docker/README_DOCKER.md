@@ -131,7 +131,7 @@ On the **Setup** page (once):
    1. **Scenes** — select one product, or several for a batch.
    2. **Sensor & meteo** — sensor and Polymer API (`auto` detects them, PRISMA included; pick
       **HICO** by hand), output format (`NetCDF4` default, `HDF4`
-      in v4, plus optional lossless georeferenced **ENVI** cube), meteorological
+      in v4, plus optional **ENVI** cube (North up)), meteorological
       source, algorithm preset and output name.
    3. **Masks** — land handling (mask / correct land too / GSW with threshold &
       aggregation), cloud mask, external mask files (auto-cropped), rectangular
@@ -153,7 +153,7 @@ On the **Setup** page (once):
    into the wizard.
 4. **Results**: pick an output file, preview an RGB/variable map or the
    **quality flags** (with optional **North-up** orientation), **Download** it,
-   export a georeferenced **GeoTIFF** or lossless **ENVI** archive, open the
+   export a georeferenced **GeoTIFF** or **ENVI** archive (both North up), open the
    output folder, or save the preview as PNG.
 
 ## 6. Stop / update
