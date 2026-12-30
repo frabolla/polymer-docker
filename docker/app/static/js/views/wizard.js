@@ -313,6 +313,7 @@ function renderStepEssentials() {
               </label>`;
         }).join("")}
         </div>
+        ${f.ancillary !== "NASA" ? callout("info", esc(t("process.ancillary_prefer_nasa"))) : ""}
         ${!f.ancillary ? callout("info", esc(t("process.ancillary_need_choice"))) : ""}
         ${(f.ancillary === "NASA" && !creds.earthdata) || (f.ancillary === "ERA5" && !creds.cds)
         ? callout("warn", `${inlineMd(esc(t("process.ancillary_missing_creds", { source: f.ancillary })))} <a href="#/setup">${esc(t("ui.nav.setup"))}</a>`)

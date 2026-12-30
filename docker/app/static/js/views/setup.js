@@ -32,6 +32,7 @@ export function renderSetup() {
 
       <section class="card" id="setup-sec-2">
         ${sectionHead("key", `2 · ${t("ui.setup.step_meteo")}`, md(t("config.cred_text")))}
+        ${callout("info", esc(t("process.ancillary_prefer_nasa")))}
         <div class="muted small md">${md(t("config.cred_persist"))}</div>
         <div class="grid-2 creds-grid">
           <div class="subcard">

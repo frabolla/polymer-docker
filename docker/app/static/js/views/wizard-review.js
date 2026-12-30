@@ -31,7 +31,8 @@ export function renderStepReview() {
   const est = estimateRunResources();
   const ri = ramInfo();
   const ramWarn = (f.execMode === "parallel" && est.ramStatus === "warn") || est.ramStatus === "critical";
-  const { errs } = buildJobsPayload({ requireAncillary: true });
+  const { errs, jobs } = buildJobsPayload({ requireAncillary: true });
+  const era5InTurn = f.execMode === "parallel" && jobs.filter((j) => j.ancillary === "ERA5").length > 1;
   const multi = f.selectedProducts.length > 1;
 
   return `
@@ -86,6 +87,7 @@ export function renderStepReview() {
             </label>
           </div>
           ` : ""}
+        ${era5InTurn ? callout("info", esc(t("exec.meteo_turn_note"))) : ""}
         ${ri.dockerStatus === "low" ? callout("err", `<strong>${esc(t("ui.ram.docker_low", { gb: ri.dockerGb || "?" }))}</strong><br><span class="small">${esc(t("ui.ram.docker_low_hint"))}</span>`) : ""}
         ${ri.hostStatus === "low" ? callout("warn", esc(t("ui.ram.host_low", { gb: ri.hostGb || "?" }))) : ""}
         <div data-live-ram-mount="compact" style="margin-top:12px">${renderRamEstimateBox(true)}</div>

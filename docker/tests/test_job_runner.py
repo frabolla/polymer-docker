@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import job_runner
+import meteo_turn
 
 
 @pytest.fixture
@@ -616,3 +617,11 @@ def test_copernicus_queue_state_is_read_from_the_log(runner, statuses, expected)
     assert view["phase"] == "meteo" and view["meteo_state"] == expected
     if expected:
         assert 590 <= view["meteo_wait_s"] <= 700
+
+
+def test_a_job_waiting_for_its_copernicus_turn_is_not_stopped(watched):
+    runner, log, run_for = watched
+    log.write_text(f"{meteo_turn.WAITING}\n")
+    assert run_for(5 * 60)
+    view = runner.state()["active"][0]
+    assert view["meteo_state"] == "turn" and view["phase"] == "meteo"

@@ -156,6 +156,24 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Waiting in the Copernicus queue for {t}. The computation has not started yet.",
         "it": "In coda sul servizio Copernicus da {t}. Il calcolo non è ancora iniziato.",
     },
+    "run.meteo_turn": {
+        "en": "Waiting for its turn: Copernicus gets one meteo request at a time.",
+        "it": "In attesa del proprio turno: a Copernicus si chiede il meteo di un'immagine alla volta.",
+    },
+    "exec.meteo_turn_note": {
+        "en": "Parallel run with Copernicus: meteo data is requested for one image at a time, and the next one is "
+              "requested only after the previous data has arrived (or that task has failed). The computations still "
+              "run in parallel. NASA Earthdata has no such wait.",
+        "it": "Analisi in parallelo con Copernicus: i dati meteo vengono chiesti per un'immagine alla volta, e la "
+              "successiva si chiede solo dopo aver ricevuto quelli precedenti (o se quel task è fallito). I calcoli "
+              "restano in parallelo. Con NASA Earthdata questa attesa non c'è.",
+    },
+    "process.ancillary_prefer_nasa": {
+        "en": "Use NASA Earthdata if you can (free account, added on the Setup page): Copernicus is generally slow, "
+              "and a request can wait in its queue for hours.",
+        "it": "Se puoi, usa NASA Earthdata (account gratuito, da aggiungere in Preparazione): Copernicus è in genere "
+              "lento e una richiesta può restare in coda per ore.",
+    },
     "run.meteo_preparing": {
         "en": "Copernicus is preparing the meteo data ({t} since the request).",
         "it": "Copernicus sta preparando i dati meteo (richiesta inviata da {t}).",

@@ -53,6 +53,7 @@ from pathlib import Path
 
 import credentials as cred
 import i18n
+import meteo_turn
 import procgroup
 import setup_status as _status
 
@@ -1218,13 +1219,32 @@ def build_ancillary(kind: str):
         return None
     if kind == "era5":
         from polymer.v4.ancillary_era5 import Ancillary_ERA5
-        return Ancillary_ERA5()
+        return _one_era5_request_at_a_time(Ancillary_ERA5())
     if kind == "ecmwft":
         return "ECMWFT"
     if kind == "nasa":
         from polymer.v4.ancillary import Ancillary_NASA
         return Ancillary_NASA()
     raise ValueError(f"Unknown ancillary source: {kind!r}")
+
+
+def _one_era5_request_at_a_time(anc):
+    """Make the v4 ERA5 provider wait its turn before downloading (see meteo_turn)."""
+    turn = meteo_turn.Turn()
+    get, download = anc.get, anc.ERA5.download_era5
+
+    def download_in_turn(dt):
+        if not os.path.exists(os.path.join(anc.ERA5.directory, dt.strftime(anc.ERA5.pattern))):
+            turn.take()
+        return download(dt)  # skips a file another job fetched in the meantime
+
+    def get_in_turn(param, date):
+        with turn:
+            return get(param, date)
+
+    anc.ERA5.download_era5 = download_in_turn
+    anc.get = get_in_turn
+    return anc
 
 
 def _era5_v5_provider():
@@ -1240,9 +1260,19 @@ def _era5_v5_provider():
     from eoread.ancillary import era5
 
     class CachedERA5(era5.ERA5):
+        turn = meteo_turn.Turn()
+
+        def get(self, dt):
+            with self.turn:  # held until both hourly files of the scene are here
+                return super().get(dt)
+
         def download(self, dt):
             target = self.directory / dt.strftime(self.pattern)
             if not target.exists():
+                self.turn.take()
+            if not target.exists():  # another job may have fetched it meanwhile
+                # With the turn in hand, a lock file is what a killed job left behind.
+                Path(f"{target}.lock").unlink(missing_ok=True)
                 self.download_file(target, dt=dt)
             ds = era5.open_ERA5(target)
             if "time" not in ds.coords and "valid_time" in ds.coords:

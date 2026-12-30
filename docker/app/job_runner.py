@@ -39,6 +39,7 @@ from datetime import datetime
 from pathlib import Path
 
 import i18n
+import meteo_turn
 import procgroup
 
 APP_DIR = Path(__file__).parent
@@ -742,6 +743,10 @@ def _stall_error(cur: dict) -> str | None:
     Keeps its bookkeeping in cur["activity"]. While waiting for the meteo server,
     status and retry messages in the log are not progress.
     """
+    if meteo_turn.is_waiting(cur["log"]):
+        # Idle on purpose; the job holding the turn is watched. Start afresh after.
+        cur.pop("activity", None)
+        return None
     now = _clock()
     mark = cur.get("activity")
     if not isinstance(mark, dict) or "idle_s" not in mark or now < mark["ts"]:
@@ -1066,6 +1071,9 @@ def _format_active(cur: dict, fallback_dur_s: float | None = None) -> dict:
         progress_pct = round(min(95.0, (elapsed / fallback_dur_s) * 100.0), 1)
 
     meteo_state, meteo_wait_s = _meteo_wait(cur["log"]) if phase == "meteo" else (None, None)
+    if meteo_turn.is_waiting(cur["log"]):
+        phase, meteo_state, meteo_wait_s = "meteo", "turn", None
+        progress_pct, eta_s, eta_estimated = None, None, False
 
     return {
         "run_id": cur["run_id"],

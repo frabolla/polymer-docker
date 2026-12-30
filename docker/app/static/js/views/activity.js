@@ -94,7 +94,7 @@ export function renderJobDyn(job) {
       <div class="job-phase">${esc(job.meteo_state
     ? t(`run.meteo_${job.meteo_state}`, { t: fmtDuration(job.meteo_wait_s || 0) })
     : phaseLabel(job.phase || "reading"))}</div>
-      ${job.meteo_state ? `<p class="muted small">${esc(t("run.meteo_help", { t: fmtDuration(job.meteo_limit_s) }))}
+      ${job.meteo_state && job.meteo_state !== "turn" ? `<p class="muted small">${esc(t("run.meteo_help", { t: fmtDuration(job.meteo_limit_s) }))} ${esc(t("process.ancillary_prefer_nasa"))}
         <a href="https://cds.climate.copernicus.eu/requests?tab=all" target="_blank" rel="noopener noreferrer">${esc(t("run.meteo_requests_link"))}</a></p>` : ""}
       <div class="job-bar">${progressBar(pct, !hasPct)}${hasPct ? `<span class="small strong">${Math.round(pct)}%</span>` : ""}</div>
       <div class="job-meta">

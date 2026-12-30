@@ -187,6 +187,9 @@ docker/
                              and /api/shutdown.
     procgroup.py             Stop detached job process groups, ignore zombies and
                              reused PIDs, sum their memory (PSS).
+    meteo_turn.py            One Copernicus ERA5 request at a time across parallel jobs
+                             (flock in the container; job_runner does not treat a
+                             waiting job as blocked). Timing only, same data.
     benchmark.py             System performance test and recommended CPU settings.
     static/                  Single web UI served at / (old /beta URL -> 308 to /):
       index.html             Shell; server.index injects ?v=<mtime> cache-bust on
