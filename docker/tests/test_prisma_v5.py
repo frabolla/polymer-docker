@@ -471,3 +471,100 @@ def test_run_v5_refuses_unmapped_crop(tmp_path, monkeypatch):
              "ancillary": "none", "l1_kwargs": dict(CROP)},
             {},
         )
+
+
+# --------------------------------------------------------------- low-RAM radiance cubes
+def test_low_ram_cubes_leave_an_unknown_reader_untouched():
+    mod = types.ModuleType("reader_without_lazy_dset")
+    assert pj._use_low_ram_prisma_cubes(mod) is False
+    assert vars(mod).get("_lazy_dset") is None
+
+
+def test_low_ram_cubes_applied_once_and_only_to_the_cubes():
+    calls = []
+
+    def original(path, h5file, name, chunks=None):
+        calls.append((name, chunks))
+        return "original"
+
+    mod = types.ModuleType("reader")
+    mod._lazy_dset = original
+    assert pj._use_low_ram_prisma_cubes(mod) is True
+    patched = mod._lazy_dset
+    assert pj._use_low_ram_prisma_cubes(mod) is True
+    assert mod._lazy_dset is patched
+    assert patched("f", {}, "g/VNIR_PIXEL_SAT_ERR_MATRIX") == "original"
+    assert patched("f", {}, "g/Latitude_VNIR", (500, 500)) == "original"
+    assert calls == [("g/VNIR_PIXEL_SAT_ERR_MATRIX", None), ("g/Latitude_VNIR", (500, 500))]
+
+
+def _tiny_prisma(folder: Path) -> Path:
+    """A small product with the structure read by eoread: overlapping VNIR / SWIR bands."""
+    import h5py
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    ny, nx = 12, 10
+    l1, l2c = folder / L1_NAME, folder / L2C_NAME
+    lat = np.linspace(41, 40, ny)[:, None] * np.ones((1, nx))
+    lon = np.linspace(12, 13, nx)[None, :] * np.ones((ny, 1))
+    with h5py.File(l1, "w") as f:
+        f.attrs["Product_ID"] = np.bytes_("PRS_L1_STD")
+        f.attrs["Product_StartTime"] = np.bytes_("2021-07-21T10:27:00.000000")
+        data = f.create_group("HDFEOS/SWATHS/PRS_L1_HCO/Data Fields")
+        geo = f.create_group("HDFEOS/SWATHS/PRS_L1_HCO/Geolocation Fields")
+        for key, cw in {"Vnir": [977.0, 967.0, 500.0, 406.0, 0.0], "Swir": [1100.0, 972.0, 943.0, 0.0]}.items():
+            f.attrs[f"List_Cw_{key}"] = np.array(cw, "float32")
+            f.attrs[f"List_Fwhm_{key}"] = np.full(len(cw), 10.0, "float32")
+            f.attrs[f"ScaleFactor_{key}"] = np.float32(97.3)
+            f.attrs[f"Offset_{key}"] = np.float32(1.7)
+            cube = rng.integers(0, 65535, (ny, len(cw), nx), dtype="uint16")
+            cube[3, :, 4] = 65535  # invalid pixel
+            # One compressed chunk for the whole cube, as in the real product.
+            data.create_dataset(f"{key.upper()}_Cube", data=cube, chunks=cube.shape, compression="gzip")
+            data[f"{key.upper()}_PIXEL_SAT_ERR_MATRIX"] = np.zeros(cube.shape, "uint8")
+        for mask in ("LandCover_Mask", "Cloud_Mask"):
+            data[mask] = np.zeros((ny, nx), "uint8")
+        geo["Latitude_VNIR"], geo["Longitude_VNIR"] = lat, lon
+    with h5py.File(l2c, "w") as f:
+        g = f.create_group("HDFEOS/SWATHS/PRS_L2C_HCO/Geometric Fields")
+        for name in ("Solar_Zenith_Angle", "Observing_Angle", "Rel_Azimuth_Angle"):
+            g[name] = np.full((ny, nx), 30.0)
+    return l1
+
+
+def test_low_ram_cubes_give_the_same_bytes_as_eoread(tmp_path, monkeypatch):
+    """The data handed to Polymer must be exactly eoread's: every band, SWIR included."""
+    prisma = pytest.importorskip("eoread.readers.prisma")
+    l1 = _tiny_prisma(tmp_path)
+    released = prisma.Level1_PRISMA(l1)
+    released = {v: (released[v].dims, released[v].chunks, released[v].values) for v in released.variables}
+
+    monkeypatch.setattr(prisma, "_lazy_dset", prisma._lazy_dset)  # restored after the test
+    ds = pj._v5_level1_input({"input": str(l1), "sensor": "PRISMA"})
+    assert getattr(prisma._lazy_dset, "_polymer_gui", False)
+    assert list(ds.variables) == list(released)
+    assert ds["Ltoa"].sizes["bands"] == 7
+    for name, (dims, chunks, values) in released.items():
+        assert ds[name].dims == dims and ds[name].chunks == chunks, name
+        assert ds[name].dtype == values.dtype, name
+        assert ds[name].values.tobytes() == values.tobytes(), name
+
+
+def test_low_ram_cubes_read_a_cube_only_when_one_of_its_bands_is_used(tmp_path, monkeypatch):
+    prisma = pytest.importorskip("eoread.readers.prisma")
+    l1 = _tiny_prisma(tmp_path)
+    monkeypatch.setattr(prisma, "_lazy_dset", prisma._lazy_dset)
+    read = []
+    getitem = pj._PrismaCube.__getitem__
+    monkeypatch.setattr(
+        pj._PrismaCube, "__getitem__",
+        lambda self, key: (read.append(self.h5path.rsplit("/", 1)[-1]), getitem(self, key))[1],
+    )
+    ds = pj._v5_level1_input({"input": str(l1), "sensor": "PRISMA"})
+    assert read == []
+    vnir = ds.bands_group.values == "bands_vnir"
+    ds["Ltoa"].isel(bands=vnir).values
+    assert set(read) == {"VNIR_Cube"}
+    ds["Ltoa"].isel(bands=~vnir).values
+    assert set(read) == {"VNIR_Cube", "SWIR_Cube"}

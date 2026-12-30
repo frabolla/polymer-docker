@@ -54,3 +54,10 @@ def test_server_estimate(case):
 
 def test_cases_are_present():
     assert len(CASES) >= 15
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if "measured_mb" in c], ids=lambda c: c["title"])
+def test_estimate_is_close_to_the_measured_peak(case):
+    """`measured_mb`: peak of the real job (2026-12-30); the estimate adds 140 MiB for the server."""
+    job = case["expected_mb"] - 140
+    assert 0.97 * case["measured_mb"] <= job <= 1.25 * case["measured_mb"]

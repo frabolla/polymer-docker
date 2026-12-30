@@ -293,6 +293,60 @@ def estimate_batch_disk_mb(cfgs: list[dict]) -> dict[str, float]:
     }
 
 
+# Hyperspectral sensors on v5: bands read by default (polymer.params.Params.bands_read,
+# PACE counted from its band filter). Same table in static/js/estimate.js.
+_V5_HYPERSPECTRAL_BANDS = {"prisma": 63, "hico": 81, "hypso": 114, "enmap": 91, "pace_oci": 236}
+
+
+def _crop_size(cfg: dict, height: int, width: int) -> tuple[int, int]:
+    """Rows and columns selected by the crop (sline/eline/scol/ecol) of a height x width scene."""
+    kw = dict(cfg.get("l1_kwargs") or {})
+    size = []
+    for first, last, full in (("sline", "eline", height), ("scol", "ecol", width)):
+        try:
+            a, b = _opt_int(kw.get(first), 0), _opt_int(kw.get(last), -1)
+        except (TypeError, ValueError):
+            a, b = 0, -1
+        n = (min(b, full) if b >= 0 else full) - max(a, 0)
+        size.append(n if n > 0 else full)
+    return size[0], size[1]
+
+
+def _hyperspectral_v5_mb(cfg: dict, sensor: str, crop_scale: float, threads: int, factor: float) -> float:
+    """
+    Scene and solver memory of a hyperspectral v5 job, on top of the 600 MiB of the process.
+
+    Each thread holds one block (500 x 500 pixels unless `chunks` says otherwise) in
+    all bands. Measured on a PRISMA scene (12 and 63 bands, 1 to 3 threads, crops and
+    full scene) with the band-by-band reader; the other sensors are scaled by bands.
+    """
+    chunks = dict(cfg.get("v5_kwargs") or {}).get("chunks")
+    if isinstance(chunks, dict):
+        # A negative size means the whole dimension (dask): count it as 1000 pixels.
+        sides = [int(chunks.get(axis, 500) or 500) for axis in ("y", "x")]
+        block = math.prod(n if n > 0 else 1000 for n in sides)
+    else:
+        block = 500 * 500
+    pixels = max(1, threads) * block
+    if sensor == "prisma":
+        rows, cols = _crop_size(cfg, 1000, 1000)
+        pixels = min(pixels, rows * cols)
+    return 650.0 * crop_scale + 25.0 * _V5_HYPERSPECTRAL_BANDS[sensor] * pixels / 250_000 * factor
+
+
+def _prisma_v4_mb(cfg: dict, processes: int, factor: float) -> float:
+    """
+    Whole memory of a PRISMA v4 job, measured on crops and a full scene (0, 2, 4 processes).
+
+    v4 works on strips of 100 full-width rows: the width counts, and with several
+    processes a few strips are read ahead of the ones being processed.
+    """
+    rows, cols = _crop_size(cfg, 1000, 1000)
+    width = cols / 1000
+    strips = min(math.ceil(rows / 100), processes + 3) if processes > 0 else 0
+    return 290.0 + 1200.0 * width * factor + strips * (100.0 + 330.0 * width)
+
+
 def estimate_job_ram_mb(
     cfg: dict,
     *,
@@ -333,10 +387,12 @@ def estimate_job_ram_mb(
     scene_mb *= crop_scale
 
     # Active solver working set increases when land or cloud masking is turned off.
+    mask_factor = 1.0
     if _land_mode(cfg) == "process" or bool(cfg.get("process_land")):
-        scene_mb *= 1.15
+        mask_factor *= 1.15
     if cfg.get("cloudmask_enabled") is False:
-        scene_mb *= 1.10
+        mask_factor *= 1.10
+    scene_mb *= mask_factor
 
     # Child worker memory per parallel core inside the job.
     if eff_mp > 0:
@@ -351,6 +407,13 @@ def estimate_job_ram_mb(
         workers_mb = eff_mp * per_worker
     else:
         workers_mb = 0.0
+
+    if api == "v5" and sensor in _V5_HYPERSPECTRAL_BANDS:
+        base_mb, workers_mb = 600.0, 0.0
+        scene_mb = _hyperspectral_v5_mb(cfg, sensor, crop_scale, eff_mp, mask_factor)
+    elif api == "v4" and sensor == "prisma":
+        base_mb, workers_mb = 0.0, 0.0
+        scene_mb = _prisma_v4_mb(cfg, eff_mp, mask_factor)
 
     extra_mb = 0.0
     if _land_mode(cfg) == "gsw":
@@ -2167,6 +2230,72 @@ def v5_level1_reader(sensor: str) -> tuple[str, str] | None:
     return _V5_EXPLICIT_READERS.get((sensor or "").lower())
 
 
+class _PrismaCube:
+    """
+    One PRISMA radiance cube (HDF5 dataset), decompressed once and kept as stored.
+
+    The product holds each cube as a single compressed chunk, so reading any part
+    costs the whole decompression: the raw values (uint16, unmodified) are read at
+    the first request and every later request is a slice of them.
+    """
+
+    def __init__(self, path, h5path: str, shape, dtype):
+        self.path, self.h5path = str(path), h5path
+        self.shape, self.dtype, self.ndim = tuple(shape), dtype, len(shape)
+        self._lock = threading.Lock()
+        self._raw = None
+
+    def __getitem__(self, key):
+        with self._lock:
+            if self._raw is None:
+                import h5py
+
+                with h5py.File(self.path, "r") as f:
+                    self._raw = f[self.h5path][()]
+        return self._raw[key]
+
+
+def _use_low_ram_prisma_cubes(module) -> bool:
+    """
+    Make eoread's PRISMA reader scale its radiance cubes band by band.
+
+    `module` is eoread.readers.prisma. As released (2.0.1) it converts each whole
+    cube to float64 in one dask block (about 4 GB, whatever the crop), and sorting
+    the bands makes the SWIR cube part of every block even when no SWIR band is
+    used. Here only the dask blocks of the raw cubes change (one per band): the
+    values, the scaling formula, the bands offered to Polymer and their order stay
+    those of eoread, so the Level-2 output is bit-identical. A SWIR band requested
+    by Polymer is read as usual.
+
+    Returns False, leaving the reader untouched, if eoread no longer has the
+    function replaced here.
+    """
+    original = getattr(module, "_lazy_dset", None)
+    if original is None:
+        return False
+    if getattr(original, "_polymer_gui", False):
+        return True
+
+    def lazy_dset(path, h5file, name, chunks=None):
+        if chunks is not None or not str(name).endswith("_Cube"):
+            return original(path, h5file, name, chunks)
+        import dask.array as da
+        import numpy as np
+
+        dset = h5file[name]
+        rows, _bands, cols = dset.shape
+        cube = _PrismaCube(path, str(dset.name), dset.shape, dset.dtype)
+        # `meta` given: dask would otherwise probe (and load) the cube right away.
+        return da.from_array(
+            cube, chunks=(min(rows, 500), 1, cols), name=False,
+            meta=np.empty((0, 0, 0), dtype=dset.dtype),
+        )
+
+    lazy_dset._polymer_gui = True
+    module._lazy_dset = lazy_dset
+    return True
+
+
 def _v5_level1_input(cfg: dict, chunks=None, level1_kwargs: dict | None = None):
     """
     Level-1 input for polymer.main.run_polymer: a Path or an already-opened xr.Dataset.
@@ -2184,7 +2313,10 @@ def _v5_level1_input(cfg: dict, chunks=None, level1_kwargs: dict | None = None):
     import importlib
 
     module_name, class_name = reader
-    cls = getattr(importlib.import_module(module_name), class_name)
+    module = importlib.import_module(module_name)
+    if module_name == "eoread.readers.prisma":
+        _use_low_ram_prisma_cubes(module)
+    cls = getattr(module, class_name)
     kw = dict(level1_kwargs or {})
     if chunks:
         kw["chunks"] = chunks

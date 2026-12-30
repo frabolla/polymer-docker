@@ -346,6 +346,12 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
   2. NASA Earthdata or Copernicus ERA5 credentials (no built-in climatologies);
   3. `/data/ancillary/METEO` + `wget` (NASA) or `/data/ancillary/ERA5` + `cdsapi`
      (ERA5).
+- **PRISMA radiance cubes in v5**: `_use_low_ram_prisma_cubes()` replaces eoread
+  2.0.1's `_lazy_dset` for the `*_Cube` datasets only (band-by-band blocks over a
+  cube decompressed once), because eoread scales both whole cubes in float64
+  (~4 GB, whatever the crop). Values, bands (SWIR included) and order are
+  eoread's: L1 data and Level-2 output are bit-identical (checked 2026-12-30).
+  Never change the v5 block size to save RAM: it changes the results.
 - **ERA5 in v5**: `_era5_v5_provider()` subclasses eoread 2.0.1's `ERA5`, which
   raises `FileExistsError` when the hourly file is already cached and expects a
   `time` dimension that Copernicus now calls `valid_time`. Drop it when eoread
@@ -368,7 +374,9 @@ VERSION                      "0.5.0" on the branch — read by app_version() (CO
   `server._build_job_cfg()`. Profiles store `exportFormProfile()`.
 - **RAM estimate** exists in `js/estimate.js` (live) and
   `polymer_job.estimate_batch_ram_mb` (preflight): both are tested against
-  `docker/tests/ram_cases.json`, change them together. Preset values shown in the
+  `docker/tests/ram_cases.json`, change them together. PRISMA (v4 and v5) is
+  fitted on measured peaks (`measured_mb`); HICO, HYPSO, EnMAP and PACE on v5
+  are scaled by their number of bands, not measured. Preset values shown in the
   form come from `params_schema.PRESET_VALUES` (checked against
   `polymer/params.py`).
 - **Persistent state** lives only in bind-mounted `data/` (plus the `polymer_secrets` Docker volume for `cred.key`):

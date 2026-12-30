@@ -90,6 +90,46 @@ function estimateCropScale(sensor, resM) {
   return 0.65;
 }
 
+// Bands read by default on v5; same table as polymer_job._V5_HYPERSPECTRAL_BANDS.
+const V5_HYPERSPECTRAL_BANDS = { prisma: 63, hico: 81, hypso: 114, enmap: 91, pace_oci: 236 };
+
+// polymer_job._crop_size
+function cropSize(height, width) {
+  const v = state.f.paramValues;
+  const size = (first, last, full) => {
+    const a = Number(first ?? 0);
+    const b = Number(last ?? -1);
+    const n = (b >= 0 ? Math.min(b, full) : full) - Math.max(a, 0);
+    return n > 0 ? n : full;
+  };
+  return [size(v.sline, v.eline, height), size(v.scol, v.ecol, width)];
+}
+
+// polymer_job._hyperspectral_v5_mb
+function hyperspectralV5Mb(sensor, cropScale, threads, factor) {
+  let block = 500 * 500;
+  try {
+    const ch = JSON.parse(String(state.f.paramValues.chunks || "null"));
+    // A negative size means the whole dimension (dask): count it as 1000 pixels.
+    const side = (n) => (Number(n || 500) > 0 ? Number(n || 500) : 1000);
+    if (ch && typeof ch === "object") block = side(ch.y) * side(ch.x);
+  } catch (_) {}
+  let pixels = Math.max(1, threads) * block;
+  if (sensor === "prisma") {
+    const [rows, cols] = cropSize(1000, 1000);
+    pixels = Math.min(pixels, rows * cols);
+  }
+  return 650 * cropScale + 25 * V5_HYPERSPECTRAL_BANDS[sensor] * pixels / 250000 * factor;
+}
+
+// polymer_job._prisma_v4_mb
+function prismaV4Mb(processes, factor) {
+  const [rows, cols] = cropSize(1000, 1000);
+  const width = cols / 1000;
+  const strips = processes > 0 ? Math.min(Math.ceil(rows / 100), processes + 3) : 0;
+  return 290 + 1200 * width * factor + strips * (100 + 330 * width);
+}
+
 export function estimateRunResources() {
   const f = state.f;
   const prodMap = productMap();
@@ -134,7 +174,7 @@ export function estimateRunResources() {
     const resM = String(f.resolution || "60");
     const cropScale = estimateCropScale(sensor, resM);
 
-    const baseMb = api === "v5" ? 620 : 480;
+    let baseMb = api === "v5" ? 620 : 480;
     let sceneMb = 350;
     if (sensor === "msi") sceneMb = resM === "10" ? 2200 : resM === "20" ? 950 : 380;
     else if (["prisma", "hico", "pace_oci", "hypso", "enmap"].includes(sensor)) sceneMb = 1100;
@@ -142,8 +182,10 @@ export function estimateRunResources() {
     sceneMb *= cropScale;
 
     const landmode = ov.landmask || f.landmask || "mask";
-    if (landmode === "process" || f.processLandExtra) sceneMb *= 1.15;
-    if (!f.cloudmaskEnabled) sceneMb *= 1.10;
+    let maskFactor = 1;
+    if (landmode === "process" || f.processLandExtra) maskFactor *= 1.15;
+    if (!f.cloudmaskEnabled) maskFactor *= 1.10;
+    sceneMb *= maskFactor;
 
     let workersMb = 0;
     if (effMp > 0) {
@@ -159,6 +201,16 @@ export function estimateRunResources() {
         } catch (_) {}
       }
       workersMb = effMp * perW;
+    }
+
+    if (api === "v5" && sensor in V5_HYPERSPECTRAL_BANDS) {
+      baseMb = 600;
+      workersMb = 0;
+      sceneMb = hyperspectralV5Mb(sensor, cropScale, effMp, maskFactor);
+    } else if (api === "v4" && sensor === "prisma") {
+      baseMb = 0;
+      workersMb = 0;
+      sceneMb = prismaV4Mb(effMp, maskFactor);
     }
 
     let extraMb = 0;
