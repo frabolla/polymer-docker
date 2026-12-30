@@ -35,7 +35,8 @@ Author of the packaging: **Francesco Tarini (@frabolla)** — credited in the UI
 **Released (git tags):** `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.3.1`, `v0.3.3`,
 `v0.4.1` (latest GitHub release). `master` has `VERSION` `0.4.2` (release notes
 written, no tag/release cut). Branch `upgrade/polymer-v5.0.0` (not merged, no PR
-opened yet) has `VERSION` `0.5.0` with `.github/release-notes/v0.5.0.md`: it
+opened yet) has `VERSION` `0.5.1` (draft notes still in
+`.github/release-notes/v0.5.0.md`, to rename to the released version): it
 brings the fork to upstream Polymer **v5.0.0**. To finish 0.5.0: commit the
 conda-lock files (see "Builds"), open the PR to `master` of the fork, merge, run
 the `release` workflow.
@@ -272,7 +273,7 @@ docker/
 .github/release-notes/       one vX.Y.Z.md per release (used by release.yml)
 BUG_REVIEW_TRACKER.md        bug review tracker of 2026-12-15 (Critical C1–C8 …); the UPG-/MST-/ALL-
                              IDs quoted in this file come from the v5.0.0 upgrade review, not from it
-VERSION                      "0.5.0" on the branch — read by app_version() (COPYd to /app/VERSION)
+VERSION                      "0.5.1" on the branch — read by app_version() (COPYd to /app/VERSION)
 ```
 
 ## 4. Key technical decisions & gotchas

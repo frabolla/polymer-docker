@@ -9,3 +9,7 @@
 ## Richiesta esplicita di aggiornamento `VERSION` dopo cambiamenti significativi
 
 - Ogni volta che vengono apportati **cambiamenti significativi** a Polymer o Polymer-GUI (nuove funzionalità, fix rilevanti, cambi di comportamento o di interfaccia), **chiedi sempre esplicitamente all'utente** se vuole aggiornare il numero di versione nel file `VERSION` (e preparare le relative release notes), in modo che gli utenti finali possano rilevare la disponibilità dell'aggiornamento tramite il sistema di update check.
+
+## Numero di versione a ogni pubblicazione
+
+- A ogni nuova pubblicazione su GitHub aumenta di 1 l'ultima cifra di `VERSION` (X.Y.Z diventa X.Y.Z+1), senza chiedere, così chi fa le prove riconosce la copia che sta usando. Per commit e push resta obbligatorio il consenso descritto sopra.
